@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   ffmpeg \
   fonts-noto-core \
   fonts-sil-padauk \
-  fonts-tlwg \
+  fonts-thai-tlwg \
   python3 \
   python3-pip \
   ca-certificates \
@@ -25,7 +25,7 @@ COPY packages/db/package.json packages/db/package.json
 COPY packages/ai/package.json packages/ai/package.json
 COPY packages/pipeline/package.json packages/pipeline/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN NODE_ENV=development pnpm install --frozen-lockfile
 
 COPY . .
 
