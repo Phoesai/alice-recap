@@ -72,10 +72,4 @@ jobs:
         run: pnpm ledger:audit
 
       - name: Secret scan (plan §15.3 #8)
-        run: |
-          set +e
-          hits=$(grep -rInE "(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|gsk_[A-Za-z0-9]{20,})" \
-            --include='*.ts' --include='*.tsx' --include='*.json' \
-            --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=docs . || true)
-          if [ -n "$hits" ]; then echo "$hits"; exit 1; fi
-          echo "no secrets found"
+        run: pnpm secret:scan
