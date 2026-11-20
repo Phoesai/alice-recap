@@ -1,0 +1,54 @@
+import type { Readable } from "node:stream";
+import type { RecapPlan } from "@alice/core/pipeline";
+
+export type Segment = {
+  start: number;
+  end: number;
+  text: string;
+  translated?: string;
+};
+
+export interface SttAdapter {
+  id: "groq" | "assemblyai" | "user-groq" | "user-assemblyai" | "mock";
+  transcribe(
+    input: { audio: Buffer | Readable; languageCode?: string; durationHintSec?: number },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{ segments: Segment[]; language: string }>;
+  healthCheck(key?: string): Promise<{ ok: boolean; message?: string }>;
+}
+
+export interface TranslateAdapter {
+  id: "gemini" | "groq" | "user-gemini" | "user-openrouter" | "mock";
+  translate(
+    input: { segments: Segment[]; from: string; to: string; style?: "recap" | "literal" },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{ segments: Segment[] }>;
+  healthCheck(key?: string): Promise<{ ok: boolean; message?: string }>;
+}
+
+export interface TtsAdapter {
+  id: "edge" | "gemini" | "mock";
+  synthesize(
+    input: { text: string; voiceId: string; rate?: number; pitch?: number },
+    opts?: { signal?: AbortSignal },
+  ): Promise<{ audio: Buffer; seconds: number }>;
+}
+
+export interface RecapScriptAdapter {
+  id: "gemini" | "groq" | "mock";
+  plan(
+    input: {
+      segments: Segment[];
+      durationSeconds: number;
+      mode: "AI" | "PRO";
+      lang: string;
+    },
+    opts?: { signal?: AbortSignal },
+  ): Promise<RecapPlan>;
+}
+
+export type ProviderErrorDetails = {
+  retryAfterSec?: number;
+  provider?: string;
+  status?: number;
+};

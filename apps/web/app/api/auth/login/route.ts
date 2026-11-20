@@ -1,0 +1,60 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { prisma } from "@alice/db";
+import { ApiError } from "@alice/core/errors";
+import { hashPassword, needsRehash, verifyPassword } from "@alice/core/passwords";
+import { attachAuthCookies, createSessionAndRotate, toPublicUser } from "@/lib/auth";
+import { verifyCsrf } from "@/lib/csrf";
+import { jsonError, parseJson } from "@/lib/http";
+
+const loginSchema = z.object({
+  email: z.string().trim().email().max(254),
+  password: z.string().min(1).max(200),
+  deviceId: z.string().max(128).optional(),
+  deviceFp: z.string().max(128).optional(),
+});
+
+export async function POST(request: NextRequest) {
+  try {
+    verifyCsrf(request);
+    const body = await parseJson(request, loginSchema);
+    const email = body.email.toLowerCase();
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || !user.passwordHash) {
+      throw new ApiError("INVALID_CREDENTIALS", "Email or password is incorrect.");
+    }
+
+    const ok = await verifyPassword(user.passwordHash, body.password);
+    if (!ok) {
+      throw new ApiError("INVALID_CREDENTIALS", "Email or password is incorrect.");
+    }
+
+    if (user.banned) {
+      throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
+    }
+
+    const updates: { passwordHash?: string; deviceId?: string; deviceFp?: string } = {};
+    if (needsRehash(user.passwordHash)) {
+      const upgraded = await hashPassword(body.password);
+      if (!upgraded.startsWith("scrypt$")) {
+        updates.passwordHash = upgraded;
+      }
+    }
+    if (body.deviceId && body.deviceId !== user.deviceId) updates.deviceId = body.deviceId;
+    if (body.deviceFp && body.deviceFp !== user.deviceFp) updates.deviceFp = body.deviceFp;
+
+    if (Object.keys(updates).length > 0) {
+      await prisma.user.update({ where: { id: user.id }, data: updates }).catch(() => {});
+    }
+
+    const { sessionId, csrfToken } = await createSessionAndRotate(request, user.id);
+    const response = NextResponse.json(
+      { user: toPublicUser(user) },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
+    return attachAuthCookies(response, sessionId, csrfToken, request);
+  } catch (err) {
+    return jsonError(err);
+  }
+}

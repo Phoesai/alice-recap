@@ -1,0 +1,122 @@
+import { env } from "@/lib/env";
+
+export type PublicJob = {
+  id: string;
+  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+  status: string;
+  stage: string | null;
+  progress: number;
+  errorCode: string | null;
+  errorMessage: string | null;
+  sourceKind: string;
+  sourceName: string | null;
+  sourceSize: number | null;
+  sourceReceived: number;
+  sourceSeconds: number | null;
+  sourceUrl: string | null;
+  sourceLang: string | null;
+  lang: string;
+  voiceId: string | null;
+  fontId: string | null;
+  look: unknown;
+  creditsHeld: number;
+  creditsCharged: number;
+  engine: string | null;
+  renderPath: string | null;
+  outputSeconds: number | null;
+  hasSrt: boolean;
+  hasVideo: boolean;
+  hasThumb: boolean;
+  hasPostKit: boolean;
+  expiresAt: Date | null;
+  createdAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+};
+
+export function toPublicJob(job: {
+  id: string;
+  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+  status: string;
+  stage: string | null;
+  progress: number;
+  errorCode: string | null;
+  errorMessage: string | null;
+  sourceKind: string;
+  sourceName: string | null;
+  sourceSize: bigint | number | null;
+  sourceReceived: bigint | number;
+  sourceSeconds: number | null;
+  sourceUrl: string | null;
+  sourceLang: string | null;
+  lang: string;
+  voiceId: string | null;
+  fontId: string | null;
+  look: unknown;
+  creditsHeld: number;
+  creditsCharged: number;
+  engine: string | null;
+  renderPath: string | null;
+  outputSeconds: number | null;
+  srtPath?: string | null;
+  outputPath?: string | null;
+  thumbPath?: string | null;
+  postKitPath?: string | null;
+  expiresAt: Date | null;
+  createdAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+}): PublicJob {
+  return {
+    id: job.id,
+    mode: job.mode,
+    status: job.status,
+    stage: job.stage,
+    progress: job.progress,
+    errorCode: job.errorCode,
+    errorMessage: job.errorMessage,
+    sourceKind: job.sourceKind,
+    sourceName: job.sourceName,
+    sourceSize: job.sourceSize !== null ? Number(job.sourceSize) : null,
+    sourceReceived: Number(job.sourceReceived),
+    sourceSeconds: job.sourceSeconds,
+    sourceUrl: job.sourceUrl,
+    sourceLang: job.sourceLang,
+    lang: job.lang,
+    voiceId: job.voiceId,
+    fontId: job.fontId,
+    look: job.look,
+    creditsHeld: job.creditsHeld,
+    creditsCharged: job.creditsCharged,
+    engine: job.engine,
+    renderPath: job.renderPath,
+    outputSeconds: job.outputSeconds,
+    hasSrt: Boolean(job.srtPath),
+    hasVideo: Boolean(job.outputPath),
+    hasThumb: Boolean(job.thumbPath),
+    hasPostKit: Boolean(job.postKitPath),
+    expiresAt: job.expiresAt,
+    createdAt: job.createdAt,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
+  };
+}
+
+export function maxUploadBytes(): number {
+  return env().MAX_UPLOAD_MB * 1024 * 1024;
+}
+
+export function utcDayStart(now = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+export const ACTIVE_JOB_STATUSES = [
+  "QUEUED",
+  "AWAITING_VIDEO",
+  "RUNNING",
+  "AWAITING_TRANSLATION",
+  "AWAITING_REVIEW",
+  "AWAITING_BROWSER_RENDER",
+] as const;
+
+export const TERMINAL_JOB_STATUSES = ["DONE", "FAILED", "CANCELLED", "EXPIRED"] as const;

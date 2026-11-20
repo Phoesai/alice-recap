@@ -1,0 +1,45 @@
+{
+  "name": "alice-recap",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "concurrently -n web,worker -c cyan,magenta \"pnpm --filter @alice/web dev\" \"pnpm --filter @alice/worker dev\"",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:all": "pnpm -r typecheck && pnpm test && pnpm idor && pnpm openapi && pnpm --filter @alice/web build && pnpm secret:scan",
+    "secret:scan": "node scripts/secret-scan.mjs",
+    "e2e": "playwright test",
+    "idor": "vitest run tests/idor",
+    "db:generate": "prisma generate --schema packages/db/prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema packages/db/prisma/schema.prisma",
+    "db:seed": "tsx --env-file=.env packages/db/src/seed.ts",
+    "db:studio": "prisma studio --schema packages/db/prisma/schema.prisma",
+    "ledger:audit": "tsx --env-file=.env scripts/ledger-audit.ts",
+    "seed:admin": "tsx --env-file=.env scripts/seed-admin.ts",
+    "openapi": "tsx scripts/openapi.ts",
+    "headers:check": "bash scripts/check-headers.sh",
+    "dev:web": "pnpm --filter @alice/web dev",
+    "dev:worker": "pnpm --filter @alice/worker dev",
+    "db:migrate:init": "prisma migrate dev --name init --schema packages/db/prisma/schema.prisma",
+    "db:push": "prisma db push --schema packages/db/prisma/schema.prisma"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "prisma": "^6.1.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

@@ -1,0 +1,101 @@
+import type { Readable } from "node:stream";
+import { ApiError } from "@alice/core/errors";
+import type { Segment, SttAdapter } from "../types";
+
+async function toBuffer(input: Buffer | Readable): Promise<Buffer> {
+  if (Buffer.isBuffer(input)) return input;
+  const chunks: Buffer[] = [];
+  for await (const chunk of input) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+export function createGroqSttAdapter(opts: {
+  apiKey: string;
+  id?: "groq" | "user-groq";
+  fetchImpl?: typeof fetch;
+}): SttAdapter {
+  const fetchFn = opts.fetchImpl ?? fetch;
+
+  return {
+    id: opts.id ?? "groq",
+    async transcribe(input, callOpts) {
+      if (!opts.apiKey) {
+        throw new ApiError(
+          opts.id === "user-groq" ? "KEY_INVALID_GROQ" : "STT_FAILED",
+          "Groq API key missing",
+        );
+      }
+
+      const audioBuf = await toBuffer(input.audio);
+      const form = new FormData();
+      const copy = new Uint8Array(audioBuf.byteLength);
+      copy.set(audioBuf);
+      form.append("file", new Blob([copy.buffer], { type: "audio/wav" }), "audio.wav");
+      form.append("model", "whisper-large-v3-turbo");
+      form.append("response_format", "verbose_json");
+      if (input.languageCode) form.append("language", input.languageCode);
+
+      const res = await fetchFn("https://api.groq.com/openai/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${opts.apiKey}` },
+        body: form,
+        signal: callOpts?.signal,
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        throw new ApiError(
+          opts.id === "user-groq" ? "KEY_INVALID_GROQ" : "STT_FAILED",
+          "Groq authentication failed",
+        );
+      }
+
+      if (res.status === 429) {
+        const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "15", 10);
+        throw new ApiError("RATE_LIMITED_PROVIDER", "Groq rate limit reached", {
+          provider: "groq",
+          retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 15,
+        });
+      }
+
+      if (!res.ok) {
+        throw new ApiError("STT_FAILED", `Groq STT HTTP ${res.status}`);
+      }
+
+      const data = (await res.json()) as {
+        language?: string;
+        text?: string;
+        segments?: Array<{ start?: number; end?: number; text?: string }>;
+      };
+
+      const segments: Segment[] = (data.segments ?? [])
+        .map((s) => ({
+          start: Number(s.start ?? 0),
+          end: Number(s.end ?? 0),
+          text: String(s.text ?? "").trim(),
+        }))
+        .filter((s) => s.text.length > 0);
+
+      if (segments.length === 0 && data.text?.trim()) {
+        segments.push({ start: 0, end: input.durationHintSec ?? 5, text: data.text.trim() });
+      }
+
+      if (segments.length === 0) {
+        throw new ApiError("SOURCE_NO_AUDIO", "No speech detected in audio");
+      }
+
+      return { segments, language: data.language ?? input.languageCode ?? "en" };
+    },
+
+    async healthCheck(keyOverride?: string) {
+      const key = keyOverride ?? opts.apiKey;
+      if (!key) return { ok: false, message: "Missing key" };
+      const res = await fetchFn("https://api.groq.com/openai/v1/models", {
+        headers: { Authorization: `Bearer ${key}` },
+      }).catch(() => null);
+      if (!res) return { ok: false, message: "Network error" };
+      return res.ok ? { ok: true } : { ok: false, message: `HTTP ${res.status}` };
+    },
+  };
+}

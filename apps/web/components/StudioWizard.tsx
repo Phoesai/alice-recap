@@ -1,0 +1,1147 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { creditsForJob } from "@alice/core/credit";
+import { type Locale } from "@alice/core/i18n";
+import { DEFAULT_LOOK, type Look } from "@alice/core/look";
+import { estimateManualSelfCost, formatRetentionCountdown } from "@alice/core/manual";
+import { extractAudioOnlyWav, probeVideoDurationSeconds } from "@/lib/audio-extract";
+import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
+import { dictionary, translate } from "@/lib/i18n";
+import { runRenderLadder } from "@/lib/render/ladder";
+import { UploadClientError, uploadResumable, type UploadProgress } from "@/lib/upload";
+import {
+  IconAlert,
+  IconCheck,
+  IconDownload,
+  IconFilm,
+  IconKey,
+  IconLayers,
+  IconMic,
+  IconPlay,
+  IconSliders,
+  IconSparkles,
+  IconUpload,
+} from "./Icons";
+import { LookEditor } from "./LookEditor";
+
+type FontOption = { id: string; label: string; family: string };
+type VoiceOption = { id: string; name: string; lang: string; gender: string; tier?: string };
+
+type JobItem = {
+  id: string;
+  mode: string;
+  status: string;
+  stage: string | null;
+  progress: number;
+  errorCode: string | null;
+  errorMessage: string | null;
+  sourceKind: string;
+  sourceName: string | null;
+  sourceUrl: string | null;
+  sourceSeconds: number | null;
+  sourceReceived: number;
+  sourceSize: number | null;
+  renderPath: string | null;
+  lang: string;
+  voiceId: string | null;
+  look: unknown;
+  hasSrt: boolean;
+  hasVideo: boolean;
+  hasThumb: boolean;
+  hasPostKit: boolean;
+  expiresAt: string | null;
+  createdAt: string;
+};
+
+type JobEventItem = {
+  id: string;
+  stage: string | null;
+  status: string | null;
+  level: string;
+  message: string | null;
+  at: string;
+};
+
+type WalletSnapshot = {
+  credits: number;
+  planId: string;
+  manualOnly: boolean;
+  maxLenMin: number;
+};
+
+const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
+const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO"] as const;
+
+export function StudioWizard({ locale }: { locale: Locale }) {
+  const t = dictionary(locale);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [sourceTab, setSourceTab] = useState<"file" | "link">("file");
+  const [file, setFile] = useState<File | null>(null);
+  const [probedDuration, setProbedDuration] = useState<number>(60);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
+  const [lang, setLang] = useState<"my" | "th" | "en">("my");
+  const [preferAudio, setPreferAudio] = useState(true);
+  const [voiceId, setVoiceId] = useState("my-nilar");
+  const [look, setLook] = useState<Look>(DEFAULT_LOOK);
+  const [fonts, setFonts] = useState<FontOption[]>([]);
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
+  const [isInAppBrowser, setIsInAppBrowser] = useState(false);
+
+  const [extracting, setExtracting] = useState(false);
+  const [activePath, setActivePath] = useState<"AUDIO" | "VIDEO" | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [infoText, setInfoText] = useState<string | null>(null);
+
+  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [selectedJobEventsId, setSelectedJobEventsId] = useState<string | null>(null);
+  const [eventsByJob, setEventsByJob] = useState<Record<string, JobEventItem[]>>({});
+  const [renderStatusByJob, setRenderStatusByJob] = useState<
+    Record<string, { label: string; pct: number }>
+  >({});
+
+  const [rerenderJob, setRerenderJob] = useState<JobItem | null>(null);
+  const [rerenderLook, setRerenderLook] = useState<Look>(DEFAULT_LOOK);
+  const [rerenderBusy, setRerenderBusy] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const renderingJobsRef = useRef<Set<string>>(new Set());
+
+  const loadJobs = useCallback(async () => {
+    const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
+    if (res.ok) setJobs(res.data.items);
+  }, []);
+
+  const loadEvents = useCallback(async (jobId: string) => {
+    const res = await apiFetch<{ events: JobEventItem[] }>(
+      `/api/jobs/${encodeURIComponent(jobId)}/events`,
+    );
+    if (res.ok) {
+      setEventsByJob((prev) => ({ ...prev, [jobId]: res.data.events }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined") {
+      const ua = navigator.userAgent || "";
+      if (/FBAN|FBAV|Instagram|BytedanceWebview|TikTok|Line\//i.test(ua)) {
+        setIsInAppBrowser(true);
+      }
+    }
+
+    void loadJobs();
+    void (async () => {
+      const [fRes, pRes, meRes] = await Promise.all([
+        apiFetch<{ fonts: FontOption[] }>("/api/fonts"),
+        apiFetch<{ prefs: { look?: Look; voice?: string } }>("/api/me/preferences"),
+        apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me"),
+      ]);
+      if (fRes.ok) setFonts(fRes.data.fonts);
+      if (pRes.ok) {
+        if (pRes.data.prefs?.look) setLook(pRes.data.prefs.look);
+        if (pRes.data.prefs?.voice) setVoiceId(pRes.data.prefs.voice);
+      }
+      if (meRes.ok && meRes.data.wallet) {
+        setWallet(meRes.data.wallet);
+      }
+    })();
+  }, [loadJobs]);
+
+  useEffect(() => {
+    void (async () => {
+      const vRes = await apiFetch<{ voices: VoiceOption[] }>(`/api/voices?lang=${lang}`);
+      if (vRes.ok && vRes.data.voices.length > 0) {
+        setVoices(vRes.data.voices);
+        const firstVoice = vRes.data.voices[0];
+        if (firstVoice && !vRes.data.voices.some((v) => v.id === voiceId)) {
+          setVoiceId(firstVoice.id);
+        }
+      }
+    })();
+  }, [lang, voiceId]);
+
+  useEffect(() => {
+    if (mode === "AI" || mode === "PRO") {
+      setPreferAudio(false);
+    } else {
+      setPreferAudio(true);
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    const hasActive = jobs.some((j) => ACTIVE_POLL_STATUSES.has(j.status));
+    if (!hasActive) return;
+
+    const timer = setInterval(() => {
+      void loadJobs();
+      if (selectedJobEventsId) {
+        void loadEvents(selectedJobEventsId);
+      }
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [jobs, loadEvents, loadJobs, selectedJobEventsId]);
+
+  useEffect(() => {
+    for (const job of jobs) {
+      if (
+        job.status === "AWAITING_BROWSER_RENDER" &&
+        job.renderPath !== "server" &&
+        !renderingJobsRef.current.has(job.id)
+      ) {
+        renderingJobsRef.current.add(job.id);
+        void (async () => {
+          try {
+            const csrf = await ensureCsrfToken();
+            await runRenderLadder({
+              jobId: job.id,
+              csrfToken: csrf,
+              onStatus: (msg, pct) => {
+                setRenderStatusByJob((prev) => ({
+                  ...prev,
+                  [job.id]: { label: msg, pct: pct ?? 50 },
+                }));
+              },
+            });
+          } catch (err) {
+            setRenderStatusByJob((prev) => ({
+              ...prev,
+              [job.id]: {
+                label: err instanceof Error ? err.message : "Render fallback triggered",
+                pct: 90,
+              },
+            }));
+          } finally {
+            await loadJobs();
+            await loadEvents(job.id);
+          }
+        })();
+      }
+    }
+  }, [jobs, loadEvents, loadJobs]);
+
+  const costEstimate = useMemo(() => {
+    const sec = Math.max(10, probedDuration || 60);
+    if (mode === "MANUAL") {
+      const q = estimateManualSelfCost(sec);
+      return `0 ${t["common.credits"]} (~$${q.selfCostUsd})`;
+    }
+    const c = creditsForJob(sec, mode);
+    return `${c} ${t["common.credits"]}`;
+  }, [mode, probedDuration, t]);
+
+  function formatApiError(code: string, fallbackMessage: string, details?: Record<string, unknown>) {
+    const vars: Record<string, string | number> = {};
+    if (details) {
+      for (const [k, v] of Object.entries(details)) {
+        if (typeof v === "string" || typeof v === "number") vars[k] = v;
+      }
+    }
+    const msg = translate(locale, `errors.${code}`, vars);
+    return msg.startsWith("errors.") ? fallbackMessage : msg;
+  }
+
+  async function handleSelectFile(nextFile: File | null) {
+    setFile(nextFile);
+    setProgress(null);
+    setActivePath(null);
+    setErrorText(null);
+    if (nextFile) {
+      const sec = await probeVideoDurationSeconds(nextFile).catch(() => 60);
+      setProbedDuration(sec ?? 60);
+    }
+  }
+
+  async function handlePreviewVoice() {
+    setErrorText(null);
+    setPreviewLoading(true);
+    try {
+      const csrf = await ensureCsrfToken();
+      const res = await fetch("/api/voices/preview", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({ voiceId, lang, rate: look.speed }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
+        setErrorText(formatApiError(err?.code ?? "TTS_FAILED", err?.error ?? t.errors.TTS_FAILED));
+        return;
+      }
+      const blob = await res.blob();
+      if (previewAudioUrl) URL.revokeObjectURL(previewAudioUrl);
+      const url = URL.createObjectURL(blob);
+      setPreviewAudioUrl(url);
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function handleSaveDefaults() {
+    setErrorText(null);
+    setInfoText(null);
+    const res = await apiFetch("/api/me/preferences", {
+      method: "PUT",
+      body: JSON.stringify({
+        font: look.fontId,
+        voice: voiceId,
+        quality: look.quality,
+        look,
+      }),
+    });
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error));
+      return;
+    }
+    setInfoText(t["studio.defaultsSaved"]);
+  }
+
+  async function handleStart() {
+    if (!file) return;
+    setErrorText(null);
+    setInfoText(null);
+    setUploading(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const durationSeconds = await probeVideoDurationSeconds(file);
+
+      let payload: Blob = file;
+      let sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
+      let sourceName = file.name;
+
+      if (preferAudio) {
+        setExtracting(true);
+        const wav = await extractAudioOnlyWav(file);
+        setExtracting(false);
+        if (wav) {
+          payload = wav;
+          sourceKind = "AUDIO";
+          sourceName = `${file.name}.wav`;
+        }
+      }
+
+      setActivePath(sourceKind);
+
+      const done = await uploadResumable({
+        sourceMeta: { name: file.name, size: file.size, lastModified: file.lastModified },
+        payload,
+        createPayload: {
+          mode,
+          sourceKind,
+          sourceName,
+          sourceSeconds: durationSeconds,
+          lang,
+          voiceId: mode === "AI" || mode === "PRO" ? voiceId : undefined,
+          fontId: look.fontId,
+          look,
+        },
+        signal: controller.signal,
+        onProgress: (p) => setProgress(p),
+      });
+
+      setUploading(false);
+      setSelectedJobEventsId(done.jobId);
+      await loadJobs();
+      await loadEvents(done.jobId);
+      window.dispatchEvent(new Event("alice-auth-change"));
+    } catch (err) {
+      setExtracting(false);
+      setUploading(false);
+      if (err instanceof DOMException && err.name === "AbortError") {
+        await loadJobs();
+        return;
+      }
+      if (err instanceof UploadClientError) {
+        setErrorText(formatApiError(err.code, err.message, err.details));
+      } else {
+        setErrorText(t.errors.INTERNAL);
+      }
+      await loadJobs();
+    }
+  }
+
+  async function handleSubmitLink() {
+    if (!linkUrl.trim()) return;
+    setErrorText(null);
+    setInfoText(null);
+    setUploading(true);
+    const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
+      method: "POST",
+      body: JSON.stringify({
+        mode,
+        sourceKind: "LINK",
+        sourceUrl: linkUrl.trim(),
+        sourceName: linkUrl.trim(),
+        lang,
+        voiceId: mode === "AI" || mode === "PRO" ? voiceId : undefined,
+        fontId: look.fontId,
+        look,
+      }),
+    });
+    setUploading(false);
+
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+
+    setLinkUrl("");
+    setSelectedJobEventsId(res.data.job.id);
+    await loadJobs();
+    await loadEvents(res.data.job.id);
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleApplyRerender() {
+    if (!rerenderJob) return;
+    setErrorText(null);
+    setRerenderBusy(true);
+    const res = await apiFetch<{ job: JobItem }>(
+      `/api/jobs/${encodeURIComponent(rerenderJob.id)}/rerender`,
+      {
+        method: "POST",
+        body: JSON.stringify({ look: rerenderLook }),
+      },
+    );
+    setRerenderBusy(false);
+
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error));
+      return;
+    }
+    setRerenderJob(null);
+    await loadJobs();
+    await loadEvents(res.data.job.id);
+  }
+
+  async function handleCancelJob(id: string) {
+    await apiFetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+    await loadJobs();
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleRetryJob(id: string) {
+    setErrorText(null);
+    const res = await apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+    } else {
+      renderingJobsRef.current.delete(id);
+      setSelectedJobEventsId(id);
+      await loadEvents(id);
+    }
+    await loadJobs();
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleForceServerRender(id: string) {
+    renderingJobsRef.current.add(id);
+    const res = await apiFetch<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(id)}/render/fallback`, {
+      method: "POST",
+      body: JSON.stringify({ reason: "USER_REQUESTED_SERVER", failedPath: "unknown" }),
+    });
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+    }
+    await loadJobs();
+    await loadEvents(id);
+  }
+
+  async function handleDownloadArtifact(id: string, kind: "srt" | "video" | "thumb" | "postkit") {
+    const res = await apiFetch<{ url: string }>(
+      `/api/jobs/${encodeURIComponent(id)}/download-url?kind=${kind}`,
+    );
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    window.location.assign(res.data.url);
+  }
+
+  async function toggleEvents(id: string) {
+    if (selectedJobEventsId === id) {
+      setSelectedJobEventsId(null);
+      return;
+    }
+    setSelectedJobEventsId(id);
+    await loadEvents(id);
+  }
+
+  const stepsMeta = [
+    { num: 1 as const, label: t["studio.step1"], icon: IconFilm },
+    { num: 2 as const, label: t["studio.step2"], icon: IconSparkles },
+    { num: 3 as const, label: t["studio.step3"], icon: IconMic },
+    { num: 4 as const, label: t["studio.step4"], icon: IconSliders },
+    { num: 5 as const, label: t["studio.step5"], icon: IconPlay },
+  ];
+
+  const modeIcons = {
+    MANUAL: IconKey,
+    SUBTITLE: IconLayers,
+    AI: IconSparkles,
+    PRO: IconFilm,
+  } as const;
+
+  return (
+    <div className="space-y-8">
+      {isInAppBrowser ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-200">
+          <span className="flex items-center gap-2">
+            <IconAlert className="h-4 w-4 text-amber-300" />
+            {t["inapp.notice"]}
+          </span>
+          <button
+            type="button"
+            onClick={() => void navigator.clipboard?.writeText(window.location.href)}
+            className="rounded-lg border border-amber-400/40 px-2.5 py-1 text-xs hover:bg-amber-400/20"
+          >
+            {t["common.copy"]}
+          </button>
+        </div>
+      ) : null}
+
+      <section className="studio-card space-y-6 p-6 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-white">{t["studio.title"]}</h1>
+            <p className="mt-0.5 text-xs text-white/55">{t["upload.resumable"]}</p>
+          </div>
+          {wallet ? (
+            <a
+              href="/wallet"
+              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-3.5 py-1.5 text-xs text-white/85 hover:border-rose-500/40"
+            >
+              <span>{t["credit.balance"]}:</span>
+              <strong className="tabular-nums text-white">{wallet.credits}</strong>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-white/70">
+                {wallet.planId}
+              </span>
+            </a>
+          ) : null}
+        </div>
+
+        {/* Modern 5-step stepper */}
+        <div className="grid grid-cols-2 gap-2 border-b border-white/10 pb-4 sm:grid-cols-5">
+          {stepsMeta.map((s) => {
+            const Icon = s.icon;
+            const active = step === s.num;
+            const passed = step > s.num;
+            return (
+              <button
+                key={s.num}
+                type="button"
+                onClick={() => setStep(s.num)}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
+                  active
+                    ? "border-rose-500/60 bg-gradient-to-r from-rose-500/20 to-fuchsia-500/10 text-white shadow-sm shadow-rose-500/15"
+                    : passed
+                      ? "border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200/90 hover:border-emerald-500/40"
+                      : "border-white/10 bg-black/30 text-white/55 hover:border-white/25 hover:text-white"
+                }`}
+              >
+                <span
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                    active
+                      ? "bg-rose-500 text-white"
+                      : passed
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-white/10 text-white/50"
+                  }`}
+                >
+                  {passed ? <IconCheck className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
+                </span>
+                <span className="truncate">{s.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {errorText ? (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
+            <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{errorText}</span>
+          </div>
+        ) : null}
+        {infoText ? (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
+            <IconCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{infoText}</span>
+          </div>
+        ) : null}
+
+        {/* STEP 1: Source */}
+        {step === 1 ? (
+          <div className="space-y-4">
+            <div className="inline-flex rounded-xl border border-white/12 bg-black/40 p-1">
+              <button
+                type="button"
+                onClick={() => setSourceTab("file")}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                  sourceTab === "file" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                }`}
+              >
+                {t["studio.sourceFileTab"]}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceTab("link")}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                  sourceTab === "link" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                }`}
+              >
+                {t["studio.sourceLinkTab"]}
+              </button>
+            </div>
+
+            {sourceTab === "file" ? (
+              <div className="space-y-4">
+                <label className="group block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-6 text-center transition hover:border-rose-500/60 hover:bg-rose-500/[0.04]">
+                  <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.06] text-rose-300 transition group-hover:scale-105">
+                    <IconUpload className="h-5 w-5" />
+                  </span>
+                  <span className="block text-sm font-medium text-white">
+                    {t["studio.selectFile"]}
+                  </span>
+                  <span className="mt-1 block text-xs text-white/45">MP4 · MOV · MKV · WebM</span>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.mkv,.webm"
+                    onChange={(e) => void handleSelectFile(e.target.files?.[0] ?? null)}
+                    className="sr-only"
+                  />
+                </label>
+
+                {file ? (
+                  <div className="studio-subcard flex items-center justify-between border-emerald-500/35 px-4 py-2.5 text-xs text-emerald-200">
+                    <span className="truncate font-medium">{file.name}</span>
+                    <span className="shrink-0 tabular-nums">
+                      {Math.round(file.size / 1024)} KB · ~{Math.round(probedDuration)}s
+                    </span>
+                  </div>
+                ) : null}
+
+                <div className="studio-subcard p-3.5">
+                  <label className="flex items-center gap-2.5 text-sm text-white/85">
+                    <input
+                      type="checkbox"
+                      checked={preferAudio}
+                      onChange={(e) => setPreferAudio(e.target.checked)}
+                      className="h-4 w-4 accent-rose-500"
+                    />
+                    <span>{t["studio.preferAudio"]}</span>
+                  </label>
+                  <p className="mt-1 pl-6 text-xs text-white/50">
+                    {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <label className="block space-y-1.5 text-sm">
+                <span className="text-xs font-medium text-white/70">{t["studio.linkUrlLabel"]}</span>
+                <input
+                  type="url"
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder={t["studio.linkUrlPlaceholder"]}
+                  className="studio-input"
+                />
+              </label>
+            )}
+            <p className="text-xs text-white/40">{t["studio.copyright"]}</p>
+          </div>
+        ) : null}
+
+        {/* STEP 2: Mode */}
+        {step === 2 ? (
+          <div className="space-y-4">
+            {wallet?.manualOnly ? (
+              <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                {t["free.manualOnly"]}
+              </p>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {MODES.map((m) => {
+                const locked = Boolean(wallet?.manualOnly && m !== "MANUAL");
+                const Icon = modeIcons[m];
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMode(m)}
+                    className={`rounded-2xl border p-4 text-left transition ${
+                      mode === m
+                        ? "border-rose-500/70 bg-gradient-to-br from-rose-500/15 to-fuchsia-500/5 shadow-lg shadow-rose-500/10"
+                        : "border-white/10 bg-black/35 hover:border-white/25"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-2 font-semibold text-white">
+                        <Icon className={`h-4 w-4 ${mode === m ? "text-rose-400" : "text-white/60"}`} />
+                        {m}
+                      </span>
+                      {locked ? (
+                        <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
+                          {t["plans.buy"]}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-white/65">
+                      {t[`studio.modeDesc.${m}`]}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* STEP 3: Voice & Language */}
+        {step === 3 ? (
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium text-white/70">{t["studio.langLabel"]}</span>
+                <select
+                  value={lang}
+                  onChange={(e) => setLang(e.target.value as typeof lang)}
+                  className="studio-input"
+                >
+                  <option value="my">Burmese (my)</option>
+                  <option value="th">Thai (th)</option>
+                  <option value="en">English (en)</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium text-white/70">{t["studio.voiceLabel"]}</span>
+                <select
+                  value={voiceId}
+                  onChange={(e) => setVoiceId(e.target.value)}
+                  className="studio-input"
+                >
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} ({v.gender})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="studio-subcard flex flex-wrap items-center gap-3 p-3.5">
+              <button
+                type="button"
+                disabled={previewLoading}
+                onClick={() => void handlePreviewVoice()}
+                className="studio-btn-secondary !text-xs"
+              >
+                <IconPlay className="h-3.5 w-3.5 text-rose-400" />
+                {previewLoading ? t["studio.previewing"] : t["studio.previewVoice"]}
+              </button>
+              {previewAudioUrl ? (
+                <audio controls autoPlay src={previewAudioUrl} className="h-8 max-w-xs" />
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {/* STEP 4: Look & Live Preview */}
+        {step === 4 ? (
+          <div className="space-y-4">
+            <LookEditor
+              locale={locale}
+              lang={lang}
+              look={look}
+              onChange={setLook}
+              fonts={fonts}
+            />
+            <div>
+              <button
+                type="button"
+                onClick={() => void handleSaveDefaults()}
+                className="studio-btn-secondary !text-xs"
+              >
+                {t["studio.saveDefaults"]}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* STEP 5: Export */}
+        {step === 5 ? (
+          <div className="space-y-4">
+            <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <span className="text-white/50">{t["studio.modeLabel"]}</span>
+                <p className="mt-0.5 font-semibold text-white">{mode}</p>
+              </div>
+              <div>
+                <span className="text-white/50">{t["studio.langLabel"]}</span>
+                <p className="mt-0.5 font-semibold uppercase text-white">{lang}</p>
+              </div>
+              <div>
+                <span className="text-white/50">{t["studio.ratioLabel"]}</span>
+                <p className="mt-0.5 font-semibold text-white">
+                  {look.ratio} · {look.quality}
+                </p>
+              </div>
+              <div>
+                <span className="text-white/50">{t["studio.estCost"]}</span>
+                <p className="mt-0.5 font-semibold text-rose-300">{costEstimate}</p>
+              </div>
+            </div>
+
+            {activePath ? (
+              <p className="text-xs text-white/60">
+                {activePath === "AUDIO" ? t["studio.pathAudio"] : t["studio.pathVideo"]}
+              </p>
+            ) : null}
+
+            {extracting ? (
+              <p className="text-xs text-amber-300">{t["studio.extractingAudio"]}</p>
+            ) : null}
+
+            {progress ? (
+              <div className="studio-subcard space-y-2 p-3.5">
+                <div className="flex justify-between text-xs tabular-nums text-white/75">
+                  <span>
+                    {progress.percent}% ({Math.round(progress.received / 1024)} /{" "}
+                    {Math.round(progress.total / 1024)} KB)
+                  </span>
+                  {progress.retrying ? <span className="text-amber-300">{t["common.retry"]}</span> : null}
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-500 to-fuchsia-500 transition-all"
+                    style={{ width: `${progress.percent}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-3">
+              {sourceTab === "file" ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={!file || uploading}
+                    onClick={() => void handleStart()}
+                    className="studio-btn-primary"
+                  >
+                    <IconSparkles className="h-4 w-4" />
+                    {uploading ? t["common.loading"] : t["studio.startUpload"]}
+                  </button>
+                  {uploading ? (
+                    <button
+                      type="button"
+                      onClick={() => abortRef.current?.abort()}
+                      className="studio-btn-secondary"
+                    >
+                      {t["studio.pauseUpload"]}
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!linkUrl.trim() || uploading}
+                  onClick={() => void handleSubmitLink()}
+                  className="studio-btn-primary"
+                >
+                  <IconSparkles className="h-4 w-4" />
+                  {uploading ? t["common.loading"] : t["studio.submitLink"]}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Step Navigation Footer */}
+        <div className="flex items-center justify-between border-t border-white/10 pt-4">
+          <button
+            type="button"
+            disabled={step === 1}
+            onClick={() => setStep((prev) => (prev > 1 ? ((prev - 1) as typeof step) : prev))}
+            className="studio-btn-secondary !text-xs"
+          >
+            ← {t["common.back"]}
+          </button>
+          <button
+            type="button"
+            disabled={step === 5}
+            onClick={() => setStep((prev) => (prev < 5 ? ((prev + 1) as typeof step) : prev))}
+            className="studio-btn-primary !text-xs"
+          >
+            {t["common.next"]} →
+          </button>
+        </div>
+      </section>
+
+      {/* Re-render Drawer */}
+      {rerenderJob ? (
+        <section className="studio-card space-y-4 border-rose-500/40 p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold">
+              {t["studio.rerenderTitle"]} — {rerenderJob.sourceName ?? rerenderJob.id}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setRerenderJob(null)}
+              className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+            >
+              {t["common.close"]}
+            </button>
+          </div>
+          <LookEditor
+            locale={locale}
+            lang={(rerenderJob.lang as "my" | "th" | "en") || "my"}
+            look={rerenderLook}
+            onChange={setRerenderLook}
+            fonts={fonts}
+            compact
+          />
+          <button
+            type="button"
+            disabled={rerenderBusy}
+            onClick={() => void handleApplyRerender()}
+            className="studio-btn-primary"
+          >
+            {rerenderBusy ? t["studio.rerendering"] : t["studio.applyRerender"]}
+          </button>
+        </section>
+      ) : null}
+
+      {/* Recent Jobs */}
+      <section className="space-y-3">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">
+          {t["studio.recentJobs"]}
+        </h2>
+
+        {jobs.length === 0 ? (
+          <div className="studio-subcard p-6 text-center text-sm text-white/50">
+            {t["studio.noJobs"]}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {jobs.map((job) => {
+              const statusLabel = translate(locale, `job.status.${job.status}`);
+              const stageLabel = job.stage ? translate(locale, `studio.stage.${job.stage}`) : "";
+              const events = eventsByJob[job.id] ?? [];
+              const errLabel = job.errorCode
+                ? formatApiError(job.errorCode, job.errorMessage ?? job.errorCode)
+                : null;
+              const browserInfo = renderStatusByJob[job.id];
+              const retention = formatRetentionCountdown(job.expiresAt);
+
+              return (
+                <div key={job.id} className="studio-card space-y-2.5 p-4 text-sm">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-white/80">
+                      {job.mode}
+                    </span>
+                    <span className="max-w-xs truncate font-medium text-white">
+                      {job.sourceName ?? job.id}
+                    </span>
+                    <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/70">
+                      {job.sourceKind}
+                    </span>
+                    {job.renderPath ? (
+                      <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200">
+                        {job.renderPath}
+                      </span>
+                    ) : null}
+                    {job.expiresAt && job.status === "DONE" ? (
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200">
+                        {retention.expired
+                          ? t["library.expiredLabel"]
+                          : translate(locale, "library.deletesIn", { time: retention.formatted })}
+                      </span>
+                    ) : null}
+
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      {job.stage ? (
+                        <span className="text-xs tabular-nums text-white/55">
+                          {stageLabel.startsWith("studio.stage.") ? job.stage : stageLabel} ·{" "}
+                          {job.progress}%
+                        </span>
+                      ) : null}
+                      <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white">
+                        {statusLabel.startsWith("job.status.") ? job.status : statusLabel}
+                      </span>
+
+                      {job.status === "AWAITING_TRANSLATION" ? (
+                        <a
+                          href={`/manual?job=${encodeURIComponent(job.id)}`}
+                          className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
+                        >
+                          {t["nav.manual"]} →
+                        </a>
+                      ) : null}
+
+                      {job.hasVideo ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadArtifact(job.id, "video")}
+                          className="studio-btn-primary !px-2.5 !py-1 !text-xs"
+                        >
+                          <IconDownload className="h-3.5 w-3.5" />
+                          {t["studio.downloadVideo"]}
+                        </button>
+                      ) : null}
+
+                      {job.hasSrt ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadArtifact(job.id, "srt")}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-200 hover:bg-emerald-500/20"
+                        >
+                          {t["studio.downloadSrt"]}
+                        </button>
+                      ) : null}
+
+                      {job.hasThumb ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadArtifact(job.id, "thumb")}
+                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                        >
+                          {t["studio.downloadThumb"]}
+                        </button>
+                      ) : null}
+
+                      {job.hasPostKit ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadArtifact(job.id, "postkit")}
+                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                        >
+                          {t["studio.downloadPostKit"]}
+                        </button>
+                      ) : null}
+
+                      {job.status === "DONE" ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRerenderJob(job);
+                            setRerenderLook((job.look as Look) || DEFAULT_LOOK);
+                          }}
+                          className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs text-sky-200 hover:bg-sky-500/20"
+                        >
+                          {t["studio.rerender"]}
+                        </button>
+                      ) : null}
+
+                      {job.status === "AWAITING_BROWSER_RENDER" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleForceServerRender(job.id)}
+                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/20"
+                        >
+                          {t["studio.renderOnServer"]}
+                        </button>
+                      ) : null}
+
+                      {job.status === "FAILED" || job.status === "CANCELLED" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetryJob(job.id)}
+                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                        >
+                          {t["common.retry"]}
+                        </button>
+                      ) : null}
+
+                      {job.status === "AWAITING_VIDEO" ||
+                      job.status === "QUEUED" ||
+                      job.status === "RUNNING" ||
+                      job.status === "AWAITING_BROWSER_RENDER" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleCancelJob(job.id)}
+                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                        >
+                          {t["common.cancel"]}
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => void toggleEvents(job.id)}
+                        className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-white/60 hover:text-white"
+                      >
+                        {t["studio.events"]}
+                      </button>
+                    </div>
+                  </div>
+
+                  {job.status === "AWAITING_BROWSER_RENDER" ? (
+                    <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                      <div>{t["render.keepOpen"]}</div>
+                      {browserInfo ? (
+                        <div className="mt-1 text-white/75">
+                          {browserInfo.label} ({browserInfo.pct}%)
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {job.status === "RUNNING" ? (
+                    <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full bg-gradient-to-r from-rose-500 to-fuchsia-500 transition-all"
+                        style={{ width: `${job.progress}%` }}
+                      />
+                    </div>
+                  ) : null}
+
+                  {errLabel ? <p className="text-xs text-rose-300">{errLabel}</p> : null}
+
+                  {selectedJobEventsId === job.id ? (
+                    <div className="studio-subcard space-y-1 p-3 text-xs text-white/60">
+                      {events.length === 0 ? (
+                        <span>{t["common.loading"]}</span>
+                      ) : (
+                        events.map((ev) => (
+                          <div key={ev.id} className="flex gap-2">
+                            <span className="font-mono text-white/40">
+                              [{ev.stage ?? ev.status ?? "job"}]
+                            </span>
+                            <span
+                              className={
+                                ev.level === "error"
+                                  ? "text-rose-300"
+                                  : ev.level === "warn"
+                                    ? "text-amber-300"
+                                    : "text-white/75"
+                              }
+                            >
+                              {ev.message}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,308 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { type NextRequest, type NextResponse } from "next/server";
+import { prisma } from "@alice/db";
+import { ApiError } from "@alice/core/errors";
+import { env } from "@/lib/env";
+import { clientIpFromHeaders } from "@/lib/rate-limit";
+import {
+  CSRF_COOKIE,
+  SESSION_COOKIE,
+  SESSION_TTL_SECONDS,
+  csrfCookieOptions,
+  isSecureRequest,
+  randomToken,
+  sessionCookieOptions,
+} from "@/lib/session";
+
+export type PublicUser = {
+  id: string;
+  email: string;
+  name: string | null;
+  avatarUrl: string | null;
+  role: "USER" | "ADMIN";
+  planId: string;
+  credits: number;
+  beta: boolean;
+  locale: string;
+  emailVerified: Date | null;
+  prefs: unknown;
+};
+
+export type WalletSummary = {
+  credits: number;
+  planId: string;
+  maxLenMin: number;
+  manualOnly: boolean;
+  perDay: number | null;
+};
+
+export type SystemFlags = {
+  maintenance: boolean;
+  banner: string;
+};
+
+export type AuthContext = {
+  sessionId: string;
+  user: PublicUser;
+  wallet: WalletSummary;
+};
+
+export function toPublicUser(user: {
+  id: string;
+  email: string;
+  name: string | null;
+  avatarUrl: string | null;
+  role: "USER" | "ADMIN";
+  planId: string;
+  credits: number;
+  beta: boolean;
+  locale: string;
+  emailVerified: Date | null;
+  prefs: unknown;
+}): PublicUser {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    role: user.role,
+    planId: user.planId,
+    credits: user.credits,
+    beta: user.beta,
+    locale: user.locale,
+    emailVerified: user.emailVerified,
+    prefs: user.prefs,
+  };
+}
+
+export function readCookie(request: NextRequest | Request, name: string): string | undefined {
+  if ("cookies" in request && typeof request.cookies?.get === "function") {
+    return request.cookies.get(name)?.value;
+  }
+  const cookieHeader = request.headers.get("cookie");
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return undefined;
+}
+
+export async function getSystemFlags(): Promise<SystemFlags> {
+  try {
+    const row = await prisma.setting.findUnique({ where: { key: "maintenance" } });
+    const val = (row?.value ?? {}) as { on?: boolean; message?: string };
+    return {
+      maintenance: Boolean(val.on),
+      banner: typeof val.message === "string" ? val.message : "",
+    };
+  } catch {
+    return { maintenance: false, banner: "" };
+  }
+}
+
+export async function requireNotMaintenance(): Promise<void> {
+  const flags = await getSystemFlags();
+  if (flags.maintenance) {
+    throw new ApiError("MAINTENANCE", flags.banner || "We are doing maintenance. Please try again shortly.");
+  }
+}
+
+export async function getAuthContext(request: NextRequest | Request): Promise<AuthContext | null> {
+  const sessionId = readCookie(request, SESSION_COOKIE);
+  if (!sessionId || sessionId.length < 32) return null;
+
+  const session = await prisma.session.findUnique({
+    where: { id: sessionId },
+    include: { user: true },
+  });
+
+  if (!session) return null;
+
+  if (session.expiresAt.getTime() <= Date.now()) {
+    await prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {});
+    return null;
+  }
+
+  if (session.user.banned) {
+    await prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {});
+    throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
+  }
+
+  const plan = await prisma.plan.findUnique({ where: { id: session.user.planId } });
+
+  return {
+    sessionId: session.id,
+    user: toPublicUser(session.user),
+    wallet: {
+      credits: session.user.credits,
+      planId: session.user.planId,
+      maxLenMin: plan?.maxLenMin ?? 10,
+      manualOnly: plan?.manualOnly ?? true,
+      perDay: plan?.perDay ?? 3,
+    },
+  };
+}
+
+export async function requireAuth(request: NextRequest | Request): Promise<AuthContext> {
+  const ctx = await getAuthContext(request);
+  if (!ctx) {
+    throw new ApiError("AUTH_REQUIRED", "Please sign in first.");
+  }
+  return ctx;
+}
+
+export async function requireAdmin(request: NextRequest | Request): Promise<AuthContext> {
+  const ctx = await requireAuth(request);
+  if (ctx.user.role !== "ADMIN") {
+    throw new ApiError("FORBIDDEN", "You do not have permission to do this.");
+  }
+  return ctx;
+}
+
+/**
+ * Always creates a brand-new session ID and removes any prior session cookie
+ * carried on the request (session fixation protection, plan §15.2).
+ */
+export async function createSessionAndRotate(
+  request: NextRequest | Request,
+  userId: string,
+): Promise<{ sessionId: string; csrfToken: string }> {
+  const oldSessionId = readCookie(request, SESSION_COOKIE);
+  if (oldSessionId) {
+    await prisma.session.deleteMany({ where: { id: oldSessionId } }).catch(() => {});
+  }
+
+  const sessionId = randomToken(32);
+  const csrfToken = randomToken(32);
+  const ip = clientIpFromHeaders(request.headers);
+  const userAgent = request.headers.get("user-agent")?.slice(0, 255) ?? null;
+
+  await prisma.session.create({
+    data: {
+      id: sessionId,
+      userId,
+      ip,
+      userAgent,
+      expiresAt: new Date(Date.now() + SESSION_TTL_SECONDS * 1000),
+    },
+  });
+
+  return { sessionId, csrfToken };
+}
+
+export function attachAuthCookies(
+  response: NextResponse,
+  sessionId: string,
+  csrfToken: string,
+  request?: NextRequest | Request,
+): NextResponse {
+  const isSecure = isSecureRequest(request);
+  response.cookies.set(SESSION_COOKIE, sessionId, sessionCookieOptions(isSecure));
+  response.cookies.set(CSRF_COOKIE, csrfToken, csrfCookieOptions(isSecure));
+  return response;
+}
+
+export function clearAuthCookies(
+  response: NextResponse,
+  request?: NextRequest | Request,
+): NextResponse {
+  const isSecure = isSecureRequest(request);
+  response.cookies.set(SESSION_COOKIE, "", {
+    ...sessionCookieOptions(isSecure),
+    maxAge: 0,
+  });
+  response.cookies.set(CSRF_COOKIE, randomToken(32), csrfCookieOptions(isSecure));
+  return response;
+}
+
+// ── Google OAuth signed PKCE state cookie ────────────────────────────────
+
+export const OAUTH_STATE_COOKIE = "alice_oauth";
+
+export type OAuthStatePayload = {
+  state: string;
+  codeVerifier: string;
+  redirect: string;
+  exp: number;
+};
+
+export function sanitizeRedirectPath(raw: string | null | undefined): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
+    return "/";
+  }
+  return raw;
+}
+
+export function signOAuthCookie(payload: OAuthStatePayload): string {
+  const data = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = createHmac("sha256", env().SESSION_SECRET).update(data).digest("base64url");
+  return `${data}.${sig}`;
+}
+
+export function verifyOAuthCookie(token: string | undefined): OAuthStatePayload | null {
+  if (!token) return null;
+  const dot = token.indexOf(".");
+  if (dot <= 0) return null;
+  const data = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const expected = createHmac("sha256", env().SESSION_SECRET).update(data).digest("base64url");
+
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as OAuthStatePayload;
+    if (!parsed || typeof parsed.exp !== "number" || parsed.exp < Date.now()) return null;
+    if (typeof parsed.state !== "string" || typeof parsed.codeVerifier !== "string") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function randomBase64Url(bytes = 32): string {
+  return randomBytes(bytes).toString("base64url");
+}
+
+// ── Admin "Test as normal user" signed restore cookie (M7 §14.1) ──────────
+
+export const ADMIN_RESTORE_COOKIE = "alice_admin_restore";
+
+type AdminRestorePayload = {
+  adminUserId: string;
+  exp: number;
+};
+
+export function signAdminRestoreCookie(adminUserId: string, ttlMs = 30 * 60 * 1000): string {
+  const payload: AdminRestorePayload = { adminUserId, exp: Date.now() + ttlMs };
+  const data = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = createHmac("sha256", env().SESSION_SECRET).update(data).digest("base64url");
+  return `${data}.${sig}`;
+}
+
+export function verifyAdminRestoreCookie(token: string | undefined): AdminRestorePayload | null {
+  if (!token) return null;
+  const dot = token.indexOf(".");
+  if (dot <= 0) return null;
+  const data = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const expected = createHmac("sha256", env().SESSION_SECRET).update(data).digest("base64url");
+
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as AdminRestorePayload;
+    if (!parsed || typeof parsed.exp !== "number" || parsed.exp < Date.now()) return null;
+    if (typeof parsed.adminUserId !== "string" || !parsed.adminUserId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
