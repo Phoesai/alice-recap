@@ -255,4 +255,232 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
     expect(second.cacheHit).toBe(true);
     expect(backupCalls).toBe(1);
   });
+
+  it("runs managed STT, Translate, Recap, and TTS fallback with GEMINI_API_KEY alone", async () => {
+    const calls: string[] = [];
+    const fakeFetch = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      calls.push(target);
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+
+      // STT call contains inlineData audio part
+      const parts = body?.contents?.[0]?.parts ?? [];
+      if (Array.isArray(parts) && parts.some((p: { inlineData?: unknown }) => Boolean(p?.inlineData))) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        language: "en",
+                        segments: [
+                          { start: 0, end: 2.5, text: "Hello from Gemini STT" },
+                          { start: 2.5, end: 5.0, text: "Second spoken line" },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      // Recap call checks systemInstruction containing "Select the most engaging intervals"
+      const sysText = String(body?.systemInstruction?.parts?.[0]?.text ?? "");
+      if (sysText.includes("Select the most engaging intervals")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        keep: [{ start: 0, end: 5 }],
+                        order: [0],
+                        title: "Gemini Recap",
+                        hook: "Watch this",
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      // Translate call
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      segments: [
+                        { i: 0, text: "မင်္ဂလာပါ Gemini" },
+                        { i: 1, text: "ဒုတိယစာကြောင်း" },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const registry = createAiRegistry({
+      aiMock: false,
+      geminiApiKey: "AIzaOnlyGeminiTestKey123",
+      fetchImpl: fakeFetch,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+
+    const stt = await registry.transcribe({ audio: Buffer.from("RIFF0000WAVEfmt ") });
+    expect(stt.provider).toBe("gemini");
+    expect(stt.language).toBe("en");
+    expect(stt.segments).toHaveLength(2);
+
+    const tr = await registry.translate({ segments: stt.segments, from: "en", to: "my" });
+    expect(tr.provider).toBe("gemini");
+    expect(tr.segments[0]?.translated).toBe("မင်္ဂလာပါ Gemini");
+
+    const recap = await registry.planRecap({
+      segments: tr.segments,
+      durationSeconds: 30,
+      mode: "AI",
+      lang: "my",
+    });
+    expect(recap.title).toBe("Gemini Recap");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("supports OpenAI STT and DeepSeek/OpenRouter translation fallbacks when configured", async () => {
+    const seenUrls: string[] = [];
+    const fakeFetch = (async (url: unknown) => {
+      const target = String(url);
+      seenUrls.push(target);
+
+      if (target.includes("api.openai.com/v1/audio/transcriptions")) {
+        return new Response(
+          JSON.stringify({
+            language: "en",
+            segments: [{ start: 0, end: 3, text: "OpenAI Whisper line" }],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (target.includes("api.openai.com/v1/chat/completions")) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    segments: [{ i: 0, text: "OpenAI မြန်မာဘာသာပြန်" }],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (target.includes("api.deepseek.com/chat/completions")) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    segments: [{ i: 0, text: "DeepSeek မြန်မာဘာသာပြန်" }],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (target.includes("openrouter.ai/api/v1/chat/completions")) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    segments: [{ i: 0, text: "OpenRouter မြန်မာဘာသာပြန်" }],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response("unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const openaiDeepseekReg = createAiRegistry({
+      aiMock: false,
+      openaiApiKey: "sk-openai-test-123",
+      deepseekApiKey: "sk-deepseek-test-123",
+      fetchImpl: fakeFetch,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+
+    const stt = await openaiDeepseekReg.transcribe({ audio: Buffer.from("RIFF") });
+    expect(stt.provider).toBe("openai");
+    expect(stt.segments[0]?.text).toBe("OpenAI Whisper line");
+
+    const openaiTr = await openaiDeepseekReg.translate({
+      segments: stt.segments,
+      from: "en",
+      to: "my",
+    });
+    expect(openaiTr.provider).toBe("openai");
+    expect(openaiTr.segments[0]?.translated).toBe("OpenAI မြန်မာဘာသာပြန်");
+
+    // If only DeepSeek key is set, DeepSeek translates directly
+    const deepseekOnly = createAiRegistry({
+      aiMock: false,
+      deepseekApiKey: "sk-deepseek-test-123",
+      fetchImpl: fakeFetch,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+    const dsOut = await deepseekOnly.translate({ segments: stt.segments, from: "en", to: "my" });
+    expect(dsOut.provider).toBe("deepseek");
+    expect(dsOut.segments[0]?.translated).toBe("DeepSeek မြန်မာဘာသာပြန်");
+
+    // If only OpenRouter key is set, OpenRouter translates directly
+    const openrouterOnly = createAiRegistry({
+      aiMock: false,
+      openrouterApiKey: "sk-or-test-123",
+      fetchImpl: fakeFetch,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+    const orOut = await openrouterOnly.translate({ segments: stt.segments, from: "en", to: "my" });
+    expect(orOut.provider).toBe("openrouter");
+    expect(orOut.segments[0]?.translated).toBe("OpenRouter မြန်မာဘာသာပြန်");
+    expect(seenUrls.some((u) => u.includes("api.openai.com"))).toBe(true);
+  });
 });

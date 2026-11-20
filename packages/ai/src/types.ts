@@ -9,7 +9,15 @@ export type Segment = {
 };
 
 export interface SttAdapter {
-  id: "groq" | "assemblyai" | "user-groq" | "user-assemblyai" | "mock";
+  id:
+    | "groq"
+    | "assemblyai"
+    | "openai"
+    | "gemini"
+    | "user-groq"
+    | "user-assemblyai"
+    | "user-gemini"
+    | "mock";
   transcribe(
     input: { audio: Buffer | Readable; languageCode?: string; durationHintSec?: number },
     opts?: { signal?: AbortSignal },
@@ -18,7 +26,15 @@ export interface SttAdapter {
 }
 
 export interface TranslateAdapter {
-  id: "gemini" | "groq" | "user-gemini" | "user-openrouter" | "mock";
+  id:
+    | "gemini"
+    | "groq"
+    | "openai"
+    | "deepseek"
+    | "openrouter"
+    | "user-gemini"
+    | "user-openrouter"
+    | "mock";
   translate(
     input: { segments: Segment[]; from: string; to: string; style?: "recap" | "literal" },
     opts?: { signal?: AbortSignal },

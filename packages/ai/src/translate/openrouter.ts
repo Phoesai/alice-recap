@@ -7,7 +7,7 @@ const DEFAULT_MODEL = "google/gemini-2.0-flash-exp:free";
 export function createOpenRouterTranslateAdapter(opts: {
   apiKey: string;
   model?: string;
-  id?: "user-openrouter";
+  id?: "openrouter" | "user-openrouter";
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;

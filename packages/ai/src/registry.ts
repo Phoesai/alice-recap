@@ -10,15 +10,19 @@ import {
 } from "./mock";
 import { createGeminiRecapAdapter } from "./recap/script";
 import { createAssemblyAiSttAdapter } from "./stt/assemblyai";
+import { createGeminiSttAdapter } from "./stt/gemini";
 import { createGroqSttAdapter } from "./stt/groq";
+import { createOpenAiSttAdapter } from "./stt/openai";
 import {
   buildTranslationCacheKey,
   defaultTranslationCache,
   TRANSLATION_TTL_SECONDS,
   type TranslationCacheStore,
 } from "./translate-cache";
+import { createDeepSeekTranslateAdapter } from "./translate/deepseek";
 import { createGeminiTranslateAdapter } from "./translate/gemini";
 import { createGroqTranslateAdapter } from "./translate/groq";
+import { createOpenAiTranslateAdapter } from "./translate/openai";
 import { createOpenRouterTranslateAdapter } from "./translate/openrouter";
 import { createEdgeTtsAdapter } from "./tts/edge";
 import { createGeminiTtsAdapter } from "./tts/gemini";
@@ -34,7 +38,10 @@ export type ProviderRegistryConfig = {
   aiMock?: boolean;
   groqApiKey?: string;
   assemblyAiApiKey?: string;
+  openaiApiKey?: string;
   geminiApiKey?: string;
+  deepseekApiKey?: string;
+  openrouterApiKey?: string;
   fetchImpl?: typeof fetch;
   breaker?: CircuitBreaker;
   cache?: TranslationCacheStore;
@@ -54,13 +61,16 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
   const aiMock = config?.aiMock ?? process.env.AI_MOCK !== "false";
   const groqKey = config?.groqApiKey ?? process.env.GROQ_API_KEY ?? "";
   const assemblyKey = config?.assemblyAiApiKey ?? process.env.ASSEMBLYAI_API_KEY ?? "";
+  const openaiKey = config?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "";
   const geminiKey = config?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "";
+  const deepseekKey = config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY ?? "";
+  const openrouterKey = config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "";
   const breaker = config?.breaker ?? providerBreaker;
   const cache = config?.cache ?? defaultTranslationCache;
 
   function resolveSttChain(opts?: {
     mode?: string;
-    userKeys?: { groq?: string; assemblyai?: string };
+    userKeys?: { groq?: string; assemblyai?: string; gemini?: string };
   }): SttAdapter[] {
     if (config?.sttAdapters && config.sttAdapters.length > 0) {
       return config.sttAdapters;
@@ -71,6 +81,9 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       }
       if (opts?.mode === "MANUAL" && opts.userKeys?.assemblyai) {
         return [{ ...mockSttAdapter, id: "user-assemblyai" }];
+      }
+      if (opts?.mode === "MANUAL" && opts.userKeys?.gemini) {
+        return [{ ...mockSttAdapter, id: "user-gemini" }];
       }
       return [mockSttAdapter];
     }
@@ -94,8 +107,17 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           }),
         );
       }
+      if (opts.userKeys?.gemini) {
+        chain.push(
+          createGeminiSttAdapter({
+            apiKey: opts.userKeys.gemini,
+            id: "user-gemini",
+            fetchImpl: config?.fetchImpl,
+          }),
+        );
+      }
       if (chain.length === 0) {
-        throw new ApiError("KEY_INVALID_GROQ", "Add your Groq or AssemblyAI key in Settings.");
+        throw new ApiError("KEY_INVALID_GROQ", "Add your Groq, AssemblyAI, or Gemini key in Settings.");
       }
       return chain;
     }
@@ -108,6 +130,12 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       chain.push(
         createAssemblyAiSttAdapter({ apiKey: assemblyKey, fetchImpl: config?.fetchImpl }),
       );
+    }
+    if (openaiKey) {
+      chain.push(createOpenAiSttAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }));
+    }
+    if (geminiKey) {
+      chain.push(createGeminiSttAdapter({ apiKey: geminiKey, fetchImpl: config?.fetchImpl }));
     }
     if (chain.length === 0) {
       throw new ApiError("STT_FAILED", "No STT provider key configured.");
@@ -164,6 +192,23 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     if (groqKey) {
       chain.push(createGroqTranslateAdapter({ apiKey: groqKey, fetchImpl: config?.fetchImpl }));
     }
+    if (openaiKey) {
+      chain.push(createOpenAiTranslateAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }));
+    }
+    if (deepseekKey) {
+      chain.push(
+        createDeepSeekTranslateAdapter({ apiKey: deepseekKey, fetchImpl: config?.fetchImpl }),
+      );
+    }
+    if (openrouterKey) {
+      chain.push(
+        createOpenRouterTranslateAdapter({
+          apiKey: openrouterKey,
+          id: "openrouter",
+          fetchImpl: config?.fetchImpl,
+        }),
+      );
+    }
     if (chain.length === 0) {
       throw new ApiError("TRANSLATE_UNREACHABLE", "No translation provider key configured.");
     }
@@ -174,7 +219,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     input: Parameters<SttAdapter["transcribe"]>[0],
     opts?: {
       mode?: string;
-      userKeys?: { groq?: string; assemblyai?: string };
+      userKeys?: { groq?: string; assemblyai?: string; gemini?: string };
       signal?: AbortSignal;
     },
   ): Promise<{
@@ -218,7 +263,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           err instanceof ApiError &&
           (err.code === "SOURCE_NO_AUDIO" ||
             err.code === "KEY_INVALID_GROQ" ||
-            err.code === "KEY_INVALID_ASSEMBLYAI")
+            err.code === "KEY_INVALID_ASSEMBLYAI" ||
+            err.code === "GEMINI_KEY_NEEDED")
         ) {
           throw err;
         }
