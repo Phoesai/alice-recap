@@ -1,10 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
+import { isAdminEmail } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { hashPassword, needsRehash, verifyPassword } from "@alice/core/passwords";
 import { attachAuthCookies, createSessionAndRotate, recordAuthLog, toPublicUser } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
+import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 
 const loginSchema = z.object({
@@ -69,7 +71,15 @@ export async function POST(request: NextRequest) {
       throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
     }
 
-    const updates: { passwordHash?: string; deviceId?: string; deviceFp?: string } = {};
+    const cfg = env();
+    const shouldBeAdmin = isAdminEmail(user.email, cfg.ADMIN_EMAILS);
+    const updates: {
+      passwordHash?: string;
+      deviceId?: string;
+      deviceFp?: string;
+      role?: "ADMIN";
+      planId?: string;
+    } = {};
     if (needsRehash(user.passwordHash)) {
       const upgraded = await hashPassword(body.password);
       if (!upgraded.startsWith("scrypt$")) {
@@ -78,25 +88,28 @@ export async function POST(request: NextRequest) {
     }
     if (body.deviceId && body.deviceId !== user.deviceId) updates.deviceId = body.deviceId;
     if (body.deviceFp && body.deviceFp !== user.deviceFp) updates.deviceFp = body.deviceFp;
+    if (shouldBeAdmin && user.role !== "ADMIN") updates.role = "ADMIN";
+    if (shouldBeAdmin && user.planId !== "studio") updates.planId = "studio";
 
+    let activeUser = user;
     if (Object.keys(updates).length > 0) {
-      await prisma.user.update({ where: { id: user.id }, data: updates }).catch(() => {});
+      activeUser = await prisma.user.update({ where: { id: user.id }, data: updates }).catch(() => user);
     }
 
-    const { sessionId, csrfToken } = await createSessionAndRotate(request, user.id);
+    const { sessionId, csrfToken } = await createSessionAndRotate(request, activeUser.id);
     await recordAuthLog({
       step: "auth:login",
-      userId: user.id,
-      email: user.email,
+      userId: activeUser.id,
+      email: activeUser.email,
       method: "password",
-      role: user.role,
+      role: activeUser.role,
       success: true,
-      deviceId: body.deviceId ?? user.deviceId,
-      deviceFp: body.deviceFp ?? user.deviceFp,
+      deviceId: body.deviceId ?? activeUser.deviceId,
+      deviceFp: body.deviceFp ?? activeUser.deviceFp,
       request,
     });
     const response = NextResponse.json(
-      { user: toPublicUser(user) },
+      { user: toPublicUser(activeUser) },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
     return attachAuthCookies(response, sessionId, csrfToken, request);

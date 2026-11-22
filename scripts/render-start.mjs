@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -7,6 +7,27 @@ const port = process.env.PORT?.trim() || "3000";
 const storageRoot = process.env.STORAGE_ROOT?.trim() || path.join(repoRoot, ".storage");
 
 fs.mkdirSync(storageRoot, { recursive: true });
+
+if (process.env.DATABASE_URL?.trim()) {
+  try {
+    console.log("[render-start] Syncing database plans & configured admin accounts...");
+    const seedRes = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "packages/db/src/seed.ts"],
+      {
+        cwd: repoRoot,
+        stdio: "inherit",
+        env: process.env,
+        timeout: 20_000,
+      },
+    );
+    if (seedRes.status !== 0) {
+      console.warn(`[render-start] Seed exited with code ${seedRes.status ?? 1} (continuing startup)`);
+    }
+  } catch (err) {
+    console.warn("[render-start] Seed skipped:", err);
+  }
+}
 
 const children = [];
 let shuttingDown = false;

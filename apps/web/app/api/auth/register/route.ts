@@ -1,11 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
+import { isAdminEmail } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { normaliseLocale } from "@alice/core/i18n";
 import { hashPassword } from "@alice/core/passwords";
 import { attachAuthCookies, createSessionAndRotate, recordAuthLog, toPublicUser } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
+import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 import { clientIpFromHeaders } from "@/lib/rate-limit";
 
@@ -28,6 +30,9 @@ export async function POST(request: NextRequest) {
     }
 
     const email = body.email.toLowerCase();
+    if (isAdminEmail(email, env().ADMIN_EMAILS)) {
+      throw new ApiError("EMAIL_TAKEN", "This email is already registered.");
+    }
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw new ApiError("EMAIL_TAKEN", "This email is already registered.");

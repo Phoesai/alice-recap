@@ -299,4 +299,34 @@ describe("Admin Unlimited Access & Login Activity Dashboard", () => {
       }),
     );
   });
+
+  it("auto-promotes previously registered USER accounts matching primary/backup admin emails on verified login", async () => {
+    const legacy = await mockPrisma.user.create({
+      data: {
+        email: "starex9848@gmail.com",
+        name: "Legacy User",
+        passwordHash: await hashPassword("MyRealPassword123!"),
+        role: "USER",
+        planId: "free",
+        credits: 0,
+      },
+    });
+    expect(legacy.role).toBe("USER");
+
+    const loginRes = await loginPOST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `${CSRF_COOKIE}=${CSRF}`,
+          [CSRF_HEADER]: CSRF,
+        },
+        body: JSON.stringify({ email: "starex9848@gmail.com", password: "MyRealPassword123!" }),
+      }),
+    );
+    expect(loginRes.status).toBe(200);
+    const body = (await loginRes.json()) as { user: { role: string; planId: string } };
+    expect(body.user.role).toBe("ADMIN");
+    expect(body.user.planId).toBe("studio");
+  });
 });
