@@ -110,13 +110,13 @@ export function estimateSpeechDurationSeconds(
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return 0;
   const codePoints = [...clean].length;
-  const charsPerSecond = lang === "my" || lang === "th" ? 11.5 : 14.5;
+  const charsPerSecond = lang === "my" ? 11.5 : 14.5;
   const safeSpeed = Math.max(0.5, Math.min(2, Number.isFinite(speed) ? speed : 1));
   return Number(Math.max(1, codePoints / (charsPerSecond * safeSpeed)).toFixed(2));
 }
 
 export function maxCharsPerLine(lang: string): number {
-  return lang === "my" || lang === "th" ? 35 : 42;
+  return lang === "my" ? 35 : 42;
 }
 
 export function computeTargetRecapDuration(sourceSeconds: number): {

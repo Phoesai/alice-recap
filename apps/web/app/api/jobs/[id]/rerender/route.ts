@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 const rerenderSchema = z.object({
   look: lookSchema,
   voiceId: z.string().trim().max(64).optional(),
-  lang: z.enum(["my", "th", "en"]).optional(),
+  lang: z.enum(["my", "en"]).optional(),
 });
 
 export async function POST(

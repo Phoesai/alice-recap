@@ -1,7 +1,7 @@
 /**
- * ALICE Recap — locale plumbing (plan §16.1). Locale lives in a cookie, no route prefix.
+ * ALICE Recap — locale plumbing (Burmese & English). Locale lives in a cookie, no route prefix.
  */
-export const LOCALES = ["my", "en", "th"] as const;
+export const LOCALES = ["my", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "my";
 export const LOCALE_COOKIE = "alice_locale";
@@ -20,7 +20,6 @@ export function localeFromAcceptLanguage(header: string | null | undefined): Loc
   for (const part of parts) {
     const tag = part.split(";")[0] ?? "";
     if (tag.startsWith("my")) return "my";
-    if (tag.startsWith("th")) return "th";
     if (tag.startsWith("en")) return "en";
   }
   return DEFAULT_LOCALE;

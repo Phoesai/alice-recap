@@ -9,15 +9,14 @@ import {
 } from "@alice/core/payments";
 
 describe("@alice/core/payments", () => {
-  it("computes server-authoritative prices for MMK, THB, and USD cents", () => {
-    const plan = { priceMmk: 12000, priceThb: 170, priceUsd: 5 };
+  it("computes server-authoritative prices for MMK and USD cents", () => {
+    const plan = { priceMmk: 12000, priceUsd: 5 };
     expect(computeOrderAmount(plan, "MMK")).toEqual({
       currency: "MMK",
       amountMinor: 12000,
       amountMmk: 12000,
-      amountThb: 170,
+      amountThb: 0,
     });
-    expect(computeOrderAmount(plan, "THB").amountMinor).toBe(170);
     expect(computeOrderAmount(plan, "USD").amountMinor).toBe(500);
   });
 
@@ -81,5 +80,13 @@ describe("@alice/core/payments", () => {
       amountLabel: "12,000 MMK",
     });
     expect(qr.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    for (const method of ["AYAPAY", "MMQR", "WAVEPAY"] as const) {
+      const mqr = buildPaymentQrSvgDataUrl({
+        method,
+        accountName: "ALICE",
+        phone: "0912345678",
+      });
+      expect(mqr.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    }
   });
 });

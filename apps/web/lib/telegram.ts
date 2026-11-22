@@ -21,7 +21,7 @@ export type TelegramPrefs = {
   firstName?: string;
   linkedAt: string;
   mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
-  lang: "my" | "th" | "en";
+  lang: "my" | "en";
 };
 
 export type TelegramPairRecord = {
@@ -61,7 +61,7 @@ export function readTelegramPrefs(rawPrefs: unknown): TelegramPrefs | null {
     rec.mode === "AI" || rec.mode === "PRO" || rec.mode === "SUBTITLE" || rec.mode === "MANUAL"
       ? rec.mode
       : "PRO";
-  const lang = rec.lang === "my" || rec.lang === "th" || rec.lang === "en" ? rec.lang : "my";
+  const lang = rec.lang === "my" || rec.lang === "en" ? rec.lang : "my";
   return {
     chatId: rec.chatId.trim(),
     username: typeof rec.username === "string" ? rec.username : undefined,
@@ -133,7 +133,7 @@ export async function completeTelegramPairing(params: {
 
   const currentPrefs = (user.prefs as Record<string, unknown> | null) ?? {};
   const defaultMode = isUnlimitedAdmin(user) || user.planId !== "free" ? "PRO" : "MANUAL";
-  const defaultLang = user.locale === "th" || user.locale === "en" ? user.locale : "my";
+  const defaultLang = user.locale === "en" ? "en" : "my";
   const linkedAt = new Date().toISOString();
 
   const nextTg: TelegramPrefs = {
@@ -223,7 +223,7 @@ export async function unlinkTelegramAccount(userId: string): Promise<void> {
 
 export async function updateTelegramPreferences(
   userId: string,
-  patch: { mode?: "AI" | "PRO" | "SUBTITLE" | "MANUAL"; lang?: "my" | "th" | "en" },
+  patch: { mode?: "AI" | "PRO" | "SUBTITLE" | "MANUAL"; lang?: "my" | "en" },
 ): Promise<TelegramPrefs | null> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return null;
@@ -327,7 +327,7 @@ export async function createTelegramSyncedJob(opts: {
   sourceSeconds?: number;
   fileBytes?: Buffer;
   mode?: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
-  lang?: "my" | "th" | "en";
+  lang?: "my" | "en";
 }) {
   const cfg = env();
   const maint = await prisma.setting.findUnique({ where: { key: "maintenance" } });
@@ -375,7 +375,7 @@ export async function createTelegramSyncedJob(opts: {
       const effectiveLang =
         opts.lang ??
         tgPrefs?.lang ??
-        (freshUser.locale === "th" || freshUser.locale === "en" ? freshUser.locale : "my");
+        (freshUser.locale === "en" ? "en" : "my");
 
       const lookParsed = lookSchema.safeParse(rawPrefs.look);
       const baseLook = lookParsed.success ? lookParsed.data : DEFAULT_LOOK;

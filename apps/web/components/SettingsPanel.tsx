@@ -46,7 +46,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
     username?: string;
     firstName?: string;
     mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
-    lang: "my" | "th" | "en";
+    lang: "my" | "en";
   } | null>(null);
   const [tgBotUsername, setTgBotUsername] = useState<string | null>(null);
   const [tgConfigured, setTgConfigured] = useState(false);
@@ -76,7 +76,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
           username?: string;
           firstName?: string;
           mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
-          lang: "my" | "th" | "en";
+          lang: "my" | "en";
         } | null;
         botUsername: string | null;
         configured: boolean;
@@ -452,7 +452,6 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
                   className="studio-input"
                 >
                   <option value="my">MY (Burmese)</option>
-                  <option value="th">TH (Thai)</option>
                   <option value="en">EN (English)</option>
                 </select>
               </label>

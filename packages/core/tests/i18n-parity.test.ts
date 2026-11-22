@@ -1,19 +1,17 @@
 import { describe, expect, it } from "vitest";
 import en from "../i18n/en.json";
 import my from "../i18n/my.json";
-import th from "../i18n/th.json";
 import { ERROR_STATUS } from "../src/errors";
 
 type LocaleDict = Record<string, unknown> & { errors: Record<string, string> };
 
-describe("i18n 3-locale parity & error mapping (Q18 / §16.1)", () => {
+describe("i18n 2-locale parity (my/en) & error mapping (Q18 / §16.1)", () => {
   const dicts: Array<[string, LocaleDict]> = [
     ["en", en as LocaleDict],
     ["my", my as LocaleDict],
-    ["th", th as LocaleDict],
   ];
 
-  it("keeps identical top-level and error keys across en, my, and th with non-empty values", () => {
+  it("keeps identical top-level and error keys across en and my with non-empty values", () => {
     const baseTopKeys = Object.keys(en).sort();
     const baseErrKeys = Object.keys((en as LocaleDict).errors).sort();
 

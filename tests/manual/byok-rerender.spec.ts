@@ -7,7 +7,6 @@ import { createAiRegistry } from "@alice/ai";
 import { runJobPipeline, storage } from "@alice/pipeline";
 import enJson from "@alice/core/i18n/en.json";
 import myJson from "@alice/core/i18n/my.json";
-import thJson from "@alice/core/i18n/th.json";
 import type { MockPrisma } from "../helpers/mock-db";
 
 vi.mock("@alice/db", async () => {
@@ -651,11 +650,9 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     });
   });
 
-  it("keeps 100% i18n key parity across my, en, and th locales (Q18)", () => {
+  it("keeps 100% i18n key parity across my and en locales (Q18)", () => {
     const enKeys = flattenKeys(enJson as unknown as Record<string, unknown>);
     const myKeys = flattenKeys(myJson as unknown as Record<string, unknown>);
-    const thKeys = flattenKeys(thJson as unknown as Record<string, unknown>);
     expect(myKeys).toEqual(enKeys);
-    expect(thKeys).toEqual(enKeys);
   });
 });

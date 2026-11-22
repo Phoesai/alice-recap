@@ -34,7 +34,6 @@ function formatTimestampMmSs(sec: number): string {
 
 function languageDisplayName(lang: string): string {
   if (lang === "my") return "Burmese (natural spoken Myanmar storytelling style)";
-  if (lang === "th") return "Thai (engaging storytelling Thai)";
   return "English (concise cinematic recap narration)";
 }
 
@@ -88,7 +87,7 @@ function buildSystemInstruction(input: {
   const target = computeTargetRecapDuration(input.durationSeconds);
   const targetLang = languageDisplayName(input.lang);
   const paceHint =
-    input.lang === "my" || input.lang === "th"
+    input.lang === "my"
       ? "Write roughly 10-12 characters of narration per second of clip length."
       : "Write roughly 2.2 words of narration per second of clip length.";
 

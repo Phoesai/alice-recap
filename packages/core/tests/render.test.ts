@@ -10,6 +10,8 @@ import {
   buildSegmentSplitFfmpegArgs,
   buildServerFfmpegFilter,
   generatePostKit,
+  resolveClipExtractDimensions,
+  resolveEffectiveRenderDimensions,
   resolveFontFamily,
   resolveRenderDimensions,
   resolveVoiceConfig,
@@ -25,16 +27,19 @@ describe("@alice/core/render", () => {
     expect(resolveRenderDimensions("4:5", "1080p")).toEqual({ width: 1080, height: 1350 });
   });
 
-  it("exposes 6 curated fonts and 20 voices across my/th/en", () => {
-    expect(FONTS_CATALOG).toHaveLength(6);
-    expect(VOICES_CATALOG).toHaveLength(20);
+  it("exposes 4 curated fonts and 17 voices strictly for Burmese (my) & English (en)", () => {
+    expect(FONTS_CATALOG).toHaveLength(4);
+    expect(VOICES_CATALOG).toHaveLength(17);
+    expect(FONTS_CATALOG.every((f) => f.lang === "my" || f.lang === "en")).toBe(true);
+    expect(VOICES_CATALOG.every((v) => v.lang === "my" || v.lang === "en")).toBe(true);
     expect(resolveFontFamily("missing-font")).toBe("Noto Sans Myanmar");
     expect(resolveFontFamily("pyidaungsu")).toBe("Pyidaungsu");
-    expect(resolveVoiceConfig(null, "th").lang).toBe("th");
+    expect(resolveVoiceConfig(null, "en").lang).toBe("en");
+    expect(resolveVoiceConfig(null, "my").lang).toBe("my");
     expect(resolveVoiceConfig("my-nilar").edgeVoice).toBe("my-MM-NilarNeural");
   });
 
-  it("generates ASS captions with PlayResX/Y, look styling, and Burmese/Thai lines", () => {
+  it("generates ASS captions with PlayResX/Y, look styling, and Burmese lines", () => {
     const ass = segmentsToAss(
       [
         { start: 0.5, end: 2.75, text: "Hello", translated: "မင်္ဂလာပါ Alice" },
@@ -54,6 +59,77 @@ describe("@alice/core/render", () => {
     expect(ass).toContain("PlayResY: 1280");
     expect(ass).toContain("Style: Default,Noto Sans Myanmar,");
     expect(ass).toContain("Dialogue: 0,0:00:00.50,0:00:02.75,Default,,0,0,0,,မင်္ဂလာပါ Alice");
+  });
+
+  it("builds Facebook 9:16 Poster-Background Composite ASS layers and FFmpeg filtergraphs", () => {
+    const fbLook = {
+      ...DEFAULT_LOOK,
+      layout: "fb_poster_bg" as const,
+      quality: "1080p" as const,
+      ratio: "16:9" as const,
+      fbPoster: {
+        hookLine1: "ဆုမဲပေါက်လို့ ပျော်ရွှင်နေတဲ့",
+        hookLine2: "ကောင်မလေး",
+        titleTag: "Lucky Strike (2026)",
+        bgMode: "poster_image" as const,
+        bgImagePath: "posters/u1/poster.jpg",
+        bgBlur: 10,
+        bgDim: 0.4,
+        clipGrade: "noir_bw" as const,
+      },
+    };
+    const dims = resolveEffectiveRenderDimensions(fbLook, 1920, 1080);
+    expect(dims).toEqual({ width: 1080, height: 1920 });
+    expect(resolveClipExtractDimensions(fbLook, dims)).toEqual({ width: 1080, height: 606 });
+
+    const ass = segmentsToAss(
+      [{ start: 0, end: 4, text: "Scene 1", translated: "အခန်း ၁" }],
+      fbLook,
+      "my",
+      dims,
+      30,
+    );
+    expect(ass).toContain("Style: HookTop,");
+    expect(ass).toContain("Style: HookPunch,");
+    expect(ass).toContain("Style: TitleTag,");
+    expect(ass).toContain("Lucky Strike (2026)");
+
+    const posterFilter = buildServerFfmpegFilter({
+      look: fbLook,
+      dims,
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: true,
+      hasSourceAudio: true,
+      posterInputIndex: 2,
+    });
+    expect(posterFilter.videoFilter).toContain("[2:v]scale=1080:1920");
+    expect(posterFilter.videoFilter).toContain("hue=s=0");
+    expect(posterFilter.videoFilter).toContain("overlay=(W-w)/2:(H-h)/2");
+
+    const autoBlurFilter = buildServerFfmpegFilter({
+      look: { ...fbLook, fbPoster: { ...fbLook.fbPoster, bgMode: "auto_blur", clipGrade: "natural" } },
+      dims,
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: false,
+      hasSourceAudio: false,
+    });
+    expect(autoBlurFilter.videoFilter).toContain("split=2[vsrc_bg][vsrc_fg]");
+    expect(autoBlurFilter.videoFilter).toContain("gblur=sigma=10");
+
+    const concatArgs = buildFinalConcatFfmpegArgs({
+      concatListAbsPath: "/tmp/concat.txt",
+      narrationAbsPath: "/tmp/narration.wav",
+      assPathEscaped: "/tmp/captions.ass",
+      outVideoAbsPath: "/tmp/out.mp4",
+      look: fbLook,
+      dims,
+      posterBgAbsPath: "/tmp/poster.jpg",
+      hasConcatAudio: true,
+      preset: "veryfast",
+    });
+    expect(concatArgs).toContain("/tmp/poster.jpg");
+    const fc = concatArgs[concatArgs.indexOf("-filter_complex") + 1]!;
+    expect(fc).toContain("overlay=(W-w)/2:(H-h)/2:shortest=1");
   });
 
   it("builds FFmpeg video & audio ducking filter strings for server render", () => {
@@ -78,7 +154,7 @@ describe("@alice/core/render", () => {
       lang: "en",
     });
     expect(kit).toContain("TITLES");
-    expect(kit).toContain("1. Midnight Cafe Story");
+    expect(kit).toContain("1. 🔥 Midnight Cafe Story");
     expect(kit).toContain("HASHTAGS");
     const hashtags = kit.split("HASHTAGS")[1]?.trim().split(/\s+/) ?? [];
     expect(hashtags).toHaveLength(15);
@@ -97,7 +173,6 @@ describe("@alice/core/render", () => {
       hasSourceVideo: true,
     });
 
-    // Fast seek (-ss) must precede -i
     const ssIdx = clipArgs.indexOf("-ss");
     const iIdx = clipArgs.indexOf("-i");
     expect(ssIdx).toBeGreaterThanOrEqual(0);
@@ -130,7 +205,6 @@ describe("@alice/core/render", () => {
     expect(fc).toContain("amix=inputs=2:duration=first");
     expect(concatArgs).toContain("+faststart");
 
-    // Silent source fallback avoids referencing missing [0:a]
     const silentSourceFilter = buildServerFfmpegFilter({
       look: { ...DEFAULT_LOOK, originalAudio: "duck" },
       dims: { width: 720, height: 1280 },
@@ -165,7 +239,7 @@ describe("@alice/core/render", () => {
       30,
     );
     expect(ass).toContain("Style: Logo,");
-    expect(ass).toContain(",9,24,24,24,1"); // top-right ASS alignment 9
+    expect(ass).toContain(",9,28,28,28,1");
     expect(ass).toContain("@ALICE_CHANNEL");
     expect(ass).toContain("0:00:26.50,0:00:30.00,Default");
     expect(ass).toContain("Follow for Part 2");

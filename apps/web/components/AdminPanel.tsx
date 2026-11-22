@@ -33,7 +33,9 @@ type DashboardData = {
 type SystemData = {
   flags: { maintenance: boolean; banner: string };
   aiMock: boolean;
+  appUrl?: string;
   googleConfigured: boolean;
+  googleRedirectUri?: string;
   upstashConfigured: boolean;
   redisConfigured: boolean;
   services: { db: string; redis: string; aiMode: string };
@@ -190,10 +192,13 @@ type AdminPlan = {
   sort: number;
 };
 
+type PayAccountCfg = { enabled: boolean; accountName: string; phone: string; qrPath: string | null };
+
 type PaymentConfigPayload = {
-  kpay: { enabled: boolean; accountName: string; phone: string };
-  wavepay: { enabled: boolean; accountName: string; phone: string };
-  thaiqr: { enabled: boolean; accountName: string; phone: string };
+  kpay: PayAccountCfg;
+  ayapay: PayAccountCfg;
+  mmqr: PayAccountCfg;
+  wavemoney: PayAccountCfg;
   stripe: { enabled: boolean };
   mock: boolean;
 };
@@ -507,7 +512,9 @@ export function AdminPanel({ locale }: { locale: Locale }) {
     setSavedText(t["admin.savePricing"]);
   }
 
-  async function handleSaveMethod(method: "kpay" | "wavepay" | "thaiqr" | "stripe" | "mock") {
+  async function handleSaveMethod(
+    method: "kpay" | "ayapay" | "mmqr" | "wavemoney" | "stripe" | "mock",
+  ) {
     if (!payCfg) return;
     setErrorText(null);
     setSavedText(null);
@@ -520,6 +527,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               enabled: payCfg[method].enabled,
               accountName: payCfg[method].accountName,
               phone: payCfg[method].phone,
+              qrPath: payCfg[method].qrPath ?? null,
             };
 
     const res = await apiFetch(`/api/admin/payment-config/${method}`, {
@@ -531,6 +539,37 @@ export function AdminPanel({ locale }: { locale: Locale }) {
       return;
     }
     setSavedText(`${method.toUpperCase()} saved`);
+  }
+
+  function handleQrFilePick(
+    method: "kpay" | "ayapay" | "mmqr" | "wavemoney",
+    file: File | null,
+  ) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 400;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+        setPayCfg((prev) =>
+          prev
+            ? { ...prev, [method]: { ...prev[method], qrPath: dataUrl } }
+            : null,
+        );
+      };
+      if (typeof reader.result === "string") img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
   }
 
   async function handleDiskSweep(dryRun: boolean) {
@@ -1319,7 +1358,6 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                       <th className="px-4 py-3">Plan</th>
                       <th className="px-4 py-3">Credits</th>
                       <th className="px-4 py-3">MMK</th>
-                      <th className="px-4 py-3">THB</th>
                       <th className="px-4 py-3">USD</th>
                       <th className="px-4 py-3">Max Min</th>
                       <th className="px-4 py-3">Active</th>
@@ -1355,20 +1393,6 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                               )
                             }
                             className="studio-input !w-24 !py-1"
-                          />
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <input
-                            type="number"
-                            value={p.priceThb}
-                            onChange={(e) =>
-                              setPlans((prev) =>
-                                prev.map((row, i) =>
-                                  i === idx ? { ...row, priceThb: Number(e.target.value) || 0 } : row,
-                                ),
-                              )
-                            }
-                            className="studio-input !w-20 !py-1"
                           />
                         </td>
                         <td className="px-4 py-2.5">
@@ -1435,81 +1459,100 @@ export function AdminPanel({ locale }: { locale: Locale }) {
       {tab === "payments" ? (
         <section className="space-y-4">
           {payCfg ? (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-              {(["kpay", "wavepay", "thaiqr"] as const).map((m) => (
-                <div key={m} className="studio-card space-y-3 p-5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold uppercase">{m}</span>
+            <>
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                {(
+                  [
+                    { key: "kpay", label: "KBZPay" },
+                    { key: "ayapay", label: "AYA Pay" },
+                    { key: "mmqr", label: "MMQR" },
+                    { key: "wavemoney", label: "Wave Money" },
+                  ] as const
+                ).map(({ key: m, label }) => (
+                  <div key={m} className="studio-card space-y-3 p-5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold">{label}</span>
+                      <input
+                        type="checkbox"
+                        checked={payCfg[m].enabled}
+                        onChange={(e) =>
+                          setPayCfg((prev) =>
+                            prev
+                              ? { ...prev, [m]: { ...prev[m], enabled: e.target.checked } }
+                              : null,
+                          )
+                        }
+                        className="h-4 w-4 accent-rose-500"
+                      />
+                    </div>
                     <input
-                      type="checkbox"
-                      checked={payCfg[m].enabled}
+                      type="text"
+                      value={payCfg[m].accountName}
                       onChange={(e) =>
                         setPayCfg((prev) =>
                           prev
-                            ? { ...prev, [m]: { ...prev[m], enabled: e.target.checked } }
+                            ? { ...prev, [m]: { ...prev[m], accountName: e.target.value } }
                             : null,
                         )
                       }
-                      className="h-4 w-4 accent-rose-500"
+                      placeholder={t["pay.accountName"]}
+                      className="studio-input !py-1.5"
                     />
-                  </div>
-                  <input
-                    type="text"
-                    value={payCfg[m].accountName}
-                    onChange={(e) =>
-                      setPayCfg((prev) =>
-                        prev
-                          ? { ...prev, [m]: { ...prev[m], accountName: e.target.value } }
-                          : null,
-                      )
-                    }
-                    placeholder={t["pay.accountName"]}
-                    className="studio-input !py-1.5"
-                  />
-                  <input
-                    type="text"
-                    value={payCfg[m].phone}
-                    onChange={(e) =>
-                      setPayCfg((prev) =>
-                        prev ? { ...prev, [m]: { ...prev[m], phone: e.target.value } } : null,
-                      )
-                    }
-                    placeholder={t["pay.accountPhone"]}
-                    className="studio-input !py-1.5"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveMethod(m)}
-                    className="studio-btn-primary !w-full !py-1.5 !text-xs"
-                  >
-                    {t["admin.savePayments"]}
-                  </button>
-                </div>
-              ))}
+                    <input
+                      type="text"
+                      value={payCfg[m].phone}
+                      onChange={(e) =>
+                        setPayCfg((prev) =>
+                          prev ? { ...prev, [m]: { ...prev[m], phone: e.target.value } } : null,
+                        )
+                      }
+                      placeholder={t["pay.accountPhone"]}
+                      className="studio-input !py-1.5"
+                    />
 
-              <div className="studio-card space-y-3 p-5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold">STRIPE</span>
-                  <input
-                    type="checkbox"
-                    checked={payCfg.stripe.enabled}
-                    onChange={(e) =>
-                      setPayCfg((prev) =>
-                        prev ? { ...prev, stripe: { enabled: e.target.checked } } : null,
-                      )
-                    }
-                    className="h-4 w-4 accent-rose-500"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSaveMethod("stripe")}
-                  className="studio-btn-primary !w-full !py-1.5 !text-xs"
-                >
-                  {t["admin.savePayments"]}
-                </button>
-                <div className="flex items-center justify-between border-t border-white/10 pt-3">
-                  <span className="text-sm font-semibold">DEV MOCK</span>
+                    <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/30 p-2.5">
+                      <span className="block text-[11px] text-white/60">QR Code Image (optional)</span>
+                      {payCfg[m].qrPath && payCfg[m].qrPath.startsWith("data:") ? (
+                        <div className="flex items-center gap-2">
+                          <img
+                            src={payCfg[m].qrPath}
+                            alt={`${label} QR`}
+                            className="h-14 w-14 rounded-lg border border-white/15 bg-white object-contain p-0.5"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPayCfg((prev) =>
+                                prev ? { ...prev, [m]: { ...prev[m], qrPath: null } } : null,
+                              )
+                            }
+                            className="rounded-md border border-rose-500/35 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                          >
+                            Clear QR
+                          </button>
+                        </div>
+                      ) : null}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                        onChange={(e) => handleQrFilePick(m, e.target.files?.[0] ?? null)}
+                        className="w-full text-[11px] text-white/70 file:mr-2 file:rounded-md file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-[11px] file:text-white hover:file:bg-white/20"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveMethod(m)}
+                      className="studio-btn-primary !w-full !py-1.5 !text-xs"
+                    >
+                      {t["admin.savePayments"]}
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="studio-card flex flex-wrap items-center justify-between gap-4 p-4 text-xs">
+                <label className="flex items-center gap-2.5">
                   <input
                     type="checkbox"
                     checked={payCfg.mock}
@@ -1518,22 +1561,81 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     }
                     className="h-4 w-4 accent-rose-500"
                   />
-                </div>
+                  <span className="font-semibold">DEV MOCK (Instant test approval)</span>
+                </label>
                 <button
                   type="button"
                   onClick={() => void handleSaveMethod("mock")}
-                  className="studio-btn-secondary !w-full !py-1.5 !text-xs"
+                  className="studio-btn-secondary !py-1.5 !text-xs"
                 >
                   Save Mock
                 </button>
               </div>
-            </div>
+            </>
           ) : null}
         </section>
       ) : null}
 
       {tab === "system" && systemData ? (
         <section className="space-y-6">
+          <div className="studio-card space-y-3 border-sky-500/30 p-5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">{t["auth.googleSetupTitle"]}</h2>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  systemData.googleConfigured
+                    ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                    : "border border-amber-500/35 bg-amber-500/15 text-amber-200"
+                }`}
+              >
+                {systemData.googleConfigured ? "Configured ✓" : "Needs Render Env Vars"}
+              </span>
+            </div>
+            <p className="text-white/65">
+              {locale === "my"
+                ? "Google Cloud Console (APIs & Services → Credentials → OAuth 2.0 Client IDs) ထဲတွင် အောက်ပါ URL များကို ထည့်ပြီး Render Environment Variables ထဲ GOOGLE_CLIENT_ID နှင့် GOOGLE_CLIENT_SECRET သတ်မှတ်ပါ။"
+                : "Add the Origin & Redirect URI below to Google Cloud Console (OAuth 2.0 Web Client), then set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Render Environment Variables."}
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="studio-subcard space-y-1 p-3">
+                <span className="text-[11px] text-white/55">Authorized JavaScript Origin</span>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 truncate font-mono text-[11px] text-emerald-300">
+                    {systemData.appUrl || "https://alice-recap.onrender.com"}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(systemData.appUrl || "");
+                      setSavedText(t["common.copied"]);
+                    }}
+                    className="studio-btn-secondary !px-2 !py-1 !text-[10px]"
+                  >
+                    {t["common.copy"]}
+                  </button>
+                </div>
+              </div>
+              <div className="studio-subcard space-y-1 p-3">
+                <span className="text-[11px] text-white/55">Authorized Redirect URI</span>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 truncate font-mono text-[11px] text-amber-300">
+                    {systemData.googleRedirectUri || "https://alice-recap.onrender.com/api/auth/google/callback"}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(systemData.googleRedirectUri || "");
+                      setSavedText(t["common.copied"]);
+                    }}
+                    className="studio-btn-secondary !px-2 !py-1 !text-[10px]"
+                  >
+                    {t["common.copy"]}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="grid gap-4 md:grid-cols-3">
             <div className="studio-card space-y-2 p-5 text-xs">
               <h2 className="text-sm font-semibold">{t["admin.services"]}</h2>

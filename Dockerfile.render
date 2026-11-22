@@ -5,7 +5,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   ffmpeg \
   fonts-noto-core \
   fonts-sil-padauk \
-  fonts-thai-tlwg \
   python3 \
   python3-pip \
   ca-certificates \

@@ -12,6 +12,7 @@ import {
   IconSparkles,
 } from "@/components/Icons";
 import { LandingShowcase } from "@/components/LandingShowcase";
+import { env } from "@/lib/env";
 import { dictionary } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,8 @@ export default async function HomePage() {
   const cookieStore = await cookies();
   const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
   const t = dictionary(locale);
+  const cfg = env();
+  const googleEnabled = Boolean(cfg.GOOGLE_CLIENT_ID && cfg.GOOGLE_CLIENT_SECRET);
 
   const modeCards = [
     {
@@ -110,11 +113,19 @@ export default async function HomePage() {
               <IconSparkles className="h-4 w-4" />
               <span>{t["landing.ctaStart"]}</span>
             </a>
+            {googleEnabled ? (
+              <a
+                href="/api/auth/google/start?redirect=/studio"
+                className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-md transition hover:bg-white/90"
+              >
+                <span>{t["auth.signupGoogle"]}</span>
+              </a>
+            ) : null}
+            <a href="/splitter" className="studio-btn-secondary !px-4 !py-2.5">
+              {t["landing.ctaSplitter"]}
+            </a>
             <a href="/settings#telegram" className="studio-btn-secondary !px-4 !py-2.5">
               {t["landing.ctaTelegram"]}
-            </a>
-            <a href="/plans" className="studio-btn-secondary !px-4 !py-2.5">
-              {t["nav.plans"]}
             </a>
           </div>
         </div>

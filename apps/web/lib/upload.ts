@@ -52,7 +52,7 @@ export type ResumableUploadParams = {
     sourceKind: "VIDEO" | "AUDIO";
     sourceName: string;
     sourceSeconds?: number;
-    lang: "my" | "th" | "en";
+    lang: "my" | "en";
     voiceId?: string;
     fontId?: string;
     look?: Look;

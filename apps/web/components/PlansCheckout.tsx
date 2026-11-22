@@ -10,7 +10,7 @@ import { IconCheck, IconSparkles } from "./Icons";
 type PlanItem = {
   id: string;
   credits: number;
-  price: { MMK: number; THB: number; USD: number };
+  price: { MMK: number; USD: number };
   maxLenMin: number;
   priority: boolean;
   popular: boolean;
@@ -21,14 +21,23 @@ type PlanItem = {
 type PlansResponse = {
   creditsPerMinute: number;
   plans: PlanItem[];
-  payments: { kpay: boolean; wavepay: boolean; thaiqr: boolean; stripe: boolean; mock: boolean };
+  payments: {
+    kpay: boolean;
+    ayapay: boolean;
+    mmqr: boolean;
+    wavemoney: boolean;
+    stripe: boolean;
+    mock: boolean;
+  };
   maintenance: boolean;
 };
+
+type PayMethodKey = "KPAY" | "AYAPAY" | "MMQR" | "WAVEPAY" | "STRIPE";
 
 type ActiveOrder = {
   id: string;
   planId: string;
-  method: "KPAY" | "WAVEPAY" | "THAIQR" | "STRIPE";
+  method: PayMethodKey;
   currency: string;
   amountMinor: number;
   status: string;
@@ -41,10 +50,8 @@ type ActiveOrder = {
 export function PlansCheckout({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
   const [data, setData] = useState<PlansResponse | null>(null);
-  const [currency, setCurrency] = useState<"MMK" | "THB" | "USD">(
-    locale === "th" ? "THB" : locale === "en" ? "USD" : "MMK",
-  );
-  const [method, setMethod] = useState<"KPAY" | "WAVEPAY" | "THAIQR" | "STRIPE">("KPAY");
+  const [currency, setCurrency] = useState<"MMK" | "USD">(locale === "en" ? "USD" : "MMK");
+  const [method, setMethod] = useState<PayMethodKey>("KPAY");
   const [activeOrder, setActiveOrder] = useState<ActiveOrder | null>(null);
   const [reference, setReference] = useState("");
   const [senderName, setSenderName] = useState("");
@@ -56,7 +63,22 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
 
   const load = useCallback(async () => {
     const res = await apiFetch<PlansResponse>("/api/plans");
-    if (res.ok) setData(res.data);
+    if (res.ok) {
+      setData(res.data);
+      const pm = res.data.payments;
+      const firstEnabled: PayMethodKey = pm.kpay
+        ? "KPAY"
+        : pm.ayapay
+          ? "AYAPAY"
+          : pm.mmqr
+            ? "MMQR"
+            : pm.wavemoney
+              ? "WAVEPAY"
+              : pm.stripe
+                ? "STRIPE"
+                : "KPAY";
+      setMethod(firstEnabled);
+    }
   }, []);
 
   useEffect(() => {
@@ -163,6 +185,19 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
     return <p className="text-sm text-white/60">{t["common.loading"]}</p>;
   }
 
+  const paymentOptions: Array<{
+    key: PayMethodKey;
+    label: string;
+    badge: string;
+    enabled: boolean;
+    accent: string;
+  }> = [
+    { key: "KPAY", label: "KBZPay", badge: "KP", enabled: data.payments.kpay, accent: "border-blue-500/50 bg-blue-500/15 text-blue-200" },
+    { key: "AYAPAY", label: "AYA Pay", badge: "AYA", enabled: data.payments.ayapay, accent: "border-rose-500/50 bg-rose-500/15 text-rose-200" },
+    { key: "MMQR", label: "MMQR", badge: "QR", enabled: data.payments.mmqr, accent: "border-teal-500/50 bg-teal-500/15 text-teal-200" },
+    { key: "WAVEPAY", label: "Wave Money", badge: "WV", enabled: data.payments.wavemoney, accent: "border-amber-500/50 bg-amber-500/15 text-amber-200" },
+  ];
+
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -171,32 +206,52 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
           <p className="text-sm text-white/60">{t["plans.subtitle"]}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 rounded-xl border border-white/12 bg-black/40 p-1 text-xs">
-            {(["MMK", "THB", "USD"] as const).map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setCurrency(c)}
-                className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                  currency === c ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
-                }`}
-              >
-                {c}
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center gap-1 rounded-xl border border-white/12 bg-black/40 p-1 text-xs">
+          {(["MMK", "USD"] as const).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setCurrency(c)}
+              className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
+                currency === c ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+              }`}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
 
-          <select
-            value={method}
-            onChange={(e) => setMethod(e.target.value as typeof method)}
-            className="studio-input !w-auto !py-1.5 !text-xs"
-          >
-            {data.payments.kpay ? <option value="KPAY">{t["pay.kpay"]}</option> : null}
-            {data.payments.wavepay ? <option value="WAVEPAY">{t["pay.wavepay"]}</option> : null}
-            {data.payments.thaiqr ? <option value="THAIQR">{t["pay.thaiqr"]}</option> : null}
-            {data.payments.stripe ? <option value="STRIPE">{t["pay.stripe"]}</option> : null}
-          </select>
+      {/* Myanmar Payment Method Selector: KBZPay / AYA Pay / MMQR / Wave Money */}
+      <div className="studio-card space-y-2.5 p-4">
+        <p className="text-xs font-medium text-white/65">
+          {locale === "my"
+            ? "ငွေပေးချေမှု နည်းလမ်း ရွေးချယ်ပါ (KBZPay · AYA Pay · MMQR · Wave Money)"
+            : "Select Payment Method (KBZPay · AYA Pay · MMQR · Wave Money)"}
+        </p>
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {paymentOptions
+            .filter((o) => o.enabled)
+            .map((opt) => {
+              const selected = method === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setMethod(opt.key)}
+                  className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                    selected
+                      ? `${opt.accent} ring-1 ring-white/25`
+                      : "border-white/10 bg-black/30 text-white/75 hover:border-white/25"
+                  }`}
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[11px] font-bold">
+                    {opt.badge}
+                  </span>
+                  <span className="text-sm font-semibold">{opt.label}</span>
+                </button>
+              );
+            })}
         </div>
       </div>
 
@@ -215,11 +270,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {data.plans.map((p) => {
           const priceText =
-            currency === "MMK"
-              ? `${p.price.MMK.toLocaleString()} Ks`
-              : currency === "THB"
-                ? `฿${p.price.THB.toLocaleString()}`
-                : `$${p.price.USD}`;
+            currency === "MMK" ? `${p.price.MMK.toLocaleString()} Ks` : `$${p.price.USD}`;
 
           return (
             <div

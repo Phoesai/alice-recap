@@ -8,7 +8,7 @@ import { IconFilm, IconMic, IconPlay, IconSparkles } from "./Icons";
 type DemoVoice = {
   id: string;
   label: string;
-  lang: "my" | "th" | "en";
+  lang: "my" | "en";
   cues: Array<{ start: number; end: number; text: string }>;
 };
 
@@ -48,25 +48,8 @@ const DEMO_VOICES: readonly DemoVoice[] = [
     ],
   },
   {
-    id: "th-premwadee",
-    label: "Premwadee · ไทย",
-    lang: "th",
-    cues: [
-      {
-        start: 0,
-        end: 5,
-        text: "กลางดึกท่ามกลางสายฝน นักสืบได้พบประตูลับที่ส่องแสงสีทองอยู่ท้ายตรอกเก่า",
-      },
-      {
-        start: 5,
-        end: 10.5,
-        text: "เบื้องหลังประตูนั้นคือสมุดบันทึกโบราณที่จะเปลี่ยนชะตากรรมของเมืองนี้ไปตลอดกาล",
-      },
-    ],
-  },
-  {
     id: "en-jenny",
-    label: "Jenny · English",
+    label: "Jenny · English (F)",
     lang: "en",
     cues: [
       {
@@ -81,6 +64,23 @@ const DEMO_VOICES: readonly DemoVoice[] = [
       },
     ],
   },
+  {
+    id: "en-guy",
+    label: "Guy · English (M)",
+    lang: "en",
+    cues: [
+      {
+        start: 0,
+        end: 5,
+        text: "When the rain settles over the old quarter at midnight, one detective finds a hidden door.",
+      },
+      {
+        start: 5,
+        end: 10.5,
+        text: "Behind that iron door lies a ledger capable of changing the entire city.",
+      },
+    ],
+  },
 ];
 
 export function LandingShowcase({ locale }: { locale: Locale }) {
@@ -90,7 +90,7 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
 
   const [viewMode, setViewMode] = useState<"recap" | "original">("recap");
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(
-    locale === "th" ? "th-premwadee" : locale === "en" ? "en-jenny" : "my-nilar",
+    locale === "en" ? "en-jenny" : "my-nilar",
   );
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);

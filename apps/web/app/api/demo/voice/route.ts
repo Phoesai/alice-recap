@@ -14,10 +14,10 @@ const DEMO_SCRIPTS: Record<string, string> = {
     "ညသန်းခေါင်ယံ မိုးသည်းထန်နေတဲ့ မြို့ဟောင်းထဲမှာ စုံထောက် ကိုဂျွန်ဟာ လျှို့ဝှက်တံခါးတစ်ချပ်ကို ရှာတွေ့ခဲ့ပါတယ်။ တံခါးနောက်ကွယ်က စာအုပ်ဟောင်းထဲမှာတော့ မြို့တစ်မြို့လုံးကို ပြောင်းလဲစေမယ့် လျှို့ဝှက်ချက် ရှိနေခဲ့တာပါ။",
   "my-thiha":
     "ညသန်းခေါင်ယံ မိုးသည်းထန်နေတဲ့ မြို့ဟောင်းထဲမှာ စုံထောက် ကိုဂျွန်ဟာ လျှို့ဝှက်တံခါးတစ်ချပ်ကို ရှာတွေ့ခဲ့ပါတယ်။ တံခါးနောက်ကွယ်က စာအုပ်ဟောင်းထဲမှာတော့ မြို့တစ်မြို့လုံးကို ပြောင်းလဲစေမယ့် လျှို့ဝှက်ချက် ရှိနေခဲ့တာပါ။",
-  "th-premwadee":
-    "กลางดึกท่ามกลางสายฝน นักสืบได้พบประตูลับที่ส่องแสงสีทองอยู่ท้ายตรอกเก่า และเบื้องหลังประตูนั้นคือสมุดบันทึกโบราณที่จะเปลี่ยนชะตากรรมของเมืองทั้งเมืองไปตลอดกาล",
   "en-jenny":
     "In a rain-soaked alley past midnight, a lone detective uncovers a glowing iron door. Behind it lies an ancient archive holding the one secret that could rewrite the city's fate.",
+  "en-guy":
+    "When the rain settles over the old quarter at midnight, one detective discovers an iron door nobody knew existed — hiding a ledger that changes the entire city.",
 };
 
 const memCache = new Map<string, { buf: Buffer; mime: string }>();

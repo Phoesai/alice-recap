@@ -235,7 +235,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
           sourceName: "retry.mp4",
           sourceSize: mp4.byteLength,
           sourceSeconds: 600,
-          lang: "th",
+          lang: "en",
         }),
       }),
     );

@@ -268,15 +268,31 @@ describe("M1 auth & session flows", () => {
     );
     expect(unconfigured.status).toBe(501);
 
+    // Browser navigation to unconfigured /start redirects cleanly to /login?error=google_not_configured
+    const unconfiguredBrowser = await googleStartGET(
+      new NextRequest("https://alice-recap.onrender.com/api/auth/google/start", {
+        headers: { accept: "text/html,application/xhtml+xml" },
+      }),
+    );
+    expect(unconfiguredBrowser.status).toBe(302);
+    expect(unconfiguredBrowser.headers.get("location")).toBe(
+      "https://alice-recap.onrender.com/login?error=google_not_configured",
+    );
+
     process.env.GOOGLE_CLIENT_ID = "test-client-id";
     process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
 
     const startRes = await googleStartGET(
-      new NextRequest("http://localhost:3000/api/auth/google/start?redirect=https://evil.com"),
+      new NextRequest("http://localhost:3000/api/auth/google/start?redirect=https://evil.com", {
+        headers: { "x-forwarded-host": "alice-recap.onrender.com", "x-forwarded-proto": "https" },
+      }),
     );
     expect(startRes.status).toBe(302);
     const loc = new URL(startRes.headers.get("location")!);
     expect(loc.hostname).toBe("accounts.google.com");
+    expect(loc.searchParams.get("redirect_uri")).toBe(
+      "https://alice-recap.onrender.com/api/auth/google/callback",
+    );
     expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
     const state = loc.searchParams.get("state")!;
     const oauthCookie = cookieValueFromSetCookie(startRes, "alice_oauth")!;
@@ -310,14 +326,20 @@ describe("M1 auth & session flows", () => {
     const okCb = await googleCallbackGET(
       new NextRequest(
         `http://localhost:3000/api/auth/google/callback?code=validcode&state=${state}`,
-        { headers: { Cookie: `alice_oauth=${oauthCookie}` } },
+        {
+          headers: {
+            Cookie: `alice_oauth=${oauthCookie}`,
+            "x-forwarded-host": "alice-recap.onrender.com",
+            "x-forwarded-proto": "https",
+          },
+        },
       ),
     );
     fetchSpy.mockRestore();
 
     expect(okCb.status).toBe(302);
-    // Open redirect blocked -> falls back to "/"
-    expect(new URL(okCb.headers.get("location")!).pathname).toBe("/");
+    // Open redirect blocked -> falls back to "/" on forwarded host
+    expect(okCb.headers.get("location")).toBe("https://alice-recap.onrender.com/");
     const session = cookieValueFromSetCookie(okCb, SESSION_COOKIE);
     expect(session).toMatch(/^[0-9a-f]{64}$/);
   });

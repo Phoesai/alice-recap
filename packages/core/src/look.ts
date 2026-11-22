@@ -1,6 +1,6 @@
 /**
  * ALICE Recap — the ONE look/settings schema shared by client and server (plan §10.1).
- * Do not duplicate this shape anywhere else.
+ * Includes Facebook 9:16 Poster-Background Anti-Copyright composite layout (`fb_poster_bg`).
  */
 import { z } from "zod";
 
@@ -10,6 +10,9 @@ export const BGM_PRESETS = ["none", "calm", "emotional", "suspense"] as const;
 export const ORIGINAL_AUDIO = ["keep", "duck", "mute"] as const;
 export const LOGO_CORNERS = ["tl", "tr", "bl", "br"] as const;
 export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
+export const RECAP_LAYOUTS = ["standard", "fb_poster_bg"] as const;
+export const FB_BG_MODES = ["auto_blur", "poster_image"] as const;
+export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
 
 export const captionStyleSchema = z.object({
   size: z.number().min(50).max(200).default(100),
@@ -21,7 +24,20 @@ export const captionStyleSchema = z.object({
   uppercase: z.boolean().default(false),
 });
 
+export const fbPosterSchema = z.object({
+  hookLine1: z.string().max(80).default(""),
+  hookLine2: z.string().max(80).default(""),
+  titleTag: z.string().max(60).default(""),
+  bgMode: z.enum(FB_BG_MODES).default("auto_blur"),
+  bgImagePath: z.string().max(240).nullable().default(null),
+  bgBlur: z.number().min(0).max(40).default(12),
+  bgDim: z.number().min(0).max(0.85).default(0.38),
+  clipGrade: z.enum(CLIP_GRADES).default("natural"),
+});
+
 export const lookSchema = z.object({
+  layout: z.enum(RECAP_LAYOUTS).default("standard"),
+  fbPoster: fbPosterSchema.default({}),
   ratio: z.enum(RATIOS).default("original"),
   zoom: z.number().min(1).max(2).default(1),
   mirror: z.boolean().default(false),
@@ -52,5 +68,6 @@ export const lookSchema = z.object({
 });
 
 export type Look = z.infer<typeof lookSchema>;
+export type FbPosterConfig = z.infer<typeof fbPosterSchema>;
 
 export const DEFAULT_LOOK: Look = lookSchema.parse({});

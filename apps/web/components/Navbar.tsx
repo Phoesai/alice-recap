@@ -116,6 +116,9 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
           <a href="/studio" className={navLinkClass("/studio")}>
             {t["nav.studio"]}
           </a>
+          <a href="/splitter" className={navLinkClass("/splitter")}>
+            {t["nav.splitter"]}
+          </a>
           <a href="/plans" className={navLinkClass("/plans")}>
             {t["nav.plans"]}
           </a>
@@ -227,6 +230,9 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
           <div className="grid grid-cols-2 gap-2">
             <a href="/studio" onClick={() => setMobileOpen(false)} className={navLinkClass("/studio")}>
               {t["nav.studio"]}
+            </a>
+            <a href="/splitter" onClick={() => setMobileOpen(false)} className={navLinkClass("/splitter")}>
+              {t["nav.splitter"]}
             </a>
             <a href="/plans" onClick={() => setMobileOpen(false)} className={navLinkClass("/plans")}>
               {t["nav.plans"]}

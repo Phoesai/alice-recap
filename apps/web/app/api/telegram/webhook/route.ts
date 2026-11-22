@@ -80,7 +80,7 @@ function helpText(appUrl: string): string {
     `<b>Commands:</b>`,
     `• /status — Credit လက်ကျန်နှင့် နောက်ဆုံးအလုပ်များ`,
     `• /mode PRO | AI | SUBTITLE — Default mode ပြောင်းရန်`,
-    `• /lang my | th | en — ထွက်မည့် ဘာသာ ပြောင်းရန်`,
+    `• /lang my | en — ထွက်မည့် ဘာသာ ပြောင်းရန်`,
   ].join("\n");
 }
 
@@ -338,7 +338,7 @@ export async function POST(request: NextRequest) {
 
     if (text.startsWith("/lang ")) {
       const langArg = text.slice(6).trim().toLowerCase();
-      if (langArg === "my" || langArg === "th" || langArg === "en") {
+      if (langArg === "my" || langArg === "en") {
         await updateTelegramPreferences(linked.user.id, { lang: langArg });
         await sendTelegramMessage({
           chatId,
@@ -346,7 +346,7 @@ export async function POST(request: NextRequest) {
         });
         return NextResponse.json({ ok: true, command: "lang", lang: langArg }, { status: 200 });
       }
-      await sendTelegramMessage({ chatId, text: "Usage: <code>/lang my</code> (my | th | en)" });
+      await sendTelegramMessage({ chatId, text: "Usage: <code>/lang my</code> (my | en)" });
       return NextResponse.json({ ok: true }, { status: 200 });
     }
 

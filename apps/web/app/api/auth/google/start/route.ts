@@ -4,6 +4,7 @@ import { ApiError } from "@alice/core/errors";
 import {
   OAUTH_STATE_COOKIE,
   randomBase64Url,
+  resolveAppBaseUrl,
   sanitizeRedirectPath,
   signOAuthCookie,
 } from "@/lib/auth";
@@ -16,7 +17,11 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   try {
     const cfg = env();
+    const baseUrl = resolveAppBaseUrl(request, cfg.APP_URL);
     if (!cfg.GOOGLE_CLIENT_ID || !cfg.GOOGLE_CLIENT_SECRET) {
+      if ((request.headers.get("accept") ?? "").includes("text/html")) {
+        return NextResponse.redirect(new URL("/login?error=google_not_configured", baseUrl), 302);
+      }
       throw new ApiError("NOT_IMPLEMENTED", "Google sign-in is not configured yet.");
     }
 
@@ -25,7 +30,7 @@ export async function GET(request: NextRequest) {
     const codeVerifier = randomBase64Url(32);
     const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
 
-    const callbackUrl = new URL("/api/auth/google/callback", cfg.APP_URL).toString();
+    const callbackUrl = new URL("/api/auth/google/callback", baseUrl).toString();
     const googleUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     googleUrl.searchParams.set("client_id", cfg.GOOGLE_CLIENT_ID);
     googleUrl.searchParams.set("redirect_uri", callbackUrl);

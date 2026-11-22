@@ -22,7 +22,7 @@ const createJobSchema = z.object({
   sourceSize: z.number().int().positive().optional(),
   sourceSeconds: z.number().positive().max(86_400).optional(),
   sourceUrl: z.string().trim().url().max(2048).optional(),
-  lang: z.enum(["my", "th", "en"]).default("my"),
+  lang: z.enum(["my", "en"]).default("my"),
   sourceLang: z.string().trim().min(2).max(16).optional(),
   voiceId: z.string().trim().max(64).optional(),
   fontId: z.string().trim().max(64).optional(),

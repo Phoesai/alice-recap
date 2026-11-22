@@ -1,7 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export type CurrencyCode = "MMK" | "THB" | "USD";
-export type PayMethodCode = "KPAY" | "WAVEPAY" | "THAIQR" | "STRIPE";
+export type CurrencyCode = "MMK" | "USD";
+export type PayMethodCode = "KPAY" | "AYAPAY" | "MMQR" | "WAVEPAY" | "STRIPE";
+
+export const MYANMAR_PAY_METHODS = ["KPAY", "AYAPAY", "MMQR", "WAVEPAY"] as const;
 
 export const MAX_PROOF_BYTES = 5 * 1024 * 1024; // 5 MB (§13.3)
 
@@ -37,20 +39,17 @@ export function detectProofFormat(head: Buffer): ProofFormat | null {
 
 /** Computes server-authoritative order amount in minor units from the Plan table (N3). */
 export function computeOrderAmount(
-  plan: { priceMmk: number; priceThb: number; priceUsd: number },
+  plan: { priceMmk: number; priceUsd: number; priceThb?: number },
   currency: CurrencyCode,
 ): { currency: CurrencyCode; amountMinor: number; amountMmk: number; amountThb: number } {
   const amountMmk = Math.max(0, Math.round(plan.priceMmk));
-  const amountThb = Math.max(0, Math.round(plan.priceThb));
   const amountUsdCents = Math.max(0, Math.round(plan.priceUsd * 100));
 
   switch (currency) {
     case "MMK":
-      return { currency, amountMinor: amountMmk, amountMmk, amountThb };
-    case "THB":
-      return { currency, amountMinor: amountThb, amountMmk, amountThb };
+      return { currency, amountMinor: amountMmk, amountMmk, amountThb: 0 };
     case "USD":
-      return { currency, amountMinor: amountUsdCents, amountMmk, amountThb };
+      return { currency, amountMinor: amountUsdCents, amountMmk, amountThb: 0 };
   }
 }
 
@@ -106,11 +105,24 @@ export function buildPaymentQrSvgDataUrl(opts: {
   const title =
     opts.method === "KPAY"
       ? "KBZPay"
-      : opts.method === "WAVEPAY"
-        ? "WavePay"
-        : opts.method === "THAIQR"
-          ? "Thai QR / PromptPay"
-          : "Card";
+      : opts.method === "AYAPAY"
+        ? "AYA Pay"
+        : opts.method === "MMQR"
+          ? "MMQR"
+          : opts.method === "WAVEPAY"
+            ? "Wave Money"
+            : "Card";
+  const badgeColor =
+    opts.method === "KPAY"
+      ? "#0f52ba"
+      : opts.method === "AYAPAY"
+        ? "#c8102e"
+        : opts.method === "MMQR"
+          ? "#0f766e"
+          : opts.method === "WAVEPAY"
+            ? "#d97706"
+            : "#e11d48";
+
   const safe = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").slice(0, 40);
 
@@ -126,7 +138,7 @@ export function buildPaymentQrSvgDataUrl(opts: {
     '<rect x="18" y="158" width="44" height="44" rx="4" fill="#111827"/>',
     '<rect x="25" y="165" width="30" height="30" fill="#ffffff"/>',
     '<rect x="32" y="172" width="16" height="16" fill="#111827"/>',
-    '<rect x="82" y="76" width="56" height="56" rx="8" fill="#e11d48"/>',
+    `<rect x="82" y="76" width="56" height="56" rx="8" fill="${badgeColor}"/>`,
     `<text x="110" y="109" font-family="sans-serif" font-size="11" font-weight="bold" fill="#ffffff" text-anchor="middle">${safe(title)}</text>`,
     `<text x="110" y="154" font-family="monospace" font-size="11" fill="#111827" text-anchor="middle">${safe(opts.phone || "Configure in Admin")}</text>`,
     `<text x="110" y="172" font-family="sans-serif" font-size="10" fill="#374151" text-anchor="middle">${safe(opts.accountName || "ALICE Recap")}</text>`,

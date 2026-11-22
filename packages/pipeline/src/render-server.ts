@@ -157,6 +157,7 @@ export async function renderServerVideo(opts: {
   dims: { width: number; height: number };
   durationSeconds: number;
   recapClips?: RecapKeepRange[] | null;
+  posterBgAbsPath?: string | null;
   renderPreset?: string;
   aiMock: boolean;
   signal?: AbortSignal;
@@ -165,6 +166,13 @@ export async function renderServerVideo(opts: {
   await fs.mkdir(path.dirname(opts.outVideoAbsPath), { recursive: true });
   const execFn = opts.execFn ?? defaultExec;
   const clips = opts.recapClips && opts.recapClips.length > 0 ? opts.recapClips : null;
+  const validPosterPath =
+    opts.look.layout === "fb_poster_bg" &&
+    opts.look.fbPoster.bgMode === "poster_image" &&
+    opts.posterBgAbsPath &&
+    (await fs.stat(opts.posterBgAbsPath).catch(() => null))?.isFile()
+      ? opts.posterBgAbsPath
+      : null;
   const computedClipDuration = clips
     ? Number(
         clips
@@ -242,6 +250,8 @@ export async function renderServerVideo(opts: {
         assPathEscaped: escapeFilterPath(opts.assAbsPath),
         outVideoAbsPath: opts.outVideoAbsPath,
         look: opts.look,
+        dims: opts.dims,
+        posterBgAbsPath: validPosterPath,
         hasConcatAudio: includeSourceAudio,
         preset: safePreset,
         skipSpeedScale: true,
@@ -266,7 +276,10 @@ export async function renderServerVideo(opts: {
   }
 
   // Path B: Single-pass full-video render (AI mode / unclipped fallback)
-  const bgmInputIndex = bgmInputSpec ? (hasNarration ? 2 : 1) : null;
+  let nextSingleIdx = 1;
+  if (opts.narrationAbsPath) nextSingleIdx += 1;
+  const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
+  const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
   const { videoFilter, audioFilter } = buildServerFfmpegFilter({
     look: opts.look,
     dims: opts.dims,
@@ -274,6 +287,7 @@ export async function renderServerVideo(opts: {
     hasNarration,
     hasSourceAudio: hasAudio,
     bgmInputIndex,
+    posterInputIndex,
   });
 
   const args: string[] = ["-y"];
@@ -296,6 +310,9 @@ export async function renderServerVideo(opts: {
     } else {
       args.push("-f", "lavfi", "-i", bgmInputSpec.expr);
     }
+  }
+  if (validPosterPath) {
+    args.push("-loop", "1", "-i", validPosterPath);
   }
 
   const resolvedVideoFilter = hasVideo

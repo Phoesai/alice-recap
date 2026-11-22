@@ -1,45 +1,57 @@
 /**
  * ALICE Recap — seed data (M0/T0.3).
- * Idempotent: safe to run repeatedly (`pnpm db:seed`).
+ * Idempotent: safe to run repeatedly (`pnpm db:seed` and Render startup).
  *
- * Plans are admin-editable at runtime (§13.3) — these rows are just the defaults.
- * 1 credit = 1 minute of video. Prices are in the smallest display unit of each
- * currency (Ks / THB / USD dollars).
+ * Plans & payment credentials are admin-editable at runtime — restarts preserve
+ * admin edits while safely upgrading payment method keys (KBZPay, AYA Pay, MMQR, Wave Money).
  */
 import { prisma } from "./client.js";
 import { getAdminEmailList, hashPassword } from "@alice/core";
 
 const PLANS = [
   { id: "free", credits: 0, priceMmk: 0, priceThb: 0, priceUsd: 0, maxLenMin: 10, manualOnly: true, perDay: 3, popular: false, priority: false, sort: 0 },
-  { id: "starter", credits: 30, priceMmk: 5000, priceThb: 70, priceUsd: 2, maxLenMin: 15, manualOnly: false, perDay: null, popular: false, priority: false, sort: 1 },
-  { id: "standard", credits: 90, priceMmk: 12000, priceThb: 170, priceUsd: 5, maxLenMin: 15, manualOnly: false, perDay: null, popular: true, priority: false, sort: 2 },
-  { id: "studio", credits: 240, priceMmk: 28000, priceThb: 390, priceUsd: 11, maxLenMin: 15, manualOnly: false, perDay: null, popular: false, priority: true, sort: 3 },
+  { id: "starter", credits: 30, priceMmk: 5000, priceThb: 0, priceUsd: 2, maxLenMin: 15, manualOnly: false, perDay: null, popular: false, priority: false, sort: 1 },
+  { id: "standard", credits: 90, priceMmk: 12000, priceThb: 0, priceUsd: 5, maxLenMin: 15, manualOnly: false, perDay: null, popular: true, priority: false, sort: 2 },
+  { id: "studio", credits: 240, priceMmk: 28000, priceThb: 0, priceUsd: 11, maxLenMin: 15, manualOnly: false, perDay: null, popular: false, priority: true, sort: 3 },
 ] as const;
+
+const DEFAULT_PAYMENTS = {
+  kpay: { enabled: true, qrPath: null, accountName: "", phone: "" },
+  ayapay: { enabled: true, qrPath: null, accountName: "", phone: "" },
+  mmqr: { enabled: true, qrPath: null, accountName: "", phone: "" },
+  wavemoney: { enabled: true, qrPath: null, accountName: "", phone: "" },
+  stripe: { enabled: false },
+  mock: false,
+};
 
 const SETTINGS: Array<{ key: string; value: unknown }> = [
   { key: "pricing", value: { creditsPerMinute: 1, freeJobsPerDay: 3 } },
-  {
-    key: "payments",
-    value: {
-      kpay: { enabled: true, qrPath: null, accountName: "", phone: "" },
-      wavepay: { enabled: true, qrPath: null, accountName: "", phone: "" },
-      thaiqr: { enabled: true, qrPath: null, accountName: "", phone: "" },
-      stripe: { enabled: false },
-      mock: false,
-    },
-  },
   { key: "limits", value: { maxUploadMb: 1024, maxVideoMinutes: 15, freeMaxVideoMinutes: 10, concurrentJobsPerUser: 2 } },
   { key: "retention", value: { freeHours: 12, paidHours: 168 } },
   { key: "maintenance", value: { on: false, message: "" } },
   { key: "breaker", value: { groq: "closed", assemblyai: "closed", gemini: "closed" } },
 ];
 
+async function ensurePayMethodEnum() {
+  for (const val of ["AYAPAY", "MMQR"]) {
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TYPE "PayMethod" ADD VALUE IF NOT EXISTS '${val}'`,
+      );
+    } catch {
+      // ignore if enum already exists or provider doesn't support ALTER TYPE
+    }
+  }
+}
+
 async function main() {
+  await ensurePayMethodEnum();
+
   for (const plan of PLANS) {
     await prisma.plan.upsert({
       where: { id: plan.id },
       create: { ...plan },
-      update: { ...plan },
+      update: {},
     });
   }
   console.log(`seeded ${PLANS.length} plans`);
@@ -48,10 +60,32 @@ async function main() {
     await prisma.setting.upsert({
       where: { key: setting.key },
       create: { key: setting.key, value: setting.value as object },
-      update: { value: setting.value as object },
+      update: {},
     });
   }
-  console.log(`seeded ${SETTINGS.length} settings`);
+
+  const existingPay = await prisma.setting.findUnique({ where: { key: "payments" } });
+  if (!existingPay) {
+    await prisma.setting.create({
+      data: { key: "payments", value: DEFAULT_PAYMENTS as object },
+    });
+  } else {
+    const raw = (existingPay.value ?? {}) as Record<string, unknown>;
+    const legacyWave = raw.wavemoney ?? raw.wavepay;
+    const migratedPayments = {
+      kpay: raw.kpay ?? DEFAULT_PAYMENTS.kpay,
+      ayapay: raw.ayapay ?? DEFAULT_PAYMENTS.ayapay,
+      mmqr: raw.mmqr ?? DEFAULT_PAYMENTS.mmqr,
+      wavemoney: legacyWave ?? DEFAULT_PAYMENTS.wavemoney,
+      stripe: raw.stripe ?? DEFAULT_PAYMENTS.stripe,
+      mock: Boolean(raw.mock),
+    };
+    await prisma.setting.update({
+      where: { key: "payments" },
+      data: { value: migratedPayments as object },
+    });
+  }
+  console.log(`seeded ${SETTINGS.length + 1} settings`);
 
   const primarySeed = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const adminEmails = new Set<string>([

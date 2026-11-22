@@ -5,7 +5,7 @@ export type FontItem = {
   id: string;
   family: string;
   label: string;
-  lang: "my" | "th" | "en";
+  lang: "my" | "en";
   url: string | null;
 };
 
@@ -13,7 +13,7 @@ export type VoiceItem = {
   id: string;
   name: string;
   gender: "female" | "male";
-  lang: "my" | "th" | "en";
+  lang: "my" | "en";
   tier: "free" | "pro";
   edgeVoice: string;
   previewText: string;
@@ -23,17 +23,12 @@ export const FONTS_CATALOG: readonly FontItem[] = [
   { id: "noto-sans-myanmar", family: "Noto Sans Myanmar", label: "Noto Sans Myanmar", lang: "my", url: null },
   { id: "pyidaungsu", family: "Pyidaungsu", label: "Pyidaungsu", lang: "my", url: null },
   { id: "padauk", family: "Padauk", label: "Padauk", lang: "my", url: null },
-  { id: "noto-sans-thai", family: "Noto Sans Thai", label: "Noto Sans Thai", lang: "th", url: null },
-  { id: "sarabun", family: "Sarabun", label: "Sarabun", lang: "th", url: null },
   { id: "inter", family: "Inter", label: "Inter", lang: "en", url: null },
 ];
 
 export const VOICES_CATALOG: readonly VoiceItem[] = [
   { id: "my-nilar", name: "Nilar (Burmese)", gender: "female", lang: "my", tier: "free", edgeVoice: "my-MM-NilarNeural", previewText: "မင်္ဂလာပါ — ALICE Recap မှ ကြိုဆိုပါတယ်။" },
   { id: "my-thiha", name: "Thiha (Burmese)", gender: "male", lang: "my", tier: "free", edgeVoice: "my-MM-ThihaNeural", previewText: "မင်္ဂလာပါ — ဒီနေ့ ဇာတ်လမ်းအကျဉ်းကို ကြည့်ကြရအောင်။" },
-  { id: "th-premwadee", name: "Premwadee (Thai)", gender: "female", lang: "th", tier: "free", edgeVoice: "th-TH-PremwadeeNeural", previewText: "สวัสดีค่ะ ยินดีต้อนรับสู่ ALICE Recap" },
-  { id: "th-niwat", name: "Niwat (Thai)", gender: "male", lang: "th", tier: "free", edgeVoice: "th-TH-NiwatNeural", previewText: "สวัสดีครับ วันนี้เรามาสรุปเรื่องนี้กัน" },
-  { id: "th-achara", name: "Achara (Thai)", gender: "female", lang: "th", tier: "free", edgeVoice: "th-TH-AcharaNeural", previewText: "สรุปใจความสำคัญของวิดีโอนี้ในไม่กี่นาที" },
   { id: "en-jenny", name: "Jenny (English US)", gender: "female", lang: "en", tier: "free", edgeVoice: "en-US-JennyNeural", previewText: "Welcome to ALICE Recap. Let us look at the key highlights." },
   { id: "en-guy", name: "Guy (English US)", gender: "male", lang: "en", tier: "free", edgeVoice: "en-US-GuyNeural", previewText: "Here is everything you need to know about this video." },
   { id: "en-aria", name: "Aria (English US)", gender: "female", lang: "en", tier: "free", edgeVoice: "en-US-AriaNeural", previewText: "A quick breakdown of the story from start to finish." },
@@ -56,7 +51,8 @@ export function resolveVoiceConfig(voiceId?: string | null, lang = "my"): VoiceI
     const found = VOICES_CATALOG.find((v) => v.id === voiceId || v.edgeVoice === voiceId);
     if (found) return found;
   }
-  const byLang = VOICES_CATALOG.find((v) => v.lang === lang);
+  const normalizedLang = lang === "en" ? "en" : "my";
+  const byLang = VOICES_CATALOG.find((v) => v.lang === normalizedLang);
   return byLang ?? VOICES_CATALOG[0]!;
 }
 
@@ -100,6 +96,30 @@ export function resolveRenderDimensions(
   }
 }
 
+/** Resolves final output canvas dimensions; `fb_poster_bg` is always 9:16 vertical. */
+export function resolveEffectiveRenderDimensions(
+  look: Look,
+  sourceWidth = 1280,
+  sourceHeight = 720,
+): { width: number; height: number } {
+  if (look.layout === "fb_poster_bg") {
+    return resolveRenderDimensions("9:16", look.quality, sourceWidth, sourceHeight);
+  }
+  return resolveRenderDimensions(look.ratio, look.quality, sourceWidth, sourceHeight);
+}
+
+/** Resolves the centered 16:9 strip dimensions used inside `fb_poster_bg` composite mode. */
+export function resolveClipExtractDimensions(
+  look: Look,
+  fullDims: { width: number; height: number },
+): { width: number; height: number } {
+  if (look.layout !== "fb_poster_bg") return fullDims;
+  const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+  const clipW = fullDims.width;
+  const clipH = even((clipW * 9) / 16);
+  return { width: clipW, height: clipH };
+}
+
 /** Converts `#RRGGBB` into ASS BGR hex `&H00BBGGRR`. */
 export function hexToAssColor(hex: string, alphaHex = "00"): string {
   const clean = hex.replace("#", "").trim();
@@ -112,7 +132,7 @@ export function hexToAssColor(hex: string, alphaHex = "00"): string {
 
 export function formatAssTimestamp(rawSeconds: number): string {
   const clamped = Math.max(0, Number.isFinite(rawSeconds) ? rawSeconds : 0);
-  const cs = Math.round(clamped * 100); // centiseconds
+  const cs = Math.round(clamped * 100);
   const csec = cs % 100;
   const totalSec = Math.floor(cs / 100);
   const sec = totalSec % 60;
@@ -129,7 +149,8 @@ function escapeAssText(text: string): string {
 
 /**
  * Generates an ASS subtitle file honouring Look font, colours, outline, position, line limits,
- * optional corner watermark/logo (`look.logo`), intro badge (`look.introText`), and outro card (`look.outroText`).
+ * optional corner watermark/logo (`look.logo`), intro/outro text, and Facebook 9:16 Poster-BG
+ * two-tone hook + movie title tag layers (`look.layout === "fb_poster_bg"`).
  */
 export function segmentsToAss(
   segments: readonly TranscriptSegment[],
@@ -139,7 +160,10 @@ export function segmentsToAss(
   totalDurationSec?: number,
 ): string {
   const font = resolveFontFamily(look.fontId);
-  const baseFontSize = Math.round((dims.height / 720) * 34 * (look.captionStyle.size / 100));
+  const isPosterBg = look.layout === "fb_poster_bg";
+  const baseFontSize = isPosterBg
+    ? Math.round((dims.width / 720) * 32 * (look.captionStyle.size / 100))
+    : Math.round((dims.height / 720) * 34 * (look.captionStyle.size / 100));
   const primaryColor = hexToAssColor(look.captionStyle.color);
   const outlineColor = hexToAssColor(look.captionStyle.strokeColor);
   const outlineWidth = look.captionStyle.strokeWidth;
@@ -149,7 +173,14 @@ export function segmentsToAss(
       : look.captionStyle.position === "middle"
         ? 5
         : 2;
-  const marginV = Math.max(24, Math.round(dims.height * 0.06));
+  // In fb_poster_bg, keep bottom captions neatly below the centered 16:9 strip (~71% Y) & above FB UI bar
+  const marginV = isPosterBg
+    ? look.captionStyle.position === "bottom"
+      ? Math.max(48, Math.round(dims.height * 0.24))
+      : look.captionStyle.position === "top"
+        ? Math.max(36, Math.round(dims.height * 0.05))
+        : 24
+    : Math.max(24, Math.round(dims.height * 0.06));
   const maxChars = maxCharsPerLine(lang);
   const maxLines = look.captionStyle.maxLines;
 
@@ -158,11 +189,29 @@ export function segmentsToAss(
 
   const styles: string[] = [
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},&H64000000,1,0,0,0,100,100,0,0,1,${outlineWidth},1,${alignment},28,28,${marginV},1`,
+    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},&H64000000,1,0,0,0,100,100,0,0,1,${outlineWidth},1,${alignment},32,32,${marginV},1`,
   ];
 
+  if (isPosterBg) {
+    const hookSize = Math.max(30, Math.round((dims.width / 720) * 42));
+    const punchSize = Math.max(30, Math.round((dims.width / 720) * 40));
+    const titleSize = Math.max(22, Math.round((dims.width / 720) * 28));
+    // Bold Gold top hook
+    styles.push(
+      `Style: HookTop,${font},${hookSize},&H0015CCFA,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,2,8,36,36,24,1`,
+    );
+    // Bold Red second-line punch hook
+    styles.push(
+      `Style: HookPunch,${font},${punchSize},&H004444EF,&H000000FF,&H00FFFFFF,&H96000000,1,0,0,0,100,100,0,0,1,4,2,8,36,36,24,1`,
+    );
+    // Bold Yellow movie title pill right above centered strip
+    styles.push(
+      `Style: TitleTag,${font},${titleSize},&H0047E0FD,&H000000FF,&H00000000,&HAA000000,1,0,0,0,100,100,0,0,1,3,2,5,36,36,20,1`,
+    );
+  }
+
   if (look.logo.enabled) {
-    const logoSize = Math.max(18, Math.round((dims.height / 720) * 22));
+    const logoSize = Math.max(18, Math.round(((isPosterBg ? dims.width : dims.height) / 720) * 22));
     const logoAlpha = Math.round((1 - Math.max(0.1, Math.min(1, look.logo.opacity))) * 255)
       .toString(16)
       .padStart(2, "0")
@@ -178,7 +227,7 @@ export function segmentsToAss(
             ? 1
             : 3;
     styles.push(
-      `Style: Logo,${font},${logoSize},${logoPrimary},&H000000FF,${logoOutline},&H80000000,1,0,0,0,100,100,0,0,1,2,1,${logoAlignment},24,24,24,1`,
+      `Style: Logo,${font},${logoSize},${logoPrimary},&H000000FF,${logoOutline},&H80000000,1,0,0,0,100,100,0,0,1,2,1,${logoAlignment},28,28,28,1`,
     );
   }
 
@@ -200,8 +249,39 @@ export function segmentsToAss(
   if (look.logo.enabled) {
     const logoText = look.logo.text.trim() || "ALICE Recap";
     lines.push(
-      `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},Logo,,0,0,0,,${escapeAssText(logoText)}`,
+      `Dialogue: 3,0:00:00.00,${formatAssTimestamp(totalDur)},Logo,,0,0,0,,${escapeAssText(logoText)}`,
     );
+  }
+
+  if (isPosterBg) {
+    const cx = Math.round(dims.width / 2);
+    const line1 = look.fbPoster.hookLine1.trim();
+    const line2 = look.fbPoster.hookLine2.trim();
+    const titleTag = look.fbPoster.titleTag.trim();
+    if (line1) {
+      const wrapped1 = wrapSubtitleLines(line1, lang === "my" ? 26 : 30, 2)
+        .map(escapeAssText)
+        .join("\\N");
+      const y1 = Math.round(dims.height * 0.10);
+      lines.push(
+        `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},HookTop,,0,0,0,,{\\an8\\pos(${cx},${y1})}${wrapped1}`,
+      );
+    }
+    if (line2) {
+      const wrapped2 = wrapSubtitleLines(line2, lang === "my" ? 26 : 30, 2)
+        .map(escapeAssText)
+        .join("\\N");
+      const y2 = Math.round(dims.height * 0.21);
+      lines.push(
+        `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},HookPunch,,0,0,0,,{\\an8\\pos(${cx},${y2})}${wrapped2}`,
+      );
+    }
+    if (titleTag) {
+      const yTitle = Math.round(dims.height * 0.315);
+      lines.push(
+        `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},TitleTag,,0,0,0,,{\\an5\\pos(${cx},${yTitle})}${escapeAssText(titleTag)}`,
+      );
+    }
   }
 
   if (look.introText.trim()) {
@@ -253,6 +333,16 @@ export function buildBgmLavfiSpec(
   }
 }
 
+export function buildClipGradeFilter(grade: Look["fbPoster"]["clipGrade"]): string[] {
+  if (grade === "noir_bw") {
+    return ["hue=s=0", "eq=contrast=1.18:brightness=-0.02"];
+  }
+  if (grade === "cinematic") {
+    return ["eq=contrast=1.10:saturation=1.14"];
+  }
+  return [];
+}
+
 export function buildSpatialLookVideoChain(
   look: Look,
   dims: { width: number; height: number },
@@ -281,6 +371,9 @@ export function buildSpatialLookVideoChain(
 
   if (look.mirror) {
     vChain.push("hflip");
+  }
+  if (look.layout === "fb_poster_bg") {
+    vChain.push(...buildClipGradeFilter(look.fbPoster.clipGrade));
   }
   return vChain;
 }
@@ -345,9 +438,56 @@ export function buildAudioMixFilter(params: {
   }
 
   if (labels.length === 0) return null;
-  const amixDuration = useSource || (hasNarration && (!padNarration || typeof targetDurationSec === "number")) ? "first" : "longest";
-  filterDefs.push(`${labels.join("")}amix=inputs=${labels.length}:duration=${amixDuration}:dropout_transition=2[ao]`);
+  const amixDuration =
+    useSource || (hasNarration && (!padNarration || typeof targetDurationSec === "number"))
+      ? "first"
+      : "longest";
+  filterDefs.push(
+    `${labels.join("")}amix=inputs=${labels.length}:duration=${amixDuration}:dropout_transition=2[ao]`,
+  );
   return filterDefs.join(";");
+}
+
+function buildPosterCompositeVideoFilter(params: {
+  look: Look;
+  dims: { width: number; height: number };
+  assPathEscaped: string;
+  posterInputIndex: number | null;
+  speedScaleInThisPass: boolean;
+  preSizedFg: boolean;
+}): string {
+  const { look, dims, assPathEscaped, posterInputIndex, speedScaleInThisPass, preSizedFg } = params;
+  const stripDims = resolveClipExtractDimensions(look, dims);
+  const bgDim = Math.max(0, Math.min(0.85, look.fbPoster.bgDim));
+  const rawBlur = Math.max(0, Math.min(40, look.fbPoster.bgBlur));
+  const bgBrightness = (-Math.min(0.45, bgDim * 0.55)).toFixed(2);
+
+  const fgSteps = preSizedFg
+    ? []
+    : buildSpatialLookVideoChain(look, stripDims);
+  if (speedScaleInThisPass && Math.abs(look.speed - 1) > 0.01) {
+    fgSteps.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
+  }
+  fgSteps.push("fps=30", "setsar=1", "format=yuv420p");
+
+  const fgExpr = fgSteps.length > 0 ? fgSteps.join(",") : "null";
+
+  if (posterInputIndex !== null) {
+    const posterBlur = rawBlur > 0 ? `,gblur=sigma=${Math.max(1, rawBlur * 0.45).toFixed(1)}` : "";
+    return [
+      `[${posterInputIndex}:v]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase,crop=${dims.width}:${dims.height}${posterBlur},eq=brightness=${bgBrightness},setsar=1,format=yuv420p[vbg]`,
+      `[0:v]${fgExpr}[vfg]`,
+      `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,ass='${assPathEscaped}',fps=30,format=yuv420p[vo]`,
+    ].join(";");
+  }
+
+  const autoBlurSigma = Math.max(4, rawBlur);
+  return [
+    `[0:v]split=2[vsrc_bg][vsrc_fg]`,
+    `[vsrc_bg]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase,crop=${dims.width}:${dims.height},gblur=sigma=${autoBlurSigma},eq=brightness=${bgBrightness},fps=30,setsar=1,format=yuv420p[vbg]`,
+    `[vsrc_fg]${fgExpr}[vfg]`,
+    `[vbg][vfg]overlay=(W-w)/2:(H-h)/2,ass='${assPathEscaped}',fps=30,format=yuv420p[vo]`,
+  ].join(";");
 }
 
 /**
@@ -360,6 +500,7 @@ export function buildServerFfmpegFilter(params: {
   hasNarration: boolean;
   hasSourceAudio?: boolean;
   bgmInputIndex?: number | null;
+  posterInputIndex?: number | null;
 }): { videoFilter: string; audioFilter: string | null } {
   const {
     look,
@@ -368,16 +509,28 @@ export function buildServerFfmpegFilter(params: {
     hasNarration,
     hasSourceAudio = true,
     bgmInputIndex = null,
+    posterInputIndex = null,
   } = params;
-  const vChain = buildSpatialLookVideoChain(look, dims);
 
-  if (Math.abs(look.speed - 1) > 0.01) {
-    vChain.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
+  let videoFilter: string;
+  if (look.layout === "fb_poster_bg") {
+    videoFilter = buildPosterCompositeVideoFilter({
+      look,
+      dims,
+      assPathEscaped,
+      posterInputIndex,
+      speedScaleInThisPass: true,
+      preSizedFg: false,
+    });
+  } else {
+    const vChain = buildSpatialLookVideoChain(look, dims);
+    if (Math.abs(look.speed - 1) > 0.01) {
+      vChain.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
+    }
+    vChain.push(`ass='${assPathEscaped}'`);
+    vChain.push("fps=30");
+    videoFilter = `[0:v]${vChain.join(",")}[vo]`;
   }
-  vChain.push(`ass='${assPathEscaped}'`);
-  vChain.push("fps=30");
-
-  const videoFilter = `[0:v]${vChain.join(",")}[vo]`;
 
   if (bgmInputIndex === null && hasNarration && hasSourceAudio && look.originalAudio !== "mute") {
     const origGain = look.originalAudio === "duck" ? "0.2" : "0.85";
@@ -429,13 +582,11 @@ export function buildClipExtractFfmpegArgs(params: {
   const origDur = Math.max(0.5, endSec - safeStart);
   const targetDur =
     typeof targetSeconds === "number" && targetSeconds > 0.5 ? targetSeconds : origDur;
+  const clipDims = resolveClipExtractDimensions(look, dims);
 
-  const vChain = hasSourceVideo
-    ? buildSpatialLookVideoChain(look, dims)
-    : [];
+  const vChain = hasSourceVideo ? buildSpatialLookVideoChain(look, clipDims) : [];
 
   if (targetDur > origDur + 0.05) {
-    // Gentle slow-down up to 1.35x before freezing/cloning last frame to match narration beat length
     const slowFactor = Math.min(1.35, targetDur / origDur);
     if (slowFactor > 1.01) {
       vChain.push(`setpts=${slowFactor.toFixed(4)}*PTS`);
@@ -457,7 +608,7 @@ export function buildClipExtractFfmpegArgs(params: {
       "-f",
       "lavfi",
       "-i",
-      `color=c=#0b0f19:s=${dims.width}x${dims.height}:r=30:d=${targetDur.toFixed(3)}`,
+      `color=c=#0b0f19:s=${clipDims.width}x${clipDims.height}:r=30:d=${targetDur.toFixed(3)}`,
     );
     if (includeSourceAudio) {
       args.push("-ss", safeStart.toFixed(3), "-t", origDur.toFixed(3), "-i", sourceAbsPath);
@@ -503,9 +654,8 @@ export type BgmInputSpec =
   | { type: "lavfi"; expr: string };
 
 /**
- * Builds final FFmpeg command to concatenate pre-cut clips, burn ASS captions,
- * mix original clip audio, TTS storytelling narration, and optional BGM,
- * while placing 60s IDR keyframes for lossless 1-minute TikTok/Reels splitting.
+ * Builds final FFmpeg command to concatenate pre-cut clips, optionally composite the
+ * Facebook 9:16 Poster-Background frame, burn ASS captions/hooks, and mix audio.
  */
 export function buildFinalConcatFfmpegArgs(params: {
   concatListAbsPath: string;
@@ -513,6 +663,8 @@ export function buildFinalConcatFfmpegArgs(params: {
   assPathEscaped: string;
   outVideoAbsPath: string;
   look: Look;
+  dims?: { width: number; height: number };
+  posterBgAbsPath?: string | null;
   hasConcatAudio: boolean;
   preset: string;
   skipSpeedScale?: boolean;
@@ -526,6 +678,8 @@ export function buildFinalConcatFfmpegArgs(params: {
     assPathEscaped,
     outVideoAbsPath,
     look,
+    dims,
+    posterBgAbsPath = null,
     hasConcatAudio,
     preset,
     skipSpeedScale = true,
@@ -535,14 +689,16 @@ export function buildFinalConcatFfmpegArgs(params: {
   } = params;
 
   const args: string[] = ["-y", "-f", "concat", "-safe", "0", "-i", concatListAbsPath];
-  const narrationIdx = narrationAbsPath ? 1 : null;
+  let nextIdx = 1;
+
+  const narrationIdx = narrationAbsPath ? nextIdx++ : null;
   if (narrationAbsPath) {
     args.push("-i", narrationAbsPath);
   }
 
   let bgmIdx: number | null = null;
   if (bgmInputSpec && look.bgm.preset !== "none" && look.bgm.volume > 0) {
-    bgmIdx = narrationAbsPath ? 2 : 1;
+    bgmIdx = nextIdx++;
     if (bgmInputSpec.type === "file") {
       args.push("-stream_loop", "-1", "-i", bgmInputSpec.path);
     } else {
@@ -550,13 +706,32 @@ export function buildFinalConcatFfmpegArgs(params: {
     }
   }
 
-  const vChain: string[] = [];
-  if (!skipSpeedScale && Math.abs(look.speed - 1) > 0.01) {
-    vChain.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
+  let posterIdx: number | null = null;
+  if (look.layout === "fb_poster_bg" && look.fbPoster.bgMode === "poster_image" && posterBgAbsPath) {
+    posterIdx = nextIdx++;
+    args.push("-loop", "1", "-i", posterBgAbsPath);
   }
-  vChain.push(`ass='${assPathEscaped}'`, "fps=30", "format=yuv420p");
 
-  const videoFilter = `[0:v]${vChain.join(",")}[vo]`;
+  let videoFilter: string;
+  if (look.layout === "fb_poster_bg") {
+    const targetDims = dims ?? resolveEffectiveRenderDimensions(look);
+    videoFilter = buildPosterCompositeVideoFilter({
+      look,
+      dims: targetDims,
+      assPathEscaped,
+      posterInputIndex: posterIdx,
+      speedScaleInThisPass: !skipSpeedScale,
+      preSizedFg: true,
+    });
+  } else {
+    const vChain: string[] = [];
+    if (!skipSpeedScale && Math.abs(look.speed - 1) > 0.01) {
+      vChain.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
+    }
+    vChain.push(`ass='${assPathEscaped}'`, "fps=30", "format=yuv420p");
+    videoFilter = `[0:v]${vChain.join(",")}[vo]`;
+  }
+
   const audioFilter = buildAudioMixFilter({
     look,
     hasSourceAudio: hasConcatAudio,
@@ -620,26 +795,32 @@ export function buildSegmentSplitFfmpegArgs(params: {
 }
 
 /**
- * Generates PostKit `.txt` (3 titles, description, 15 hashtags in MM/TH/EN) per plan §10.6.
+ * Generates PostKit `.txt` (3 viral hooks/titles, Facebook Reels description, 15 hashtags in MM/EN) per plan §10.6.
  */
 export function generatePostKit(params: {
   title?: string;
   hook?: string;
   segments: readonly TranscriptSegment[];
-  lang: "my" | "th" | "en" | string;
+  lang: "my" | "en" | string;
 }): string {
   const baseTitle = (params.title ?? "Video Recap").trim();
   const hookLine = (params.hook ?? "").trim();
   const sampleLine = (params.segments[0]?.translated ?? params.segments[0]?.text ?? baseTitle).trim();
   const secondLine = (params.segments[1]?.translated ?? params.segments[1]?.text ?? "").trim();
 
-  if (params.lang === "my") {
+  if (params.lang !== "en") {
     const titles = [
-      `1. ${baseTitle} — အဓိကအချက် အကျဉ်းချုပ်`,
-      `2. မိနစ်ပိုင်းအတွင်း ကြည့်နိုင်မည့် ${baseTitle}`,
-      `3. ဒီအခန်းကို မလွတ်သင့်ဘူး | ${baseTitle}`,
+      `1. 🔥 ${baseTitle} — အစအဆုံး မိနစ်ပိုင်းအတွင်း ဇာတ်လမ်းအကျဉ်း`,
+      `2. 😱 ဒီအခန်းကို မကြည့်ရသေးရင် မလွတ်သင့်ဘူး | ${baseTitle}`,
+      `3. 🎬 ဇာတ်သိမ်းပိုင်းမှာ ဘယ်လိုလှည့်ကွက်ဖြစ်သွားလဲ? — ${baseTitle}`,
     ];
-    const description = [hookLine, sampleLine, secondLine, "ALICE Recap ဖြင့် ဖန်တီးထားသည်။"]
+    const description = [
+      hookLine ? `✨ ${hookLine}` : "",
+      sampleLine,
+      secondLine,
+      "👉 Full Recap ကို ကြည့်ပြီး Like & Share လုပ်ပေးသွားပါဦးနော်!",
+      "ALICE Recap ဖြင့် ဖန်တီးထားသည်။",
+    ]
       .filter(Boolean)
       .join("\n");
     const tags = [
@@ -647,6 +828,7 @@ export function generatePostKit(params: {
       "#myanmar",
       "#burmeserecap",
       "#movierecap",
+      "#movierecapmyanmar",
       "#videorecap",
       "#recapmyanmar",
       "#storytime",
@@ -655,48 +837,24 @@ export function generatePostKit(params: {
       "#tiktokmyanmar",
       "#trendingmm",
       "#summary",
-      "#explained",
       "#mustwatch",
-      "#subtitles",
-    ];
-    return `TITLES\n${titles.join("\n")}\n\nDESCRIPTION\n${description}\n\nHASHTAGS\n${tags.join(" ")}\n`;
-  }
-
-  if (params.lang === "th") {
-    const titles = [
-      `1. สรุปเข้มข้น: ${baseTitle}`,
-      `2. ดูจบในไม่กี่นาที — ${baseTitle}`,
-      `3. จุดหักมุมที่ไม่ควรพลาด | ${baseTitle}`,
-    ];
-    const description = [hookLine, sampleLine, secondLine, "สร้างด้วย ALICE Recap"]
-      .filter(Boolean)
-      .join("\n");
-    const tags = [
-      "#alicerecap",
-      "#สรุปหนัง",
-      "#สปอยหนัง",
-      "#รีวิวหนัง",
-      "#thailand",
-      "#tiktokthailand",
-      "#reelsthailand",
-      "#videorecap",
-      "#storytime",
-      "#mustwatch",
-      "#trending",
-      "#summary",
-      "#explained",
-      "#shorts",
       "#subtitles",
     ];
     return `TITLES\n${titles.join("\n")}\n\nDESCRIPTION\n${description}\n\nHASHTAGS\n${tags.join(" ")}\n`;
   }
 
   const titles = [
-    `1. ${baseTitle} — Complete Breakdown`,
-    `2. The Twist You Missed in ${baseTitle}`,
-    `3. ${baseTitle} Explained in Minutes`,
+    `1. 🔥 ${baseTitle} — Complete Story Breakdown in Minutes`,
+    `2. 😱 The Twist Nobody Saw Coming in ${baseTitle}`,
+    `3. 🎬 ${baseTitle} Explained Start to Finish`,
   ];
-  const description = [hookLine, sampleLine, secondLine, "Created with ALICE Recap."]
+  const description = [
+    hookLine ? `✨ ${hookLine}` : "",
+    sampleLine,
+    secondLine,
+    "👉 Watch till the end & follow for daily recaps!",
+    "Created with ALICE Recap.",
+  ]
     .filter(Boolean)
     .join("\n");
   const tags = [

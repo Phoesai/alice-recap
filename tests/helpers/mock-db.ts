@@ -109,7 +109,7 @@ export type MockOrder = {
   amountThb: number;
   currency: string;
   amountMinor: number;
-  method: "KPAY" | "WAVEPAY" | "THAIQR" | "STRIPE";
+  method: "KPAY" | "AYAPAY" | "MMQR" | "WAVEPAY" | "STRIPE";
   reference: string | null;
   senderName: string | null;
   senderPhone: string | null;

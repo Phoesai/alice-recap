@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 const previewSchema = z.object({
   voiceId: z.string().trim().min(1).max(80),
-  lang: z.enum(["my", "th", "en"]).optional(),
+  lang: z.enum(["my", "en"]).optional(),
   text: z.string().trim().min(1).max(300).optional(),
   rate: z.number().min(0.5).max(2).optional(),
 });

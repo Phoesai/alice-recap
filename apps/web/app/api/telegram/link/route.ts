@@ -19,7 +19,7 @@ const postSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("prefs"),
     mode: z.enum(["AI", "PRO", "SUBTITLE", "MANUAL"]).optional(),
-    lang: z.enum(["my", "th", "en"]).optional(),
+    lang: z.enum(["my", "en"]).optional(),
   }),
 ]);
 

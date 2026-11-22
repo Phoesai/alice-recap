@@ -10,7 +10,7 @@ import { jsonError, parseJson } from "@/lib/http";
 export const dynamic = "force-dynamic";
 
 const prefsSchema = z.object({
-  locale: z.enum(["my", "th", "en"]).optional(),
+  locale: z.enum(["my", "en"]).optional(),
   font: z.string().trim().min(1).max(64).optional(),
   voice: z.string().trim().min(1).max(64).optional(),
   quality: z.enum(["720p", "1080p"]).optional(),

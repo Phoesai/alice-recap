@@ -11,7 +11,7 @@ const planItemSchema = z.object({
   id: z.string().trim().min(1).max(32),
   credits: z.number().int().min(0),
   priceMmk: z.number().int().min(0),
-  priceThb: z.number().int().min(0),
+  priceThb: z.number().int().min(0).default(0),
   priceUsd: z.number().int().min(0),
   maxLenMin: z.number().int().min(1).max(180),
   priority: z.boolean().default(false),
@@ -46,11 +46,14 @@ export async function PUT(request: NextRequest) {
     for (const p of body.plans) {
       const row = await prisma.plan.upsert({
         where: { id: p.id },
-        create: p,
+        create: {
+          ...p,
+          priceThb: p.priceThb ?? 0,
+        },
         update: {
           credits: p.credits,
           priceMmk: p.priceMmk,
-          priceThb: p.priceThb,
+          priceThb: p.priceThb ?? 0,
           priceUsd: p.priceUsd,
           maxLenMin: p.maxLenMin,
           priority: p.priority ?? false,

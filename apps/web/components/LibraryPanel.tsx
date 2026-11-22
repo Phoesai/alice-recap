@@ -192,7 +192,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
           </div>
           <LookEditor
             locale={locale}
-            lang={(rerenderJob.lang as "my" | "th" | "en") || "my"}
+            lang={(rerenderJob.lang as "my" | "en") || "my"}
             look={rerenderLook}
             onChange={setRerenderLook}
             compact

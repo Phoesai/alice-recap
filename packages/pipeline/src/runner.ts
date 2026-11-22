@@ -15,7 +15,7 @@ import {
 } from "@alice/core/pipeline";
 import {
   generatePostKit,
-  resolveRenderDimensions,
+  resolveEffectiveRenderDimensions,
   resolveVoiceConfig,
   segmentsToAss,
 } from "@alice/core/render";
@@ -1049,7 +1049,7 @@ export async function runStage(
       const currentScript = (job.script as JobScriptData | null) ?? {};
       const segments = currentScript.segments ?? [];
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
-      const dims = resolveRenderDimensions(look.ratio, look.quality);
+      const dims = resolveEffectiveRenderDimensions(look);
       const totalAssDuration =
         currentScript.narrationSeconds ??
         (job.mode === "PRO" && currentScript.recap?.keep?.length
@@ -1141,7 +1141,12 @@ export async function runStage(
       const currentScript = (job.script as JobScriptData | null) ?? {};
       const segments = currentScript.segments ?? [];
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
-      const dims = resolveRenderDimensions(look.ratio, look.quality);
+      const dims = resolveEffectiveRenderDimensions(look);
+      const posterRel = look.fbPoster?.bgImagePath?.trim() ?? "";
+      const posterBgAbsPath =
+        posterRel.startsWith(`posters/${job.userId}/`) && !posterRel.includes("..")
+          ? resolveSafeStoragePath(posterRel)
+          : null;
       const recapClips =
         job.mode === "PRO" && currentScript.recap?.keep?.length
           ? getOrderedRecapClips(currentScript.recap, job.sourceSeconds ?? undefined)
@@ -1195,6 +1200,7 @@ export async function runStage(
         dims,
         durationSeconds: estimatedOutputDuration,
         recapClips,
+        posterBgAbsPath,
         aiMock,
         signal,
       });
@@ -1343,7 +1349,12 @@ export async function rerenderJobWithLook(
   const nextVoiceId = opts.voiceId ?? job.voiceId;
   const currentScript = (job.script as JobScriptData | null) ?? {};
   const segments = currentScript.segments ?? [];
-  const dims = resolveRenderDimensions(nextLook.ratio, nextLook.quality);
+  const dims = resolveEffectiveRenderDimensions(nextLook);
+  const nextPosterRel = nextLook.fbPoster?.bgImagePath?.trim() ?? "";
+  const nextPosterBgAbsPath =
+    nextPosterRel.startsWith("posters/") && !nextPosterRel.includes("..")
+      ? resolveSafeStoragePath(nextPosterRel)
+      : null;
 
   const srtRel = `jobs/${job.id}/subtitles.srt`;
   const assRel = `jobs/${job.id}/captions.ass`;
@@ -1434,6 +1445,7 @@ export async function rerenderJobWithLook(
       dims,
       durationSeconds: totalAssDuration,
       recapClips,
+      posterBgAbsPath: nextPosterBgAbsPath,
       aiMock,
     });
 

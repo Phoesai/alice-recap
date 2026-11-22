@@ -24,7 +24,6 @@ export async function GET() {
           credits: p.credits,
           price: {
             MMK: p.priceMmk,
-            THB: p.priceThb,
             USD: p.priceUsd,
           },
           maxLenMin: p.maxLenMin,
@@ -35,8 +34,9 @@ export async function GET() {
         })),
         payments: {
           kpay: payments.kpay.enabled,
-          wavepay: payments.wavepay.enabled,
-          thaiqr: payments.thaiqr.enabled,
+          ayapay: payments.ayapay.enabled,
+          mmqr: payments.mmqr.enabled,
+          wavemoney: payments.wavemoney.enabled,
           stripe: payments.stripe.enabled,
           mock: payments.mock,
         },

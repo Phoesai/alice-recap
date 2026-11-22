@@ -52,6 +52,8 @@ enum OrderStatus {
 
 enum PayMethod {
   KPAY
+  AYAPAY
+  MMQR
   WAVEPAY
   THAIQR
   STRIPE

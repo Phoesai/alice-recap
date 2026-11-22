@@ -9,6 +9,7 @@ import {
   createSessionAndRotate,
   readCookie,
   recordAuthLog,
+  resolveAppBaseUrl,
   sanitizeRedirectPath,
   verifyOAuthCookie,
 } from "@/lib/auth";
@@ -34,6 +35,7 @@ type GoogleUserInfo = {
 export async function GET(request: NextRequest) {
   try {
     const cfg = env();
+    const baseUrl = resolveAppBaseUrl(request, cfg.APP_URL);
     if (!cfg.GOOGLE_CLIENT_ID || !cfg.GOOGLE_CLIENT_SECRET) {
       throw new ApiError("NOT_IMPLEMENTED", "Google sign-in is not configured yet.");
     }
@@ -42,6 +44,9 @@ export async function GET(request: NextRequest) {
     const state = request.nextUrl.searchParams.get("state");
     const oauthError = request.nextUrl.searchParams.get("error");
     if (oauthError) {
+      if ((request.headers.get("accept") ?? "").includes("text/html")) {
+        return NextResponse.redirect(new URL("/login?error=google_cancelled", baseUrl), 302);
+      }
       throw new ApiError("AUTH_INVALID", "Google sign-in was cancelled.");
     }
 
@@ -56,7 +61,7 @@ export async function GET(request: NextRequest) {
       throw new ApiError("AUTH_INVALID", "Invalid OAuth state.");
     }
 
-    const callbackUrl = new URL("/api/auth/google/callback", cfg.APP_URL).toString();
+    const callbackUrl = new URL("/api/auth/google/callback", baseUrl).toString();
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -154,7 +159,7 @@ export async function GET(request: NextRequest) {
       success: true,
       request,
     });
-    const dest = new URL(sanitizeRedirectPath(cookiePayload.redirect), cfg.APP_URL);
+    const dest = new URL(sanitizeRedirectPath(cookiePayload.redirect), baseUrl);
     const response = NextResponse.redirect(dest.toString(), 302);
     response.cookies.set(OAUTH_STATE_COOKIE, "", {
       httpOnly: true,

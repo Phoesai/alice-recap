@@ -3,7 +3,7 @@ import { prisma } from "@alice/db";
 import { buildFailedByStepStats, mergeBreakerStatuses } from "@alice/core/ops";
 import { providerBreaker } from "@alice/ai";
 import { getStorageDiskStats, runLedgerAudit } from "@alice/pipeline";
-import { getSystemFlags, requireAdmin } from "@/lib/auth";
+import { getSystemFlags, requireAdmin, resolveAppBaseUrl } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 
@@ -50,12 +50,15 @@ export async function GET(request: NextRequest) {
       runtimeSnapshots,
     );
 
+    const baseUrl = resolveAppBaseUrl(request, cfg.APP_URL);
     return NextResponse.json(
       {
         ok: true,
         flags,
         aiMock: cfg.AI_MOCK,
+        appUrl: baseUrl,
         googleConfigured: Boolean(cfg.GOOGLE_CLIENT_ID && cfg.GOOGLE_CLIENT_SECRET),
+        googleRedirectUri: `${baseUrl}/api/auth/google/callback`,
         upstashConfigured: Boolean(cfg.UPSTASH_REDIS_REST_URL && cfg.UPSTASH_REDIS_REST_TOKEN),
         redisConfigured: Boolean(cfg.REDIS_URL),
         services: {

@@ -89,10 +89,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [probedDuration, setProbedDuration] = useState<number>(60);
   const [linkUrl, setLinkUrl] = useState("");
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
-  const [lang, setLang] = useState<"my" | "th" | "en">("my");
+  const [lang, setLang] = useState<"my" | "en">("my");
   const [preferAudio, setPreferAudio] = useState(true);
   const [voiceId, setVoiceId] = useState("my-nilar");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
+  const [draftRestored, setDraftRestored] = useState(false);
   const [fonts, setFonts] = useState<FontOption[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
@@ -118,6 +119,17 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [rerenderJob, setRerenderJob] = useState<JobItem | null>(null);
   const [rerenderLook, setRerenderLook] = useState<Look>(DEFAULT_LOOK);
   const [rerenderBusy, setRerenderBusy] = useState(false);
+
+  const [postKitJobId, setPostKitJobId] = useState<string | null>(null);
+  const [postKitData, setPostKitData] = useState<{
+    titles?: string[];
+    captions?: string[];
+    hashtags?: string[];
+    description?: string;
+    title?: string;
+    hook?: string;
+  } | null>(null);
+  const [postKitLoading, setPostKitLoading] = useState(false);
 
   const [reviewJob, setReviewJob] = useState<JobItem | null>(null);
   const [reviewTitle, setReviewTitle] = useState("");
@@ -214,6 +226,31 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
 
     void loadJobs();
+    try {
+      const saved = window.localStorage.getItem("alice_studio_draft_v1");
+      if (saved) {
+        const parsed = JSON.parse(saved) as {
+          mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
+          lang?: "my" | "en";
+          voiceId?: string;
+          look?: Look;
+        };
+        if (parsed.mode) setMode(parsed.mode);
+        if (parsed.lang === "my" || parsed.lang === "en") setLang(parsed.lang);
+        if (parsed.voiceId) setVoiceId(parsed.voiceId);
+        if (parsed.look) {
+          setLook({
+            ...DEFAULT_LOOK,
+            ...parsed.look,
+            fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(parsed.look.fbPoster ?? {}) },
+          });
+        }
+        setDraftRestored(true);
+      }
+    } catch {
+      // ignore invalid draft storage
+    }
+
     void (async () => {
       const [fRes, pRes, meRes] = await Promise.all([
         apiFetch<{ fonts: FontOption[] }>("/api/fonts"),
@@ -222,14 +259,33 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       ]);
       if (fRes.ok) setFonts(fRes.data.fonts);
       if (pRes.ok) {
-        if (pRes.data.prefs?.look) setLook(pRes.data.prefs.look);
-        if (pRes.data.prefs?.voice) setVoiceId(pRes.data.prefs.voice);
+        if (pRes.data.prefs?.look && !window.localStorage.getItem("alice_studio_draft_v1")) {
+          setLook({
+            ...DEFAULT_LOOK,
+            ...pRes.data.prefs.look,
+            fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(pRes.data.prefs.look.fbPoster ?? {}) },
+          });
+        }
+        if (pRes.data.prefs?.voice && !window.localStorage.getItem("alice_studio_draft_v1")) {
+          setVoiceId(pRes.data.prefs.voice);
+        }
       }
       if (meRes.ok && meRes.data.wallet) {
         setWallet(meRes.data.wallet);
       }
     })();
   }, [loadJobs]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "alice_studio_draft_v1",
+        JSON.stringify({ mode, lang, voiceId, look }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [mode, lang, voiceId, look]);
 
   useEffect(() => {
     void (async () => {
@@ -650,6 +706,38 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     window.location.assign(res.data.url);
   }
 
+  async function handleOpenPostKit(id: string) {
+    setPostKitJobId(id);
+    setPostKitLoading(true);
+    setPostKitData(null);
+    const urlRes = await apiFetch<{ url: string }>(
+      `/api/jobs/${encodeURIComponent(id)}/download-url?kind=postkit`,
+    );
+    if (!urlRes.ok) {
+      setPostKitLoading(false);
+      setErrorText(formatApiError(urlRes.error.code, urlRes.error.error, urlRes.error.details));
+      return;
+    }
+    try {
+      const resp = await fetch(urlRes.data.url);
+      if (resp.ok) {
+        const parsed = (await resp.json()) as {
+          titles?: string[];
+          captions?: string[];
+          hashtags?: string[];
+          description?: string;
+          title?: string;
+          hook?: string;
+        };
+        setPostKitData(parsed);
+      }
+    } catch {
+      setErrorText("Failed to load PostKit");
+    } finally {
+      setPostKitLoading(false);
+    }
+  }
+
   async function toggleEvents(id: string) {
     if (selectedJobEventsId === id) {
       setSelectedJobEventsId(null);
@@ -696,7 +784,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">{t["studio.title"]}</h1>
-            <p className="mt-0.5 text-xs text-white/55">{t["upload.resumable"]}</p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/55">
+              <span>{t["upload.resumable"]}</span>
+              {draftRestored ? (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                  Draft auto-saved
+                </span>
+              ) : null}
+            </div>
           </div>
           {wallet ? (
             <a
@@ -906,7 +1001,6 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   className="studio-input"
                 >
                   <option value="my">Burmese (my)</option>
-                  <option value="th">Thai (th)</option>
                   <option value="en">English (en)</option>
                 </select>
               </label>
@@ -1290,7 +1384,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </div>
           <LookEditor
             locale={locale}
-            lang={(rerenderJob.lang as "my" | "th" | "en") || "my"}
+            lang={(rerenderJob.lang as "my" | "en") || "my"}
             look={rerenderLook}
             onChange={setRerenderLook}
             fonts={fonts}
@@ -1437,13 +1531,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                       ) : null}
 
                       {job.hasPostKit ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadArtifact(job.id, "postkit")}
-                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
-                        >
-                          {t["studio.downloadPostKit"]}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenPostKit(job.id)}
+                            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/20"
+                          >
+                            Copy PostKit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadArtifact(job.id, "postkit")}
+                            className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                          >
+                            {t["studio.downloadPostKit"]}
+                          </button>
+                        </>
                       ) : null}
 
                       {job.status === "DONE" ? (
@@ -1557,6 +1660,66 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </div>
         )}
       </section>
+
+      {postKitJobId ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="studio-card max-h-[85vh] w-full max-w-xl space-y-4 overflow-y-auto border-amber-500/35 p-6">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">PostKit · Ready-to-Post Copy</h3>
+              <button
+                type="button"
+                onClick={() => setPostKitJobId(null)}
+                className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+              >
+                {t["common.close"]}
+              </button>
+            </div>
+            {postKitLoading ? (
+              <p className="text-xs text-white/60">{t["common.loading"]}</p>
+            ) : postKitData ? (
+              <div className="space-y-3 text-xs">
+                {[
+                  ...(postKitData.title ? [{ label: "Title", text: postKitData.title }] : []),
+                  ...(postKitData.hook ? [{ label: "Hook", text: postKitData.hook }] : []),
+                  ...(postKitData.description
+                    ? [{ label: "Caption / Description", text: postKitData.description }]
+                    : []),
+                  ...(postKitData.titles?.map((item, i) => ({
+                    label: `Title Option ${i + 1}`,
+                    text: item,
+                  })) ?? []),
+                  ...(postKitData.captions?.map((item, i) => ({
+                    label: `Caption Option ${i + 1}`,
+                    text: item,
+                  })) ?? []),
+                  ...(postKitData.hashtags && postKitData.hashtags.length > 0
+                    ? [{ label: "Hashtags", text: postKitData.hashtags.join(" ") }]
+                    : []),
+                ].map((entry, idx) => (
+                  <div key={idx} className="studio-subcard space-y-1.5 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white/60">{entry.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(entry.text);
+                          setInfoText(`${entry.label}: ${t["common.copied"]}`);
+                        }}
+                        className="studio-btn-secondary !px-2 py-0.5 !text-[11px]"
+                      >
+                        {t["common.copy"]}
+                      </button>
+                    </div>
+                    <p className="whitespace-pre-wrap text-white/90">{entry.text}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-rose-300">PostKit unavailable</p>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

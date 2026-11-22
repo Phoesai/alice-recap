@@ -165,7 +165,7 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
     const backup: TranslateAdapter = {
       id: "groq",
       async translate(input) {
-        return { segments: input.segments.map((s) => ({ ...s, translated: `TH:${s.text}` })) };
+        return { segments: input.segments.map((s) => ({ ...s, translated: `EN:${s.text}` })) };
       },
       async healthCheck() {
         return { ok: true };
@@ -181,12 +181,12 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
 
     const out = await registry.translate({
       segments: [{ start: 0, end: 2, text: "Hello" }],
-      from: "en",
-      to: "th",
+      from: "my",
+      to: "en",
     });
     expect(out.provider).toBe("groq");
     expect(out.fallback?.reason).toBe("RATE_LIMITED_PROVIDER");
-    expect(out.segments[0]?.translated).toBe("TH:Hello");
+    expect(out.segments[0]?.translated).toBe("EN:Hello");
   });
 
   it("enforces BYOK isolation for MANUAL mode when AI_MOCK=false", async () => {

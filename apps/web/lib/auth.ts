@@ -288,6 +288,39 @@ export function sanitizeRedirectPath(raw: string | null | undefined): string {
   return raw;
 }
 
+export function resolveAppBaseUrl(request: NextRequest, configuredAppUrl: string): string {
+  const cleanConfigured = configuredAppUrl.replace(/\/$/, "");
+  if (
+    cleanConfigured &&
+    !cleanConfigured.includes("localhost") &&
+    !cleanConfigured.includes("127.0.0.1")
+  ) {
+    return cleanConfigured;
+  }
+  const renderUrl = process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/$/, "");
+  if (renderUrl) return renderUrl;
+
+  const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = fwdHost || request.headers.get("host")?.trim();
+  if (host && !host.startsWith("localhost") && !host.startsWith("127.0.0.1")) {
+    const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+    return `${proto}://${host}`;
+  }
+  try {
+    const reqUrl = new URL(request.url);
+    if (
+      reqUrl.hostname &&
+      reqUrl.hostname !== "localhost" &&
+      reqUrl.hostname !== "127.0.0.1"
+    ) {
+      return reqUrl.origin;
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return cleanConfigured || "http://localhost:3000";
+}
+
 export function signOAuthCookie(payload: OAuthStatePayload): string {
   const data = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = createHmac("sha256", env().SESSION_SECRET).update(data).digest("base64url");

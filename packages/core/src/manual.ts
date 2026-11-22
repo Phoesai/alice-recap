@@ -44,7 +44,7 @@ export function buildManualGeminiPrompt(params: {
   jsonSchema: Record<string, unknown>;
   input: { segments: Array<{ i: number; start: number; end: number; text: string }> };
 } {
-  const maxChars = params.targetLang === "my" || params.targetLang === "th" ? 35 : 42;
+  const maxChars = params.targetLang === "my" ? 35 : 42;
   const styleText =
     params.style === "recap"
       ? "Write natural, engaging narration phrasing suitable for video recaps."

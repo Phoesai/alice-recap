@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 const reqSchema = z.object({
   jobId: z.string().trim().min(1).optional(),
-  targetLang: z.enum(["my", "th", "en"]).default("my"),
+  targetLang: z.enum(["my", "en"]).default("my"),
   style: z.enum(["recap", "literal"]).default("literal"),
   segments: z
     .array(

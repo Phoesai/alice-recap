@@ -1,9 +1,8 @@
 import my from "@alice/core/i18n/my.json";
 import en from "@alice/core/i18n/en.json";
-import th from "@alice/core/i18n/th.json";
 import { type Locale } from "@alice/core/i18n";
 
-const DICTIONARIES = { my, en, th } as const;
+const DICTIONARIES = { my, en } as const;
 
 type Dictionary = (typeof DICTIONARIES)[Locale];
 

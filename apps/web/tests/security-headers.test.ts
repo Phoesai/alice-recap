@@ -71,10 +71,10 @@ describe("rate limiter", () => {
 });
 
 describe("i18n", () => {
-  it("translates known keys in all three locales", () => {
+  it("translates known keys in Myanmar and English locales", () => {
     expect(translate("my", "app.name")).toBe("ALICE Recap");
     expect(translate("en", "upload.audioOnly")).toContain("audio only");
-    expect(translate("th", "credit.balance")).toBe("เครดิตคงเหลือ");
+    expect(translate("my", "credit.balance")).toBe("လက်ကျန် Credit");
   });
 
   it("interpolates variables", () => {

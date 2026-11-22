@@ -23,7 +23,7 @@ describe("Landing Page Demo Showcase Assets & Voice API", () => {
   });
 
   it("serves playable demo audio from GET /api/demo/voice across showcase voices", async () => {
-    for (const voiceId of ["my-nilar", "my-thiha", "th-premwadee", "en-jenny"]) {
+    for (const voiceId of ["my-nilar", "my-thiha", "en-jenny", "en-guy"]) {
       const res = await demoVoiceGET(
         new NextRequest(`http://localhost:3000/api/demo/voice?voiceId=${voiceId}`),
       );

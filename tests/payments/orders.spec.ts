@@ -95,7 +95,11 @@ describe("M5 Payments, Proof Upload, Double-Approval Guard, Reject, & Stripe Web
 
     const cfgRes = await payConfigGET();
     expect(cfgRes.status).toBe(200);
-    expect((await cfgRes.json()).kpay.qrDataUrl).toContain("data:image/svg+xml;base64,");
+    const cfgJson = await cfgRes.json();
+    expect(cfgJson.kpay.qrDataUrl).toContain("data:image/svg+xml;base64,");
+    expect(cfgJson.ayapay.qrDataUrl).toContain("data:image/svg+xml;base64,");
+    expect(cfgJson.mmqr.qrDataUrl).toContain("data:image/svg+xml;base64,");
+    expect(cfgJson.wavemoney.qrDataUrl).toContain("data:image/svg+xml;base64,");
 
     // 1. Create order (ignores any client-supplied amountMinor!)
     const createRes = await ordersPOST(
@@ -104,7 +108,7 @@ describe("M5 Payments, Proof Upload, Double-Approval Guard, Reject, & Stripe Web
         headers: { ...buyerHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({
           planId: "standard",
-          method: "KPAY",
+          method: "MMQR",
           currency: "MMK",
           amountMinor: 1, // ignored per N3
         }),
@@ -229,7 +233,7 @@ describe("M5 Payments, Proof Upload, Double-Approval Guard, Reject, & Stripe Web
       new NextRequest("http://localhost:3000/api/orders", {
         method: "POST",
         headers: buyerHeaders,
-        body: JSON.stringify({ planId: "starter", method: "WAVEPAY", currency: "MMK" }),
+        body: JSON.stringify({ planId: "starter", method: "AYAPAY", currency: "MMK" }),
       }),
     );
     const { order } = (await createRes.json()) as { order: { id: string } };

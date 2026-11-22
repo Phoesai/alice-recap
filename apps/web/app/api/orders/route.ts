@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 
 const createOrderSchema = z.object({
   planId: z.string().trim().min(1).max(40),
-  method: z.enum(["KPAY", "WAVEPAY", "THAIQR", "STRIPE"]),
-  currency: z.enum(["MMK", "THB", "USD"]).default("MMK"),
+  method: z.enum(["KPAY", "AYAPAY", "MMQR", "WAVEPAY", "STRIPE"]),
+  currency: z.enum(["MMK", "USD"]).default("MMK"),
 });
 
 export async function GET(request: NextRequest) {

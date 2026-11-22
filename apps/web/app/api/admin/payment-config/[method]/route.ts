@@ -9,13 +9,18 @@ import { getPaymentSettings } from "@/lib/payments";
 
 export const dynamic = "force-dynamic";
 
-const VALID_METHODS = new Set(["kpay", "wavepay", "thaiqr", "stripe", "mock"]);
+const VALID_METHODS = new Set(["kpay", "ayapay", "mmqr", "wavemoney", "wavepay", "stripe", "mock"]);
+
+function normalizeMethodKey(raw: string): string {
+  const lower = raw.toLowerCase();
+  return lower === "wavepay" ? "wavemoney" : lower;
+}
 
 const manualPatchSchema = z.object({
   enabled: z.boolean().optional(),
   accountName: z.string().trim().max(120).optional(),
   phone: z.string().trim().max(60).optional(),
-  qrPath: z.string().trim().max(200_000).nullable().optional(),
+  qrPath: z.string().trim().max(800_000).nullable().optional(),
   mock: z.boolean().optional(),
 });
 
@@ -26,15 +31,16 @@ export async function GET(
   try {
     await requireAdmin(request);
     const { method } = await context.params;
-    const key = method.toLowerCase();
-    if (!VALID_METHODS.has(key)) {
+    const rawKey = method.toLowerCase();
+    if (!VALID_METHODS.has(rawKey)) {
       throw new ApiError("NOT_FOUND", "Unknown payment method.");
     }
+    const key = normalizeMethodKey(rawKey);
     const cfg = await getPaymentSettings();
     const value =
       key === "mock"
         ? { mock: cfg.mock }
-        : cfg[key as "kpay" | "wavepay" | "thaiqr" | "stripe"];
+        : cfg[key as "kpay" | "ayapay" | "mmqr" | "wavemoney" | "stripe"];
 
     return NextResponse.json({ method: key, config: value }, { status: 200 });
   } catch (err) {
@@ -50,10 +56,11 @@ export async function PUT(
     verifyCsrf(request);
     const admin = await requireAdmin(request);
     const { method } = await context.params;
-    const key = method.toLowerCase();
-    if (!VALID_METHODS.has(key)) {
+    const rawKey = method.toLowerCase();
+    if (!VALID_METHODS.has(rawKey)) {
       throw new ApiError("NOT_FOUND", "Unknown payment method.");
     }
+    const key = normalizeMethodKey(rawKey);
 
     const body = await parseJson(request, manualPatchSchema);
     const current = await getPaymentSettings();
@@ -63,7 +70,7 @@ export async function PUT(
     } else if (key === "stripe") {
       current.stripe = { enabled: Boolean(body.enabled ?? current.stripe.enabled) };
     } else {
-      const mKey = key as "kpay" | "wavepay" | "thaiqr";
+      const mKey = key as "kpay" | "ayapay" | "mmqr" | "wavemoney";
       current[mKey] = {
         enabled: body.enabled ?? current[mKey].enabled,
         accountName: body.accountName ?? current[mKey].accountName,

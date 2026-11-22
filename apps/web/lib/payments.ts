@@ -19,8 +19,9 @@ export type ManualPayConfig = {
 
 export type PaymentSettings = {
   kpay: ManualPayConfig;
-  wavepay: ManualPayConfig;
-  thaiqr: ManualPayConfig;
+  ayapay: ManualPayConfig;
+  mmqr: ManualPayConfig;
+  wavemoney: ManualPayConfig;
   stripe: { enabled: boolean };
   mock: boolean;
 };
@@ -32,8 +33,9 @@ export type PricingSettings = {
 
 const DEFAULT_PAYMENTS: PaymentSettings = {
   kpay: { enabled: true, qrPath: null, accountName: "ALICE Studio", phone: "09-000-000-000" },
-  wavepay: { enabled: true, qrPath: null, accountName: "ALICE Studio", phone: "09-000-000-000" },
-  thaiqr: { enabled: true, qrPath: null, accountName: "ALICE Studio", phone: "080-000-0000" },
+  ayapay: { enabled: true, qrPath: null, accountName: "ALICE Studio", phone: "09-000-000-000" },
+  mmqr: { enabled: true, qrPath: null, accountName: "ALICE Studio", phone: "MMQR Merchant" },
+  wavemoney: { enabled: true, qrPath: null, accountName: "ALICE Studio", phone: "09-000-000-000" },
   stripe: { enabled: false },
   mock: false,
 };
@@ -45,13 +47,15 @@ const DEFAULT_PRICING: PricingSettings = {
 
 export async function getPaymentSettings(): Promise<PaymentSettings> {
   const row = await prisma.setting.findUnique({ where: { key: "payments" } });
-  const val = (row?.value ?? {}) as Partial<PaymentSettings>;
+  const raw = (row?.value ?? {}) as Record<string, unknown>;
+  const legacyWave = (raw.wavemoney ?? raw.wavepay ?? {}) as Partial<ManualPayConfig>;
   return {
-    kpay: { ...DEFAULT_PAYMENTS.kpay, ...(val.kpay ?? {}) },
-    wavepay: { ...DEFAULT_PAYMENTS.wavepay, ...(val.wavepay ?? {}) },
-    thaiqr: { ...DEFAULT_PAYMENTS.thaiqr, ...(val.thaiqr ?? {}) },
-    stripe: { ...DEFAULT_PAYMENTS.stripe, ...(val.stripe ?? {}) },
-    mock: Boolean(val.mock) || env().PAYMENTS_MOCK,
+    kpay: { ...DEFAULT_PAYMENTS.kpay, ...((raw.kpay as Partial<ManualPayConfig>) ?? {}) },
+    ayapay: { ...DEFAULT_PAYMENTS.ayapay, ...((raw.ayapay as Partial<ManualPayConfig>) ?? {}) },
+    mmqr: { ...DEFAULT_PAYMENTS.mmqr, ...((raw.mmqr as Partial<ManualPayConfig>) ?? {}) },
+    wavemoney: { ...DEFAULT_PAYMENTS.wavemoney, ...legacyWave },
+    stripe: { ...DEFAULT_PAYMENTS.stripe, ...((raw.stripe as { enabled?: boolean }) ?? {}) },
+    mock: Boolean(raw.mock) || env().PAYMENTS_MOCK,
   };
 }
 
@@ -65,25 +69,27 @@ export async function getPricingSettings(): Promise<PricingSettings> {
 }
 
 export function buildPublicPaymentConfig(cfg: PaymentSettings, amountLabel?: string) {
-  const mk = (method: "KPAY" | "WAVEPAY" | "THAIQR", c: ManualPayConfig) => ({
+  const mk = (method: "KPAY" | "AYAPAY" | "MMQR" | "WAVEPAY", c: ManualPayConfig) => ({
     enabled: c.enabled,
     accountName: c.accountName,
     phone: c.phone,
     qrPath: c.qrPath,
-    qrDataUrl: c.qrPath && c.qrPath.startsWith("data:")
-      ? c.qrPath
-      : buildPaymentQrSvgDataUrl({
-          method,
-          accountName: c.accountName,
-          phone: c.phone,
-          amountLabel,
-        }),
+    qrDataUrl:
+      c.qrPath && c.qrPath.startsWith("data:")
+        ? c.qrPath
+        : buildPaymentQrSvgDataUrl({
+            method,
+            accountName: c.accountName,
+            phone: c.phone,
+            amountLabel,
+          }),
   });
 
   return {
     kpay: mk("KPAY", cfg.kpay),
-    wavepay: mk("WAVEPAY", cfg.wavepay),
-    thaiqr: mk("THAIQR", cfg.thaiqr),
+    ayapay: mk("AYAPAY", cfg.ayapay),
+    mmqr: mk("MMQR", cfg.mmqr),
+    wavemoney: mk("WAVEPAY", cfg.wavemoney),
     stripe: { enabled: cfg.stripe.enabled },
     mock: cfg.mock,
   };
@@ -93,10 +99,12 @@ export function isMethodEnabled(cfg: PaymentSettings, method: PayMethodCode): bo
   switch (method) {
     case "KPAY":
       return cfg.kpay.enabled;
+    case "AYAPAY":
+      return cfg.ayapay.enabled;
+    case "MMQR":
+      return cfg.mmqr.enabled;
     case "WAVEPAY":
-      return cfg.wavepay.enabled;
-    case "THAIQR":
-      return cfg.thaiqr.enabled;
+      return cfg.wavemoney.enabled;
     case "STRIPE":
       return cfg.stripe.enabled;
   }
@@ -116,20 +124,28 @@ export function methodInstructions(
       instructions: `Transfer ${order.amountMinor} ${order.currency} via KBZPay and upload screenshot with reference.`,
     };
   }
-  if (method === "WAVEPAY") {
+  if (method === "AYAPAY") {
     return {
-      qrDataUrl: publicCfg.wavepay.qrDataUrl,
-      accountName: publicCfg.wavepay.accountName,
-      phone: publicCfg.wavepay.phone,
-      instructions: `Transfer ${order.amountMinor} ${order.currency} via WavePay and upload screenshot with reference.`,
+      qrDataUrl: publicCfg.ayapay.qrDataUrl,
+      accountName: publicCfg.ayapay.accountName,
+      phone: publicCfg.ayapay.phone,
+      instructions: `Transfer ${order.amountMinor} ${order.currency} via AYA Pay and upload screenshot with reference.`,
     };
   }
-  if (method === "THAIQR") {
+  if (method === "MMQR") {
     return {
-      qrDataUrl: publicCfg.thaiqr.qrDataUrl,
-      accountName: publicCfg.thaiqr.accountName,
-      phone: publicCfg.thaiqr.phone,
-      instructions: `Scan Thai QR (PromptPay) for ${order.amountMinor} ${order.currency} and upload slip.`,
+      qrDataUrl: publicCfg.mmqr.qrDataUrl,
+      accountName: publicCfg.mmqr.accountName,
+      phone: publicCfg.mmqr.phone,
+      instructions: `Scan MMQR to pay ${order.amountMinor} ${order.currency} and upload slip screenshot.`,
+    };
+  }
+  if (method === "WAVEPAY") {
+    return {
+      qrDataUrl: publicCfg.wavemoney.qrDataUrl,
+      accountName: publicCfg.wavemoney.accountName,
+      phone: publicCfg.wavemoney.phone,
+      instructions: `Transfer ${order.amountMinor} ${order.currency} via Wave Money and upload screenshot with reference.`,
     };
   }
   return {
