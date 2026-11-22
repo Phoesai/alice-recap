@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { checkJobAdmission, creditsForJob, minutesForCredits } from "../src/credit.js";
+import {
+  checkJobAdmission,
+  creditsForJob,
+  isAdminEmail,
+  isUnlimitedAdmin,
+  minutesForCredits,
+} from "../src/credit.js";
 
 describe("creditsForJob", () => {
   it("charges 1 credit per started minute", () => {
@@ -58,5 +64,24 @@ describe("checkJobAdmission", () => {
   it("free plan respects the daily job cap", () => {
     const r = checkJobAdmission({ ...base, planId: "free", mode: "MANUAL", dailyJobsCount: 3 });
     expect(r).toMatchObject({ ok: false, code: "DAILY_LIMIT_REACHED" });
+  });
+  it("ADMIN accounts bypass credits, plan lock, daily quota, and concurrency caps", () => {
+    const r = checkJobAdmission({
+      role: "ADMIN",
+      credits: 0,
+      cost: 500,
+      planId: "free",
+      dailyJobsCount: 99,
+      freeJobsPerDay: 3,
+      concurrentJobs: 50,
+      maxConcurrentJobs: 2,
+      mode: "PRO",
+    });
+    expect(r).toEqual({ ok: true });
+    expect(isAdminEmail("Starex9848@gmail.com")).toBe(true);
+    expect(isAdminEmail("phoesai999@gmail.com")).toBe(true);
+    expect(isAdminEmail("random@example.com")).toBe(false);
+    expect(isUnlimitedAdmin({ role: "ADMIN" })).toBe(true);
+    expect(isUnlimitedAdmin({ role: "USER" })).toBe(false);
   });
 });

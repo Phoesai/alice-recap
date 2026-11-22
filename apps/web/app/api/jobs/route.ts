@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
-import { creditsForJob, checkJobAdmission } from "@alice/core/credit";
+import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import { isAllowedSourceUrl, CHUNK_SIZE } from "@alice/core/upload";
@@ -82,7 +82,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const maxLenMin = ctx.wallet.maxLenMin;
+    const isAdminUser = isUnlimitedAdmin(ctx.user);
+    const maxLenMin = isAdminUser
+      ? Math.max(ctx.wallet.maxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
+      : ctx.wallet.maxLenMin;
     if (body.sourceSeconds && body.sourceSeconds > maxLenMin * 60) {
       throw new ApiError("PLAN_LIMIT_VIDEO_LENGTH", `Video exceeds ${maxLenMin} minute limit.`, {
         max: maxLenMin,
@@ -111,11 +114,12 @@ export async function POST(request: NextRequest) {
       });
 
       const cost =
-        body.mode === "MANUAL"
+        isUnlimitedAdmin(freshUser) || body.mode === "MANUAL"
           ? 0
           : creditsForJob(body.sourceSeconds ?? 60, body.mode);
 
       const admission = checkJobAdmission({
+        role: freshUser.role,
         credits: freshUser.credits,
         cost,
         planId: freshUser.planId,

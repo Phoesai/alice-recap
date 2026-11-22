@@ -22,6 +22,7 @@ type MeData = {
     maxLenMin: number;
     manualOnly: boolean;
     perDay: number | null;
+    unlimited?: boolean;
   } | null;
 };
 
@@ -115,7 +116,11 @@ export function AccountPanel({ locale }: { locale: Locale }) {
               {t["credit.balance"]}
             </p>
             <p className="mt-1 text-base font-semibold tabular-nums text-white">
-              {me.user.credits} {t["common.credits"]}
+              {me.wallet?.unlimited || me.user.role === "ADMIN" ? (
+                <span className="text-emerald-300">∞ {t["admin.adminUnlimitedBadge"]}</span>
+              ) : (
+                `${me.user.credits} ${t["common.credits"]}`
+              )}
             </p>
           </div>
           <div className="studio-subcard p-3.5">

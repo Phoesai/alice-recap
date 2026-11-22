@@ -31,6 +31,7 @@ import { GET as adminPricingGET, PUT as adminPricingPUT } from "@/app/api/admin/
 import { PUT as adminPayConfigPUT } from "@/app/api/admin/payment-config/[method]/route";
 import { GET as adminFunnelGET } from "@/app/api/admin/funnel/route";
 import { GET as adminAuditGET } from "@/app/api/admin/audit/route";
+import { DELETE as adminLoginsDELETE, GET as adminLoginsGET } from "@/app/api/admin/logins/route";
 import { GET as meGET } from "@/app/api/auth/me/route";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
 
@@ -285,6 +286,24 @@ describe("IDOR & admin access control (§15.3(3))", () => {
         adminFunnelGET(
           new NextRequest("http://localhost:3000/api/admin/funnel", {
             headers: { Cookie: `${SESSION_COOKIE}=${userSession}` },
+          }),
+        ),
+      () =>
+        adminLoginsGET(
+          new NextRequest("http://localhost:3000/api/admin/logins", {
+            headers: { Cookie: `${SESSION_COOKIE}=${userSession}` },
+          }),
+        ),
+      () =>
+        adminLoginsDELETE(
+          new NextRequest("http://localhost:3000/api/admin/logins", {
+            method: "DELETE",
+            headers: {
+              "Content-Type": "application/json",
+              Cookie: `${SESSION_COOKIE}=${userSession}; ${CSRF_COOKIE}=${CSRF}`,
+              [CSRF_HEADER]: CSRF,
+            },
+            body: JSON.stringify({ sessionId: "fake" }),
           }),
         ),
     ]) {

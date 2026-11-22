@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { type NextRequest, type NextResponse } from "next/server";
 import { prisma } from "@alice/db";
+import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { env } from "@/lib/env";
 import { clientIpFromHeaders } from "@/lib/rate-limit";
@@ -34,6 +35,7 @@ export type WalletSummary = {
   maxLenMin: number;
   manualOnly: boolean;
   perDay: number | null;
+  unlimited: boolean;
 };
 
 export type SystemFlags = {
@@ -133,6 +135,7 @@ export async function getAuthContext(request: NextRequest | Request): Promise<Au
   }
 
   const plan = await prisma.plan.findUnique({ where: { id: session.user.planId } });
+  const unlimited = isUnlimitedAdmin(session.user);
 
   return {
     sessionId: session.id,
@@ -140,9 +143,12 @@ export async function getAuthContext(request: NextRequest | Request): Promise<Au
     wallet: {
       credits: session.user.credits,
       planId: session.user.planId,
-      maxLenMin: plan?.maxLenMin ?? 10,
-      manualOnly: plan?.manualOnly ?? true,
-      perDay: plan?.perDay ?? 3,
+      maxLenMin: unlimited
+        ? Math.max(plan?.maxLenMin ?? 15, ADMIN_UNLIMITED_MAX_LEN_MIN)
+        : (plan?.maxLenMin ?? 10),
+      manualOnly: unlimited ? false : (plan?.manualOnly ?? true),
+      perDay: unlimited ? null : (plan?.perDay ?? 3),
+      unlimited,
     },
   };
 }
@@ -217,6 +223,51 @@ export function clearAuthCookies(
   });
   response.cookies.set(CSRF_COOKIE, randomToken(32), csrfCookieOptions(isSecure));
   return response;
+}
+
+export type AuthLogAction =
+  | "auth:login"
+  | "auth:login_google"
+  | "auth:login_failed"
+  | "auth:register"
+  | "auth:logout"
+  | "auth:telegram_pair";
+
+export async function recordAuthLog(params: {
+  step: AuthLogAction;
+  userId?: string | null;
+  email?: string | null;
+  method: "password" | "google" | "telegram" | "session";
+  role?: "USER" | "ADMIN" | null;
+  success: boolean;
+  reason?: string;
+  deviceId?: string | null;
+  deviceFp?: string | null;
+  request?: NextRequest | Request;
+}): Promise<void> {
+  try {
+    const ip = params.request ? clientIpFromHeaders(params.request.headers) : null;
+    const userAgent = params.request?.headers.get("user-agent")?.slice(0, 255) ?? null;
+    await prisma.funnelEvent.create({
+      data: {
+        userId: params.userId ?? null,
+        step: params.step,
+        meta: {
+          email: params.email ?? null,
+          method: params.method,
+          role: params.role ?? null,
+          success: params.success,
+          ...(params.reason ? { reason: params.reason } : {}),
+          ...(ip ? { ip } : {}),
+          ...(userAgent ? { userAgent } : {}),
+          ...(params.deviceId ? { deviceId: params.deviceId } : {}),
+          ...(params.deviceFp ? { deviceFp: params.deviceFp } : {}),
+        },
+      },
+    });
+  } catch {
+    // Non-blocking audit log write
+  }
 }
 
 // ── Google OAuth signed PKCE state cookie ────────────────────────────────

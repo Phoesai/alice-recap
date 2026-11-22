@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import { prisma } from "@alice/db";
-import { checkJobAdmission, creditsForJob } from "@alice/core/credit";
+import {
+  ADMIN_UNLIMITED_MAX_LEN_MIN,
+  checkJobAdmission,
+  creditsForJob,
+  isUnlimitedAdmin,
+} from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import { isAllowedSourceUrl } from "@alice/core/upload";
@@ -127,7 +132,7 @@ export async function completeTelegramPairing(params: {
   }
 
   const currentPrefs = (user.prefs as Record<string, unknown> | null) ?? {};
-  const defaultMode = user.planId === "free" ? "MANUAL" : "PRO";
+  const defaultMode = isUnlimitedAdmin(user) || user.planId !== "free" ? "PRO" : "MANUAL";
   const defaultLang = user.locale === "th" || user.locale === "en" ? user.locale : "my";
   const linkedAt = new Date().toISOString();
 
@@ -172,6 +177,23 @@ export async function completeTelegramPairing(params: {
       } satisfies TelegramChatRecord,
     },
   });
+
+  await prisma.funnelEvent
+    .create({
+      data: {
+        userId: user.id,
+        step: "auth:telegram_pair",
+        meta: {
+          email: user.email,
+          method: "telegram",
+          role: user.role,
+          success: true,
+          chatId: params.chatId,
+          username: params.username ?? null,
+        },
+      },
+    })
+    .catch(() => {});
 
   return {
     ok: true,
@@ -333,9 +355,12 @@ export async function createTelegramSyncedJob(opts: {
       if (!freshUser) throw new ApiError("AUTH_REQUIRED");
       if (freshUser.banned) throw new ApiError("ACCOUNT_BANNED");
 
+      const adminUnlimited = isUnlimitedAdmin(freshUser);
       const plan = await tx.plan.findUnique({ where: { id: freshUser.planId } });
       const freeJobsPerDay = plan?.perDay ?? cfg.FREE_JOBS_PER_DAY;
-      const maxLenMin = plan?.maxLenMin ?? cfg.MAX_VIDEO_MINUTES;
+      const maxLenMin = adminUnlimited
+        ? Math.max(plan?.maxLenMin ?? 15, ADMIN_UNLIMITED_MAX_LEN_MIN)
+        : (plan?.maxLenMin ?? cfg.MAX_VIDEO_MINUTES);
 
       if (opts.sourceSeconds && opts.sourceSeconds > maxLenMin * 60) {
         throw new ApiError("PLAN_LIMIT_VIDEO_LENGTH", `Video exceeds ${maxLenMin} min limit.`, {
@@ -346,7 +371,7 @@ export async function createTelegramSyncedJob(opts: {
       const rawPrefs = (freshUser.prefs as Record<string, unknown> | null) ?? {};
       const tgPrefs = readTelegramPrefs(rawPrefs);
       const effectiveMode =
-        opts.mode ?? tgPrefs?.mode ?? (freshUser.planId === "free" ? "MANUAL" : "PRO");
+        opts.mode ?? tgPrefs?.mode ?? (adminUnlimited || freshUser.planId !== "free" ? "PRO" : "MANUAL");
       const effectiveLang =
         opts.lang ??
         tgPrefs?.lang ??
@@ -371,11 +396,12 @@ export async function createTelegramSyncedJob(opts: {
       });
 
       const cost =
-        effectiveMode === "MANUAL"
+        adminUnlimited || effectiveMode === "MANUAL"
           ? 0
           : creditsForJob(opts.sourceSeconds ?? 60, effectiveMode);
 
       const admission = checkJobAdmission({
+        role: freshUser.role,
         credits: freshUser.credits,
         cost,
         planId: freshUser.planId,

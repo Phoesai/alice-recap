@@ -48,6 +48,7 @@ export async function GET(request: NextRequest) {
         limits: {
           planId: ctx.wallet.planId,
           manualOnly: ctx.wallet.manualOnly,
+          unlimited: ctx.wallet.unlimited,
           freeMaxMinutes: ctx.wallet.maxLenMin,
           freeJobsPerDay: ctx.wallet.perDay ?? pricing.freeJobsPerDay ?? env().FREE_JOBS_PER_DAY,
           usedToday,

@@ -9,6 +9,7 @@ import { IconShield } from "./Icons";
 
 type AdminTab =
   | "overview"
+  | "logins"
   | "users"
   | "jobs"
   | "orders"
@@ -106,7 +107,48 @@ type AdminUser = {
   banned?: boolean;
   beta?: boolean;
   jobsCount?: number;
+  lastLoginIp?: string | null;
   lastSeenAt?: string;
+};
+
+type LoginLogSummary = {
+  activeSessions: number;
+  logins24h: number;
+  failed24h: number;
+  uniqueUsers24h: number;
+};
+
+type ActiveSessionRow = {
+  id: string;
+  userId: string;
+  email: string;
+  name: string | null;
+  role: "USER" | "ADMIN";
+  planId: string;
+  banned: boolean;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+};
+
+type LoginEventRow = {
+  id: string;
+  step: string;
+  userId: string | null;
+  email: string | null;
+  name: string | null;
+  role: "USER" | "ADMIN" | null;
+  planId: string | null;
+  banned: boolean;
+  method: string;
+  success: boolean;
+  reason: string | null;
+  ip: string | null;
+  userAgent: string | null;
+  deviceId: string | null;
+  chatId: string | null;
+  at: string;
 };
 
 type UserLedgerEntry = {
@@ -196,6 +238,11 @@ export function AdminPanel({ locale }: { locale: Locale }) {
   const [payCfg, setPayCfg] = useState<PaymentConfigPayload | null>(null);
   const [funnel, setFunnel] = useState<FunnelData | null>(null);
   const [auditItems, setAuditItems] = useState<AuditItem[]>([]);
+  const [loginSummary, setLoginSummary] = useState<LoginLogSummary | null>(null);
+  const [loginSessions, setLoginSessions] = useState<ActiveSessionRow[]>([]);
+  const [loginEvents, setLoginEvents] = useState<LoginEventRow[]>([]);
+  const [loginSearch, setLoginSearch] = useState("");
+  const [loginTypeFilter, setLoginTypeFilter] = useState<"all" | "success" | "failed">("all");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [savedText, setSavedText] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -279,11 +326,27 @@ export function AdminPanel({ locale }: { locale: Locale }) {
     if (res.ok) setAuditItems(res.data.items);
   }, []);
 
+  const loadLogins = useCallback(async () => {
+    const params = new URLSearchParams({ type: loginTypeFilter, limit: "120" });
+    if (loginSearch.trim()) params.set("q", loginSearch.trim());
+    const res = await apiFetch<{
+      summary: LoginLogSummary;
+      sessions: ActiveSessionRow[];
+      events: LoginEventRow[];
+    }>(`/api/admin/logins?${params.toString()}`);
+    if (res.ok) {
+      setLoginSummary(res.data.summary);
+      setLoginSessions(res.data.sessions);
+      setLoginEvents(res.data.events);
+    }
+  }, [loginSearch, loginTypeFilter]);
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
 
   useEffect(() => {
+    if (tab === "logins") void loadLogins();
     if (tab === "orders") void loadOrders();
     if (tab === "users") void loadUsers(userSearch);
     if (tab === "jobs") void loadJobs();
@@ -294,6 +357,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
     if (tab === "audit") void loadAudit();
   }, [
     tab,
+    loadLogins,
     loadOrders,
     loadUsers,
     loadJobs,
@@ -487,6 +551,22 @@ export function AdminPanel({ locale }: { locale: Locale }) {
     }
   }
 
+  async function handleRevokeSession(sessionId: string) {
+    setErrorText(null);
+    setSavedText(null);
+    const res = await apiFetch<{ ok: boolean; revoked: boolean }>("/api/admin/logins", {
+      method: "DELETE",
+      body: JSON.stringify({ sessionId }),
+    });
+    if (!res.ok) {
+      const msg = translate(locale, `errors.${res.error.code}`);
+      setErrorText(msg.startsWith("errors.") ? res.error.error : msg);
+      return;
+    }
+    setSavedText(`Session revoked`);
+    await loadLogins();
+  }
+
   async function handleTestAsUser() {
     setErrorText(null);
     const res = await apiFetch<{ ok: boolean }>("/api/admin/system/test-as-user", {
@@ -518,6 +598,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
 
   const tabs = [
     { id: "overview", key: "admin.overviewTab" },
+    { id: "logins", key: "admin.loginsTab" },
     { id: "users", key: "admin.usersTab" },
     { id: "jobs", key: "admin.jobsTab" },
     { id: "orders", key: "admin.orders" },
@@ -666,6 +747,190 @@ export function AdminPanel({ locale }: { locale: Locale }) {
         </>
       ) : null}
 
+      {tab === "logins" ? (
+        <section className="space-y-6">
+          {loginSummary ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <div className="studio-card p-4">
+                <p className="text-xs text-white/50">{t["admin.activeSessions"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-emerald-300">
+                  {loginSummary.activeSessions}
+                </p>
+              </div>
+              <div className="studio-card p-4">
+                <p className="text-xs text-white/50">{t["admin.logins24h"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-white">
+                  {loginSummary.logins24h}
+                </p>
+              </div>
+              <div className="studio-card p-4">
+                <p className="text-xs text-white/50">{t["admin.uniqueUsers24h"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-sky-300">
+                  {loginSummary.uniqueUsers24h}
+                </p>
+              </div>
+              <div className="studio-card p-4">
+                <p className="text-xs text-white/50">{t["admin.failedLogins24h"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-300">
+                  {loginSummary.failed24h}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="search"
+              value={loginSearch}
+              onChange={(e) => setLoginSearch(e.target.value)}
+              placeholder={t["admin.searchLogins"]}
+              className="studio-input !w-full !max-w-sm !py-1.5 !text-xs"
+            />
+            {(
+              [
+                { id: "all", label: t["admin.filterAll"] },
+                { id: "success", label: t["admin.filterSuccess"] },
+                { id: "failed", label: t["admin.filterFailed"] },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setLoginTypeFilter(f.id)}
+                className={`rounded-xl border px-3 py-1.5 font-medium transition ${
+                  loginTypeFilter === f.id
+                    ? "border-rose-500/60 bg-rose-500/20 text-white"
+                    : "border-white/10 bg-black/40 text-white/60 hover:text-white"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            <h2 className="text-sm font-semibold text-white">{t["admin.activeSessions"]}</h2>
+            <div className="studio-card overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 bg-white/[0.03] text-white/50">
+                    <tr>
+                      <th className="px-4 py-3">Account</th>
+                      <th className="px-4 py-3">Role / Plan</th>
+                      <th className="px-4 py-3">IP</th>
+                      <th className="px-4 py-3">Device / Browser</th>
+                      <th className="px-4 py-3">Signed In</th>
+                      <th className="px-4 py-3">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05]">
+                    {loginSessions.map((s) => (
+                      <tr key={s.id} className="hover:bg-white/[0.02]">
+                        <td className="px-4 py-3 text-white">
+                          <div className="font-medium">{s.email}</div>
+                          {s.name ? <div className="text-[11px] text-white/45">{s.name}</div> : null}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                              s.role === "ADMIN"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-white/10 text-white/70"
+                            }`}
+                          >
+                            {s.role}
+                          </span>{" "}
+                          <span className="uppercase text-white/50">{s.planId}</span>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-white/80">{s.ip ?? "—"}</td>
+                        <td className="max-w-xs truncate px-4 py-3 text-white/60" title={s.userAgent ?? ""}>
+                          {s.userAgent ?? "—"}
+                        </td>
+                        <td className="px-4 py-3 text-white/60">
+                          {new Date(s.createdAt).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3">
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeSession(s.id)}
+                            className="rounded-lg border border-rose-500/35 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                          >
+                            {t["admin.revokeSession"]}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h2 className="text-sm font-semibold text-white">{t["admin.loginHistory"]}</h2>
+            <div className="studio-card overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 bg-white/[0.03] text-white/50">
+                    <tr>
+                      <th className="px-4 py-3">Time</th>
+                      <th className="px-4 py-3">Account</th>
+                      <th className="px-4 py-3">Event</th>
+                      <th className="px-4 py-3">Method</th>
+                      <th className="px-4 py-3">IP</th>
+                      <th className="px-4 py-3">Browser / Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05]">
+                    {loginEvents.map((ev) => (
+                      <tr key={ev.id} className="hover:bg-white/[0.02]">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-white/60">
+                          {new Date(ev.at).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-2.5 text-white">
+                          <span>{ev.email ?? ev.userId ?? "—"}</span>
+                          {ev.role === "ADMIN" ? (
+                            <span className="ml-2 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                              ADMIN
+                            </span>
+                          ) : null}
+                          {ev.banned ? (
+                            <span className="ml-2 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                              {t["admin.bannedBadge"]}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium ${
+                              !ev.success || ev.step === "auth:login_failed"
+                                ? "bg-rose-500/20 text-rose-300"
+                                : ev.step === "auth:logout"
+                                  ? "bg-white/10 text-white/65"
+                                  : "bg-emerald-500/20 text-emerald-300"
+                            }`}
+                          >
+                            {ev.step.replace(/^auth:/, "").toUpperCase()}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 uppercase text-white/70">{ev.method}</td>
+                        <td className="px-4 py-2.5 font-mono text-white/75">{ev.ip ?? "—"}</td>
+                        <td className="max-w-xs truncate px-4 py-2.5 text-white/55" title={ev.userAgent ?? ""}>
+                          {ev.reason ? (
+                            <span className="mr-2 font-mono text-rose-300">{ev.reason}</span>
+                          ) : null}
+                          {ev.userAgent ?? (ev.chatId ? `tg:${ev.chatId}` : "—")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {tab === "users" ? (
         <section className="space-y-4">
           <input
@@ -772,10 +1037,23 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                           </span>
                         ) : null}
                       </td>
-                      <td className="px-4 py-3 text-white/70">{u.role}</td>
+                      <td className="px-4 py-3 text-white/70">
+                        {u.role}
+                        {u.lastLoginIp ? (
+                          <span className="ml-1.5 font-mono text-[10px] text-white/40">
+                            ({u.lastLoginIp})
+                          </span>
+                        ) : null}
+                      </td>
                       <td className="px-4 py-3 uppercase text-white/70">{u.planId}</td>
                       <td className="px-4 py-3 tabular-nums text-white/70">{u.jobsCount ?? 0}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-white">{u.credits}</td>
+                      <td className="px-4 py-3 font-mono tabular-nums text-white">
+                        {u.role === "ADMIN" ? (
+                          <span className="text-emerald-300">∞ {t["common.unlimited"]}</span>
+                        ) : (
+                          u.credits
+                        )}
+                      </td>
                       <td className="flex flex-wrap gap-1.5 px-4 py-3">
                         <button
                           type="button"

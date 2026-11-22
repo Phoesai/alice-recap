@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { hashPassword, needsRehash, verifyPassword } from "@alice/core/passwords";
-import { attachAuthCookies, createSessionAndRotate, toPublicUser } from "@/lib/auth";
+import { attachAuthCookies, createSessionAndRotate, recordAuthLog, toPublicUser } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
 
@@ -22,15 +22,50 @@ export async function POST(request: NextRequest) {
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user || !user.passwordHash) {
+      await recordAuthLog({
+        step: "auth:login_failed",
+        userId: user?.id ?? null,
+        email,
+        method: "password",
+        success: false,
+        reason: "INVALID_CREDENTIALS",
+        deviceId: body.deviceId,
+        deviceFp: body.deviceFp,
+        request,
+      });
       throw new ApiError("INVALID_CREDENTIALS", "Email or password is incorrect.");
     }
 
     const ok = await verifyPassword(user.passwordHash, body.password);
     if (!ok) {
+      await recordAuthLog({
+        step: "auth:login_failed",
+        userId: user.id,
+        email,
+        method: "password",
+        role: user.role,
+        success: false,
+        reason: "INVALID_CREDENTIALS",
+        deviceId: body.deviceId,
+        deviceFp: body.deviceFp,
+        request,
+      });
       throw new ApiError("INVALID_CREDENTIALS", "Email or password is incorrect.");
     }
 
     if (user.banned) {
+      await recordAuthLog({
+        step: "auth:login_failed",
+        userId: user.id,
+        email,
+        method: "password",
+        role: user.role,
+        success: false,
+        reason: "ACCOUNT_BANNED",
+        deviceId: body.deviceId,
+        deviceFp: body.deviceFp,
+        request,
+      });
       throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
     }
 
@@ -49,6 +84,17 @@ export async function POST(request: NextRequest) {
     }
 
     const { sessionId, csrfToken } = await createSessionAndRotate(request, user.id);
+    await recordAuthLog({
+      step: "auth:login",
+      userId: user.id,
+      email: user.email,
+      method: "password",
+      role: user.role,
+      success: true,
+      deviceId: body.deviceId ?? user.deviceId,
+      deviceFp: body.deviceFp ?? user.deviceFp,
+      request,
+    });
     const response = NextResponse.json(
       { user: toPublicUser(user) },
       { status: 200, headers: { "Cache-Control": "no-store" } },

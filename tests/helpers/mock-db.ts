@@ -486,15 +486,48 @@ export function createMockPrisma() {
       },
       async findMany({
         where,
+        include,
+        orderBy,
+        take,
       }: {
-        where?: { userId?: string | { in?: string[] } };
+        where?: {
+          userId?: string | { in?: string[] };
+          expiresAt?: { gt?: Date };
+        };
+        include?: { user?: boolean };
+        orderBy?: { createdAt?: "asc" | "desc" };
+        take?: number;
       } = {}) {
-        return [...sessions.values()].filter((s) => {
-          if (!where?.userId) return true;
-          if (typeof where.userId === "string") return s.userId === where.userId;
-          if (where.userId.in) return where.userId.in.includes(s.userId);
+        let list = [...sessions.values()].filter((s) => {
+          if (where?.userId) {
+            if (typeof where.userId === "string" && s.userId !== where.userId) return false;
+            if (
+              typeof where.userId === "object" &&
+              where.userId.in &&
+              !where.userId.in.includes(s.userId)
+            ) {
+              return false;
+            }
+          }
+          if (where?.expiresAt?.gt && s.expiresAt <= where.expiresAt.gt) return false;
           return true;
         });
+        if (orderBy?.createdAt) {
+          const dir = orderBy.createdAt === "asc" ? 1 : -1;
+          list.sort((a, b) => (a.createdAt.getTime() - b.createdAt.getTime()) * dir);
+        }
+        if (take !== undefined) {
+          list = list.slice(0, take);
+        }
+        if (include?.user) {
+          return list
+            .map((s) => {
+              const user = users.get(s.userId);
+              return user ? { ...s, user } : null;
+            })
+            .filter(Boolean);
+        }
+        return list;
       },
       async create({ data }: { data: Omit<MockSession, "createdAt"> }) {
         if (!data || !data.id) throw new Error("session.create requires data.id");

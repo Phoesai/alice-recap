@@ -43,6 +43,7 @@ export async function GET(request: NextRequest) {
 
     const jobCounts = new Map<string, number>();
     const lastSeenByUser = new Map<string, number>();
+    const lastIpByUser = new Map<string, { at: number; ip: string }>();
 
     for (const j of jobs) {
       jobCounts.set(j.userId, (jobCounts.get(j.userId) ?? 0) + 1);
@@ -52,6 +53,10 @@ export async function GET(request: NextRequest) {
     for (const s of sessions) {
       const t = s.createdAt instanceof Date ? s.createdAt.getTime() : 0;
       if (t > (lastSeenByUser.get(s.userId) ?? 0)) lastSeenByUser.set(s.userId, t);
+      if (s.ip) {
+        const cur = lastIpByUser.get(s.userId);
+        if (!cur || t >= cur.at) lastIpByUser.set(s.userId, { at: t, ip: s.ip });
+      }
     }
 
     return NextResponse.json(
@@ -68,6 +73,7 @@ export async function GET(request: NextRequest) {
             banned: u.banned,
             beta: u.beta,
             jobsCount: jobCounts.get(u.id) ?? 0,
+            lastLoginIp: lastIpByUser.get(u.id)?.ip ?? u.signupIp ?? null,
             lastSeenAt: lastMs ? new Date(lastMs).toISOString() : u.updatedAt.toISOString(),
             createdAt: u.createdAt,
           };

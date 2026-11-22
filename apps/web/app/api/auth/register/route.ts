@@ -4,7 +4,7 @@ import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { normaliseLocale } from "@alice/core/i18n";
 import { hashPassword } from "@alice/core/passwords";
-import { attachAuthCookies, createSessionAndRotate, toPublicUser } from "@/lib/auth";
+import { attachAuthCookies, createSessionAndRotate, recordAuthLog, toPublicUser } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
 import { clientIpFromHeaders } from "@/lib/rate-limit";
@@ -57,6 +57,17 @@ export async function POST(request: NextRequest) {
       .catch(() => {});
 
     const { sessionId, csrfToken } = await createSessionAndRotate(request, user.id);
+    await recordAuthLog({
+      step: "auth:register",
+      userId: user.id,
+      email: user.email,
+      method: "password",
+      role: user.role,
+      success: true,
+      deviceId: body.deviceId,
+      deviceFp: body.deviceFp,
+      request,
+    });
     const response = NextResponse.json(
       { user: toPublicUser(user) },
       { status: 201, headers: { "Cache-Control": "no-store" } },

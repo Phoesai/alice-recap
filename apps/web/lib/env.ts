@@ -16,6 +16,7 @@ const envSchema = z.object({
   ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
+  ADMIN_EMAILS: z.preprocess(emptyToUndefined, z.string().optional()),
   AI_MOCK: z
     .string()
     .optional()

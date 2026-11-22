@@ -75,6 +75,7 @@ type WalletSnapshot = {
   planId: string;
   manualOnly: boolean;
   maxLenMin: number;
+  unlimited?: boolean;
 };
 
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
@@ -395,6 +396,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }
 
   const costEstimate = useMemo(() => {
+    if (wallet?.unlimited) {
+      return `0 ${t["common.credits"]} (${t["admin.adminUnlimitedBadge"]})`;
+    }
     const sec = Math.max(10, probedDuration || 60);
     if (mode === "MANUAL") {
       const q = estimateManualSelfCost(sec);
@@ -402,7 +406,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
     const c = creditsForJob(sec, mode);
     return `${c} ${t["common.credits"]}`;
-  }, [mode, probedDuration, t]);
+  }, [mode, probedDuration, t, wallet?.unlimited]);
 
   function formatApiError(code: string, fallbackMessage: string, details?: Record<string, unknown>) {
     const vars: Record<string, string | number> = {};
@@ -700,9 +704,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-3.5 py-1.5 text-xs text-white/85 hover:border-rose-500/40"
             >
               <span>{t["credit.balance"]}:</span>
-              <strong className="tabular-nums text-white">{wallet.credits}</strong>
+              {wallet.unlimited ? (
+                <strong className="text-emerald-300">∞ {t["common.unlimited"]}</strong>
+              ) : (
+                <strong className="tabular-nums text-white">{wallet.credits}</strong>
+              )}
               <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-white/70">
-                {wallet.planId}
+                {wallet.unlimited ? "ADMIN" : wallet.planId}
               </span>
             </a>
           ) : null}
@@ -845,14 +853,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         {/* STEP 2: Mode */}
         {step === 2 ? (
           <div className="space-y-4">
-            {wallet?.manualOnly ? (
+            {wallet?.manualOnly && !wallet?.unlimited ? (
               <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
                 {t["free.manualOnly"]}
               </p>
             ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
               {MODES.map((m) => {
-                const locked = Boolean(wallet?.manualOnly && m !== "MANUAL");
+                const locked = Boolean(!wallet?.unlimited && wallet?.manualOnly && m !== "MANUAL");
                 const Icon = modeIcons[m];
                 return (
                   <button
@@ -1094,7 +1102,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 <div>
                   <span className="text-white/50">{t["studio.reviewCreditsLabel"]}</span>
                   <div className="mt-0.5 text-base font-semibold tabular-nums text-amber-300">
-                    {reviewJob.creditsHeld ?? 0} {t["common.credits"]}
+                    {wallet?.unlimited
+                      ? `0 ${t["common.credits"]} (${t["admin.adminUnlimitedBadge"]})`
+                      : `${reviewJob.creditsHeld ?? 0} ${t["common.credits"]}`}
                   </div>
                 </div>
                 <div>

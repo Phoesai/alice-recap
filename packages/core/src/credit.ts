@@ -1,8 +1,37 @@
 /**
- * ALICE Recap — credit math (plan §12.1). Pure functions only, no I/O.
+ * ALICE Recap — credit math & admin unlimited policy (plan §12.1). Pure functions only, no I/O.
  * 1 credit = 1 minute. SUBTITLE costs half. Minimum 1 credit.
+ * ADMIN accounts bypass all credit, daily quota, concurrency, plan-lock, and length caps.
  */
 export type JobMode = "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+
+export const DEFAULT_ADMIN_EMAILS = [
+  "starex9848@gmail.com",
+  "phoesai999@gmail.com",
+] as const;
+
+export const ADMIN_UNLIMITED_MAX_LEN_MIN = 180;
+
+export function getAdminEmailList(extraCsv?: string): string[] {
+  const out = new Set<string>(DEFAULT_ADMIN_EMAILS.map((e) => e.toLowerCase()));
+  if (extraCsv) {
+    for (const part of extraCsv.split(",")) {
+      const cleaned = part.trim().toLowerCase();
+      if (cleaned) out.add(cleaned);
+    }
+  }
+  return [...out];
+}
+
+export function isAdminEmail(email: string, extraCsv?: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return getAdminEmailList(extraCsv).includes(normalized);
+}
+
+export function isUnlimitedAdmin(user: { role?: string | null } | null | undefined): boolean {
+  return user?.role === "ADMIN";
+}
 
 export const MODE_MULTIPLIER: Record<JobMode, number> = {
   AI: 1,
@@ -28,6 +57,7 @@ export function minutesForCredits(credits: number, creditsPerMinute = 1): number
 }
 
 export type AffordabilityInput = {
+  role?: "USER" | "ADMIN";
   credits: number;
   cost: number;
   planId: string;
@@ -40,10 +70,17 @@ export type AffordabilityInput = {
 
 export type AffordabilityResult =
   | { ok: true }
-  | { ok: false; code: "INSUFFICIENT_CREDITS" | "DAILY_LIMIT_REACHED" | "TOO_MANY_JOBS" | "PLAN_MANUAL_ONLY"; details?: Record<string, unknown> };
+  | {
+      ok: false;
+      code: "INSUFFICIENT_CREDITS" | "DAILY_LIMIT_REACHED" | "TOO_MANY_JOBS" | "PLAN_MANUAL_ONLY";
+      details?: Record<string, unknown>;
+    };
 
 /** Server-side admission checks, in the order the plan specifies (§12.3). */
 export function checkJobAdmission(input: AffordabilityInput): AffordabilityResult {
+  if (input.role === "ADMIN") {
+    return { ok: true };
+  }
   if (input.concurrentJobs >= input.maxConcurrentJobs) {
     return { ok: false, code: "TOO_MANY_JOBS", details: { limit: input.maxConcurrentJobs } };
   }

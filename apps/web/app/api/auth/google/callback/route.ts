@@ -1,12 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
+import { isAdminEmail } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import {
   OAUTH_STATE_COOKIE,
   attachAuthCookies,
   createSessionAndRotate,
   readCookie,
+  recordAuthLog,
   sanitizeRedirectPath,
   verifyOAuthCookie,
 } from "@/lib/auth";
@@ -91,6 +93,7 @@ export async function GET(request: NextRequest) {
     }
 
     const email = profile.email.toLowerCase();
+    const shouldBeAdmin = isAdminEmail(email, cfg.ADMIN_EMAILS);
     let user = await prisma.user.findUnique({ where: { email } });
 
     if (!user) {
@@ -100,8 +103,8 @@ export async function GET(request: NextRequest) {
           emailVerified: new Date(),
           name: profile.name ?? null,
           avatarUrl: profile.picture ?? null,
-          role: "USER",
-          planId: "free",
+          role: shouldBeAdmin ? "ADMIN" : "USER",
+          planId: shouldBeAdmin ? "studio" : "free",
           credits: 0,
           signupIp: clientIpFromHeaders(request.headers),
         },
@@ -111,21 +114,46 @@ export async function GET(request: NextRequest) {
         .catch(() => {});
     } else {
       if (user.banned) {
+        await recordAuthLog({
+          step: "auth:login_failed",
+          userId: user.id,
+          email,
+          method: "google",
+          role: user.role,
+          success: false,
+          reason: "ACCOUNT_BANNED",
+          request,
+        });
         throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
       }
-      if (!user.emailVerified || (!user.name && profile.name) || (!user.avatarUrl && profile.picture)) {
+      if (
+        !user.emailVerified ||
+        (!user.name && profile.name) ||
+        (!user.avatarUrl && profile.picture) ||
+        (shouldBeAdmin && (user.role !== "ADMIN" || user.planId !== "studio"))
+      ) {
         user = await prisma.user.update({
           where: { id: user.id },
           data: {
             emailVerified: user.emailVerified ?? new Date(),
             name: user.name ?? profile.name ?? null,
             avatarUrl: user.avatarUrl ?? profile.picture ?? null,
+            ...(shouldBeAdmin ? { role: "ADMIN", planId: "studio" } : {}),
           },
         });
       }
     }
 
     const { sessionId, csrfToken } = await createSessionAndRotate(request, user.id);
+    await recordAuthLog({
+      step: "auth:login_google",
+      userId: user.id,
+      email: user.email,
+      method: "google",
+      role: user.role,
+      success: true,
+      request,
+    });
     const dest = new URL(sanitizeRedirectPath(cookiePayload.redirect), cfg.APP_URL);
     const response = NextResponse.redirect(dest.toString(), 302);
     response.cookies.set(OAUTH_STATE_COOKIE, "", {

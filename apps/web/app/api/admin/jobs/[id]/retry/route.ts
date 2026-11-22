@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
-import { creditsForJob } from "@alice/core/credit";
+import { creditsForJob, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { assertValidTransition } from "@alice/core/pipeline";
 import { requireAdmin } from "@/lib/auth";
@@ -45,7 +45,7 @@ export async function POST(
       }
 
       const cost =
-        freshJob.mode === "MANUAL"
+        isUnlimitedAdmin(owner) || freshJob.mode === "MANUAL"
           ? 0
           : creditsForJob(freshJob.sourceSeconds ?? 60, freshJob.mode);
 

@@ -304,10 +304,15 @@ export async function POST(request: NextRequest) {
           ? ["(အလုပ် မရှိသေးပါ)"]
           : recent.map((j) => `• <code>${j.id}</code> — ${j.mode} · <b>${j.status}</b>`);
 
+      const creditDisplay =
+        linked.user.role === "ADMIN"
+          ? "∞ Unlimited (Admin)"
+          : `${linked.user.credits} (${linked.user.planId})`;
+
       await sendTelegramMessage({
         chatId,
         text: [
-          `💳 လက်ကျန် Credit: <b>${linked.user.credits}</b> (${linked.user.planId})`,
+          `💳 လက်ကျန် Credit: <b>${creditDisplay}</b>`,
           `⚙️ Bot Default: <b>${linked.tgPrefs.mode}</b> / <b>${linked.tgPrefs.lang.toUpperCase()}</b>`,
           ``,
           `<b>နောက်ဆုံးအလုပ်များ:</b>`,

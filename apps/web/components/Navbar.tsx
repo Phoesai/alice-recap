@@ -161,8 +161,17 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
                 className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-medium text-white/85 hover:border-rose-500/40 hover:bg-white/[0.08]"
               >
                 <IconWallet className="h-3.5 w-3.5 text-rose-400" />
-                <span className="tabular-nums font-semibold text-white">{me.user.credits}</span>
-                <span className="text-white/50">{t["common.credits"]}</span>
+                {me.user.role === "ADMIN" ? (
+                  <>
+                    <span className="font-semibold text-emerald-300">∞</span>
+                    <span className="text-emerald-200">{t["common.unlimited"]}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="tabular-nums font-semibold text-white">{me.user.credits}</span>
+                    <span className="text-white/50">{t["common.credits"]}</span>
+                  </>
+                )}
               </a>
               <button
                 type="button"
@@ -231,7 +240,7 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
                   {t["nav.manual"]}
                 </a>
                 <a href="/wallet" onClick={() => setMobileOpen(false)} className={navLinkClass("/wallet")}>
-                  {t["nav.wallet"]} ({me.user.credits})
+                  {t["nav.wallet"]} ({me.user.role === "ADMIN" ? `∞ ${t["common.unlimited"]}` : me.user.credits})
                 </a>
                 <a href="/settings" onClick={() => setMobileOpen(false)} className={navLinkClass("/settings")}>
                   {t["nav.settings"]}

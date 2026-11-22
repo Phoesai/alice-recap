@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
         planId: ctx.wallet.planId,
         planSince: dbUser?.planSince ?? null,
         maxLenMin: ctx.wallet.maxLenMin,
+        unlimited: ctx.wallet.unlimited,
         adminTest: false,
         ledger,
       },

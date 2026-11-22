@@ -1,3 +1,4 @@
+import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { decryptApiKey } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
@@ -342,7 +343,7 @@ export async function settleJobSuccess(
     assertValidTransition(job.status, "DONE");
 
     const user = await tx.user.findUnique({ where: { id: job.userId } });
-    const retHours = user?.planId === "free" ? freeHours : paidHours;
+    const retHours = isUnlimitedAdmin(user) || user?.planId !== "free" ? paidHours : freeHours;
     const expiresAt = new Date(Date.now() + retHours * 3600 * 1000);
 
     const held = job.creditsHeld;
@@ -591,7 +592,10 @@ export async function runStage(
     case "probe": {
       const user = await db.user.findUnique({ where: { id: job.userId } });
       const plan = user ? await db.plan.findUnique({ where: { id: user.planId } }) : null;
-      const maxLenMin = plan?.maxLenMin ?? Number(process.env.MAX_VIDEO_MINUTES ?? 15);
+      const baseMaxLenMin = plan?.maxLenMin ?? Number(process.env.MAX_VIDEO_MINUTES ?? 15);
+      const maxLenMin = isUnlimitedAdmin(user)
+        ? Math.max(baseMaxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
+        : baseMaxLenMin;
 
       let probeResult;
       let resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;

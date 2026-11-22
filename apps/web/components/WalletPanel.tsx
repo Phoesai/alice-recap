@@ -19,6 +19,7 @@ type WalletData = {
   credits: number;
   planId: string;
   maxLenMin: number;
+  unlimited?: boolean;
   ledger: LedgerRow[];
 };
 
@@ -84,8 +85,14 @@ export function WalletPanel({ locale }: { locale: Locale }) {
               <span>{t["credit.balance"]}</span>
             </div>
             <p className="text-4xl font-bold tracking-tight tabular-nums text-white">
-              {wallet.credits}{" "}
-              <span className="text-base font-medium text-white/55">{t["common.credits"]}</span>
+              {wallet.unlimited ? (
+                <span className="text-emerald-300">∞ {t["admin.adminUnlimitedBadge"]}</span>
+              ) : (
+                <>
+                  {wallet.credits}{" "}
+                  <span className="text-base font-medium text-white/55">{t["common.credits"]}</span>
+                </>
+              )}
             </p>
             <p className="text-xs text-white/55">
               {t["auth.planLabel"]}: <strong className="uppercase text-white">{wallet.planId}</strong>{" "}
