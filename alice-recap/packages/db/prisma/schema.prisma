@@ -1,0 +1,269 @@
+// ALICE Recap — data model (plan §6). Do not change without an ADR.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum JobMode {
+  AI
+  PRO
+  SUBTITLE
+  MANUAL
+}
+
+enum JobStatus {
+  QUEUED
+  AWAITING_VIDEO
+  RUNNING
+  AWAITING_TRANSLATION
+  AWAITING_REVIEW
+  AWAITING_BROWSER_RENDER
+  DONE
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum LedgerType {
+  HOLD
+  COMMIT
+  REFUND
+  TOPUP
+  ADMIN_ADJUST
+  BETA_GRANT
+}
+
+enum OrderStatus {
+  PENDING
+  PROOF_UPLOADED
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum PayMethod {
+  KPAY
+  AYAPAY
+  MMQR
+  WAVEPAY
+  THAIQR
+  STRIPE
+}
+
+enum KeyProvider {
+  GROQ
+  ASSEMBLYAI
+  GEMINI
+  OPENROUTER
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  emailVerified  DateTime?
+  passwordHash   String?
+  name           String?
+  avatarUrl      String?
+  role           Role      @default(USER)
+  planId         String    @default("free")
+  planSince      DateTime?
+  credits        Int       @default(0)
+  banned         Boolean   @default(false)
+  beta           Boolean   @default(false)
+  locale         String    @default("my")
+  prefs          Json      @default("{}")
+  deviceId       String?
+  deviceFp       String?
+  signupIp       String?
+  dailyJobsDate  DateTime?
+  dailyJobsCount Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  sessions Session[]
+  jobs     Job[]
+  ledger   LedgerEntry[]
+  orders   Order[]
+  keys     UserKey[]
+
+  @@index([planId])
+  @@index([role])
+  @@index([createdAt])
+}
+
+model Session {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Plan {
+  id         String  @id
+  credits    Int
+  priceMmk   Int
+  priceThb   Int
+  priceUsd   Int
+  maxLenMin  Int
+  priority   Boolean @default(false)
+  popular    Boolean @default(false)
+  manualOnly Boolean @default(false)
+  perDay     Int?
+  active     Boolean @default(true)
+  sort       Int     @default(0)
+}
+
+model Job {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode           JobMode
+  status         JobStatus @default(QUEUED)
+  stage          String?
+  progress       Int       @default(0)
+  errorCode      String?
+  errorMessage   String?
+
+  sourceKind     String
+  sourceName     String?
+  sourceSize     BigInt?
+  sourceReceived BigInt    @default(0)
+  sourceSeconds  Float?
+  sourcePath     String?
+  sourceUrl      String?
+  sourceLang     String?
+  lang           String
+  voiceId        String?
+  fontId         String?
+  look           Json      @default("{}")
+  script         Json?
+
+  creditsHeld    Int       @default(0)
+  creditsCharged Int       @default(0)
+  engine         String?
+  renderPath     String?
+
+  outputPath     String?
+  outputBytes    BigInt?
+  srtPath        String?
+  thumbPath      String?
+  postKitPath    String?
+  outputSeconds  Float?
+  outputSha256   String?
+
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+
+  events JobEvent[]
+  ledger LedgerEntry[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+model JobEvent {
+  id      String     @id @default(cuid())
+  jobId   String
+  job     Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  stage   String?
+  status  JobStatus?
+  level   String     @default("info")
+  message String?
+  meta    Json?
+  at      DateTime   @default(now())
+
+  @@index([jobId, at])
+}
+
+model LedgerEntry {
+  id             String     @id @default(cuid())
+  userId         String
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type           LedgerType
+  amount         Int
+  balanceAfter   Int
+  jobId          String?
+  job            Job?       @relation(fields: [jobId], references: [id])
+  orderId        String?
+  note           String?
+  idempotencyKey String?    @unique
+  adminTest      Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type])
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId          String
+  amountMmk       Int
+  amountThb       Int
+  currency        String
+  amountMinor     Int
+  method          PayMethod
+  reference       String?
+  senderName      String?
+  senderPhone     String?
+  proofPath       String?
+  stripeSessionId String?     @unique
+  status          OrderStatus @default(PENDING)
+  resolvedBy      String?
+  resolvedAt      DateTime?
+  note            String?
+  createdAt       DateTime    @default(now())
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model UserKey {
+  id           String      @id @default(cuid())
+  userId       String
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider     KeyProvider
+  cipherText   String
+  last4        String
+  lastTestedAt DateTime?
+  createdAt    DateTime    @default(now())
+
+  @@unique([userId, provider])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model FunnelEvent {
+  id     String   @id @default(cuid())
+  userId String?
+  anonId String?
+  step   String
+  meta   Json?
+  at     DateTime @default(now())
+
+  @@index([step, at])
+  @@index([userId])
+}

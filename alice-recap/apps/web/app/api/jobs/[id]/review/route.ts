@@ -1,0 +1,254 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { prisma } from "@alice/db";
+import { ApiError } from "@alice/core/errors";
+import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
+import {
+  applyCharacterReplacements,
+  assertValidTransition,
+  estimateSpeechDurationSeconds,
+  remapSegmentsToRecapTimeline,
+  type RecapPlan,
+  type TranscriptSegment,
+} from "@alice/core/pipeline";
+import { resolveVoiceConfig } from "@alice/core/render";
+import type { JobScriptData } from "@alice/pipeline";
+import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { verifyCsrf } from "@/lib/csrf";
+import { jsonError, parseJson } from "@/lib/http";
+import { toPublicJob } from "@/lib/jobs";
+import { enqueuePipelineStart } from "@/lib/queue";
+
+export const dynamic = "force-dynamic";
+
+const reviewSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  hook: z.string().trim().max(400).optional(),
+  voiceId: z.string().trim().min(1).max(64).optional(),
+  characterReplacements: z
+    .array(
+      z.object({
+        from: z.string().trim().min(1).max(80),
+        to: z.string().trim().min(1).max(80),
+      }),
+    )
+    .max(50)
+    .optional(),
+  beats: z
+    .array(
+      z.object({
+        index: z.number().int().min(0).max(500),
+        narration: z.string().trim().min(1).max(2000),
+      }),
+    )
+    .max(500)
+    .optional(),
+  segments: z
+    .array(
+      z.object({
+        index: z.number().int().min(0).max(5000),
+        text: z.string().trim().min(1).max(2000),
+      }),
+    )
+    .max(5000)
+    .optional(),
+  action: z.enum(["save", "approve"]).default("approve"),
+});
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    verifyCsrf(request);
+    const ctx = await requireAuth(request);
+    await requireNotMaintenance();
+    const { id } = await context.params;
+    const body = await parseJson(request, reviewSchema);
+
+    const job = await prisma.job.findUnique({ where: { id } });
+    if (!job || job.userId !== ctx.user.id) {
+      throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+    }
+
+    if (job.status !== "AWAITING_REVIEW") {
+      throw new ApiError("JOB_NOT_READY", "This job is not waiting for script review.");
+    }
+
+    const currentScript = (job.script as JobScriptData | null) ?? {};
+    const replacements = body.characterReplacements ?? [];
+
+    let nextPlan: RecapPlan | undefined = currentScript.recap
+      ? {
+          ...currentScript.recap,
+          keep: currentScript.recap.keep.map((k) => ({ ...k })),
+          order: [...currentScript.recap.order],
+        }
+      : undefined;
+
+    if (nextPlan) {
+      if (body.title !== undefined) nextPlan.title = body.title;
+      if (body.hook !== undefined) nextPlan.hook = body.hook;
+
+      if (body.beats && body.beats.length > 0) {
+        for (const b of body.beats) {
+          if (nextPlan.keep[b.index]) {
+            nextPlan.keep[b.index]!.narration = b.narration;
+          }
+        }
+      }
+
+      if (replacements.length > 0) {
+        nextPlan.title = applyCharacterReplacements(nextPlan.title, replacements);
+        nextPlan.hook = applyCharacterReplacements(nextPlan.hook, replacements);
+        nextPlan.keep = nextPlan.keep.map((k) => ({
+          ...k,
+          ...(k.narration
+            ? { narration: applyCharacterReplacements(k.narration, replacements) }
+            : {}),
+        }));
+      }
+    }
+
+    let nextSegments: TranscriptSegment[] = (currentScript.segments ?? []).map((s) => ({ ...s }));
+    const sourceSegments: TranscriptSegment[] = currentScript.sourceSegments ?? nextSegments;
+
+    if (body.segments && body.segments.length > 0) {
+      for (const s of body.segments) {
+        const target = nextSegments[s.index];
+        if (target) {
+          target.translated = s.text;
+          if (!target.text) target.text = s.text;
+        }
+      }
+    }
+
+    if (replacements.length > 0) {
+      nextSegments = nextSegments.map((seg) => ({
+        ...seg,
+        text: applyCharacterReplacements(seg.text, replacements),
+        ...(seg.translated !== undefined
+          ? { translated: applyCharacterReplacements(seg.translated, replacements) }
+          : {}),
+      }));
+    }
+
+    // For PRO beats edited without manual cue overrides, re-sync narration segments cleanly
+    if (
+      job.mode === "PRO" &&
+      nextPlan &&
+      nextPlan.keep.some((k) => Boolean(k.narration?.trim())) &&
+      !(body.segments && body.segments.length > 0)
+    ) {
+      nextSegments = remapSegmentsToRecapTimeline(nextPlan, sourceSegments, job.lang);
+      nextPlan.narrationSegments = nextSegments;
+    }
+
+    const nextVoiceId = body.voiceId
+      ? resolveVoiceConfig(body.voiceId, job.lang).id
+      : job.voiceId;
+
+    const look = lookSchema.safeParse(job.look ?? DEFAULT_LOOK);
+    const speed = look.success ? look.data.speed : 1;
+    const beatText =
+      nextPlan?.keep
+        ?.map((k) => k.narration?.trim())
+        .filter(Boolean)
+        .join(" ") ?? "";
+    const segText = nextSegments
+      .map((s) => (s.translated ?? s.text ?? "").trim())
+      .filter(Boolean)
+      .join(" ");
+    const combinedText = beatText || segText;
+    const estimatedSeconds = estimateSpeechDurationSeconds(combinedText, job.lang, speed);
+
+    const nextScript: JobScriptData = {
+      ...currentScript,
+      segments: nextSegments,
+      ...(nextPlan ? { recap: nextPlan } : {}),
+      reviewed: body.action === "approve",
+    };
+
+    if (body.action === "save") {
+      const saved = await prisma.job.update({
+        where: { id: job.id },
+        data: {
+          voiceId: nextVoiceId,
+          script: nextScript as object,
+        },
+      });
+      return NextResponse.json(
+        {
+          job: toPublicJob(saved),
+          segments: nextSegments,
+          recap: nextPlan ?? null,
+          reviewSummary: {
+            reviewed: false,
+            creditsHeld: saved.creditsHeld,
+            creditsCharged: saved.creditsCharged,
+            estimatedSeconds,
+            characterCount: [...combinedText].length,
+          },
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    assertValidTransition(job.status, "RUNNING");
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const fresh = await tx.job.findUnique({ where: { id: job.id } });
+      if (!fresh || fresh.status !== "AWAITING_REVIEW") {
+        throw new ApiError("JOB_NOT_READY", "This job is not waiting for script review.");
+      }
+
+      const row = await tx.job.update({
+        where: { id: job.id },
+        data: {
+          status: "RUNNING",
+          stage: "tts",
+          voiceId: nextVoiceId,
+          script: nextScript as object,
+        },
+      });
+
+      await tx.jobEvent.create({
+        data: {
+          jobId: job.id,
+          stage: "recap-script",
+          status: "RUNNING",
+          level: "info",
+          message: `Script approved (${replacements.length} name replacements) — generating voiceover & rendering`,
+          meta: {
+            replacements: replacements.length,
+            estimatedSeconds,
+            voiceId: nextVoiceId,
+          },
+        },
+      });
+
+      return row;
+    });
+
+    const { driver } = await enqueuePipelineStart(job.id, "tts");
+
+    return NextResponse.json(
+      {
+        job: toPublicJob(updated),
+        segments: nextSegments,
+        recap: nextPlan ?? null,
+        reviewSummary: {
+          reviewed: true,
+          creditsHeld: updated.creditsHeld,
+          creditsCharged: updated.creditsCharged,
+          estimatedSeconds,
+          characterCount: [...combinedText].length,
+        },
+        driver,
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (err) {
+    return jsonError(err);
+  }
+}
