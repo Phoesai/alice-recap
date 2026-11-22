@@ -1,5 +1,11 @@
 import { env } from "@/lib/env";
 
+export type PublicSplitPart = {
+  index: number;
+  seconds: number;
+  bytes: number;
+};
+
 export type PublicJob = {
   id: string;
   mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
@@ -24,6 +30,7 @@ export type PublicJob = {
   engine: string | null;
   renderPath: string | null;
   outputSeconds: number | null;
+  splitParts: PublicSplitPart[];
   hasSrt: boolean;
   hasVideo: boolean;
   hasThumb: boolean;
@@ -33,6 +40,22 @@ export type PublicJob = {
   startedAt: Date | null;
   finishedAt: Date | null;
 };
+
+function extractPublicSplitParts(script: unknown): PublicSplitPart[] {
+  if (!script || typeof script !== "object") return [];
+  const raw = (script as { splitParts?: unknown }).splitParts;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (p): p is { index: number; seconds: number; bytes: number } =>
+        Boolean(p) &&
+        typeof p === "object" &&
+        typeof (p as { index?: unknown }).index === "number" &&
+        typeof (p as { seconds?: unknown }).seconds === "number" &&
+        typeof (p as { bytes?: unknown }).bytes === "number",
+    )
+    .map((p) => ({ index: p.index, seconds: p.seconds, bytes: p.bytes }));
+}
 
 export function toPublicJob(job: {
   id: string;
@@ -53,6 +76,7 @@ export function toPublicJob(job: {
   voiceId: string | null;
   fontId: string | null;
   look: unknown;
+  script?: unknown;
   creditsHeld: number;
   creditsCharged: number;
   engine: string | null;
@@ -91,6 +115,7 @@ export function toPublicJob(job: {
     engine: job.engine,
     renderPath: job.renderPath,
     outputSeconds: job.outputSeconds,
+    splitParts: extractPublicSplitParts(job.script),
     hasSrt: Boolean(job.srtPath),
     hasVideo: Boolean(job.outputPath),
     hasThumb: Boolean(job.thumbPath),

@@ -7,7 +7,9 @@ import {
   renderThumbnailJpeg,
   resolveSafeStoragePath,
   settleJobSuccess,
+  splitVideoIntoParts,
   verifyBrowserRenderedMp4,
+  type JobScriptData,
 } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -110,17 +112,32 @@ export async function POST(
 
     const engine = body.engine ?? "browser-hw";
     const renderPath = engine === "browser-wasm" ? "browser-wasm" : "browser-hw";
+    const outDurationSec = body.durationSeconds ?? job.sourceSeconds ?? 30;
+    const partsRelDir = `jobs/${job.id}/parts`;
+    const splitParts = await splitVideoIntoParts({
+      inputAbsPath: finalAbs,
+      outDirAbsPath: resolveSafeStoragePath(partsRelDir),
+      relDir: partsRelDir,
+      durationSeconds: outDurationSec,
+      segmentSeconds: 60,
+      aiMock,
+    });
+    const nextScript: JobScriptData = {
+      ...((job.script as JobScriptData | null) ?? {}),
+      splitParts,
+    };
 
     await settleJobSuccess(job.id, {
       outputPath: finalRel,
       outputBytes: BigInt(verified.bytes),
       outputSha256: verified.sha256,
-      outputSeconds: body.durationSeconds ?? job.sourceSeconds ?? 30,
+      outputSeconds: outDurationSec,
       thumbPath: thumbRel,
       postKitPath: job.postKitPath ?? `jobs/${job.id}/postkit.txt`,
       srtPath: job.srtPath ?? `jobs/${job.id}/subtitles.srt`,
       renderPath,
       engine,
+      script: nextScript,
       progress: 100,
       stage: "render",
     });

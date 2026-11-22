@@ -4,9 +4,12 @@ import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
 import { canRerenderJob } from "@alice/core/manual";
 import {
   assertValidTransition,
+  getOrderedRecapClips,
+  remapSegmentsToRecapTimeline,
   segmentsToSrt,
   type JobStatus,
   type RecapPlan,
+  type RecapSplitPart,
   type TranscriptSegment,
 } from "@alice/core/pipeline";
 import {
@@ -18,8 +21,9 @@ import {
 import { createAiRegistry, type AiRegistry, type Segment } from "@alice/ai";
 import { prisma as defaultPrisma } from "@alice/db";
 import { defaultMediaTools, type MediaTools } from "./media";
-import { renderServerVideo, renderThumbnailJpeg } from "./render-server";
+import { renderServerVideo, renderThumbnailJpeg, splitVideoIntoParts } from "./render-server";
 import { resolveSafeStoragePath, storage as defaultStorage } from "./storage";
+import { notifyTelegramJobStage, type TelegramJobRef } from "./telegram";
 
 export const PIPELINE_STAGES = [
   "probe",
@@ -113,9 +117,136 @@ export function abortRunningJob(jobId: string): boolean {
 export type JobScriptData = {
   sourceLanguage?: string;
   segments?: TranscriptSegment[];
+  sourceSegments?: TranscriptSegment[];
   recap?: RecapPlan;
   narrationSeconds?: number;
+  reviewed?: boolean;
+  splitParts?: RecapSplitPart[];
+  telegram?: TelegramJobRef;
 };
+
+async function synthesizeJobNarration(params: {
+  jobId: string;
+  mode: string;
+  lang: string;
+  voiceId: string | null;
+  speed: number;
+  script: JobScriptData;
+  ai: AiRegistry;
+  media: MediaTools;
+  store: typeof defaultStorage;
+  aiMock: boolean;
+  signal?: AbortSignal;
+}): Promise<{
+  script: JobScriptData;
+  seconds: number;
+  provider: string;
+  fallback?: { from: string; to: string; reason: string };
+}> {
+  const { jobId, mode, lang, voiceId, speed, script, ai, media, store, aiMock, signal } = params;
+  const voice = resolveVoiceConfig(voiceId, lang);
+  const narrationRel = `jobs/${jobId}/narration.wav`;
+  const segments = script.segments ?? [];
+
+  if (mode === "PRO" && script.recap && script.recap.keep.length > 0) {
+    const order =
+      script.recap.order.length > 0
+        ? script.recap.order
+        : script.recap.keep.map((_, idx) => idx);
+    const orderedEntries = order
+      .map((keepIdx) => ({ keepIdx, clip: script.recap!.keep[keepIdx] }))
+      .filter((x): x is { keepIdx: number; clip: NonNullable<typeof x.clip> } => Boolean(x.clip));
+
+    const hasBeatNarrations =
+      orderedEntries.length > 0 &&
+      orderedEntries.every((entry) => Boolean(entry.clip.narration?.trim()));
+
+    if (hasBeatNarrations && media.syncBeatAudioClips) {
+      const beats: Array<{ audio: Buffer; minDurationSec: number; estimatedSec: number }> = [];
+      let provider = "edge";
+      let fallbackNotice: { from: string; to: string; reason: string } | undefined;
+
+      for (const entry of orderedEntries) {
+        const res = await ai.synthesizeTts(
+          {
+            text: entry.clip.narration!.trim(),
+            voiceId: voice.id,
+            rate: speed,
+          },
+          { signal },
+        );
+        provider = res.provider;
+        if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
+        beats.push({
+          audio: res.audio,
+          minDurationSec: Math.max(2, Number((entry.clip.end - entry.clip.start).toFixed(2))),
+          estimatedSec: res.seconds,
+        });
+      }
+
+      const synced = await media.syncBeatAudioClips({
+        beats,
+        outWavAbsPath: resolveSafeStoragePath(narrationRel),
+        aiMock,
+        signal,
+      });
+
+      const nextKeep = script.recap.keep.map((r) => ({ ...r }));
+      for (let i = 0; i < orderedEntries.length; i += 1) {
+        const keepIdx = orderedEntries[i]!.keepIdx;
+        const syncedDur = synced.beatDurationsSec[i];
+        if (nextKeep[keepIdx] && typeof syncedDur === "number" && syncedDur > 0) {
+          nextKeep[keepIdx]!.targetSeconds = syncedDur;
+        }
+      }
+
+      const updatedPlan: RecapPlan = {
+        ...script.recap,
+        keep: nextKeep,
+      };
+      const sourceSegs = script.sourceSegments ?? segments;
+      const syncedSegments = remapSegmentsToRecapTimeline(updatedPlan, sourceSegs, lang);
+      updatedPlan.narrationSegments = syncedSegments;
+
+      return {
+        script: {
+          ...script,
+          segments: syncedSegments,
+          recap: updatedPlan,
+          narrationSeconds: synced.totalSeconds,
+        },
+        seconds: synced.totalSeconds,
+        provider,
+        fallback: fallbackNotice,
+      };
+    }
+  }
+
+  const narrationText = segments
+    .map((s) => (s.translated ?? s.text ?? "").trim())
+    .filter(Boolean)
+    .join(" ");
+
+  const ttsRes = await ai.synthesizeTts(
+    {
+      text: narrationText || "Recap narration.",
+      voiceId: voice.id,
+      rate: speed,
+    },
+    { signal },
+  );
+
+  await store.writeFile(narrationRel, ttsRes.audio);
+  return {
+    script: {
+      ...script,
+      narrationSeconds: ttsRes.seconds,
+    },
+    seconds: ttsRes.seconds,
+    provider: ttsRes.provider,
+    fallback: ttsRes.fallback,
+  };
+}
 
 export type PipelineDeps = {
   db?: typeof defaultPrisma;
@@ -273,6 +404,22 @@ export async function settleJobSuccess(
       },
     });
   });
+
+  const latest = await db.job.findUnique({ where: { id: jobId } });
+  const latestScript = (latest?.script as JobScriptData | null) ?? patch.script;
+  if (latest && latestScript?.telegram?.chatId) {
+    void notifyTelegramJobStage({
+      jobId: latest.id,
+      mode: latest.mode,
+      sourceName: latest.sourceName,
+      creditsHeld: 0,
+      status: "DONE",
+      telegram: latestScript.telegram,
+      title: latestScript.recap?.title,
+      outputSeconds: latest.outputSeconds,
+      splitParts: latestScript.splitParts,
+    }).catch(() => {});
+  }
 }
 
 export async function settleJobFailure(
@@ -351,6 +498,20 @@ export async function settleJobFailure(
       },
     });
   });
+
+  const latest = await db.job.findUnique({ where: { id: jobId } });
+  const latestScript = latest?.script as JobScriptData | null;
+  if (latest && (latest.status === "FAILED" || latest.status === "CANCELLED") && latestScript?.telegram?.chatId) {
+    void notifyTelegramJobStage({
+      jobId: latest.id,
+      mode: latest.mode,
+      sourceName: latest.sourceName,
+      creditsHeld: 0,
+      status: latest.status === "CANCELLED" ? "CANCELLED" : "FAILED",
+      telegram: latestScript.telegram,
+      errorMessage: latest.errorMessage ?? undefined,
+    }).catch(() => {});
+  }
 }
 
 export async function runStage(
@@ -383,6 +544,16 @@ export async function runStage(
         stage: "probe",
         progress: cumulativeProgress("probe", 0.1),
         startedAt: job.startedAt ?? new Date(),
+      },
+    });
+  } else if (stage === "tts" && job.status === "AWAITING_REVIEW") {
+    assertValidTransition(job.status, "RUNNING");
+    await db.job.update({
+      where: { id: job.id },
+      data: {
+        status: "RUNNING",
+        stage: "tts",
+        progress: cumulativeProgress("tts", 0.1),
       },
     });
   } else if (stage === "render" && job.status === "AWAITING_BROWSER_RENDER") {
@@ -435,6 +606,7 @@ export async function runStage(
           url: job.sourceUrl,
           outAbsPath: absOut,
           maxLenMin,
+          includeVideo: job.mode === "AI" || job.mode === "PRO",
           aiMock,
           signal,
         });
@@ -564,6 +736,16 @@ export async function runStage(
             },
           },
         });
+        if (nextScript.telegram?.chatId) {
+          void notifyTelegramJobStage({
+            jobId: job.id,
+            mode: job.mode,
+            sourceName: job.sourceName,
+            creditsHeld: job.creditsHeld,
+            status: "AWAITING_TRANSLATION",
+            telegram: nextScript.telegram,
+          }).catch(() => {});
+        }
         return { nextStage: null, status: "AWAITING_TRANSLATION" };
       }
 
@@ -588,7 +770,14 @@ export async function runStage(
           },
         },
       });
-      return { nextStage: "translate", status: "RUNNING" };
+
+      const proCanDirectStoryRecap =
+        job.mode === "PRO" &&
+        (aiMock || Boolean(process.env.GEMINI_API_KEY?.trim()) || Boolean(opts?.deps?.ai));
+      return {
+        nextStage: proCanDirectStoryRecap ? "recap-script" : "translate",
+        status: "RUNNING",
+      };
     }
 
     case "translate": {
@@ -662,21 +851,120 @@ export async function runStage(
 
     case "recap-script": {
       const currentScript = (job.script as JobScriptData | null) ?? {};
-      const segments = currentScript.segments ?? [];
+      const sourceSegments = currentScript.sourceSegments ?? currentScript.segments ?? [];
+      const durationSec = job.sourceSeconds ?? 60;
+      const isPro = job.mode === "PRO";
+
+      const srcRel = job.sourcePath ?? `jobs/${job.id}/source.bin`;
+      const keyframes =
+        isPro && job.sourceKind !== "AUDIO" && media.extractKeyframes
+          ? await media
+              .extractKeyframes({
+                sourceAbsPath: resolveSafeStoragePath(srcRel),
+                durationSeconds: durationSec,
+                maxFrames: 14,
+                aiMock,
+                signal,
+              })
+              .catch(() => [])
+          : [];
+
       const plan = await ai.planRecap(
         {
-          segments,
-          durationSeconds: job.sourceSeconds ?? 60,
-          mode: job.mode === "PRO" ? "PRO" : "AI",
+          segments: sourceSegments,
+          durationSeconds: durationSec,
+          mode: isPro ? "PRO" : "AI",
           lang: job.lang,
+          keyframes,
+          titleHint: job.sourceName ?? undefined,
         },
         { signal },
       );
 
-      const nextScript: JobScriptData = {
+      let nextScript: JobScriptData = {
         ...currentScript,
         recap: plan,
       };
+
+      if (isPro) {
+        const hasStoryBeats = plan.keep.some((k) => Boolean(k.narration?.trim()));
+        let baseForRemap = sourceSegments;
+
+        // If Gemini fallback kicked in without story beats and source wasn't translated yet, translate kept dialogue
+        const alreadyTranslated = sourceSegments.some((s) => Boolean(s.translated?.trim()));
+        const sourceLang = job.sourceLang ?? currentScript.sourceLanguage ?? "en";
+        if (!hasStoryBeats && !alreadyTranslated && sourceSegments.length > 0 && sourceLang !== job.lang) {
+          const trRes = await ai
+            .translate(
+              {
+                segments: sourceSegments,
+                from: sourceLang,
+                to: job.lang,
+                style: "recap",
+              },
+              { mode: job.mode, signal },
+            )
+            .catch(() => null);
+          if (trRes) baseForRemap = trRes.segments;
+        }
+
+        const recapSegments = remapSegmentsToRecapTimeline(plan, baseForRemap, job.lang);
+        plan.narrationSegments = recapSegments;
+
+        nextScript = {
+          ...currentScript,
+          sourceSegments,
+          segments: recapSegments,
+          recap: plan,
+        };
+      }
+
+      const shouldPauseForReview =
+        (job.mode === "AI" || job.mode === "PRO") && !currentScript.reviewed;
+
+      if (shouldPauseForReview) {
+        nextScript.reviewed = false;
+        assertValidTransition("RUNNING", "AWAITING_REVIEW");
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            status: "AWAITING_REVIEW",
+            stage: "tts",
+            progress: cumulativeProgress("recap-script", 1),
+            script: nextScript as object,
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "recap-script",
+            status: "AWAITING_REVIEW",
+            level: "info",
+            message: isPro
+              ? `Visual recap script ready (${plan.keep.length} scenes, ${keyframes.length} keyframes) — awaiting script & credit review`
+              : `Recap script ready (${plan.keep.length} clip ranges) — awaiting script & credit review`,
+            meta: {
+              clips: plan.keep.length,
+              keyframes: keyframes.length,
+              visualAnalyzed: Boolean(plan.visualAnalyzed),
+            },
+          },
+        });
+        if (nextScript.telegram?.chatId) {
+          void notifyTelegramJobStage({
+            jobId: job.id,
+            mode: job.mode,
+            sourceName: job.sourceName,
+            creditsHeld: job.creditsHeld,
+            status: "AWAITING_REVIEW",
+            telegram: nextScript.telegram,
+            title: plan.title,
+            sceneCount: plan.keep.length,
+          }).catch(() => {});
+        }
+        return { nextStage: null, status: "AWAITING_REVIEW" };
+      }
+
       await db.job.update({
         where: { id: job.id },
         data: {
@@ -690,7 +978,14 @@ export async function runStage(
           stage: "recap-script",
           status: "RUNNING",
           level: "info",
-          message: `Planned recap (${plan.keep.length} clip ranges)`,
+          message: isPro
+            ? `Planned visual storytelling recap (${plan.keep.length} clips, ${keyframes.length} keyframes)`
+            : `Planned recap (${plan.keep.length} clip ranges)`,
+          meta: {
+            clips: plan.keep.length,
+            keyframes: keyframes.length,
+            visualAnalyzed: Boolean(plan.visualAnalyzed),
+          },
         },
       });
       return { nextStage: "tts", status: "RUNNING" };
@@ -698,48 +993,40 @@ export async function runStage(
 
     case "tts": {
       const currentScript = (job.script as JobScriptData | null) ?? {};
-      const segments = currentScript.segments ?? [];
-      const narrationText = segments
-        .map((s) => (s.translated ?? s.text ?? "").trim())
-        .filter(Boolean)
-        .join(" ");
-
-      const voice = resolveVoiceConfig(job.voiceId, job.lang);
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
 
-      const ttsRes = await ai.synthesizeTts(
-        {
-          text: narrationText || "Recap narration.",
-          voiceId: voice.id,
-          rate: look.speed,
-        },
-        { signal },
-      );
+      const ttsOut = await synthesizeJobNarration({
+        jobId: job.id,
+        mode: job.mode,
+        lang: job.lang,
+        voiceId: job.voiceId,
+        speed: look.speed,
+        script: currentScript,
+        ai,
+        media,
+        store,
+        aiMock,
+        signal,
+      });
 
-      if (ttsRes.fallback) {
+      if (ttsOut.fallback) {
         await db.jobEvent.create({
           data: {
             jobId: job.id,
             stage: "tts",
             status: "RUNNING",
             level: "warn",
-            message: `Switched TTS provider ${ttsRes.fallback.from} -> ${ttsRes.fallback.to}`,
-            meta: ttsRes.fallback,
+            message: `Switched TTS provider ${ttsOut.fallback.from} -> ${ttsOut.fallback.to}`,
+            meta: ttsOut.fallback,
           },
         });
       }
 
-      await store.writeFile(`jobs/${job.id}/narration.wav`, ttsRes.audio);
-
-      const nextScript: JobScriptData = {
-        ...currentScript,
-        narrationSeconds: ttsRes.seconds,
-      };
       await db.job.update({
         where: { id: job.id },
         data: {
           progress: cumulativeProgress("tts", 1),
-          script: nextScript as object,
+          script: ttsOut.script as object,
         },
       });
       await db.jobEvent.create({
@@ -748,7 +1035,7 @@ export async function runStage(
           stage: "tts",
           status: "RUNNING",
           level: "info",
-          message: `Voiceover ready (${Math.round(ttsRes.seconds)}s via ${ttsRes.provider})`,
+          message: `Voiceover ready (${Math.round(ttsOut.seconds)}s via ${ttsOut.provider})`,
         },
       });
       return { nextStage: "captions", status: "RUNNING" };
@@ -759,12 +1046,20 @@ export async function runStage(
       const segments = currentScript.segments ?? [];
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
       const dims = resolveRenderDimensions(look.ratio, look.quality);
+      const totalAssDuration =
+        currentScript.narrationSeconds ??
+        (job.mode === "PRO" && currentScript.recap?.keep?.length
+          ? currentScript.recap.keep.reduce(
+              (s, c) => s + (c.targetSeconds ?? Math.max(0.5, c.end - c.start)),
+              0,
+            )
+          : job.sourceSeconds ?? 30);
 
       const srtText = segmentsToSrt(segments, job.lang);
       const srtRel = `jobs/${job.id}/subtitles.srt`;
       await store.writeFile(srtRel, srtText);
 
-      const assText = segmentsToAss(segments, look, job.lang, dims);
+      const assText = segmentsToAss(segments, look, job.lang, dims, totalAssDuration);
       await store.writeFile(`jobs/${job.id}/captions.ass`, assText);
 
       const postKitText = generatePostKit({
@@ -789,6 +1084,29 @@ export async function runStage(
           opts?.deps,
         );
         return { nextStage: null, status: "DONE" };
+      }
+
+      if (currentScript.telegram?.autoServerRender) {
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            stage: "render",
+            renderPath: "server",
+            progress: cumulativeProgress("captions", 1),
+            srtPath: srtRel,
+            postKitPath: postKitRel,
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "captions",
+            status: "RUNNING",
+            level: "info",
+            message: "Captions & narration ready — continuing server render for Telegram-synced job",
+          },
+        });
+        return { nextStage: "render", status: "RUNNING" };
       }
 
       // AI / PRO: captions, ASS, narration & PostKit ready -> hand off to 3-path render ladder
@@ -820,10 +1138,24 @@ export async function runStage(
       const segments = currentScript.segments ?? [];
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
       const dims = resolveRenderDimensions(look.ratio, look.quality);
+      const recapClips =
+        job.mode === "PRO" && currentScript.recap?.keep?.length
+          ? getOrderedRecapClips(currentScript.recap, job.sourceSeconds ?? undefined)
+          : null;
+      const estimatedOutputDuration =
+        recapClips && recapClips.length > 0
+          ? recapClips.reduce(
+              (s, c) => s + (c.targetSeconds ?? Math.max(0.5, c.end - c.start)),
+              0,
+            )
+          : currentScript.narrationSeconds ?? job.sourceSeconds ?? 30;
 
       const assRel = `jobs/${job.id}/captions.ass`;
       if (!(await store.stat(assRel))) {
-        await store.writeFile(assRel, segmentsToAss(segments, look, job.lang, dims));
+        await store.writeFile(
+          assRel,
+          segmentsToAss(segments, look, job.lang, dims, estimatedOutputDuration),
+        );
       }
 
       const postKitRel = job.postKitPath ?? `jobs/${job.id}/postkit.txt`;
@@ -857,17 +1189,39 @@ export async function runStage(
         outVideoAbsPath: resolveSafeStoragePath(outRel),
         look,
         dims,
-        durationSeconds: currentScript.narrationSeconds ?? job.sourceSeconds ?? 30,
+        durationSeconds: estimatedOutputDuration,
+        recapClips,
         aiMock,
         signal,
       });
 
-      await renderThumbnailJpeg({
-        sourceAbsPath: resolveSafeStoragePath(srcRel),
-        outThumbAbsPath: resolveSafeStoragePath(thumbRel),
+      const partsRelDir = `jobs/${job.id}/parts`;
+      const splitParts = await splitVideoIntoParts({
+        inputAbsPath: resolveSafeStoragePath(outRel),
+        outDirAbsPath: resolveSafeStoragePath(partsRelDir),
+        relDir: partsRelDir,
+        durationSeconds: rendered.seconds,
+        segmentSeconds: 60,
         aiMock,
         signal,
       });
+
+      const thumbSeekSec = recapClips?.[0]
+        ? Number(((recapClips[0].start + recapClips[0].end) / 2).toFixed(2))
+        : 0.5;
+
+      await renderThumbnailJpeg({
+        sourceAbsPath: resolveSafeStoragePath(srcRel),
+        outThumbAbsPath: resolveSafeStoragePath(thumbRel),
+        seekSeconds: thumbSeekSec,
+        aiMock,
+        signal,
+      });
+
+      const finalScript: JobScriptData = {
+        ...currentScript,
+        splitParts,
+      };
 
       await settleJobSuccess(
         job.id,
@@ -881,6 +1235,7 @@ export async function runStage(
           postKitPath: postKitRel,
           renderPath: "server",
           engine: "ffmpeg-server",
+          script: finalScript,
           progress: 100,
           stage: "render",
         },
@@ -990,18 +1345,6 @@ export async function rerenderJobWithLook(
   const assRel = `jobs/${job.id}/captions.ass`;
   const postKitRel = `jobs/${job.id}/postkit.txt`;
 
-  await store.writeFile(srtRel, segmentsToSrt(segments, nextLang));
-  await store.writeFile(assRel, segmentsToAss(segments, nextLook, nextLang, dims));
-  await store.writeFile(
-    postKitRel,
-    generatePostKit({
-      title: currentScript.recap?.title ?? job.sourceName ?? "Video Recap",
-      hook: currentScript.recap?.hook,
-      segments,
-      lang: nextLang,
-    }),
-  );
-
   let outputPath = job.outputPath;
   let outputBytes = job.outputBytes;
   let outputSeconds = job.outputSeconds;
@@ -1029,23 +1372,54 @@ export async function rerenderJobWithLook(
       !(await store.stat(narrationRel));
 
     if (needTts) {
-      const narrationText = segments
-        .map((s) => (s.translated ?? s.text ?? "").trim())
-        .filter(Boolean)
-        .join(" ");
-      const voice = resolveVoiceConfig(nextVoiceId, nextLang);
-      const ttsRes = await ai.synthesizeTts({
-        text: narrationText || "Recap narration.",
-        voiceId: voice.id,
-        rate: nextLook.speed,
+      const ttsOut = await synthesizeJobNarration({
+        jobId: job.id,
+        mode: job.mode,
+        lang: nextLang,
+        voiceId: nextVoiceId ?? null,
+        speed: nextLook.speed,
+        script: currentScript,
+        ai,
+        media: opts.deps?.media ?? defaultMediaTools,
+        store,
+        aiMock,
       });
-      await store.writeFile(narrationRel, ttsRes.audio);
-      updatedScript = { ...currentScript, narrationSeconds: ttsRes.seconds };
+      updatedScript = ttsOut.script;
     }
+  }
 
+  const finalSegments = updatedScript.segments ?? segments;
+  const recapClipsForAss =
+    job.mode === "PRO" && updatedScript.recap?.keep?.length
+      ? getOrderedRecapClips(updatedScript.recap, job.sourceSeconds ?? undefined)
+      : null;
+  const totalAssDuration =
+    recapClipsForAss && recapClipsForAss.length > 0
+      ? recapClipsForAss.reduce(
+          (s, c) => s + (c.targetSeconds ?? Math.max(0.5, c.end - c.start)),
+          0,
+        )
+      : updatedScript.narrationSeconds ?? job.sourceSeconds ?? 30;
+
+  await store.writeFile(srtRel, segmentsToSrt(finalSegments, nextLang));
+  await store.writeFile(assRel, segmentsToAss(finalSegments, nextLook, nextLang, dims, totalAssDuration));
+  await store.writeFile(
+    postKitRel,
+    generatePostKit({
+      title: updatedScript.recap?.title ?? job.sourceName ?? "Video Recap",
+      hook: updatedScript.recap?.hook,
+      segments: finalSegments,
+      lang: nextLang,
+    }),
+  );
+
+  if (job.mode === "AI" || job.mode === "PRO") {
+    const srcRel = job.sourcePath!;
+    const narrationRel = `jobs/${job.id}/narration.wav`;
     const hasNarration = Boolean(await store.stat(narrationRel));
     const outRel = `jobs/${job.id}/output.mp4`;
     const thumbRel = `jobs/${job.id}/thumb.jpg`;
+    const recapClips = recapClipsForAss;
 
     const rendered = await renderServerVideo({
       sourceAbsPath: resolveSafeStoragePath(srcRel),
@@ -1054,13 +1428,30 @@ export async function rerenderJobWithLook(
       outVideoAbsPath: resolveSafeStoragePath(outRel),
       look: nextLook,
       dims,
-      durationSeconds: updatedScript.narrationSeconds ?? job.sourceSeconds ?? 30,
+      durationSeconds: totalAssDuration,
+      recapClips,
       aiMock,
     });
+
+    const partsRelDir = `jobs/${job.id}/parts`;
+    const splitParts = await splitVideoIntoParts({
+      inputAbsPath: resolveSafeStoragePath(outRel),
+      outDirAbsPath: resolveSafeStoragePath(partsRelDir),
+      relDir: partsRelDir,
+      durationSeconds: rendered.seconds,
+      segmentSeconds: 60,
+      aiMock,
+    });
+    updatedScript = { ...updatedScript, splitParts };
+
+    const thumbSeekSec = recapClips?.[0]
+      ? Number(((recapClips[0].start + recapClips[0].end) / 2).toFixed(2))
+      : 0.5;
 
     await renderThumbnailJpeg({
       sourceAbsPath: resolveSafeStoragePath(srcRel),
       outThumbAbsPath: resolveSafeStoragePath(thumbRel),
+      seekSeconds: thumbSeekSec,
       aiMock,
     });
 

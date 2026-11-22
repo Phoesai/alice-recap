@@ -20,6 +20,7 @@ import { POST as sourceCompletePOST } from "@/app/api/jobs/[id]/source/complete/
 import { GET as jobEventsGET } from "@/app/api/jobs/[id]/events/route";
 import { POST as jobProcessPOST } from "@/app/api/jobs/[id]/process/route";
 import { POST as jobRetryPOST } from "@/app/api/jobs/[id]/retry/route";
+import { POST as jobReviewPOST } from "@/app/api/jobs/[id]/review/route";
 import { GET as jobDownloadUrlGET } from "@/app/api/jobs/[id]/download-url/route";
 import { GET as jobDownloadGET } from "@/app/api/jobs/[id]/download/route";
 import { GET as jobSourceUrlGET } from "@/app/api/jobs/[id]/source-url/route";
@@ -155,6 +156,20 @@ describe("IDOR protection on /api/jobs/* (§15.3(3))", () => {
       jobRetryPOST(
         new NextRequest(`http://localhost:3000/api/jobs/${job.id}/retry`, {
           method: "POST",
+          headers: bHeaders,
+        }),
+        { params },
+      ),
+      jobReviewPOST(
+        new NextRequest(`http://localhost:3000/api/jobs/${job.id}/review`, {
+          method: "POST",
+          headers: { ...bHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "approve" }),
+        }),
+        { params },
+      ),
+      jobDownloadUrlGET(
+        new NextRequest(`http://localhost:3000/api/jobs/${job.id}/download-url?kind=part&part=1`, {
           headers: bHeaders,
         }),
         { params },

@@ -17,6 +17,9 @@ type JobItem = {
   progress: number;
   sourceName: string | null;
   sourceKind: string;
+  sourceSeconds?: number | null;
+  outputSeconds?: number | null;
+  splitParts?: Array<{ index: number; seconds: number; bytes: number }>;
   lang: string;
   look: unknown;
   renderPath: string | null;
@@ -66,9 +69,17 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     void loadJobs();
   }, [loadJobs]);
 
-  async function handleDownload(jobId: string, kind: "video" | "srt" | "thumb" | "postkit") {
+  async function handleDownload(
+    jobId: string,
+    kind: "video" | "srt" | "thumb" | "postkit" | "part",
+    part?: number,
+  ) {
+    const query =
+      kind === "part" && part
+        ? `kind=part&part=${encodeURIComponent(String(part))}`
+        : `kind=${kind}`;
     const res = await apiFetch<{ url: string }>(
-      `/api/jobs/${encodeURIComponent(jobId)}/download-url?kind=${kind}`,
+      `/api/jobs/${encodeURIComponent(jobId)}/download-url?${query}`,
     );
     if (!res.ok) {
       setErrorText(errMsg(res.error.code, res.error.error));
@@ -142,6 +153,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
             <option value="DONE">{t["job.status.DONE"]}</option>
             <option value="RUNNING">{t["job.status.RUNNING"]}</option>
             <option value="AWAITING_TRANSLATION">{t["job.status.AWAITING_TRANSLATION"]}</option>
+            <option value="AWAITING_REVIEW">{t["job.status.AWAITING_REVIEW"]}</option>
             <option value="AWAITING_BROWSER_RENDER">{t["job.status.AWAITING_BROWSER_RENDER"]}</option>
             <option value="FAILED">{t["job.status.FAILED"]}</option>
             <option value="EXPIRED">{t["job.status.EXPIRED"]}</option>
@@ -231,6 +243,11 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}>
                       {statusLabel.startsWith("job.status.") ? job.status : statusLabel}
                     </span>
+                    {job.mode === "PRO" && job.sourceSeconds && job.outputSeconds ? (
+                      <span className="rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] text-fuchsia-200">
+                        {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
+                      </span>
+                    ) : null}
                     {job.expiresAt && job.status === "DONE" ? (
                       <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] text-amber-200">
                         {retention.expired
@@ -242,6 +259,14 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {job.status === "AWAITING_REVIEW" ? (
+                    <a
+                      href="/studio"
+                      className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200"
+                    >
+                      {t["studio.reviewAction"]} →
+                    </a>
+                  ) : null}
                   {job.status === "AWAITING_TRANSLATION" ? (
                     <a
                       href={`/manual?job=${encodeURIComponent(job.id)}`}
@@ -260,6 +285,21 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       {t["studio.downloadVideo"]}
                     </button>
                   ) : null}
+                  {job.splitParts && job.splitParts.length > 0
+                    ? job.splitParts.map((part) => (
+                        <button
+                          key={part.index}
+                          type="button"
+                          onClick={() => void handleDownload(job.id, "part", part.index)}
+                          className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-1.5 text-xs text-fuchsia-200 hover:bg-fuchsia-500/20"
+                        >
+                          {translate(locale, "studio.downloadPart", {
+                            n: part.index,
+                            sec: Math.round(part.seconds),
+                          })}
+                        </button>
+                      ))
+                    : null}
                   {job.hasSrt ? (
                     <button
                       type="button"

@@ -128,13 +128,15 @@ function escapeAssText(text: string): string {
 }
 
 /**
- * Generates an ASS subtitle file honouring Look font, colours, outline, position, and line limits (plan §10.6).
+ * Generates an ASS subtitle file honouring Look font, colours, outline, position, line limits,
+ * optional corner watermark/logo (`look.logo`), intro badge (`look.introText`), and outro card (`look.outroText`).
  */
 export function segmentsToAss(
   segments: readonly TranscriptSegment[],
   look: Look,
   lang: string,
   dims: { width: number; height: number },
+  totalDurationSec?: number,
 ): string {
   const font = resolveFontFamily(look.fontId);
   const baseFontSize = Math.round((dims.height / 720) * 34 * (look.captionStyle.size / 100));
@@ -151,6 +153,35 @@ export function segmentsToAss(
   const maxChars = maxCharsPerLine(lang);
   const maxLines = look.captionStyle.maxLines;
 
+  const maxSegEnd = segments.reduce((m, s) => Math.max(m, Number.isFinite(s.end) ? s.end : 0), 0);
+  const totalDur = Math.max(2.5, totalDurationSec ?? 0, maxSegEnd);
+
+  const styles: string[] = [
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},&H64000000,1,0,0,0,100,100,0,0,1,${outlineWidth},1,${alignment},28,28,${marginV},1`,
+  ];
+
+  if (look.logo.enabled) {
+    const logoSize = Math.max(18, Math.round((dims.height / 720) * 22));
+    const logoAlpha = Math.round((1 - Math.max(0.1, Math.min(1, look.logo.opacity))) * 255)
+      .toString(16)
+      .padStart(2, "0")
+      .toUpperCase();
+    const logoPrimary = hexToAssColor("#FFFFFF", logoAlpha);
+    const logoOutline = hexToAssColor("#000000", logoAlpha);
+    const logoAlignment =
+      look.logo.corner === "tl"
+        ? 7
+        : look.logo.corner === "tr"
+          ? 9
+          : look.logo.corner === "bl"
+            ? 1
+            : 3;
+    styles.push(
+      `Style: Logo,${font},${logoSize},${logoPrimary},&H000000FF,${logoOutline},&H80000000,1,0,0,0,100,100,0,0,1,2,1,${logoAlignment},24,24,24,1`,
+    );
+  }
+
   const lines: string[] = [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -160,12 +191,18 @@ export function segmentsToAss(
     "ScaledBorderAndShadow: yes",
     "",
     "[V4+ Styles]",
-    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},&H64000000,1,0,0,0,100,100,0,0,1,${outlineWidth},1,${alignment},28,28,${marginV},1`,
+    ...styles,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
   ];
+
+  if (look.logo.enabled) {
+    const logoText = look.logo.text.trim() || "ALICE Recap";
+    lines.push(
+      `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},Logo,,0,0,0,,${escapeAssText(logoText)}`,
+    );
+  }
 
   if (look.introText.trim()) {
     lines.push(
@@ -187,22 +224,40 @@ export function segmentsToAss(
     );
   }
 
+  if (look.outroText.trim()) {
+    const outroStart = Math.max(0, totalDur - 3.5);
+    lines.push(
+      `Dialogue: 1,${formatAssTimestamp(outroStart)},${formatAssTimestamp(totalDur)},Default,,0,0,0,,{\\an5\\fad(250,250)}${escapeAssText(look.outroText.trim())}`,
+    );
+  }
+
   return `${lines.join("\n")}\n`;
 }
 
-/**
- * Builds deterministic FFmpeg `-filter_complex` expression for server render (§10.4).
- */
-export function buildServerFfmpegFilter(params: {
-  look: Look;
-  dims: { width: number; height: number };
-  assPathEscaped: string;
-  hasNarration: boolean;
-}): { videoFilter: string; audioFilter: string | null } {
-  const { look, dims, assPathEscaped, hasNarration } = params;
-  const vChain: string[] = [];
+export function buildBgmLavfiSpec(
+  preset: Look["bgm"]["preset"],
+  durationSec?: number,
+): string | null {
+  if (preset === "none") return null;
+  const durPart =
+    typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0
+      ? `:d=${Math.max(2, durationSec + 1).toFixed(2)}`
+      : "";
+  switch (preset) {
+    case "calm":
+      return `aevalsrc='0.24*sin(2*PI*261.63*t)+0.18*sin(2*PI*329.63*t)+0.16*sin(2*PI*392.00*t)+0.10*sin(2*PI*493.88*t)*(0.55+0.35*sin(2*PI*0.18*t))':s=44100:c=stereo${durPart}`;
+    case "emotional":
+      return `aevalsrc='0.25*sin(2*PI*220.00*t)+0.20*sin(2*PI*261.63*t)+0.17*sin(2*PI*329.63*t)+0.14*sin(2*PI*174.61*t)*(0.5+0.4*sin(2*PI*0.22*t))':s=44100:c=stereo${durPart}`;
+    case "suspense":
+      return `aevalsrc='0.26*sin(2*PI*65.41*t)+0.20*sin(2*PI*98.00*t)+0.16*sin(2*PI*130.81*t)+0.12*sin(2*PI*138.59*t)*(0.45+0.45*sin(2*PI*1.1*t))':s=44100:c=stereo${durPart}`;
+  }
+}
 
-  // Aspect + zoom + optional random crop anti-duplicate offset
+export function buildSpatialLookVideoChain(
+  look: Look,
+  dims: { width: number; height: number },
+): string[] {
+  const vChain: string[] = [];
   const zoomFactor = Math.max(1, Math.min(2, look.zoom));
   const extraPx = look.randCropPx > 0 ? look.randCropPx * 2 : 0;
   const targetW = dims.width + extraPx;
@@ -212,7 +267,13 @@ export function buildServerFfmpegFilter(params: {
     const zW = Math.round(targetW * zoomFactor);
     const zH = Math.round(targetH * zoomFactor);
     vChain.push(`scale=${zW}:${zH}:force_original_aspect_ratio=increase`);
-    vChain.push(`crop=${dims.width}:${dims.height}`);
+    if (extraPx > 0) {
+      const xOff = Math.floor(extraPx / 3);
+      const yOff = Math.floor(extraPx / 4);
+      vChain.push(`crop=${dims.width}:${dims.height}:${xOff}:${yOff}`);
+    } else {
+      vChain.push(`crop=${dims.width}:${dims.height}`);
+    }
   } else {
     vChain.push(`scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase`);
     vChain.push(`crop=${dims.width}:${dims.height}`);
@@ -221,6 +282,95 @@ export function buildServerFfmpegFilter(params: {
   if (look.mirror) {
     vChain.push("hflip");
   }
+  return vChain;
+}
+
+export function buildAudioMixFilter(params: {
+  look: Look;
+  hasSourceAudio: boolean;
+  narrationInputIdx: number | null;
+  bgmInputIdx: number | null;
+  padNarration?: boolean;
+  targetDurationSec?: number;
+}): string | null {
+  const {
+    look,
+    hasSourceAudio,
+    narrationInputIdx,
+    bgmInputIdx,
+    padNarration,
+    targetDurationSec,
+  } = params;
+  const useSource = hasSourceAudio && look.originalAudio !== "mute";
+  const hasNarration = narrationInputIdx !== null;
+  const useBgm = bgmInputIdx !== null && look.bgm.preset !== "none" && look.bgm.volume > 0;
+
+  const filterDefs: string[] = [];
+  const labels: string[] = [];
+
+  if (useSource) {
+    const origGain =
+      !hasNarration && !useBgm ? "1.0" : look.originalAudio === "duck" ? "0.2" : "0.85";
+    if (!hasNarration && !useBgm) {
+      return null;
+    }
+    filterDefs.push(`[0:a]volume=${origGain},aresample=44100[a0]`);
+    labels.push("[a0]");
+  }
+
+  if (hasNarration) {
+    const boundedApad =
+      typeof targetDurationSec === "number" && targetDurationSec > 0
+        ? `,apad=whole_dur=${targetDurationSec.toFixed(2)}`
+        : useSource
+          ? ",apad"
+          : "";
+    const narFilter = padNarration
+      ? `[${narrationInputIdx}:a]volume=1.0,aresample=44100${boundedApad}[a1]`
+      : `[${narrationInputIdx}:a]aresample=44100[a1]`;
+    if (!useSource && !useBgm) {
+      return `[${narrationInputIdx}:a]aresample=44100${padNarration && typeof targetDurationSec === "number" && targetDurationSec > 0 ? `,apad=whole_dur=${targetDurationSec.toFixed(2)}` : ""}[ao]`;
+    }
+    filterDefs.push(narFilter);
+    labels.push("[a1]");
+  }
+
+  if (useBgm) {
+    const bgmVol = Math.max(0.02, Math.min(1, look.bgm.volume)).toFixed(2);
+    if (!useSource && !hasNarration) {
+      return `[${bgmInputIdx}:a]volume=${bgmVol},lowpass=f=1200,aresample=44100[ao]`;
+    }
+    filterDefs.push(`[${bgmInputIdx}:a]volume=${bgmVol},lowpass=f=1200,aresample=44100[abgm]`);
+    labels.push("[abgm]");
+  }
+
+  if (labels.length === 0) return null;
+  const amixDuration = useSource || (hasNarration && (!padNarration || typeof targetDurationSec === "number")) ? "first" : "longest";
+  filterDefs.push(`${labels.join("")}amix=inputs=${labels.length}:duration=${amixDuration}:dropout_transition=2[ao]`);
+  return filterDefs.join(";");
+}
+
+/**
+ * Builds deterministic FFmpeg `-filter_complex` expression for single-pass full-video render (§10.4).
+ */
+export function buildServerFfmpegFilter(params: {
+  look: Look;
+  dims: { width: number; height: number };
+  assPathEscaped: string;
+  hasNarration: boolean;
+  hasSourceAudio?: boolean;
+  bgmInputIndex?: number | null;
+}): { videoFilter: string; audioFilter: string | null } {
+  const {
+    look,
+    dims,
+    assPathEscaped,
+    hasNarration,
+    hasSourceAudio = true,
+    bgmInputIndex = null,
+  } = params;
+  const vChain = buildSpatialLookVideoChain(look, dims);
+
   if (Math.abs(look.speed - 1) > 0.01) {
     vChain.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
   }
@@ -229,17 +379,244 @@ export function buildServerFfmpegFilter(params: {
 
   const videoFilter = `[0:v]${vChain.join(",")}[vo]`;
 
-  let audioFilter: string | null = null;
-  if (hasNarration) {
-    if (look.originalAudio === "mute") {
-      audioFilter = `[1:a]aresample=44100[ao]`;
-    } else {
-      const origGain = look.originalAudio === "duck" ? "0.2" : "0.85";
-      audioFilter = `[0:a]volume=${origGain},aresample=44100[a0];[1:a]volume=1.0,aresample=44100[a1];[a0][a1]amix=inputs=2:duration=longest:dropout_transition=2[ao]`;
+  if (bgmInputIndex === null && hasNarration && hasSourceAudio && look.originalAudio !== "mute") {
+    const origGain = look.originalAudio === "duck" ? "0.2" : "0.85";
+    return {
+      videoFilter,
+      audioFilter: `[0:a]volume=${origGain},aresample=44100[a0];[1:a]volume=1.0,aresample=44100[a1];[a0][a1]amix=inputs=2:duration=longest:dropout_transition=2[ao]`,
+    };
+  }
+
+  const audioFilter = buildAudioMixFilter({
+    look,
+    hasSourceAudio,
+    narrationInputIdx: hasNarration ? 1 : null,
+    bgmInputIdx: bgmInputIndex,
+    padNarration: false,
+  });
+
+  return { videoFilter, audioFilter };
+}
+
+/**
+ * Builds FFmpeg arguments to extract and normalize a single recap clip segment
+ * using fast keyframe seeking (`-ss` before `-i`) so long 10-60 min videos stay fast and low-RAM.
+ */
+export function buildClipExtractFfmpegArgs(params: {
+  sourceAbsPath: string;
+  outClipAbsPath: string;
+  startSec: number;
+  endSec: number;
+  targetSeconds?: number;
+  look: Look;
+  dims: { width: number; height: number };
+  includeSourceAudio: boolean;
+  hasSourceVideo?: boolean;
+}): string[] {
+  const {
+    sourceAbsPath,
+    outClipAbsPath,
+    startSec,
+    endSec,
+    targetSeconds,
+    look,
+    dims,
+    includeSourceAudio,
+    hasSourceVideo = true,
+  } = params;
+
+  const safeStart = Math.max(0, startSec);
+  const origDur = Math.max(0.5, endSec - safeStart);
+  const targetDur =
+    typeof targetSeconds === "number" && targetSeconds > 0.5 ? targetSeconds : origDur;
+
+  const vChain = hasSourceVideo
+    ? buildSpatialLookVideoChain(look, dims)
+    : [];
+
+  if (targetDur > origDur + 0.05) {
+    // Gentle slow-down up to 1.35x before freezing/cloning last frame to match narration beat length
+    const slowFactor = Math.min(1.35, targetDur / origDur);
+    if (slowFactor > 1.01) {
+      vChain.push(`setpts=${slowFactor.toFixed(4)}*PTS`);
+    }
+    const slowedDur = origDur * slowFactor;
+    const padSec = targetDur - slowedDur;
+    if (padSec > 0.05) {
+      vChain.push(`tpad=stop_mode=clone:stop_duration=${padSec.toFixed(3)}`);
     }
   }
 
-  return { videoFilter, audioFilter };
+  vChain.push("fps=30", "setsar=1", "format=yuv420p");
+
+  const args: string[] = ["-y"];
+  if (hasSourceVideo) {
+    args.push("-ss", safeStart.toFixed(3), "-t", origDur.toFixed(3), "-i", sourceAbsPath);
+  } else {
+    args.push(
+      "-f",
+      "lavfi",
+      "-i",
+      `color=c=#0b0f19:s=${dims.width}x${dims.height}:r=30:d=${targetDur.toFixed(3)}`,
+    );
+    if (includeSourceAudio) {
+      args.push("-ss", safeStart.toFixed(3), "-t", origDur.toFixed(3), "-i", sourceAbsPath);
+    }
+  }
+
+  args.push("-vf", vChain.join(","));
+  args.push("-t", targetDur.toFixed(3));
+  args.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p");
+
+  if (includeSourceAudio) {
+    const aInputIdx = hasSourceVideo ? "0:a" : "1:a";
+    const afParts = ["aresample=44100", "asetpts=PTS-STARTPTS"];
+    if (targetDur > origDur + 0.05) {
+      afParts.push(`apad=whole_dur=${targetDur.toFixed(3)}`);
+    }
+    args.push(
+      "-map",
+      hasSourceVideo ? "0:v:0" : "0:v",
+      "-map",
+      aInputIdx,
+      "-af",
+      afParts.join(","),
+      "-c:a",
+      "aac",
+      "-ar",
+      "44100",
+      "-ac",
+      "2",
+      "-b:a",
+      "128k",
+    );
+  } else {
+    args.push("-an");
+  }
+
+  args.push(outClipAbsPath);
+  return args;
+}
+
+export type BgmInputSpec =
+  | { type: "file"; path: string }
+  | { type: "lavfi"; expr: string };
+
+/**
+ * Builds final FFmpeg command to concatenate pre-cut clips, burn ASS captions,
+ * mix original clip audio, TTS storytelling narration, and optional BGM,
+ * while placing 60s IDR keyframes for lossless 1-minute TikTok/Reels splitting.
+ */
+export function buildFinalConcatFfmpegArgs(params: {
+  concatListAbsPath: string;
+  narrationAbsPath: string | null;
+  assPathEscaped: string;
+  outVideoAbsPath: string;
+  look: Look;
+  hasConcatAudio: boolean;
+  preset: string;
+  skipSpeedScale?: boolean;
+  bgmInputSpec?: BgmInputSpec | null;
+  enableKeyframeSplit?: boolean;
+  targetDurationSec?: number;
+}): string[] {
+  const {
+    concatListAbsPath,
+    narrationAbsPath,
+    assPathEscaped,
+    outVideoAbsPath,
+    look,
+    hasConcatAudio,
+    preset,
+    skipSpeedScale = true,
+    bgmInputSpec = null,
+    enableKeyframeSplit = true,
+    targetDurationSec,
+  } = params;
+
+  const args: string[] = ["-y", "-f", "concat", "-safe", "0", "-i", concatListAbsPath];
+  const narrationIdx = narrationAbsPath ? 1 : null;
+  if (narrationAbsPath) {
+    args.push("-i", narrationAbsPath);
+  }
+
+  let bgmIdx: number | null = null;
+  if (bgmInputSpec && look.bgm.preset !== "none" && look.bgm.volume > 0) {
+    bgmIdx = narrationAbsPath ? 2 : 1;
+    if (bgmInputSpec.type === "file") {
+      args.push("-stream_loop", "-1", "-i", bgmInputSpec.path);
+    } else {
+      args.push("-f", "lavfi", "-i", bgmInputSpec.expr);
+    }
+  }
+
+  const vChain: string[] = [];
+  if (!skipSpeedScale && Math.abs(look.speed - 1) > 0.01) {
+    vChain.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
+  }
+  vChain.push(`ass='${assPathEscaped}'`, "fps=30", "format=yuv420p");
+
+  const videoFilter = `[0:v]${vChain.join(",")}[vo]`;
+  const audioFilter = buildAudioMixFilter({
+    look,
+    hasSourceAudio: hasConcatAudio,
+    narrationInputIdx: narrationIdx,
+    bgmInputIdx: bgmIdx,
+    padNarration: true,
+    targetDurationSec,
+  });
+
+  const filterComplex = audioFilter ? `${videoFilter};${audioFilter}` : videoFilter;
+  args.push("-filter_complex", filterComplex, "-map", "[vo]");
+  if (audioFilter) {
+    args.push("-map", "[ao]");
+  } else if (hasConcatAudio) {
+    args.push("-map", "0:a?");
+  } else {
+    args.push("-an");
+  }
+
+  args.push("-c:v", "libx264", "-preset", preset, "-crf", "20");
+  if (enableKeyframeSplit) {
+    args.push("-force_key_frames", "expr:gte(t,n_forced*60)");
+  }
+  if (bgmInputSpec?.type === "file" && !hasConcatAudio && !narrationAbsPath) {
+    args.push("-shortest");
+  }
+  args.push("-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outVideoAbsPath);
+  return args;
+}
+
+/**
+ * Builds FFmpeg command to auto-split an exported recap MP4 into 1-minute TikTok/Reels parts
+ * using `-f segment -segment_time <N>` with `-c copy`.
+ */
+export function buildSegmentSplitFfmpegArgs(params: {
+  inputAbsPath: string;
+  outputPatternAbsPath: string;
+  segmentSeconds?: number;
+}): string[] {
+  const segSec = Math.max(10, Math.round(params.segmentSeconds ?? 60));
+  return [
+    "-y",
+    "-i",
+    params.inputAbsPath,
+    "-c",
+    "copy",
+    "-map",
+    "0",
+    "-f",
+    "segment",
+    "-segment_time",
+    String(segSec),
+    "-segment_start_number",
+    "1",
+    "-reset_timestamps",
+    "1",
+    "-movflags",
+    "+faststart",
+    params.outputPatternAbsPath,
+  ];
 }
 
 /**
@@ -252,6 +629,7 @@ export function generatePostKit(params: {
   lang: "my" | "th" | "en" | string;
 }): string {
   const baseTitle = (params.title ?? "Video Recap").trim();
+  const hookLine = (params.hook ?? "").trim();
   const sampleLine = (params.segments[0]?.translated ?? params.segments[0]?.text ?? baseTitle).trim();
   const secondLine = (params.segments[1]?.translated ?? params.segments[1]?.text ?? "").trim();
 
@@ -261,7 +639,7 @@ export function generatePostKit(params: {
       `2. မိနစ်ပိုင်းအတွင်း ကြည့်နိုင်မည့် ${baseTitle}`,
       `3. ဒီအခန်းကို မလွတ်သင့်ဘူး | ${baseTitle}`,
     ];
-    const description = [sampleLine, secondLine, "ALICE Recap ဖြင့် ဖန်တီးထားသည်။"]
+    const description = [hookLine, sampleLine, secondLine, "ALICE Recap ဖြင့် ဖန်တီးထားသည်။"]
       .filter(Boolean)
       .join("\n");
     const tags = [
@@ -290,7 +668,7 @@ export function generatePostKit(params: {
       `2. ดูจบในไม่กี่นาที — ${baseTitle}`,
       `3. จุดหักมุมที่ไม่ควรพลาด | ${baseTitle}`,
     ];
-    const description = [sampleLine, secondLine, "สร้างด้วย ALICE Recap"]
+    const description = [hookLine, sampleLine, secondLine, "สร้างด้วย ALICE Recap"]
       .filter(Boolean)
       .join("\n");
     const tags = [
@@ -318,7 +696,7 @@ export function generatePostKit(params: {
     `2. The Twist You Missed in ${baseTitle}`,
     `3. ${baseTitle} Explained in Minutes`,
   ];
-  const description = [sampleLine, secondLine, "Created with ALICE Recap."]
+  const description = [hookLine, sampleLine, secondLine, "Created with ALICE Recap."]
     .filter(Boolean)
     .join("\n");
   const tags = [

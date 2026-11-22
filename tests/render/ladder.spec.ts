@@ -25,6 +25,7 @@ import { POST as browserCompletePOST } from "@/app/api/jobs/[id]/browser-render/
 import { POST as renderFallbackPOST } from "@/app/api/jobs/[id]/render/fallback/route";
 import { GET as downloadUrlGET } from "@/app/api/jobs/[id]/download-url/route";
 import { GET as downloadGET } from "@/app/api/jobs/[id]/download/route";
+import { POST as jobReviewPOST } from "@/app/api/jobs/[id]/review/route";
 import { muxMp4 } from "@/lib/render/mp4-muxer-lite";
 import { runRenderLadder } from "@/lib/render/ladder";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
@@ -109,7 +110,24 @@ async function createAiJobReadyForRender(email: string) {
     { params: Promise.resolve({ id: job.id }) },
   );
 
+  const reviewOut = await runJobPipeline(job.id, {
+    retryDelayMs: 0,
+    deps: { db: prisma, aiMock: true },
+  });
+  expect(reviewOut.status).toBe("AWAITING_REVIEW");
+
+  const approveRes = await jobReviewPOST(
+    new NextRequest(`http://localhost:3000/api/jobs/${job.id}/review`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "approve" }),
+    }),
+    { params: Promise.resolve({ id: job.id }) },
+  );
+  expect(approveRes.status).toBe(200);
+
   const out = await runJobPipeline(job.id, {
+    startStage: "tts",
     retryDelayMs: 0,
     deps: { db: prisma, aiMock: true },
   });

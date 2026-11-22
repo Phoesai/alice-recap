@@ -5,6 +5,7 @@ import { creditsForJob } from "@alice/core/credit";
 import { type Locale } from "@alice/core/i18n";
 import { DEFAULT_LOOK, type Look } from "@alice/core/look";
 import { estimateManualSelfCost, formatRetentionCountdown } from "@alice/core/manual";
+import { applyCharacterReplacements, estimateSpeechDurationSeconds } from "@alice/core/pipeline";
 import { extractAudioOnlyWav, probeVideoDurationSeconds } from "@/lib/audio-extract";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
@@ -28,6 +29,8 @@ import { LookEditor } from "./LookEditor";
 type FontOption = { id: string; label: string; family: string };
 type VoiceOption = { id: string; name: string; lang: string; gender: string; tier?: string };
 
+type SplitPartItem = { index: number; seconds: number; bytes: number };
+
 type JobItem = {
   id: string;
   mode: string;
@@ -40,6 +43,10 @@ type JobItem = {
   sourceName: string | null;
   sourceUrl: string | null;
   sourceSeconds: number | null;
+  outputSeconds?: number | null;
+  splitParts?: SplitPartItem[];
+  creditsHeld?: number;
+  creditsCharged?: number;
   sourceReceived: number;
   sourceSize: number | null;
   renderPath: string | null;
@@ -111,8 +118,25 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [rerenderLook, setRerenderLook] = useState<Look>(DEFAULT_LOOK);
   const [rerenderBusy, setRerenderBusy] = useState(false);
 
+  const [reviewJob, setReviewJob] = useState<JobItem | null>(null);
+  const [reviewTitle, setReviewTitle] = useState("");
+  const [reviewHook, setReviewHook] = useState("");
+  const [reviewVoiceId, setReviewVoiceId] = useState("");
+  const [reviewVoices, setReviewVoices] = useState<VoiceOption[]>([]);
+  const [reviewBeats, setReviewBeats] = useState<
+    Array<{ index: number; start: number; end: number; narration: string }>
+  >([]);
+  const [reviewSegments, setReviewSegments] = useState<
+    Array<{ index: number; start: number; end: number; text: string }>
+  >([]);
+  const [charFrom, setCharFrom] = useState("");
+  const [charTo, setCharTo] = useState("");
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
   const renderingJobsRef = useRef<Set<string>>(new Set());
+  const autoOpenedReviewRef = useRef<Set<string>>(new Set());
 
   const loadJobs = useCallback(async () => {
     const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
@@ -126,6 +150,58 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (res.ok) {
       setEventsByJob((prev) => ({ ...prev, [jobId]: res.data.events }));
     }
+  }, []);
+
+  const openReviewModal = useCallback(async (job: JobItem) => {
+    setReviewLoading(true);
+    setReviewJob(job);
+    setCharFrom("");
+    setCharTo("");
+
+    const [detailRes, voicesRes] = await Promise.all([
+      apiFetch<{
+        job: JobItem;
+        segments: Array<{ start: number; end: number; text: string; translated?: string }>;
+        recap: {
+          title?: string;
+          hook?: string;
+          keep?: Array<{ start: number; end: number; narration?: string }>;
+        } | null;
+      }>(`/api/jobs/${encodeURIComponent(job.id)}`),
+      apiFetch<{ voices: VoiceOption[] }>(`/api/voices?lang=${encodeURIComponent(job.lang)}`),
+    ]);
+
+    setReviewLoading(false);
+    if (voicesRes.ok) {
+      setReviewVoices(voicesRes.data.voices);
+    }
+    if (!detailRes.ok) return;
+
+    const { job: fresh, segments: segs, recap } = detailRes.data;
+    setReviewJob(fresh);
+    setReviewTitle(recap?.title ?? fresh.sourceName ?? "Video Recap");
+    setReviewHook(recap?.hook ?? "");
+    const fallbackVoiceId = voicesRes.ok ? voicesRes.data.voices[0]?.id : undefined;
+    setReviewVoiceId(fresh.voiceId ?? fallbackVoiceId ?? "my-nilar");
+
+    const beats = (recap?.keep ?? [])
+      .map((k, idx) => ({
+        index: idx,
+        start: k.start,
+        end: k.end,
+        narration: k.narration ?? "",
+      }))
+      .filter((b) => Boolean(b.narration.trim()));
+    setReviewBeats(beats);
+
+    setReviewSegments(
+      segs.map((s, idx) => ({
+        index: idx,
+        start: s.start,
+        end: s.end,
+        text: (s.translated ?? s.text ?? "").trim(),
+      })),
+    );
   }, []);
 
   useEffect(() => {
@@ -192,6 +268,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   useEffect(() => {
     for (const job of jobs) {
       if (
+        job.status === "AWAITING_REVIEW" &&
+        !autoOpenedReviewRef.current.has(job.id)
+      ) {
+        autoOpenedReviewRef.current.add(job.id);
+        void openReviewModal(job);
+      }
+
+      if (
         job.status === "AWAITING_BROWSER_RENDER" &&
         job.renderPath !== "server" &&
         !renderingJobsRef.current.has(job.id)
@@ -203,6 +287,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             await runRenderLadder({
               jobId: job.id,
               csrfToken: csrf,
+              preferServer: job.mode === "PRO",
               onStatus: (msg, pct) => {
                 setRenderStatusByJob((prev) => ({
                   ...prev,
@@ -225,7 +310,89 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         })();
       }
     }
-  }, [jobs, loadEvents, loadJobs]);
+  }, [jobs, loadEvents, loadJobs, openReviewModal]);
+
+  const reviewEstSeconds = useMemo(() => {
+    if (!reviewJob) return 0;
+    const combined =
+      reviewBeats.length > 0
+        ? reviewBeats.map((b) => b.narration).join(" ")
+        : reviewSegments.map((s) => s.text).join(" ");
+    const jobSpeed =
+      reviewJob.look && typeof (reviewJob.look as { speed?: unknown }).speed === "number"
+        ? Number((reviewJob.look as { speed: number }).speed)
+        : 1;
+    return estimateSpeechDurationSeconds(combined, reviewJob.lang, jobSpeed);
+  }, [reviewBeats, reviewJob, reviewSegments]);
+
+  function handleApplyCharReplace() {
+    const from = charFrom.trim();
+    if (!from) return;
+    const reps = [{ from, to: charTo }];
+    setReviewTitle((prev) => applyCharacterReplacements(prev, reps));
+    setReviewHook((prev) => applyCharacterReplacements(prev, reps));
+    setReviewBeats((prev) =>
+      prev.map((b) => ({ ...b, narration: applyCharacterReplacements(b.narration, reps) })),
+    );
+    setReviewSegments((prev) =>
+      prev.map((s) => ({ ...s, text: applyCharacterReplacements(s.text, reps) })),
+    );
+    setCharFrom("");
+    setCharTo("");
+  }
+
+  async function handleSubmitReview(action: "save" | "approve") {
+    if (!reviewJob) return;
+    setErrorText(null);
+    setInfoText(null);
+    setReviewBusy(true);
+
+    const payload: Record<string, unknown> = {
+      title: reviewTitle.trim() || undefined,
+      hook: reviewHook.trim(),
+      voiceId: reviewVoiceId || undefined,
+      action,
+    };
+
+    if (reviewBeats.length > 0) {
+      payload.beats = reviewBeats.map((b) => ({
+        index: b.index,
+        narration: b.narration,
+      }));
+    } else if (reviewSegments.length > 0) {
+      payload.segments = reviewSegments.map((s) => ({
+        index: s.index,
+        text: s.text,
+      }));
+    }
+
+    const res = await apiFetch<{ job: JobItem }>(
+      `/api/jobs/${encodeURIComponent(reviewJob.id)}/review`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+    setReviewBusy(false);
+
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+
+    if (action === "save") {
+      setInfoText(t["studio.reviewSaved"]);
+      await loadJobs();
+      return;
+    }
+
+    const approvedId = reviewJob.id;
+    setReviewJob(null);
+    setSelectedJobEventsId(approvedId);
+    await loadJobs();
+    await loadEvents(approvedId);
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
 
   const costEstimate = useMemo(() => {
     const sec = Math.max(10, probedDuration || 60);
@@ -320,7 +487,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       let sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
       let sourceName = file.name;
 
-      if (preferAudio) {
+      if (preferAudio && mode !== "AI" && mode !== "PRO") {
         setExtracting(true);
         const wav = await extractAudioOnlyWav(file);
         setExtracting(false);
@@ -460,9 +627,17 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     await loadEvents(id);
   }
 
-  async function handleDownloadArtifact(id: string, kind: "srt" | "video" | "thumb" | "postkit") {
+  async function handleDownloadArtifact(
+    id: string,
+    kind: "srt" | "video" | "thumb" | "postkit" | "part",
+    part?: number,
+  ) {
+    const query =
+      kind === "part" && part
+        ? `kind=part&part=${encodeURIComponent(String(part))}`
+        : `kind=${kind}`;
     const res = await apiFetch<{ url: string }>(
-      `/api/jobs/${encodeURIComponent(id)}/download-url?kind=${kind}`,
+      `/api/jobs/${encodeURIComponent(id)}/download-url?${query}`,
     );
     if (!res.ok) {
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
@@ -637,14 +812,17 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   <label className="flex items-center gap-2.5 text-sm text-white/85">
                     <input
                       type="checkbox"
-                      checked={preferAudio}
+                      checked={preferAudio && mode !== "AI" && mode !== "PRO"}
+                      disabled={mode === "AI" || mode === "PRO"}
                       onChange={(e) => setPreferAudio(e.target.checked)}
-                      className="h-4 w-4 accent-rose-500"
+                      className="h-4 w-4 accent-rose-500 disabled:opacity-40"
                     />
                     <span>{t["studio.preferAudio"]}</span>
                   </label>
                   <p className="mt-1 pl-6 text-xs text-white/50">
-                    {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
+                    {preferAudio && mode !== "AI" && mode !== "PRO"
+                      ? t["upload.audioOnly"]
+                      : t["upload.fullVideo"]}
                   </p>
                 </div>
               </div>
@@ -890,6 +1068,201 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         </div>
       </section>
 
+      {/* Script Review Panel (AWAITING_REVIEW before TTS) */}
+      {reviewJob ? (
+        <section className="studio-card space-y-5 border-amber-500/45 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-white">{t["studio.reviewTitle"]}</h2>
+              <p className="mt-0.5 text-xs text-white/60">{t["studio.reviewSubtitle"]}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReviewJob(null)}
+              className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+            >
+              {t["common.close"]}
+            </button>
+          </div>
+
+          {reviewLoading ? (
+            <p className="text-sm text-white/60">{t["common.loading"]}</p>
+          ) : (
+            <div className="space-y-4">
+              {/* Credit & duration confirmation bar */}
+              <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-3">
+                <div>
+                  <span className="text-white/50">{t["studio.reviewCreditsLabel"]}</span>
+                  <div className="mt-0.5 text-base font-semibold tabular-nums text-amber-300">
+                    {reviewJob.creditsHeld ?? 0} {t["common.credits"]}
+                  </div>
+                </div>
+                <div>
+                  <span className="text-white/50">{t["studio.reviewEstDuration"]}</span>
+                  <div className="mt-0.5 text-base font-semibold tabular-nums text-white">
+                    ~{Math.floor(reviewEstSeconds / 60)}m {Math.round(reviewEstSeconds % 60)}s
+                  </div>
+                </div>
+                <div>
+                  <span className="text-white/50">{t["studio.reviewVoiceLabel"]}</span>
+                  <select
+                    value={reviewVoiceId}
+                    onChange={(e) => setReviewVoiceId(e.target.value)}
+                    className="studio-input mt-1 !py-1 !text-xs"
+                  >
+                    {reviewVoices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.gender})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Title & Hook */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1 text-xs">
+                  <span className="text-white/65">{t["studio.reviewTitleLabel"]}</span>
+                  <input
+                    type="text"
+                    value={reviewTitle}
+                    onChange={(e) => setReviewTitle(e.target.value)}
+                    className="studio-input !py-1.5 text-xs"
+                  />
+                </label>
+                <label className="block space-y-1 text-xs">
+                  <span className="text-white/65">{t["studio.reviewHookLabel"]}</span>
+                  <input
+                    type="text"
+                    value={reviewHook}
+                    onChange={(e) => setReviewHook(e.target.value)}
+                    className="studio-input !py-1.5 text-xs"
+                  />
+                </label>
+              </div>
+
+              {/* Character Name Replacer */}
+              <div className="studio-subcard flex flex-wrap items-end gap-2 p-3.5 text-xs">
+                <label className="min-w-[140px] flex-1 space-y-1">
+                  <span className="text-white/60">{t["studio.reviewCharFrom"]}</span>
+                  <input
+                    type="text"
+                    value={charFrom}
+                    onChange={(e) => setCharFrom(e.target.value)}
+                    placeholder="John"
+                    className="studio-input !py-1.5 text-xs"
+                  />
+                </label>
+                <label className="min-w-[140px] flex-1 space-y-1">
+                  <span className="text-white/60">{t["studio.reviewCharTo"]}</span>
+                  <input
+                    type="text"
+                    value={charTo}
+                    onChange={(e) => setCharTo(e.target.value)}
+                    placeholder="ကိုဂျွန်"
+                    className="studio-input !py-1.5 text-xs"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!charFrom.trim()}
+                  onClick={handleApplyCharReplace}
+                  className="studio-btn-secondary !py-1.5 !text-xs"
+                >
+                  {t["studio.reviewCharReplace"]}
+                </button>
+              </div>
+
+              {/* Editable Scenes / Lines */}
+              <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
+                {reviewBeats.length > 0
+                  ? reviewBeats.map((beat, idx) => (
+                      <div key={beat.index} className="studio-subcard space-y-1.5 p-3 text-xs">
+                        <div className="flex items-center justify-between text-white/55">
+                          <span className="font-medium text-amber-200">
+                            {t["studio.reviewSceneLabel"]} {idx + 1}
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {Math.floor(beat.start)}s → {Math.floor(beat.end)}s
+                          </span>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={beat.narration}
+                          onChange={(e) =>
+                            setReviewBeats((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, narration: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          className="studio-input !py-1.5 text-xs leading-relaxed"
+                        />
+                      </div>
+                    ))
+                  : reviewSegments.map((seg, idx) => (
+                      <div key={seg.index} className="studio-subcard space-y-1.5 p-3 text-xs">
+                        <div className="flex items-center justify-between text-white/55">
+                          <span>#{idx + 1}</span>
+                          <span className="font-mono tabular-nums">
+                            {seg.start.toFixed(1)}s → {seg.end.toFixed(1)}s
+                          </span>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={seg.text}
+                          onChange={(e) =>
+                            setReviewSegments((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, text: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          className="studio-input !py-1.5 text-xs leading-relaxed"
+                        />
+                      </div>
+                    ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+                <button
+                  type="button"
+                  disabled={reviewBusy}
+                  onClick={() => {
+                    const idToCancel = reviewJob.id;
+                    setReviewJob(null);
+                    void handleCancelJob(idToCancel);
+                  }}
+                  className="rounded-lg border border-rose-500/35 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                >
+                  {t["studio.reviewCancelRefund"]}
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={reviewBusy}
+                    onClick={() => void handleSubmitReview("save")}
+                    className="studio-btn-secondary !text-xs"
+                  >
+                    {t["studio.reviewSaveDraft"]}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewBusy}
+                    onClick={() => void handleSubmitReview("approve")}
+                    className="studio-btn-primary !text-xs"
+                  >
+                    <IconSparkles className="h-3.5 w-3.5" />
+                    {reviewBusy ? t["common.loading"] : t["studio.reviewApproveBtn"]}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      ) : null}
+
       {/* Re-render Drawer */}
       {rerenderJob ? (
         <section className="studio-card space-y-4 border-rose-500/40 p-6">
@@ -958,6 +1331,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/70">
                       {job.sourceKind}
                     </span>
+                    {job.mode === "PRO" && job.sourceSeconds && job.outputSeconds ? (
+                      <span className="rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] text-fuchsia-200">
+                        {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
+                      </span>
+                    ) : null}
                     {job.renderPath ? (
                       <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200">
                         {job.renderPath}
@@ -982,6 +1360,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                         {statusLabel.startsWith("job.status.") ? job.status : statusLabel}
                       </span>
 
+                      {job.status === "AWAITING_REVIEW" ? (
+                        <button
+                          type="button"
+                          onClick={() => void openReviewModal(job)}
+                          className="rounded-lg border border-amber-500/50 bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/30"
+                        >
+                          {t["studio.reviewAction"]}
+                        </button>
+                      ) : null}
+
                       {job.status === "AWAITING_TRANSLATION" ? (
                         <a
                           href={`/manual?job=${encodeURIComponent(job.id)}`}
@@ -1001,6 +1389,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                           {t["studio.downloadVideo"]}
                         </button>
                       ) : null}
+
+                      {job.splitParts && job.splitParts.length > 0
+                        ? job.splitParts.map((part) => (
+                            <button
+                              key={part.index}
+                              type="button"
+                              onClick={() => void handleDownloadArtifact(job.id, "part", part.index)}
+                              className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2 py-1 text-xs text-fuchsia-200 hover:bg-fuchsia-500/20"
+                            >
+                              {translate(locale, "studio.downloadPart", {
+                                n: part.index,
+                                sec: Math.round(part.seconds),
+                              })}
+                            </button>
+                          ))
+                        : null}
 
                       {job.hasSrt ? (
                         <button
@@ -1068,6 +1472,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                       {job.status === "AWAITING_VIDEO" ||
                       job.status === "QUEUED" ||
                       job.status === "RUNNING" ||
+                      job.status === "AWAITING_REVIEW" ||
                       job.status === "AWAITING_BROWSER_RENDER" ? (
                         <button
                           type="button"

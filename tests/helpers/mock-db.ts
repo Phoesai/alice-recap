@@ -574,6 +574,20 @@ export function createMockPrisma() {
         settings.set(where.key, row);
         return row;
       },
+      async delete({ where }: { where: { key: string } }) {
+        const cur = settings.get(where.key);
+        if (!cur) throw new Error("Setting not found");
+        settings.delete(where.key);
+        return cur;
+      },
+      async deleteMany({ where }: { where?: { key?: string } } = {}) {
+        if (!where?.key) {
+          const n = settings.size;
+          settings.clear();
+          return { count: n };
+        }
+        return { count: settings.delete(where.key) ? 1 : 0 };
+      },
     },
     job: {
       async create({ data }: { data: Partial<MockJob> & { id: string; userId: string; mode: string; status: string; stage: string; sourceKind: string; lang: string } }) {

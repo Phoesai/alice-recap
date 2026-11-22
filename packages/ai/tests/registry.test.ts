@@ -483,4 +483,101 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
     expect(orOut.segments[0]?.translated).toBe("OpenRouter မြန်မာဘာသာပြန်");
     expect(seenUrls.some((u) => u.includes("api.openai.com"))).toBe(true);
   });
+
+  it("uses multimodal gemini-2.5-flash with JPEG keyframes and retries once for PRO storytelling recaps", async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let attempt = 0;
+
+    const fakeFetch = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      requests.push({ url: target, body });
+      attempt += 1;
+
+      // Attempt 1 returns malformed JSON to exercise 1 retry
+      if (attempt === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "not valid json" }] } }],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      title: "The Abandoned Station",
+                      hook: "Why did every clock stop at 11:42?",
+                      keep: [
+                        {
+                          start: 10,
+                          end: 35,
+                          narration: "ညအချိန် ရထားဘူတာဟောင်းထဲကို လူငယ်တစ်ယောက် ဝင်လာခဲ့ပါတယ်။",
+                        },
+                        {
+                          start: 180,
+                          end: 215,
+                          narration: "နာရီတွေအားလုံး တစ်ချိန်တည်း ရပ်နေတာကို မြင်ပြီး အံ့ဩသွားပါတယ်။",
+                        },
+                      ],
+                      order: [0, 1],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const registry = createAiRegistry({
+      aiMock: false,
+      geminiApiKey: "AIzaProMultimodalKey123",
+      fetchImpl: fakeFetch,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+
+    const plan = await registry.planRecap({
+      mode: "PRO",
+      lang: "my",
+      durationSeconds: 360,
+      titleHint: "Abandoned Station",
+      segments: [
+        { start: 10, end: 14, text: "Is anybody here?" },
+        { start: 182, end: 186, text: "Look at the clocks." },
+      ],
+      keyframes: [
+        {
+          timestampSec: 12,
+          mimeType: "image/jpeg",
+          dataBase64: Buffer.from("fake-jpg-1").toString("base64"),
+        },
+        {
+          timestampSec: 185,
+          mimeType: "image/jpeg",
+          dataBase64: Buffer.from("fake-jpg-2").toString("base64"),
+        },
+      ],
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.url).toContain("gemini-2.5-flash:generateContent");
+    const contents = requests[0]!.body.contents as Array<{ parts: Array<Record<string, unknown>> }>;
+    const inlineParts = contents[0]!.parts.filter((p) => "inlineData" in p);
+    expect(inlineParts).toHaveLength(2);
+
+    expect(plan.visualAnalyzed).toBe(true);
+    expect(plan.title).toBe("The Abandoned Station");
+    expect(plan.keep).toHaveLength(2);
+    expect(plan.keep[0]?.narration).toContain("ရထားဘူတာ");
+  });
 });

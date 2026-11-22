@@ -29,6 +29,7 @@ import { POST as sourceCompletePOST } from "@/app/api/jobs/[id]/source/complete/
 import { POST as translateWithKeyPOST } from "@/app/api/jobs/[id]/manual/translate-with-key/route";
 import { POST as manualTranslationPOST } from "@/app/api/jobs/[id]/manual/translation/route";
 import { POST as rerenderPOST } from "@/app/api/jobs/[id]/rerender/route";
+import { POST as jobReviewPOST } from "@/app/api/jobs/[id]/review/route";
 import { POST as voicePreviewPOST } from "@/app/api/voices/preview/route";
 import { GET as prefsGET, PUT as prefsPUT } from "@/app/api/me/preferences/route";
 import { GET as storageGET } from "@/app/api/storage/route";
@@ -379,7 +380,23 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       { params: Promise.resolve({ id: job.id }) },
     );
 
+    const reviewOut = await runJobPipeline(job.id, {
+      retryDelayMs: 0,
+      deps: { db: prisma, aiMock: true },
+    });
+    expect(reviewOut.status).toBe("AWAITING_REVIEW");
+
+    await jobReviewPOST(
+      new NextRequest(`http://localhost:3000/api/jobs/${job.id}/review`, {
+        method: "POST",
+        headers: u.headers,
+        body: JSON.stringify({ action: "approve" }),
+      }),
+      { params: Promise.resolve({ id: job.id }) },
+    );
+
     const pipeOut = await runJobPipeline(job.id, {
+      startStage: "tts",
       retryDelayMs: 0,
       deps: { db: prisma, aiMock: true },
     });
@@ -554,7 +571,23 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       }),
       { params: Promise.resolve({ id: aiJob.id }) },
     );
+    const aiReviewOut = await runJobPipeline(aiJob.id, {
+      retryDelayMs: 0,
+      deps: { db: prisma, aiMock: true },
+    });
+    expect(aiReviewOut.status).toBe("AWAITING_REVIEW");
+
+    await jobReviewPOST(
+      new NextRequest(`http://localhost:3000/api/jobs/${aiJob.id}/review`, {
+        method: "POST",
+        headers: u.headers,
+        body: JSON.stringify({ action: "approve" }),
+      }),
+      { params: Promise.resolve({ id: aiJob.id }) },
+    );
+
     const aiOut = await runJobPipeline(aiJob.id, {
+      startStage: "tts",
       retryDelayMs: 0,
       deps: { db: prisma, aiMock: true },
     });

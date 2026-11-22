@@ -1,14 +1,34 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
 import type { Look } from "@alice/core/look";
-import { buildServerFfmpegFilter } from "@alice/core/render";
+import type { RecapKeepRange, RecapSplitPart } from "@alice/core/pipeline";
+import {
+  buildBgmLavfiSpec,
+  buildClipExtractFfmpegArgs,
+  buildFinalConcatFfmpegArgs,
+  buildSegmentSplitFfmpegArgs,
+  buildServerFfmpegFilter,
+  type BgmInputSpec,
+} from "@alice/core/render";
 import { detectMediaFormat } from "@alice/core/upload";
 
 const execFileAsync = promisify(execFile);
+
+export type ExecFfmpegFn = (
+  file: string,
+  args: string[],
+  opts?: { timeout?: number; signal?: AbortSignal },
+) => Promise<{ stdout: string; stderr: string }>;
+
+const defaultExec: ExecFfmpegFn = async (file, args, opts) => {
+  const res = await execFileAsync(file, args, { ...opts, encoding: "utf8" });
+  return { stdout: String(res.stdout), stderr: String(res.stderr) };
+};
 
 function isEnoent(err: unknown): boolean {
   return (
@@ -61,6 +81,73 @@ function escapeFilterPath(p: string): string {
   return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
 }
 
+function escapeConcatFilePath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/'/g, "'\\''");
+}
+
+async function inspectStreams(
+  absPath: string,
+  execFn: ExecFfmpegFn,
+  signal?: AbortSignal,
+): Promise<{ hasVideo: boolean; hasAudio: boolean }> {
+  try {
+    const { stdout } = await execFn(
+      "ffprobe",
+      ["-v", "quiet", "-print_format", "json", "-show_streams", absPath],
+      { timeout: 15_000, signal },
+    );
+    const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_type?: string }> };
+    const streams = parsed.streams ?? [];
+    return {
+      hasVideo: streams.some((s) => s.codec_type === "video"),
+      hasAudio: streams.some((s) => s.codec_type === "audio"),
+    };
+  } catch {
+    return { hasVideo: true, hasAudio: true };
+  }
+}
+
+async function probeDurationSeconds(
+  absPath: string,
+  fallbackSec: number,
+  execFn: ExecFfmpegFn,
+  signal?: AbortSignal,
+): Promise<number> {
+  try {
+    const { stdout } = await execFn(
+      "ffprobe",
+      ["-v", "quiet", "-print_format", "json", "-show_format", absPath],
+      { timeout: 15_000, signal },
+    );
+    const parsed = JSON.parse(stdout) as { format?: { duration?: string } };
+    const dur = Number.parseFloat(parsed.format?.duration ?? "");
+    if (Number.isFinite(dur) && dur > 0) return Number(dur.toFixed(2));
+  } catch {
+    // ignore ffprobe errors
+  }
+  return fallbackSec;
+}
+
+export async function resolveBgmInputSpec(
+  preset: Look["bgm"]["preset"],
+  volume: number,
+  durationSeconds: number,
+): Promise<BgmInputSpec | null> {
+  if (preset === "none" || volume <= 0) return null;
+  const bgmDir = process.env.BGM_DIR?.trim();
+  if (bgmDir) {
+    for (const ext of [".mp3", ".wav", ".m4a", ".ogg"]) {
+      const candidate = path.resolve(bgmDir, `${preset}${ext}`);
+      const exists = await fs.stat(candidate).catch(() => null);
+      if (exists?.isFile()) {
+        return { type: "file", path: candidate };
+      }
+    }
+  }
+  const expr = buildBgmLavfiSpec(preset, durationSeconds);
+  return expr ? { type: "lavfi", expr } : null;
+}
+
 export async function renderServerVideo(opts: {
   sourceAbsPath: string;
   narrationAbsPath: string | null;
@@ -69,41 +156,164 @@ export async function renderServerVideo(opts: {
   look: Look;
   dims: { width: number; height: number };
   durationSeconds: number;
+  recapClips?: RecapKeepRange[] | null;
   renderPreset?: string;
   aiMock: boolean;
   signal?: AbortSignal;
+  execFn?: ExecFfmpegFn;
 }): Promise<{ bytes: number; sha256: string; seconds: number }> {
   await fs.mkdir(path.dirname(opts.outVideoAbsPath), { recursive: true });
+  const execFn = opts.execFn ?? defaultExec;
+  const clips = opts.recapClips && opts.recapClips.length > 0 ? opts.recapClips : null;
+  const computedClipDuration = clips
+    ? Number(
+        clips
+          .reduce(
+            (sum, c) =>
+              sum +
+              Math.max(
+                0.5,
+                c.targetSeconds && c.targetSeconds > 0 ? c.targetSeconds : c.end - c.start,
+              ),
+            0,
+          )
+          .toFixed(2),
+      )
+    : opts.durationSeconds;
+
   if (opts.aiMock) {
-    const mockBytes = buildMockMp4Bytes(`${opts.dims.width}x${opts.dims.height}`);
+    const mockTag = clips
+      ? `${opts.dims.width}x${opts.dims.height}:clips=${clips.length}`
+      : `${opts.dims.width}x${opts.dims.height}`;
+    const mockBytes = buildMockMp4Bytes(mockTag);
     await fs.writeFile(opts.outVideoAbsPath, mockBytes);
     const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-    return { sha256, bytes, seconds: opts.durationSeconds };
+    return { sha256, bytes, seconds: computedClipDuration };
   }
 
   const preset = opts.renderPreset ?? process.env.RENDER_PRESET ?? "veryfast";
-  const safePreset = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"].includes(preset)
+  const safePreset = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"].includes(
+    preset,
+  )
     ? preset
     : "veryfast";
 
   const hasNarration = Boolean(opts.narrationAbsPath);
+  const { hasVideo, hasAudio } = await inspectStreams(opts.sourceAbsPath, execFn, opts.signal);
+  const bgmInputSpec = await resolveBgmInputSpec(
+    opts.look.bgm.preset,
+    opts.look.bgm.volume,
+    computedClipDuration,
+  );
+
+  // Path A: True Recap Clip Cutting + Concatenation (PRO mode)
+  if (clips) {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
+    try {
+      const includeSourceAudio = hasAudio && opts.look.originalAudio !== "mute";
+      const clipFiles: string[] = [];
+
+      for (let i = 0; i < clips.length; i += 1) {
+        if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        const clip = clips[i]!;
+        const clipPath = path.join(tmpDir, `clip_${String(i).padStart(3, "0")}.mp4`);
+        const clipArgs = buildClipExtractFfmpegArgs({
+          sourceAbsPath: opts.sourceAbsPath,
+          outClipAbsPath: clipPath,
+          startSec: clip.start,
+          endSec: clip.end,
+          targetSeconds: clip.targetSeconds,
+          look: opts.look,
+          dims: opts.dims,
+          includeSourceAudio,
+          hasSourceVideo: hasVideo,
+        });
+        await execFn("ffmpeg", clipArgs, { timeout: 300_000, signal: opts.signal });
+        clipFiles.push(clipPath);
+      }
+
+      const concatListPath = path.join(tmpDir, "concat.txt");
+      const concatContent = clipFiles.map((f) => `file '${escapeConcatFilePath(f)}'`).join("\n");
+      await fs.writeFile(concatListPath, concatContent, "utf8");
+
+      const finalArgs = buildFinalConcatFfmpegArgs({
+        concatListAbsPath: concatListPath,
+        narrationAbsPath: opts.narrationAbsPath,
+        assPathEscaped: escapeFilterPath(opts.assAbsPath),
+        outVideoAbsPath: opts.outVideoAbsPath,
+        look: opts.look,
+        hasConcatAudio: includeSourceAudio,
+        preset: safePreset,
+        skipSpeedScale: true,
+        bgmInputSpec,
+        enableKeyframeSplit: true,
+        targetDurationSec: computedClipDuration,
+      });
+
+      await execFn("ffmpeg", finalArgs, { timeout: 1_800_000, signal: opts.signal });
+      const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
+      return { sha256, bytes, seconds: computedClipDuration };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (err instanceof ApiError) throw err;
+      throw new ApiError(
+        "RENDER_FAILED",
+        err instanceof Error ? `Server FFmpeg clip render failed: ${err.message}` : "Render failed",
+      );
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // Path B: Single-pass full-video render (AI mode / unclipped fallback)
+  const bgmInputIndex = bgmInputSpec ? (hasNarration ? 2 : 1) : null;
   const { videoFilter, audioFilter } = buildServerFfmpegFilter({
     look: opts.look,
     dims: opts.dims,
     assPathEscaped: escapeFilterPath(opts.assAbsPath),
     hasNarration,
+    hasSourceAudio: hasAudio,
+    bgmInputIndex,
   });
 
-  const filterComplex = audioFilter ? `${videoFilter};${audioFilter}` : videoFilter;
-  const args: string[] = ["-y", "-i", opts.sourceAbsPath];
+  const args: string[] = ["-y"];
+  if (hasVideo) {
+    args.push("-i", opts.sourceAbsPath);
+  } else {
+    args.push(
+      "-f",
+      "lavfi",
+      "-i",
+      `color=c=#0b0f19:s=${opts.dims.width}x${opts.dims.height}:r=30:d=${Math.max(2, opts.durationSeconds).toFixed(2)}`,
+    );
+  }
   if (opts.narrationAbsPath) {
     args.push("-i", opts.narrationAbsPath);
   }
+  if (bgmInputSpec) {
+    if (bgmInputSpec.type === "file") {
+      args.push("-stream_loop", "-1", "-i", bgmInputSpec.path);
+    } else {
+      args.push("-f", "lavfi", "-i", bgmInputSpec.expr);
+    }
+  }
+
+  const resolvedVideoFilter = hasVideo
+    ? videoFilter
+    : `[0:v]ass='${escapeFilterPath(opts.assAbsPath)}',fps=30[vo]`;
+  const resolvedAudioFilter =
+    !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
+  const filterComplex = resolvedAudioFilter
+    ? `${resolvedVideoFilter};${resolvedAudioFilter}`
+    : resolvedVideoFilter;
+
   args.push("-filter_complex", filterComplex, "-map", "[vo]");
-  if (audioFilter) {
+  if (resolvedAudioFilter) {
     args.push("-map", "[ao]");
-  } else {
+  } else if (hasVideo && hasAudio) {
     args.push("-map", "0:a?");
+  } else {
+    args.push("-an");
   }
   args.push(
     "-c:v",
@@ -112,6 +322,8 @@ export async function renderServerVideo(opts: {
     safePreset,
     "-crf",
     "20",
+    "-force_key_frames",
+    "expr:gte(t,n_forced*60)",
     "-c:a",
     "aac",
     "-b:a",
@@ -123,17 +335,11 @@ export async function renderServerVideo(opts: {
   );
 
   try {
-    await execFileAsync("ffmpeg", args, { timeout: 1_800_000, signal: opts.signal });
+    await execFn("ffmpeg", args, { timeout: 1_800_000, signal: opts.signal });
     const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
     return { sha256, bytes, seconds: opts.durationSeconds };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    if (opts.aiMock && (isEnoent(err) || err instanceof Error)) {
-      const mockBytes = buildMockMp4Bytes(`${opts.dims.width}x${opts.dims.height}`);
-      await fs.writeFile(opts.outVideoAbsPath, mockBytes);
-      const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-      return { sha256, bytes, seconds: opts.durationSeconds };
-    }
     throw new ApiError(
       "RENDER_FAILED",
       err instanceof Error ? `Server FFmpeg render failed: ${err.message}` : "Render failed",
@@ -144,10 +350,15 @@ export async function renderServerVideo(opts: {
 export async function renderThumbnailJpeg(opts: {
   sourceAbsPath: string | null;
   outThumbAbsPath: string;
+  seekSeconds?: number;
   aiMock: boolean;
   signal?: AbortSignal;
 }): Promise<{ bytes: number }> {
   await fs.mkdir(path.dirname(opts.outThumbAbsPath), { recursive: true });
+  const seekAt =
+    typeof opts.seekSeconds === "number" && Number.isFinite(opts.seekSeconds) && opts.seekSeconds >= 0
+      ? opts.seekSeconds.toFixed(2)
+      : "0.5";
 
   if (!opts.aiMock && opts.sourceAbsPath) {
     try {
@@ -156,7 +367,7 @@ export async function renderThumbnailJpeg(opts: {
         [
           "-y",
           "-ss",
-          "0.5",
+          seekAt,
           "-i",
           opts.sourceAbsPath,
           "-frames:v",
@@ -236,4 +447,89 @@ export async function verifyBrowserRenderedMp4(opts: {
   }
 
   return { ok: true, bytes, sha256 };
+}
+
+/**
+ * Splits a finished recap MP4 into 1-minute TikTok/Reels parts (`part_001.mp4`, `part_002.mp4`, ...)
+ * via `ffmpeg -f segment -segment_time 60 -c copy` whenever duration exceeds `segmentSeconds`.
+ */
+export async function splitVideoIntoParts(opts: {
+  inputAbsPath: string;
+  outDirAbsPath: string;
+  relDir: string;
+  durationSeconds: number;
+  segmentSeconds?: number;
+  aiMock: boolean;
+  signal?: AbortSignal;
+  execFn?: ExecFfmpegFn;
+}): Promise<RecapSplitPart[]> {
+  const segSec = Math.max(10, Math.round(opts.segmentSeconds ?? 60));
+  const execFn = opts.execFn ?? defaultExec;
+
+  // Remove stale split parts from any previous render
+  await fs.rm(opts.outDirAbsPath, { recursive: true, force: true }).catch(() => {});
+
+  if (!Number.isFinite(opts.durationSeconds) || opts.durationSeconds <= segSec) {
+    return [];
+  }
+
+  await fs.mkdir(opts.outDirAbsPath, { recursive: true });
+
+  if (opts.aiMock) {
+    const count = Math.max(2, Math.ceil(opts.durationSeconds / segSec));
+    const parts: RecapSplitPart[] = [];
+    for (let i = 1; i <= count; i += 1) {
+      const filename = `part_${String(i).padStart(3, "0")}.mp4`;
+      const absPart = path.join(opts.outDirAbsPath, filename);
+      const mockBytes = buildMockMp4Bytes(`part-${i}`);
+      await fs.writeFile(absPart, mockBytes);
+      const remaining = opts.durationSeconds - (i - 1) * segSec;
+      const partDur = Number(Math.max(0.5, Math.min(segSec, remaining)).toFixed(2));
+      parts.push({
+        index: i,
+        path: `${opts.relDir}/${filename}`,
+        bytes: mockBytes.byteLength,
+        seconds: partDur,
+      });
+    }
+    return parts;
+  }
+
+  const pattern = path.join(opts.outDirAbsPath, "part_%03d.mp4");
+  const args = buildSegmentSplitFfmpegArgs({
+    inputAbsPath: opts.inputAbsPath,
+    outputPatternAbsPath: pattern,
+    segmentSeconds: segSec,
+  });
+
+  try {
+    await execFn("ffmpeg", args, { timeout: 600_000, signal: opts.signal });
+    const entries = (await fs.readdir(opts.outDirAbsPath))
+      .filter((f) => /^part_\d+\.mp4$/i.test(f))
+      .sort();
+
+    const parts: RecapSplitPart[] = [];
+    for (let idx = 0; idx < entries.length; idx += 1) {
+      const filename = entries[idx]!;
+      const absPart = path.join(opts.outDirAbsPath, filename);
+      const st = await fs.stat(absPart).catch(() => null);
+      if (!st || st.size <= 0) continue;
+      const fallbackDur = Math.max(
+        1,
+        Math.min(segSec, opts.durationSeconds - idx * segSec),
+      );
+      const seconds = await probeDurationSeconds(absPart, fallbackDur, execFn, opts.signal);
+      parts.push({
+        index: idx + 1,
+        path: `${opts.relDir}/${filename}`,
+        bytes: st.size,
+        seconds,
+      });
+    }
+    return parts;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    // Non-fatal fallback: never fail the main completed render if optional segment split hits a snag
+    return [];
+  }
 }

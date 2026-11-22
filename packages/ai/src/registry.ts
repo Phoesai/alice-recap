@@ -404,11 +404,11 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     if (config?.recapAdapter) {
       return config.recapAdapter.plan(input, opts);
     }
-    if (aiMock) {
+    if (aiMock && !config?.fetchImpl) {
       return mockRecapScriptAdapter.plan(input, opts);
     }
     if (!geminiKey) {
-      return buildFallbackRecapPlan(input.durationSeconds);
+      return buildFallbackRecapPlan(input.durationSeconds, input.titleHint);
     }
     return createGeminiRecapAdapter({
       apiKey: geminiKey,

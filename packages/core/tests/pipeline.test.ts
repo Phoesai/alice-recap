@@ -1,16 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyCharacterReplacements,
   assertValidTransition,
   buildFallbackRecapPlan,
   canTransition,
+  computeTargetRecapDuration,
+  estimateSpeechDurationSeconds,
   formatSrtTimestamp,
+  getOrderedRecapClips,
+  normalizeRecapPlan,
+  remapSegmentsToRecapTimeline,
   segmentsToSrt,
+  splitNarrationIntoCueChunks,
   validateRecapPlan,
 } from "@alice/core/pipeline";
 
 describe("@alice/core/pipeline", () => {
   it("enforces state-machine transitions (plan §9.1 / I5)", () => {
     expect(canTransition("QUEUED", "RUNNING")).toBe(true);
+    expect(canTransition("RUNNING", "AWAITING_REVIEW")).toBe(true);
+    expect(canTransition("AWAITING_REVIEW", "RUNNING")).toBe(true);
+    expect(canTransition("AWAITING_REVIEW", "CANCELLED")).toBe(true);
     expect(canTransition("RUNNING", "DONE")).toBe(true);
     expect(canTransition("RUNNING", "FAILED")).toBe(true);
     expect(canTransition("FAILED", "QUEUED")).toBe(true);
@@ -19,6 +29,39 @@ describe("@alice/core/pipeline", () => {
     expect(canTransition("EXPIRED", "RUNNING")).toBe(false);
     expect(canTransition("DONE", "RUNNING")).toBe(false);
     expect(() => assertValidTransition("DONE", "FAILED")).toThrow(/Invalid job transition/i);
+  });
+
+  it("replaces character names and estimates speech duration for script review", () => {
+    const replaced = applyCharacterReplacements(
+      "John met Anna. John's sister Sarah waited for Johnny.",
+      [
+        { from: "John", to: "ကိုဂျွန်" },
+        { from: "Anna", to: "မအန်နာ" },
+      ],
+    );
+    expect(replaced).toContain("ကိုဂျွန် met မအန်နာ.");
+    expect(replaced).toContain("ကိုဂျွန်'s sister");
+    expect(replaced).toContain("Johnny"); // word boundary prevents partial ASCII corruption
+
+    const myReplaced = applyCharacterReplacements("မောင်မောင်က စကားပြောတယ်။", [
+      { from: "မောင်မောင်", to: "ကိုဇော်" },
+    ]);
+    expect(myReplaced).toBe("ကိုဇော်က စကားပြောတယ်။");
+
+    const enSec = estimateSpeechDurationSeconds(
+      "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.",
+      "en",
+      1,
+    );
+    expect(enSec).toBeGreaterThanOrEqual(4);
+    expect(enSec).toBeLessThanOrEqual(12);
+
+    const fastSec = estimateSpeechDurationSeconds(
+      "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.",
+      "en",
+      1.5,
+    );
+    expect(fastSec).toBeLessThanOrEqual(enSec);
   });
 
   it("formats UTF-8 LF SRT obeying <= 2 lines and 35/42 char line caps (§10.6)", () => {
@@ -95,5 +138,70 @@ describe("@alice/core/pipeline", () => {
         60,
       ),
     ).toBe(false);
+  });
+
+  it("caps long-form fallback recaps to ~3-5 min and normalizes messy PRO plans", () => {
+    const tenMinBudget = computeTargetRecapDuration(600);
+    expect(tenMinBudget.targetSec).toBeGreaterThanOrEqual(180);
+    expect(tenMinBudget.targetSec).toBeLessThanOrEqual(270);
+    const hourBudget = computeTargetRecapDuration(3600);
+    expect(hourBudget.targetSec).toBeGreaterThanOrEqual(220);
+    expect(hourBudget.targetSec).toBeLessThanOrEqual(300);
+
+    const hourFallback = buildFallbackRecapPlan(3600, "One Hour Movie");
+    expect(validateRecapPlan(hourFallback, 3600)).toBe(true);
+    const totalKept = hourFallback.keep.reduce((s, r) => s + (r.end - r.start), 0);
+    expect(totalKept).toBeLessThanOrEqual(270);
+
+    const normalized = normalizeRecapPlan(
+      {
+        title: "  Normalized Story  ",
+        hook: "  Wait for the ending!  ",
+        visualAnalyzed: true,
+        keep: [
+          { start: 30, end: 50, narration: "Second beat in Myanmar." },
+          { start: 10, end: 11, narration: "Too tiny to keep" },
+          { start: -5, end: 15, narration: "Opening scene setup." },
+          { start: 45, end: 60, narration: "Climax merges cleanly." },
+        ],
+        order: [2, 0, 99],
+      },
+      120,
+    );
+    expect(normalized).not.toBeNull();
+    if (!normalized) throw new Error("Expected normalized recap plan");
+    expect(validateRecapPlan(normalized, 120)).toBe(true);
+    expect(normalized.visualAnalyzed).toBe(true);
+    expect(normalized.keep[0]?.start).toBe(0);
+    expect(normalized.keep.every((r) => r.end - r.start >= 2)).toBe(true);
+  });
+
+  it("splits beat narration into cues and remaps segments onto cut recap timeline", () => {
+    const chunks = splitNarrationIntoCueChunks(
+      "ပထမဆုံး ဇာတ်ကောင်က မြို့ဟောင်းထဲကို ရောက်လာပါတယ်။ အဲဒီနောက်မှာတော့ ထူးဆန်းတဲ့ တံခါးတစ်ချပ်ကို တွေ့လိုက်ရပါတယ်။",
+      "my",
+    );
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+
+    const plan = {
+      title: "Mystery Door",
+      hook: "What was behind it?",
+      visualAnalyzed: true,
+      keep: [
+        { start: 120, end: 140, targetSeconds: 18, narration: chunks[0]! },
+        { start: 300, end: 325, targetSeconds: 22, narration: chunks.join(" ") },
+      ],
+      order: [0, 1],
+    };
+
+    const ordered = getOrderedRecapClips(plan, 600);
+    expect(ordered).toHaveLength(2);
+
+    const remapped = remapSegmentsToRecapTimeline(plan, [], "my");
+    expect(remapped.length).toBeGreaterThanOrEqual(2);
+    expect(remapped[0]?.start).toBe(0);
+    const last = remapped[remapped.length - 1]!;
+    expect(last.end).toBeCloseTo(40, 1);
+    expect(remapped.every((s) => Boolean(s.translated?.trim()))).toBe(true);
   });
 });

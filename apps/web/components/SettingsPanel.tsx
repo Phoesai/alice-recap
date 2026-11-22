@@ -41,6 +41,21 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
 
+  const [tgState, setTgState] = useState<{
+    chatId: string;
+    username?: string;
+    firstName?: string;
+    mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+    lang: "my" | "th" | "en";
+  } | null>(null);
+  const [tgBotUsername, setTgBotUsername] = useState<string | null>(null);
+  const [tgConfigured, setTgConfigured] = useState(false);
+  const [tgPair, setTgPair] = useState<{
+    command: string;
+    deepLink: string | null;
+  } | null>(null);
+  const [tgBusy, setTgBusy] = useState(false);
+
   const errMsg = useCallback(
     (code: string, fallback: string) => {
       const m = translate(locale, `errors.${code}`);
@@ -50,11 +65,22 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
   );
 
   const load = useCallback(async () => {
-    const [kRes, pRes] = await Promise.all([
+    const [kRes, pRes, tgRes] = await Promise.all([
       apiFetch<{ keys: KeysState }>("/api/keys"),
       apiFetch<{
         prefs: { locale: Locale; font: string; voice: string; quality: "720p" | "1080p" };
       }>("/api/me/preferences"),
+      apiFetch<{
+        telegram: {
+          chatId: string;
+          username?: string;
+          firstName?: string;
+          mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+          lang: "my" | "th" | "en";
+        } | null;
+        botUsername: string | null;
+        configured: boolean;
+      }>("/api/telegram/link"),
     ]);
     if (kRes.ok) setKeys(kRes.data.keys);
     if (pRes.ok) {
@@ -62,6 +88,11 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
       setPrefFont(pRes.data.prefs.font);
       setPrefVoice(pRes.data.prefs.voice);
       setPrefQuality(pRes.data.prefs.quality);
+    }
+    if (tgRes.ok) {
+      setTgState(tgRes.data.telegram);
+      setTgBotUsername(tgRes.data.botUsername);
+      setTgConfigured(tgRes.data.configured);
     }
   }, []);
 
@@ -141,6 +172,62 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
     document.cookie = `${LOCALE_COOKIE}=${prefLocale}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
     setInfoText(t["settings.prefsSaved"]);
     router.refresh();
+  }
+
+  async function handleGenerateTgToken() {
+    setErrorText(null);
+    setInfoText(null);
+    setTgBusy(true);
+    const res = await apiFetch<{ token: string; command: string; deepLink: string | null }>(
+      "/api/telegram/link",
+      {
+        method: "POST",
+        body: JSON.stringify({ action: "token" }),
+      },
+    );
+    setTgBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setTgPair({ command: res.data.command, deepLink: res.data.deepLink });
+  }
+
+  async function handleSaveTgPrefs() {
+    if (!tgState) return;
+    setErrorText(null);
+    setInfoText(null);
+    setTgBusy(true);
+    const res = await apiFetch("/api/telegram/link", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "prefs",
+        mode: tgState.mode,
+        lang: tgState.lang,
+      }),
+    });
+    setTgBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setInfoText(t["settings.prefsSaved"]);
+    await load();
+  }
+
+  async function handleUnlinkTg() {
+    setErrorText(null);
+    setInfoText(null);
+    setTgBusy(true);
+    const res = await apiFetch("/api/telegram/link", { method: "DELETE" });
+    setTgBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setTgState(null);
+    setTgPair(null);
+    await load();
   }
 
   return (
@@ -305,6 +392,134 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
             </button>
           </div>
         </form>
+      </section>
+
+      <section id="telegram" className="studio-card space-y-4 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold">{t["telegram.title"]}</h2>
+            <p className="mt-0.5 text-xs text-white/55">{t["telegram.subtitle"]}</p>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+              tgState
+                ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                : "bg-white/10 text-white/55"
+            }`}
+          >
+            {tgState
+              ? `${t["telegram.linked"]}${tgState.username ? ` (@${tgState.username})` : ""}`
+              : t["telegram.unlinked"]}
+          </span>
+        </div>
+
+        {!tgConfigured ? (
+          <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+            {t["telegram.notConfigured"]}
+          </p>
+        ) : null}
+
+        {tgState ? (
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block space-y-1.5 text-xs">
+                <span className="text-white/65">{t["telegram.defaultMode"]}</span>
+                <select
+                  value={tgState.mode}
+                  onChange={(e) =>
+                    setTgState((prev) =>
+                      prev ? { ...prev, mode: e.target.value as typeof prev.mode } : prev,
+                    )
+                  }
+                  className="studio-input"
+                >
+                  <option value="PRO">PRO</option>
+                  <option value="AI">AI</option>
+                  <option value="SUBTITLE">SUBTITLE</option>
+                  <option value="MANUAL">MANUAL</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1.5 text-xs">
+                <span className="text-white/65">{t["telegram.defaultLang"]}</span>
+                <select
+                  value={tgState.lang}
+                  onChange={(e) =>
+                    setTgState((prev) =>
+                      prev ? { ...prev, lang: e.target.value as typeof prev.lang } : prev,
+                    )
+                  }
+                  className="studio-input"
+                >
+                  <option value="my">MY (Burmese)</option>
+                  <option value="th">TH (Thai)</option>
+                  <option value="en">EN (English)</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => void handleSaveTgPrefs()}
+                className="studio-btn-primary !text-xs"
+              >
+                {t["telegram.savePrefs"]}
+              </button>
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => void handleUnlinkTg()}
+                className="rounded-lg border border-rose-500/35 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+              >
+                {t["telegram.unlink"]}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <button
+              type="button"
+              disabled={tgBusy}
+              onClick={() => void handleGenerateTgToken()}
+              className="studio-btn-primary !text-xs"
+            >
+              {t["telegram.generateCode"]}
+            </button>
+
+            {tgPair ? (
+              <div className="studio-subcard space-y-2.5 p-4 text-xs">
+                {tgPair.deepLink ? (
+                  <a
+                    href={tgPair.deepLink}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="studio-btn-secondary inline-flex !text-xs"
+                  >
+                    {t["telegram.openBot"]} (@{tgBotUsername}) →
+                  </a>
+                ) : null}
+                <p className="text-white/60">{t["telegram.copyCmd"]}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="flex-1 rounded-lg border border-white/10 bg-black/50 px-3 py-1.5 font-mono text-amber-300">
+                    {tgPair.command}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(tgPair.command);
+                      setInfoText(t["common.copied"]);
+                    }}
+                    className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                  >
+                    {t["common.copy"]}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
       </section>
     </div>
   );

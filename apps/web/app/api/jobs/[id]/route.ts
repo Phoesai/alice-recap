@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
-import { abortRunningJob } from "@alice/pipeline";
+import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
+import { estimateSpeechDurationSeconds, type TranscriptSegment } from "@alice/core/pipeline";
+import { abortRunningJob, type JobScriptData } from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
@@ -23,11 +25,38 @@ export async function GET(
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
 
-    const script = (job.script as { segments?: unknown[] } | null) ?? null;
-    const segments = Array.isArray(script?.segments) ? script.segments : [];
+    const script = (job.script as JobScriptData | null) ?? null;
+    const segments: TranscriptSegment[] = Array.isArray(script?.segments) ? script.segments : [];
+    const look = lookSchema.safeParse(job.look ?? DEFAULT_LOOK);
+    const speed = look.success ? look.data.speed : 1;
+
+    const beatText =
+      script?.recap?.keep
+        ?.map((k) => k.narration?.trim())
+        .filter(Boolean)
+        .join(" ") ?? "";
+    const segText = segments
+      .map((s) => (s.translated ?? s.text ?? "").trim())
+      .filter(Boolean)
+      .join(" ");
+    const combinedText = beatText || segText;
+    const estimatedSeconds = combinedText
+      ? estimateSpeechDurationSeconds(combinedText, job.lang, speed)
+      : Math.round(job.sourceSeconds ?? 0);
 
     return NextResponse.json(
-      { job: toPublicJob(job), segments },
+      {
+        job: toPublicJob(job),
+        segments,
+        recap: script?.recap ?? null,
+        reviewSummary: {
+          reviewed: Boolean(script?.reviewed),
+          creditsHeld: job.creditsHeld,
+          creditsCharged: job.creditsCharged,
+          estimatedSeconds,
+          characterCount: [...combinedText].length,
+        },
+      },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {

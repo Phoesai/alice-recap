@@ -120,6 +120,13 @@ export async function runRetentionSweep(opts?: {
         if (!dryRun) await store.remove(rel);
       }
 
+      const partsAbsDir = resolveSafeStoragePath(`jobs/${job.id}/parts`);
+      const partsSize = await measureDirBytes(partsAbsDir);
+      freedBytes += partsSize;
+      if (!dryRun && partsSize > 0) {
+        await fs.rm(partsAbsDir, { recursive: true, force: true }).catch(() => {});
+      }
+
       if (!dryRun) {
         await db.job.update({
           where: { id: job.id },

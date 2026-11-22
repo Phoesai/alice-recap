@@ -6,6 +6,7 @@ export type DownloadKind =
   | "video"
   | "thumb"
   | "postkit"
+  | "part"
   | "source"
   | "narration"
   | "ass";
@@ -14,6 +15,7 @@ export type DownloadTokenPayload = {
   jobId: string;
   userId: string;
   kind: DownloadKind;
+  part?: number;
   exp: number; // unix seconds
 };
 
@@ -25,6 +27,7 @@ export function createDownloadToken(params: {
   jobId: string;
   userId: string;
   kind: DownloadKind;
+  part?: number;
   ttlSeconds?: number;
 }): { token: string; expiresAt: Date } {
   const ttl = params.ttlSeconds ?? 30 * 60; // 30 min (plan §7.3)
@@ -33,6 +36,7 @@ export function createDownloadToken(params: {
     jobId: params.jobId,
     userId: params.userId,
     kind: params.kind,
+    ...(typeof params.part === "number" ? { part: params.part } : {}),
     exp,
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -65,6 +69,12 @@ export function verifyDownloadToken(token: string): DownloadTokenPayload | null 
       typeof parsed.userId !== "string" ||
       typeof parsed.kind !== "string" ||
       typeof parsed.exp !== "number"
+    ) {
+      return null;
+    }
+    if (
+      parsed.kind === "part" &&
+      (!Number.isInteger(parsed.part) || (parsed.part ?? 0) < 1)
     ) {
       return null;
     }

@@ -73,11 +73,53 @@ export const mockTranslateAdapter: TranslateAdapter = {
   },
 };
 
+const MOCK_PRO_STORY_BEATS: Record<string, { hook: string; beats: string[] }> = {
+  my: {
+    hook: "မထင်မှတ်ထားတဲ့ အလှည့်အပြောင်းတစ်ခုက ဇာတ်လမ်းတစ်ခုလုံးကို ပြောင်းလဲပစ်လိုက်ပါတယ်။",
+    beats: [
+      "ဇာတ်လမ်းရဲ့ အစမှာပဲ အဓိကဇာတ်ကောင်ဟာ ဘဝကို ပြောင်းလဲစေမယ့် ဆုံးဖြတ်ချက်တစ်ခုကို ချလိုက်ပါတယ်။",
+      "အခြေအနေတွေ တင်းမာလာချိန်မှာ ဖုံးကွယ်ထားတဲ့ လျှို့ဝှက်ချက်တစ်ခု ပေါ်ထွက်လာပါတော့တယ်။",
+      "နောက်ဆုံးအခန်းမှာတော့ မထင်မှတ်ထားတဲ့ အဖြစ်အပျက်နဲ့ ဇာတ်သိမ်းသွားပါတယ်။",
+    ],
+  },
+  th: {
+    hook: "จุดหักมุมที่คาดไม่ถึงกำลังจะเปลี่ยนเรื่องราวทั้งหมดไปตลอดกาล",
+    beats: [
+      "ในช่วงเปิดเรื่อง ตัวละครหลักต้องเผชิญกับการตัดสินใจครั้งสำคัญที่เปลี่ยนชีวิต",
+      "เมื่อสถานการณ์ตึงเครียดขึ้น ความลับที่ซ่อนไว้ก็เริ่มถูกเปิดเผยออกมา",
+      "และในฉากสุดท้าย ทุกอย่างคลี่คลายด้วยบทสรุปที่ไม่มีใครคาดคิด",
+    ],
+  },
+  en: {
+    hook: "One unexpected decision turns the entire story upside down.",
+    beats: [
+      "At the opening scene, the protagonist faces a choice that changes everything.",
+      "As tension rises halfway through, a hidden secret finally comes to light.",
+      "In the climax, an unforgettable twist brings the whole journey full circle.",
+    ],
+  },
+};
+
 export const mockRecapScriptAdapter: RecapScriptAdapter = {
   id: "mock",
   async plan(input, opts): Promise<RecapPlan> {
     if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    return buildFallbackRecapPlan(input.durationSeconds, "Mock Recap Highlights");
+    const base = buildFallbackRecapPlan(
+      input.durationSeconds,
+      input.titleHint ?? (input.mode === "PRO" ? "Visual Story Recap" : "Mock Recap Highlights"),
+    );
+    if (input.mode !== "PRO") return base;
+
+    const story = MOCK_PRO_STORY_BEATS[input.lang] ?? MOCK_PRO_STORY_BEATS.en!;
+    return {
+      ...base,
+      hook: story.hook,
+      visualAnalyzed: true,
+      keep: base.keep.map((range, idx) => ({
+        ...range,
+        narration: story.beats[idx % story.beats.length]!,
+      })),
+    };
   },
 };
 

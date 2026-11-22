@@ -50,6 +50,12 @@ export interface TtsAdapter {
   ): Promise<{ audio: Buffer; seconds: number }>;
 }
 
+export type RecapKeyframe = {
+  timestampSec: number;
+  mimeType: "image/jpeg";
+  dataBase64: string;
+};
+
 export interface RecapScriptAdapter {
   id: "gemini" | "groq" | "mock";
   plan(
@@ -58,6 +64,8 @@ export interface RecapScriptAdapter {
       durationSeconds: number;
       mode: "AI" | "PRO";
       lang: string;
+      keyframes?: RecapKeyframe[];
+      titleHint?: string;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<RecapPlan>;

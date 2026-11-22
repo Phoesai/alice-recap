@@ -81,7 +81,9 @@ function main() {
         apiPath === "/api/voices" ||
         apiPath === "/api/fonts" ||
         apiPath === "/api/funnel" ||
-        apiPath === "/api/payment-config";
+        apiPath === "/api/payment-config" ||
+        apiPath === "/api/demo/voice" ||
+        apiPath === "/api/telegram/webhook";
 
       paths[apiPath][method.toLowerCase()] = {
         tags: [tag],
