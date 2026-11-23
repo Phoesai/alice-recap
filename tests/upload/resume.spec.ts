@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { CHUNK_SIZE } from "@alice/core/upload";
+import { CHUNK_SIZE, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
 import { hashPassword } from "@alice/core/passwords";
 import type { MockPrisma } from "../helpers/mock-db";
 
@@ -21,7 +21,7 @@ import { POST as sourceCompletePOST } from "@/app/api/jobs/[id]/source/complete/
 import { encodeWavPcm16 } from "@/lib/audio-extract";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
 import { storage } from "@/lib/storage";
-import { uploadResumable } from "@/lib/upload";
+import { buildResumeKey, uploadResumable } from "@/lib/upload";
 
 const CSRF = "0123456789abcdef0123456789abcdef";
 
@@ -537,5 +537,10 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
     const ledger = await mockPrisma.ledgerEntry.findMany({ where: { userId: paid.user.id } });
     const net = ledger.reduce((acc, e) => acc + e.amount, 0);
     expect(net).toBe(0);
+
+    // Verify client chunk size is 2 MiB and resume keys scope cleanly
+    expect(CLIENT_CHUNK_SIZE).toBe(2 * 1024 * 1024);
+    const meta = { name: "movie.mp4", size: 50_000_000, lastModified: 1700000000 };
+    expect(buildResumeKey(meta)).toBe("alice_upl:movie.mp4:50000000:1700000000");
   });
 });

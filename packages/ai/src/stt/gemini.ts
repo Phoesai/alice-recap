@@ -1,6 +1,7 @@
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
+import { callGeminiGenerateContent } from "../gemini-models";
 import { extractJsonObject } from "../translate/common";
 import type { Segment, SttAdapter } from "../types";
 
@@ -118,7 +119,6 @@ export function createGeminiSttAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): SttAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
-  const model = opts.model ?? DEFAULT_STT_MODEL;
 
   return {
     id: opts.id ?? "gemini",
@@ -167,14 +167,12 @@ export function createGeminiSttAdapter(opts: {
         'If there is no speech at all, return { "language": "und", "segments": [] }.',
       ].join(" ");
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model,
-      )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
-
-      const res = await fetchFn(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { res } = await callGeminiGenerateContent({
+        fetchFn,
+        apiKey: opts.apiKey,
+        tier: "flash",
+        preferredModel: opts.model,
+        body: {
           contents: [
             {
               role: "user",
@@ -185,7 +183,7 @@ export function createGeminiSttAdapter(opts: {
             temperature: 0.1,
             responseMimeType: "application/json",
           },
-        }),
+        },
         signal: callOpts?.signal,
       });
 

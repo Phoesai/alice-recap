@@ -36,8 +36,9 @@ const nextConfig = {
   serverExternalPackages: ["@prisma/client", "prisma"],
   poweredByHeader: false,
   experimental: {
-    // Long-running route handlers (upload chunks, render callbacks) need room.
-    serverActions: { bodySizeLimit: "12mb" },
+    // Long-running route handlers (upload chunks, render callbacks) need room beyond Next's 10MB default.
+    serverActions: { bodySizeLimit: "20mb" },
+    middlewareClientMaxBodySize: "20mb",
   },
   webpack: (config, { isServer }) => {
     if (isServer) {

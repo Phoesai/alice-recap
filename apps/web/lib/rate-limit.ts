@@ -8,9 +8,10 @@ export type RateLimitRule = { limit: number; windowMs: number };
 
 export const RATE_LIMITS: Record<string, RateLimitRule> = {
   auth: { limit: 10, windowMs: 60_000 },
-  job_create: { limit: 6, windowMs: 60_000 },
-  upload_chunk: { limit: 60, windowMs: 60_000 },
-  default: { limit: 120, windowMs: 60_000 },
+  job_create: { limit: 12, windowMs: 60_000 },
+  poll: { limit: 300, windowMs: 60_000 },
+  upload_chunk: { limit: 240, windowMs: 60_000 },
+  default: { limit: 180, windowMs: 60_000 },
 };
 
 type Bucket = { hits: number[] };
@@ -116,10 +117,12 @@ export async function rateLimitAsync(
   }
 }
 
-/** Pick the rule from a pathname. */
-export function ruleIdForPath(pathname: string): string {
+/** Pick the rule from a pathname + HTTP method. */
+export function ruleIdForPath(pathname: string, method = "GET"): string {
+  const m = method.toUpperCase();
   if (pathname.startsWith("/api/auth")) return "auth";
-  if (pathname === "/api/jobs") return "job_create";
+  if (pathname === "/api/jobs" && m === "POST") return "job_create";
+  if (/^\/api\/jobs(\/[^/]+(\/events)?)?$/.test(pathname) && m === "GET") return "poll";
   if (/^\/api\/jobs\/[^/]+\/source/.test(pathname)) return "upload_chunk";
   return "default";
 }

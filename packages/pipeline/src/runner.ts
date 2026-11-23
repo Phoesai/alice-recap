@@ -1352,7 +1352,7 @@ export async function rerenderJobWithLook(
   const dims = resolveEffectiveRenderDimensions(nextLook);
   const nextPosterRel = nextLook.fbPoster?.bgImagePath?.trim() ?? "";
   const nextPosterBgAbsPath =
-    nextPosterRel.startsWith("posters/") && !nextPosterRel.includes("..")
+    nextPosterRel.startsWith(`posters/${job.userId}/`) && !nextPosterRel.includes("..")
       ? resolveSafeStoragePath(nextPosterRel)
       : null;
 

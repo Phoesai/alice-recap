@@ -63,10 +63,12 @@ describe("rate limiter", () => {
   });
 
   it("routes requests to the right rule", () => {
-    expect(ruleIdForPath("/api/auth/login")).toBe("auth");
-    expect(ruleIdForPath("/api/jobs")).toBe("job_create");
-    expect(ruleIdForPath("/api/jobs/abc/source")).toBe("upload_chunk");
-    expect(ruleIdForPath("/api/plans")).toBe("default");
+    expect(ruleIdForPath("/api/auth/login", "POST")).toBe("auth");
+    expect(ruleIdForPath("/api/jobs", "POST")).toBe("job_create");
+    expect(ruleIdForPath("/api/jobs", "GET")).toBe("poll");
+    expect(ruleIdForPath("/api/jobs/abc/events", "GET")).toBe("poll");
+    expect(ruleIdForPath("/api/jobs/abc/source", "PUT")).toBe("upload_chunk");
+    expect(ruleIdForPath("/api/plans", "GET")).toBe("default");
   });
 });
 

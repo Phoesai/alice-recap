@@ -11,6 +11,22 @@ async function toBuffer(input: Buffer | Readable): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+function sniffUploadAudio(buf: Buffer): { mime: string; filename: string } {
+  if (
+    (buf.length >= 3 && buf.subarray(0, 3).toString("ascii") === "ID3") ||
+    (buf.length >= 2 && buf[0] === 0xff && (buf[1]! & 0xe0) === 0xe0)
+  ) {
+    return { mime: "audio/mp3", filename: "audio.mp3" };
+  }
+  if (buf.length >= 4 && buf.subarray(0, 4).toString("ascii") === "OggS") {
+    return { mime: "audio/ogg", filename: "audio.ogg" };
+  }
+  if (buf.length >= 8 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
+    return { mime: "audio/mp4", filename: "audio.m4a" };
+  }
+  return { mime: "audio/wav", filename: "audio.wav" };
+}
+
 export function createGroqSttAdapter(opts: {
   apiKey: string;
   id?: "groq" | "user-groq";
@@ -29,10 +45,11 @@ export function createGroqSttAdapter(opts: {
       }
 
       const audioBuf = await toBuffer(input.audio);
+      const { mime, filename } = sniffUploadAudio(audioBuf);
       const form = new FormData();
       const copy = new Uint8Array(audioBuf.byteLength);
       copy.set(audioBuf);
-      form.append("file", new Blob([copy.buffer], { type: "audio/wav" }), "audio.wav");
+      form.append("file", new Blob([copy.buffer], { type: mime }), filename);
       form.append("model", "whisper-large-v3-turbo");
       form.append("response_format", "verbose_json");
       if (input.languageCode) form.append("language", input.languageCode);

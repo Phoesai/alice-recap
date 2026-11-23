@@ -1,4 +1,5 @@
 import { ApiError } from "@alice/core/errors";
+import { callGeminiGenerateContent } from "../gemini-models";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
 
@@ -11,7 +12,6 @@ export function createGeminiTranslateAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
-  const model = opts.model ?? DEFAULT_MODEL;
 
   return {
     id: opts.id ?? "gemini",
@@ -26,21 +26,19 @@ export function createGeminiTranslateAdapter(opts: {
       const systemPrompt = buildTranslationSystemPrompt(input.to, input.style ?? "literal");
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          model,
-        )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
-
-        const res = await fetchFn(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const { res } = await callGeminiGenerateContent({
+          fetchFn,
+          apiKey: opts.apiKey,
+          tier: "lite",
+          preferredModel: opts.model,
+          body: {
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: "user", parts: [{ text: JSON.stringify({ segments: chunk }) }] }],
             generationConfig: {
               temperature: 0.2,
               responseMimeType: "application/json",
             },
-          }),
+          },
           signal: callOpts?.signal,
         });
 

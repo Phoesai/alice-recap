@@ -20,10 +20,14 @@ export type VoiceItem = {
 };
 
 export const FONTS_CATALOG: readonly FontItem[] = [
-  { id: "noto-sans-myanmar", family: "Noto Sans Myanmar", label: "Noto Sans Myanmar", lang: "my", url: null },
-  { id: "pyidaungsu", family: "Pyidaungsu", label: "Pyidaungsu", lang: "my", url: null },
-  { id: "padauk", family: "Padauk", label: "Padauk", lang: "my", url: null },
-  { id: "inter", family: "Inter", label: "Inter", lang: "en", url: null },
+  { id: "noto-sans-myanmar", family: "Noto Sans Myanmar", label: "Noto Sans Myanmar (Clean)", lang: "my", url: null },
+  { id: "noto-serif-myanmar", family: "Noto Serif Myanmar", label: "Noto Serif Myanmar (Cinema)", lang: "my", url: null },
+  { id: "pyidaungsu", family: "Pyidaungsu", label: "Pyidaungsu (Standard)", lang: "my", url: null },
+  { id: "padauk", family: "Padauk", label: "Padauk (Bold Story)", lang: "my", url: null },
+  { id: "padauk-book", family: "Padauk Book", label: "Padauk Book (Crisp)", lang: "my", url: null },
+  { id: "inter", family: "Inter", label: "Inter (English Modern)", lang: "en", url: null },
+  { id: "liberation-sans", family: "Liberation Sans", label: "Liberation Sans (Bold Reels)", lang: "en", url: null },
+  { id: "liberation-serif", family: "Liberation Serif", label: "Liberation Serif (Title Serif)", lang: "en", url: null },
 ];
 
 export const VOICES_CATALOG: readonly VoiceItem[] = [
@@ -167,20 +171,43 @@ export function segmentsToAss(
   const primaryColor = hexToAssColor(look.captionStyle.color);
   const outlineColor = hexToAssColor(look.captionStyle.strokeColor);
   const outlineWidth = look.captionStyle.strokeWidth;
-  const alignment =
-    look.captionStyle.position === "top"
-      ? 8
-      : look.captionStyle.position === "middle"
-        ? 5
-        : 2;
-  // In fb_poster_bg, keep bottom captions neatly below the centered 16:9 strip (~71% Y) & above FB UI bar
-  const marginV = isPosterBg
-    ? look.captionStyle.position === "bottom"
-      ? Math.max(48, Math.round(dims.height * 0.24))
-      : look.captionStyle.position === "top"
-        ? Math.max(36, Math.round(dims.height * 0.05))
-        : 24
-    : Math.max(24, Math.round(dims.height * 0.06));
+  const boldFlag = look.captionStyle.bold === false ? 0 : 1;
+  const borderStyle = look.captionStyle.boxBg ? 3 : 1;
+  const backColor = look.captionStyle.boxBg ? "&H78000000" : "&H64000000";
+
+  let alignment: number;
+  let marginV: number;
+  const vPct = look.captionStyle.verticalPct;
+
+  if (typeof vPct === "number" && Number.isFinite(vPct)) {
+    const clamped = Math.max(5, Math.min(94, vPct));
+    if (clamped < 38) {
+      alignment = 8;
+      marginV = Math.max(18, Math.round(dims.height * (clamped / 100)));
+    } else if (clamped <= 62) {
+      alignment = 5;
+      marginV = 0;
+    } else {
+      alignment = 2;
+      marginV = Math.max(18, Math.round(dims.height * ((96 - clamped) / 100)));
+    }
+  } else {
+    alignment =
+      look.captionStyle.position === "top"
+        ? 8
+        : look.captionStyle.position === "middle"
+          ? 5
+          : 2;
+    // In fb_poster_bg, keep bottom captions neatly below the centered 16:9 strip (~71% Y) & above FB UI bar
+    marginV = isPosterBg
+      ? look.captionStyle.position === "bottom"
+        ? Math.max(48, Math.round(dims.height * 0.24))
+        : look.captionStyle.position === "top"
+          ? Math.max(36, Math.round(dims.height * 0.05))
+          : 24
+      : Math.max(24, Math.round(dims.height * 0.06));
+  }
+
   const maxChars = maxCharsPerLine(lang);
   const maxLines = look.captionStyle.maxLines;
 
@@ -189,7 +216,7 @@ export function segmentsToAss(
 
   const styles: string[] = [
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},&H64000000,1,0,0,0,100,100,0,0,1,${outlineWidth},1,${alignment},32,32,${marginV},1`,
+    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${outlineWidth},1,${alignment},32,32,${marginV},1`,
   ];
 
   if (isPosterBg) {
@@ -522,6 +549,22 @@ export function buildServerFfmpegFilter(params: {
       speedScaleInThisPass: true,
       preSizedFg: false,
     });
+  } else if (look.frameBg === "blur_fill") {
+    const blurSigma = Math.max(2, Math.min(35, look.blurStrength ?? 14));
+    const dimBr = (-Math.min(0.45, Math.max(0, look.frameDim ?? 0.38) * 0.55)).toFixed(2);
+    const fgSteps = [
+      `scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease`,
+      ...(look.mirror ? ["hflip"] : []),
+      ...(Math.abs(look.speed - 1) > 0.01 ? [`setpts=${(1 / look.speed).toFixed(3)}*PTS`] : []),
+      "setsar=1",
+      "format=yuv420p",
+    ];
+    videoFilter = [
+      `[0:v]split=2[vsrc_bg][vsrc_fg]`,
+      `[vsrc_bg]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase,crop=${dims.width}:${dims.height},gblur=sigma=${blurSigma},eq=brightness=${dimBr},fps=30,setsar=1,format=yuv420p[vbg]`,
+      `[vsrc_fg]${fgSteps.join(",")}[vfg]`,
+      `[vbg][vfg]overlay=(W-w)/2:(H-h)/2,ass='${assPathEscaped}',fps=30[vo]`,
+    ].join(";");
   } else {
     const vChain = buildSpatialLookVideoChain(look, dims);
     if (Math.abs(look.speed - 1) > 0.01) {
@@ -584,21 +627,24 @@ export function buildClipExtractFfmpegArgs(params: {
     typeof targetSeconds === "number" && targetSeconds > 0.5 ? targetSeconds : origDur;
   const clipDims = resolveClipExtractDimensions(look, dims);
 
-  const vChain = hasSourceVideo ? buildSpatialLookVideoChain(look, clipDims) : [];
+  const vChain =
+    hasSourceVideo && !(look.layout === "standard" && look.frameBg === "blur_fill")
+      ? buildSpatialLookVideoChain(look, clipDims)
+      : [];
 
+  const timingSteps: string[] = [];
   if (targetDur > origDur + 0.05) {
     const slowFactor = Math.min(1.35, targetDur / origDur);
     if (slowFactor > 1.01) {
-      vChain.push(`setpts=${slowFactor.toFixed(4)}*PTS`);
+      timingSteps.push(`setpts=${slowFactor.toFixed(4)}*PTS`);
     }
     const slowedDur = origDur * slowFactor;
     const padSec = targetDur - slowedDur;
     if (padSec > 0.05) {
-      vChain.push(`tpad=stop_mode=clone:stop_duration=${padSec.toFixed(3)}`);
+      timingSteps.push(`tpad=stop_mode=clone:stop_duration=${padSec.toFixed(3)}`);
     }
   }
-
-  vChain.push("fps=30", "setsar=1", "format=yuv420p");
+  timingSteps.push("fps=30", "setsar=1", "format=yuv420p");
 
   const args: string[] = ["-y"];
   if (hasSourceVideo) {
@@ -615,7 +661,31 @@ export function buildClipExtractFfmpegArgs(params: {
     }
   }
 
-  args.push("-vf", vChain.join(","));
+  if (hasSourceVideo && look.layout === "standard" && look.frameBg === "blur_fill") {
+    const blurSigma = Math.max(2, Math.min(35, look.blurStrength ?? 14));
+    const dimBr = (-Math.min(0.45, Math.max(0, look.frameDim ?? 0.38) * 0.55)).toFixed(2);
+    const fgScale = [
+      `scale=${clipDims.width}:${clipDims.height}:force_original_aspect_ratio=decrease`,
+      ...(look.mirror ? ["hflip"] : []),
+      ...timingSteps,
+    ].join(",");
+    const bgScale = [
+      `scale=${clipDims.width}:${clipDims.height}:force_original_aspect_ratio=increase`,
+      `crop=${clipDims.width}:${clipDims.height}`,
+      `gblur=sigma=${blurSigma}`,
+      `eq=brightness=${dimBr}`,
+      ...timingSteps,
+    ].join(",");
+    args.push(
+      "-filter_complex",
+      `[0:v]split=2[vsrc_bg][vsrc_fg];[vsrc_bg]${bgScale}[vbg];[vsrc_fg]${fgScale}[vfg];[vbg][vfg]overlay=(W-w)/2:(H-h)/2[vo]`,
+      "-map",
+      "[vo]",
+    );
+  } else {
+    vChain.push(...timingSteps);
+    args.push("-vf", vChain.join(","));
+  }
   args.push("-t", targetDur.toFixed(3));
   args.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p");
 
@@ -625,9 +695,11 @@ export function buildClipExtractFfmpegArgs(params: {
     if (targetDur > origDur + 0.05) {
       afParts.push(`apad=whole_dur=${targetDur.toFixed(3)}`);
     }
+    const useMappedVideo =
+      hasSourceVideo && look.layout === "standard" && look.frameBg === "blur_fill";
     args.push(
       "-map",
-      hasSourceVideo ? "0:v:0" : "0:v",
+      useMappedVideo ? "[vo]" : hasSourceVideo ? "0:v:0" : "0:v",
       "-map",
       aInputIdx,
       "-af",

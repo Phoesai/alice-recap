@@ -4,7 +4,7 @@ import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
-import { isAllowedSourceUrl, CHUNK_SIZE } from "@alice/core/upload";
+import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -226,7 +226,7 @@ export async function POST(request: NextRequest) {
         upload:
           job.sourceKind === "LINK"
             ? { mode: "link" }
-            : { mode: "chunked", chunkSize: CHUNK_SIZE },
+            : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
       },
       { status: 201, headers: { "Cache-Control": "no-store" } },
     );

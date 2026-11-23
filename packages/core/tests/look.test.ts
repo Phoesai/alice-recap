@@ -29,17 +29,33 @@ describe("lookSchema", () => {
   it("accepts a full object", () => {
     const look = lookSchema.parse({
       ratio: "9:16",
+      frameBg: "blur_fill",
+      blurStrength: 18,
+      frameDim: 0.45,
       zoom: 1.2,
       mirror: true,
       speed: 1.05,
       fontId: "noto-serif-myanmar",
-      captionStyle: { size: 110, color: "#FFFFFF", strokeColor: "#000000", strokeWidth: 4 },
+      captionStyle: {
+        size: 110,
+        verticalPct: 74,
+        bold: false,
+        boxBg: true,
+        color: "#FFFFFF",
+        strokeColor: "#000000",
+        strokeWidth: 4,
+      },
       bgm: { preset: "calm", volume: 0.2 },
       logo: { enabled: true, corner: "br", opacity: 0.6, text: "ALICE" },
       originalAudio: "mute",
       quality: "720p",
     });
     expect(look.ratio).toBe("9:16");
+    expect(look.frameBg).toBe("blur_fill");
+    expect(look.blurStrength).toBe(18);
+    expect(look.captionStyle.verticalPct).toBe(74);
+    expect(look.captionStyle.bold).toBe(false);
+    expect(look.captionStyle.boxBg).toBe(true);
     expect(look.logo.corner).toBe("br");
   });
   it("rejects out-of-range values", () => {

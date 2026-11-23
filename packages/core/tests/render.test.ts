@@ -27,13 +27,14 @@ describe("@alice/core/render", () => {
     expect(resolveRenderDimensions("4:5", "1080p")).toEqual({ width: 1080, height: 1350 });
   });
 
-  it("exposes 4 curated fonts and 17 voices strictly for Burmese (my) & English (en)", () => {
-    expect(FONTS_CATALOG).toHaveLength(4);
+  it("exposes 8 curated fonts and 17 voices strictly for Burmese (my) & English (en)", () => {
+    expect(FONTS_CATALOG).toHaveLength(8);
     expect(VOICES_CATALOG).toHaveLength(17);
     expect(FONTS_CATALOG.every((f) => f.lang === "my" || f.lang === "en")).toBe(true);
     expect(VOICES_CATALOG.every((v) => v.lang === "my" || v.lang === "en")).toBe(true);
     expect(resolveFontFamily("missing-font")).toBe("Noto Sans Myanmar");
     expect(resolveFontFamily("pyidaungsu")).toBe("Pyidaungsu");
+    expect(resolveFontFamily("liberation-serif")).toBe("Liberation Serif");
     expect(resolveVoiceConfig(null, "en").lang).toBe("en");
     expect(resolveVoiceConfig(null, "my").lang).toBe("my");
     expect(resolveVoiceConfig("my-nilar").edgeVoice).toBe("my-MM-NilarNeural");
@@ -280,5 +281,41 @@ describe("@alice/core/render", () => {
         bgmInputIdx: 1,
       }),
     ).toBe("[1:a]volume=0.25,lowpass=f=1200,aresample=44100[ao]");
+  });
+
+  it("renders blur_fill cinema frame and custom caption Y position / boxBg / bold in ASS & FFmpeg", () => {
+    const blurLook = {
+      ...DEFAULT_LOOK,
+      ratio: "9:16" as const,
+      frameBg: "blur_fill" as const,
+      blurStrength: 16,
+      frameDim: 0.4,
+      fontId: "padauk-book",
+      captionStyle: {
+        ...DEFAULT_LOOK.captionStyle,
+        verticalPct: 74,
+        bold: false,
+        boxBg: true,
+      },
+    };
+    const ass = segmentsToAss(
+      [{ start: 0, end: 3, text: "Test", translated: "စမ်းသပ်စာတန်း" }],
+      blurLook,
+      "my",
+      { width: 720, height: 1280 },
+      10,
+    );
+    expect(ass).toContain("Style: Default,Padauk Book,");
+    expect(ass).toContain(",&H78000000,0,0,0,0,100,100,0,0,3,");
+
+    const blurFilter = buildServerFfmpegFilter({
+      look: blurLook,
+      dims: { width: 720, height: 1280 },
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: false,
+    });
+    expect(blurFilter.videoFilter).toContain("split=2[vsrc_bg][vsrc_fg]");
+    expect(blurFilter.videoFilter).toContain("gblur=sigma=16");
+    expect(blurFilter.videoFilter).toContain("force_original_aspect_ratio=decrease");
   });
 });

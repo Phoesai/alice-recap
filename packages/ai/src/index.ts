@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./circuit-breaker";
+export * from "./gemini-models";
 export * from "./translate-cache";
 export * from "./mock";
 export * from "./stt/groq";

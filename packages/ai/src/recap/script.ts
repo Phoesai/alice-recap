@@ -6,6 +6,7 @@ import {
   validateRecapPlan,
   type RecapPlan,
 } from "@alice/core/pipeline";
+import { callGeminiGenerateContent } from "../gemini-models";
 import type { RecapKeyframe, RecapScriptAdapter, Segment } from "../types";
 import { extractJsonObject } from "../translate/common";
 
@@ -180,29 +181,26 @@ export function createGeminiRecapAdapter(opts: {
 
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
-          const res = await fetchFn(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-              model,
-            )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                systemInstruction: { parts: [{ text: system }] },
-                contents: [
-                  {
-                    role: "user",
-                    parts: userParts,
-                  },
-                ],
-                generationConfig: {
-                  temperature: isPro ? 0.45 : 0.3,
-                  responseMimeType: "application/json",
+          const { res } = await callGeminiGenerateContent({
+            fetchFn,
+            apiKey: opts.apiKey,
+            tier: isPro || hasVisualFrames ? "flash" : "lite",
+            preferredModel: opts.model ?? model,
+            body: {
+              systemInstruction: { parts: [{ text: system }] },
+              contents: [
+                {
+                  role: "user",
+                  parts: userParts,
                 },
-              }),
-              signal: callOpts?.signal,
+              ],
+              generationConfig: {
+                temperature: isPro ? 0.45 : 0.3,
+                responseMimeType: "application/json",
+              },
             },
-          );
+            signal: callOpts?.signal,
+          });
 
           if (!res.ok) {
             if (res.status === 429 && attempt < maxAttempts) continue;

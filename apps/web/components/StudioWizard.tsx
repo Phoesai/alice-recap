@@ -6,7 +6,11 @@ import { type Locale } from "@alice/core/i18n";
 import { DEFAULT_LOOK, type Look } from "@alice/core/look";
 import { estimateManualSelfCost, formatRetentionCountdown } from "@alice/core/manual";
 import { applyCharacterReplacements, estimateSpeechDurationSeconds } from "@alice/core/pipeline";
-import { extractAudioOnlyWav, probeVideoDurationSeconds } from "@/lib/audio-extract";
+import {
+  captureVideoThumbnailDataUrl,
+  extractAudioOnlyWav,
+  probeVideoDurationSeconds,
+} from "@/lib/audio-extract";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { runRenderLadder } from "@/lib/render/ladder";
@@ -86,6 +90,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [sourceTab, setSourceTab] = useState<"file" | "link">("file");
   const [file, setFile] = useState<File | null>(null);
+  const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
   const [probedDuration, setProbedDuration] = useState<number>(60);
   const [linkUrl, setLinkUrl] = useState("");
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
@@ -480,9 +485,26 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setProgress(null);
     setActivePath(null);
     setErrorText(null);
+    setPreviewThumbUrl(null);
     if (nextFile) {
-      const sec = await probeVideoDurationSeconds(nextFile).catch(() => 60);
+      const [sec, thumb] = await Promise.all([
+        probeVideoDurationSeconds(nextFile).catch(() => 60),
+        captureVideoThumbnailDataUrl(nextFile).catch(() => null),
+      ]);
       setProbedDuration(sec ?? 60);
+      if (thumb) setPreviewThumbUrl(thumb);
+    }
+  }
+
+  function handleSelectMode(nextMode: (typeof MODES)[number]) {
+    setMode(nextMode);
+    if (nextMode === "SUBTITLE") {
+      setLook((prev) => ({ ...prev, originalAudio: "keep" }));
+    } else if (nextMode === "AI" || nextMode === "PRO") {
+      setLook((prev) => ({
+        ...prev,
+        originalAudio: prev.originalAudio === "keep" ? "duck" : prev.originalAudio,
+      }));
     }
   }
 
@@ -653,6 +675,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }
 
   async function handleCancelJob(id: string) {
+    if (typeof localStorage !== "undefined") {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith("alice_upl:") && localStorage.getItem(k) === id) {
+            localStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
     await apiFetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
     await loadJobs();
     window.dispatchEvent(new Event("alice-auth-change"));
@@ -961,23 +995,44 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   <button
                     key={m}
                     type="button"
-                    onClick={() => setMode(m)}
+                    onClick={() => handleSelectMode(m)}
                     className={`rounded-2xl border p-4 text-left transition ${
                       mode === m
                         ? "border-rose-500/70 bg-gradient-to-br from-rose-500/15 to-fuchsia-500/5 shadow-lg shadow-rose-500/10"
                         : "border-white/10 bg-black/35 hover:border-white/25"
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 font-semibold text-white">
                         <Icon className={`h-4 w-4 ${mode === m ? "text-rose-400" : "text-white/60"}`} />
                         {m}
                       </span>
-                      {locked ? (
-                        <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
-                          {t["plans.buy"]}
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            m === "PRO"
+                              ? "bg-fuchsia-500/20 text-fuchsia-200"
+                              : m === "AI"
+                                ? "bg-rose-500/20 text-rose-200"
+                                : m === "SUBTITLE"
+                                  ? "bg-sky-500/20 text-sky-200"
+                                  : "bg-white/10 text-white/70"
+                          }`}
+                        >
+                          {m === "PRO"
+                            ? "Visual Recap + Cuts"
+                            : m === "AI"
+                              ? "Full Dubbing"
+                              : m === "SUBTITLE"
+                                ? "Captions Only"
+                                : "BYOK / SRT"}
                         </span>
-                      ) : null}
+                        {locked ? (
+                          <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
+                            {t["plans.buy"]}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <p className="mt-2 text-xs leading-relaxed text-white/65">
                       {t[`studio.modeDesc.${m}`]}
@@ -992,7 +1047,27 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         {/* STEP 3: Voice & Language */}
         {step === 3 ? (
           <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                mode === "PRO"
+                  ? "border-fuchsia-500/35 bg-fuchsia-500/10 text-fuchsia-100"
+                  : mode === "AI"
+                    ? "border-rose-500/35 bg-rose-500/10 text-rose-100"
+                    : mode === "SUBTITLE"
+                      ? "border-sky-500/35 bg-sky-500/10 text-sky-100"
+                      : "border-white/15 bg-white/[0.04] text-white/80"
+              }`}
+            >
+              {mode === "SUBTITLE"
+                ? t["studio.modeSubtitleNotice"]
+                : mode === "MANUAL"
+                  ? t["studio.modeManualNotice"]
+                  : mode === "PRO"
+                    ? t["studio.modeProNote"]
+                    : t["studio.modeAiNote"]}
+            </div>
+
+            <div className={`grid gap-4 ${mode === "AI" || mode === "PRO" ? "sm:grid-cols-2" : ""}`}>
               <label className="block space-y-1.5 text-xs">
                 <span className="font-medium text-white/70">{t["studio.langLabel"]}</span>
                 <select
@@ -1005,36 +1080,40 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 </select>
               </label>
 
-              <label className="block space-y-1.5 text-xs">
-                <span className="font-medium text-white/70">{t["studio.voiceLabel"]}</span>
-                <select
-                  value={voiceId}
-                  onChange={(e) => setVoiceId(e.target.value)}
-                  className="studio-input"
-                >
-                  {voices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name} ({v.gender})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="studio-subcard flex flex-wrap items-center gap-3 p-3.5">
-              <button
-                type="button"
-                disabled={previewLoading}
-                onClick={() => void handlePreviewVoice()}
-                className="studio-btn-secondary !text-xs"
-              >
-                <IconPlay className="h-3.5 w-3.5 text-rose-400" />
-                {previewLoading ? t["studio.previewing"] : t["studio.previewVoice"]}
-              </button>
-              {previewAudioUrl ? (
-                <audio controls autoPlay src={previewAudioUrl} className="h-8 max-w-xs" />
+              {mode === "AI" || mode === "PRO" ? (
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium text-white/70">{t["studio.voiceLabel"]}</span>
+                  <select
+                    value={voiceId}
+                    onChange={(e) => setVoiceId(e.target.value)}
+                    className="studio-input"
+                  >
+                    {voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.gender})
+                      </option>
+                    ))}
+                  </select>
+                </label>
               ) : null}
             </div>
+
+            {mode === "AI" || mode === "PRO" ? (
+              <div className="studio-subcard flex flex-wrap items-center gap-3 p-3.5">
+                <button
+                  type="button"
+                  disabled={previewLoading}
+                  onClick={() => void handlePreviewVoice()}
+                  className="studio-btn-secondary !text-xs"
+                >
+                  <IconPlay className="h-3.5 w-3.5 text-rose-400" />
+                  {previewLoading ? t["studio.previewing"] : t["studio.previewVoice"]}
+                </button>
+                {previewAudioUrl ? (
+                  <audio controls autoPlay src={previewAudioUrl} className="h-8 max-w-xs" />
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -1047,6 +1126,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               look={look}
               onChange={setLook}
               fonts={fonts}
+              mode={mode}
+              previewThumbUrl={previewThumbUrl}
             />
             <div>
               <button
@@ -1063,7 +1144,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         {/* STEP 5: Export */}
         {step === 5 ? (
           <div className="space-y-4">
-            <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-5">
               <div>
                 <span className="text-white/50">{t["studio.modeLabel"]}</span>
                 <p className="mt-0.5 font-semibold text-white">{mode}</p>
@@ -1073,9 +1154,17 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 <p className="mt-0.5 font-semibold uppercase text-white">{lang}</p>
               </div>
               <div>
+                <span className="text-white/50">{t["studio.voiceLabel"]}</span>
+                <p className="mt-0.5 truncate font-semibold text-white">
+                  {mode === "AI" || mode === "PRO"
+                    ? voices.find((v) => v.id === voiceId)?.name ?? voiceId
+                    : t["studio.origAudioKeep"]}
+                </p>
+              </div>
+              <div>
                 <span className="text-white/50">{t["studio.ratioLabel"]}</span>
                 <p className="mt-0.5 font-semibold text-white">
-                  {look.ratio} · {look.quality}
+                  {look.ratio} · {look.frameBg === "blur_fill" ? "Blur" : look.layout === "fb_poster_bg" ? "Poster" : "Crop"} · {look.quality}
                 </p>
               </div>
               <div>

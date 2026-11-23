@@ -73,6 +73,60 @@ export async function probeVideoDurationSeconds(file: File): Promise<number | un
   });
 }
 
+export async function captureVideoThumbnailDataUrl(file: File): Promise<string | null> {
+  if (typeof document === "undefined") return null;
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const el = document.createElement("video");
+    el.preload = "auto";
+    el.muted = true;
+    el.playsInline = true;
+
+    let done = false;
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+      el.remove();
+    };
+    const finish = (res: string | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => finish(null), 5_000);
+
+    el.onloadeddata = () => {
+      const seekTarget = Number.isFinite(el.duration) && el.duration > 3 ? Math.min(3, el.duration * 0.2) : 0.2;
+      try {
+        el.currentTime = seekTarget;
+      } catch {
+        // draw immediately if seek throws
+      }
+    };
+
+    el.onseeked = () => {
+      try {
+        const w = Math.min(640, Math.max(160, el.videoWidth || 480));
+        const h = Math.round((w * (el.videoHeight || 270)) / (el.videoWidth || 480));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = Math.max(90, h);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return finish(null);
+        ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+        finish(canvas.toDataURL("image/jpeg", 0.78));
+      } catch {
+        finish(null);
+      }
+    };
+
+    el.onerror = () => finish(null);
+    el.src = url;
+  });
+}
+
 export async function extractAudioOnlyWav(file: File): Promise<Blob | null> {
   if (typeof window === "undefined") return null;
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

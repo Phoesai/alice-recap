@@ -28,6 +28,8 @@ export async function GET(
         received: Number(job.sourceReceived),
         size: job.sourceSize !== null ? Number(job.sourceSize) : null,
         status: job.status,
+        mode: job.mode,
+        sourceKind: job.sourceKind,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );

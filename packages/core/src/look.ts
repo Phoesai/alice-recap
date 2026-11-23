@@ -1,6 +1,7 @@
 /**
  * ALICE Recap — the ONE look/settings schema shared by client and server (plan §10.1).
- * Includes Facebook 9:16 Poster-Background Anti-Copyright composite layout (`fb_poster_bg`).
+ * Includes Standard Blur-Fill Cinema Pad (`frameBg: "blur_fill"`) and
+ * Facebook 9:16 Poster-Background Anti-Copyright composite layout (`layout: "fb_poster_bg"`).
  */
 import { z } from "zod";
 
@@ -11,6 +12,7 @@ export const ORIGINAL_AUDIO = ["keep", "duck", "mute"] as const;
 export const LOGO_CORNERS = ["tl", "tr", "bl", "br"] as const;
 export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
 export const RECAP_LAYOUTS = ["standard", "fb_poster_bg"] as const;
+export const FRAME_BGS = ["crop", "blur_fill"] as const;
 export const FB_BG_MODES = ["auto_blur", "poster_image"] as const;
 export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
 
@@ -20,8 +22,11 @@ export const captionStyleSchema = z.object({
   strokeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#000000"),
   strokeWidth: z.number().min(0).max(10).default(3),
   position: z.enum(CAPTION_POSITIONS).default("bottom"),
+  verticalPct: z.number().min(5).max(94).nullable().default(null),
   maxLines: z.number().int().min(1).max(3).default(2),
   uppercase: z.boolean().default(false),
+  bold: z.boolean().default(true),
+  boxBg: z.boolean().default(false),
 });
 
 export const fbPosterSchema = z.object({
@@ -37,6 +42,9 @@ export const fbPosterSchema = z.object({
 
 export const lookSchema = z.object({
   layout: z.enum(RECAP_LAYOUTS).default("standard"),
+  frameBg: z.enum(FRAME_BGS).default("crop"),
+  blurStrength: z.number().min(0).max(35).default(14),
+  frameDim: z.number().min(0).max(0.85).default(0.38),
   fbPoster: fbPosterSchema.default({}),
   ratio: z.enum(RATIOS).default("original"),
   zoom: z.number().min(1).max(2).default(1),

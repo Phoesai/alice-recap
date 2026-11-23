@@ -6,6 +6,16 @@ describe("@alice/core/upload", () => {
     const mp4 = Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
     expect(detectMediaFormat(mp4, "VIDEO")).toBe("mp4");
 
+    // QuickTime / MP4 starting with leading 'wide' box before 'ftyp'
+    const wideMp4 = Buffer.from([0, 0, 0, 0x08, 0x77, 0x69, 0x64, 0x65, 0, 0, 0, 0x14, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+    expect(detectMediaFormat(wideMp4, "VIDEO")).toBe("mp4");
+
+    const avi = Buffer.from("RIFF\x24\x00\x00\x00AVI LIST");
+    expect(detectMediaFormat(avi, "VIDEO")).toBe("avi");
+
+    const flv = Buffer.from([0x46, 0x4c, 0x56, 0x01, 0x05, 0, 0, 0, 0x09, 0, 0, 0]);
+    expect(detectMediaFormat(flv, "VIDEO")).toBe("flv");
+
     const mov = Buffer.from([0, 0, 0, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20]);
     expect(detectMediaFormat(mov, "VIDEO")).toBe("mov");
 

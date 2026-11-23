@@ -151,7 +151,7 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
   it("serves font and voice catalogs and Range-enabled source-media URLs", async () => {
     const fRes = await fontsGET();
     expect(fRes.status).toBe(200);
-    expect((await fRes.json()).fonts).toHaveLength(4);
+    expect((await fRes.json()).fonts).toHaveLength(8);
 
     const vRes = await voicesGET(new NextRequest("http://localhost:3000/api/voices?lang=my"));
     expect(vRes.status).toBe(200);

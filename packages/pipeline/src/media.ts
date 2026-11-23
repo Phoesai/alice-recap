@@ -114,7 +114,10 @@ export const defaultMediaTools: MediaTools = {
     const head = Buffer.alloc(64);
     const fh = await fs.open(absPath, "r").catch(() => null);
     if (!fh) {
-      throw new ApiError("SOURCE_UNSUPPORTED", "Uploaded media file was not found.");
+      throw new ApiError(
+        "UPLOAD_INCOMPLETE",
+        "Uploaded media file was not found on server — please re-upload.",
+      );
     }
     let bytesRead = 0;
     try {
@@ -326,6 +329,7 @@ export const defaultMediaTools: MediaTools = {
     }
 
     try {
+      // Compact 16 kHz mono MP3 (32 kbps) keeps 15-min movies ~3.6 MB (well under Groq 25MB & Gemini 15MB inline caps)
       await execFileAsync(
         "ffmpeg",
         [
@@ -338,11 +342,33 @@ export const defaultMediaTools: MediaTools = {
           "-ar",
           "16000",
           "-c:a",
-          "pcm_s16le",
+          "libmp3lame",
+          "-b:a",
+          "32k",
+          "-f",
+          "mp3",
           outAudioAbsPath,
         ],
         { timeout: 120_000, signal },
-      );
+      ).catch(async () => {
+        await execFileAsync(
+          "ffmpeg",
+          [
+            "-y",
+            "-i",
+            sourceAbsPath,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            outAudioAbsPath,
+          ],
+          { timeout: 120_000, signal },
+        );
+      });
       return;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;

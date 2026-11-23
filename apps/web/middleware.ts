@@ -24,7 +24,7 @@ export async function middleware(request: NextRequest) {
   // ── rate limiting (Upstash Redis REST when set, else in-process Map) ──
   if (pathname.startsWith("/api/")) {
     const identity = clientIpFromHeaders(request.headers);
-    const result = await rateLimitAsync(ruleIdForPath(pathname), identity);
+    const result = await rateLimitAsync(ruleIdForPath(pathname, request.method), identity);
 
     if (!result.ok) {
       const limited = NextResponse.json(

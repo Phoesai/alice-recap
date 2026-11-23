@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "@alice/core/errors";
 import {
+  __resetGeminiModelCache,
   CircuitBreaker,
   createAiRegistry,
   createGeminiTranslateAdapter,
@@ -11,6 +12,9 @@ import {
 } from "@alice/ai";
 
 describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", () => {
+  afterEach(() => {
+    __resetGeminiModelCache();
+  });
   it("falls back from primary STT to secondary on failure and logs fallback notice", async () => {
     const failingPrimary: SttAdapter = {
       id: "groq",
@@ -579,5 +583,70 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
     expect(plan.title).toBe("The Abandoned Station");
     expect(plan.keep).toHaveLength(2);
     expect(plan.keep[0]?.narration).toContain("ရထားဘူတာ");
+  });
+
+  it("cascades Gemini 404 model retirement via live /v1beta/models discovery", async () => {
+    __resetGeminiModelCache();
+    const hitUrls: string[] = [];
+    const fakeFetch = (async (url: unknown) => {
+      const target = String(url);
+      hitUrls.push(target);
+
+      if (target.includes("/v1beta/models?")) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: "models/gemini-3.8-flash-live",
+                supportedGenerationMethods: ["generateContent"],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (target.includes("gemini-3.8-flash-live:generateContent")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        language: "en",
+                        segments: [{ start: 0, end: 3, text: "Recovered on 3.8 flash" }],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response("Not Found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const registry = createAiRegistry({
+      aiMock: false,
+      geminiApiKey: "AIzaCascadeKey123",
+      fetchImpl: fakeFetch,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+
+    const stt = await registry.transcribe({
+      audio: Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00"),
+      languageCode: "en",
+    });
+
+    expect(stt.provider).toBe("gemini");
+    expect(stt.segments[0]?.text).toBe("Recovered on 3.8 flash");
+    expect(hitUrls.some((u) => u.includes("/v1beta/models?"))).toBe(true);
+    expect(hitUrls.some((u) => u.includes("gemini-3.8-flash-live:generateContent"))).toBe(true);
   });
 });

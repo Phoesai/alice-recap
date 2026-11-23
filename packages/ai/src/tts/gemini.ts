@@ -1,4 +1,5 @@
 import { ApiError } from "@alice/core/errors";
+import { callGeminiGenerateContent } from "../gemini-models";
 import type { TtsAdapter } from "../types";
 
 const DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts";
@@ -28,7 +29,6 @@ export function createGeminiTtsAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): TtsAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
-  const model = opts.model ?? DEFAULT_TTS_MODEL;
 
   return {
     id: "gemini",
@@ -37,14 +37,12 @@ export function createGeminiTtsAdapter(opts: {
         throw new ApiError("TTS_FAILED", "Gemini API key missing for TTS fallback");
       }
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model,
-      )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
-
-      const res = await fetchFn(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { res } = await callGeminiGenerateContent({
+        fetchFn,
+        apiKey: opts.apiKey,
+        tier: "tts",
+        preferredModel: opts.model,
+        body: {
           contents: [{ role: "user", parts: [{ text: input.text }] }],
           generationConfig: {
             responseModalities: ["AUDIO"],
@@ -56,7 +54,7 @@ export function createGeminiTtsAdapter(opts: {
               },
             },
           },
-        }),
+        },
         signal: callOpts?.signal,
       });
 

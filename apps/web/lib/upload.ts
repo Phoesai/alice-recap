@@ -1,5 +1,5 @@
 import type { Look } from "@alice/core/look";
-import { CHUNK_SIZE } from "@alice/core/upload";
+import { CLIENT_CHUNK_SIZE } from "@alice/core/upload";
 import { CSRF_COOKIE, CSRF_HEADER } from "@/lib/session";
 
 export type UploadProgress = {
@@ -26,8 +26,13 @@ export class UploadClientError extends Error {
   }
 }
 
-export function buildResumeKey(file: { name: string; size: number; lastModified: number }): string {
-  return `alice_upl:${file.name}:${file.size}:${file.lastModified}`;
+export function buildResumeKey(
+  file: { name: string; size: number; lastModified: number },
+  scope?: { mode?: string; sourceKind?: string; payloadSize?: number },
+): string {
+  const base = `alice_upl:${file.name}:${file.size}:${file.lastModified}`;
+  if (!scope) return base;
+  return `${base}:${scope.mode ?? ""}:${scope.sourceKind ?? ""}:${scope.payloadSize ?? ""}`;
 }
 
 function readCookieFromDocument(name: string): string | null {
@@ -68,6 +73,76 @@ export type ResumableUploadParams = {
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+const CHUNK_TIMEOUT_MS = 90_000;
+
+async function uploadChunkWithXhr(params: {
+  url: string;
+  csrf: string;
+  chunk: Blob;
+  signal?: AbortSignal;
+  onProgress?: (loadedBytes: number) => void;
+}): Promise<{ status: number; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", params.url, true);
+    xhr.timeout = CHUNK_TIMEOUT_MS;
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (params.csrf) {
+      xhr.setRequestHeader(CSRF_HEADER, params.csrf);
+    }
+
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      xhr.abort();
+      reject(new DOMException("Upload aborted", "AbortError"));
+    };
+
+    if (params.signal) {
+      if (params.signal.aborted) {
+        onAbort();
+        return;
+      }
+      params.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const cleanup = () => {
+      params.signal?.removeEventListener("abort", onAbort);
+    };
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && params.onProgress) {
+        params.onProgress(ev.loaded);
+      }
+    };
+
+    xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ status: xhr.status, bodyText: xhr.responseText ?? "" });
+    };
+
+    xhr.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Network error during chunk upload"));
+    };
+
+    xhr.ontimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Chunk upload timed out"));
+    };
+
+    xhr.send(params.chunk);
+  });
+}
+
 export async function uploadResumable(params: ResumableUploadParams): Promise<{
   jobId: string;
   status: string;
@@ -76,7 +151,7 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
   const fetchFn = params.fetchImpl ?? fetch;
   const store = params.storageImpl ?? (typeof localStorage !== "undefined" ? localStorage : null);
   const sleep = params.sleepImpl ?? defaultSleep;
-  const chunkSize = params.chunkSize ?? CHUNK_SIZE;
+  const chunkSize = params.chunkSize ?? CLIENT_CHUNK_SIZE;
   const resumeKey = buildResumeKey(params.sourceMeta);
 
   const csrfToken = async (): Promise<string> => {
@@ -96,10 +171,20 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
       cache: "no-store",
     });
     if (checkRes.ok) {
-      const state = (await checkRes.json()) as { received: number; status: string };
-      if (state.status === "AWAITING_VIDEO") {
+      const state = (await checkRes.json()) as {
+        received: number;
+        size?: number | null;
+        status: string;
+        mode?: string;
+        sourceKind?: string;
+      };
+      const sameMode = !state.mode || state.mode === params.createPayload.mode;
+      const sameKind = !state.sourceKind || state.sourceKind === params.createPayload.sourceKind;
+      const sameSize =
+        state.size === null || state.size === undefined || Number(state.size) === params.payload.size;
+      if (state.status === "AWAITING_VIDEO" && sameMode && sameKind && sameSize) {
         received = Number(state.received) || 0;
-      } else if (state.status === "QUEUED") {
+      } else if (state.status === "QUEUED" && sameMode && sameKind && sameSize) {
         store?.removeItem(resumeKey);
         return { jobId, status: state.status, received: Number(state.received) || params.payload.size };
       } else {
@@ -155,6 +240,7 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
     percent: total > 0 ? Math.round((received / total) * 100) : 0,
   });
 
+  const canUseXhr = !params.fetchImpl && typeof XMLHttpRequest !== "undefined";
   let retries = 0;
 
   while (received < total) {
@@ -164,15 +250,34 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
 
     const end = Math.min(total, received + chunkSize);
     const slice = params.payload.slice(received, end);
+    const chunkUrl = `/api/jobs/${encodeURIComponent(jobId)}/source?offset=${received}`;
 
-    let res: Response | null = null;
+    let status = 0;
+    let bodyText = "";
     let networkErr: unknown = null;
 
     try {
       const csrf = await csrfToken();
-      res = await fetchFn(
-        `/api/jobs/${encodeURIComponent(jobId)}/source?offset=${received}`,
-        {
+      if (canUseXhr) {
+        const xhrRes = await uploadChunkWithXhr({
+          url: chunkUrl,
+          csrf,
+          chunk: slice,
+          signal: params.signal,
+          onProgress: (loaded) => {
+            const inFlight = Math.min(total, received + loaded);
+            params.onProgress?.({
+              jobId: jobId!,
+              received: inFlight,
+              total,
+              percent: total > 0 ? Math.min(99, Math.round((inFlight / total) * 100)) : 0,
+            });
+          },
+        });
+        status = xhrRes.status;
+        bodyText = xhrRes.bodyText;
+      } else {
+        const res = await fetchFn(chunkUrl, {
           method: "PUT",
           headers: {
             "Content-Type": "application/octet-stream",
@@ -180,15 +285,19 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
           },
           body: slice,
           signal: params.signal,
-        },
-      );
+        });
+        status = res.status;
+        bodyText = await res.text();
+      }
     } catch (err) {
-      if (params.signal?.aborted) throw err;
+      if (params.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        throw err;
+      }
       networkErr = err;
     }
 
-    if (res && res.ok) {
-      const body = (await res.json()) as { received: number };
+    if (networkErr === null && status >= 200 && status < 300) {
+      const body = (bodyText ? JSON.parse(bodyText) : {}) as { received: number };
       received = Number(body.received);
       retries = 0;
       params.onProgress?.({
@@ -200,12 +309,13 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
       continue;
     }
 
-    if (res && res.status === 409) {
-      const conflict = (await res.json().catch(() => ({}))) as {
-        received?: number;
-        code?: string;
-        error?: string;
-      };
+    if (networkErr === null && status === 409) {
+      let conflict: { received?: number; code?: string; error?: string } = {};
+      try {
+        conflict = bodyText ? JSON.parse(bodyText) : {};
+      } catch {
+        conflict = {};
+      }
       if (typeof conflict.received === "number") {
         received = conflict.received;
         retries = 0;
@@ -225,29 +335,36 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
     }
 
     const transient =
-      networkErr !== null ||
-      (res !== null && (res.status >= 500 || res.status === 408 || res.status === 429));
+      networkErr !== null || status >= 500 || status === 408 || status === 429 || status === 0;
 
-    if (!transient && res !== null) {
-      const errJson = (await res.json().catch(() => ({}))) as {
-        code?: string;
-        error?: string;
-        details?: Record<string, unknown>;
-      };
+    if (!transient) {
+      let errJson: { code?: string; error?: string; details?: Record<string, unknown> } = {};
+      try {
+        errJson = bodyText ? JSON.parse(bodyText) : {};
+      } catch {
+        errJson = {};
+      }
       throw new UploadClientError(
         errJson.code ?? "INTERNAL",
-        errJson.error ?? "Upload failed",
-        res.status,
+        errJson.error ?? `Upload failed (HTTP ${status})`,
+        status,
         errJson.details,
       );
     }
 
     if (retries >= 6) {
-      throw new UploadClientError("UPLOAD_INCOMPLETE", "Upload failed after retries.", res?.status ?? 503);
+      throw new UploadClientError(
+        "UPLOAD_INCOMPLETE",
+        "Upload failed after retries.",
+        status || 503,
+      );
     }
 
     const delayMs = Math.min(8000, 800 * 2 ** retries);
     retries += 1;
+    console.warn(
+      `[upload] retrying chunk at offset=${received} (attempt ${retries}/6, status=${status || "network"})`,
+    );
     params.onProgress?.({
       jobId,
       received,
