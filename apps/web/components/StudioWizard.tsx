@@ -83,6 +83,19 @@ type WalletSnapshot = {
   unlimited?: boolean;
 };
 
+type PreparedLinkSource = {
+  sourceId: string;
+  status: "DOWNLOADING" | "READY" | "FAILED";
+  platform: string;
+  title: string | null;
+  url: string;
+  durationSeconds: number | null;
+  bytes: number | null;
+  format: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+};
+
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
 const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO"] as const;
 
@@ -96,6 +109,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [probedDuration, setProbedDuration] = useState<number>(60);
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
+  const [linkInspecting, setLinkInspecting] = useState(false);
+  const [linkInspect, setLinkInspect] = useState<{
+    url: string;
+    platform: string;
+    title: string | null;
+  } | null>(null);
+  const [preparedSource, setPreparedSource] = useState<PreparedLinkSource | null>(null);
+  const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
   const [lang, setLang] = useState<"my" | "en">("my");
   const [preferAudio, setPreferAudio] = useState(true);
@@ -247,6 +268,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           step?: 1 | 2 | 3 | 4 | 5;
           sourceTab?: "file" | "link";
           linkUrl?: string;
+          preparedSourceId?: string | null;
           mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
           lang?: "my" | "en";
           preferAudio?: boolean;
@@ -257,6 +279,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         if (parsed.step && parsed.step >= 1 && parsed.step <= 5) setStep(parsed.step);
         if (parsed.sourceTab === "file" || parsed.sourceTab === "link") setSourceTab(parsed.sourceTab);
         if (typeof parsed.linkUrl === "string") setLinkUrl(parsed.linkUrl);
+        if (parsed.preparedSourceId && !urlJob) {
+          void apiFetch<{ source: PreparedLinkSource }>(
+            `/api/sources/link/${encodeURIComponent(parsed.preparedSourceId)}`,
+          ).then((res) => {
+            if (res.ok) {
+              setPreparedSource(res.data.source);
+              if (res.data.source.durationSeconds) {
+                setProbedDuration(res.data.source.durationSeconds);
+              }
+            }
+          });
+        }
         if (parsed.mode) setMode(parsed.mode);
         if (parsed.lang === "my" || parsed.lang === "en") setLang(parsed.lang);
         if (typeof parsed.preferAudio === "boolean") setPreferAudio(parsed.preferAudio);
@@ -319,6 +353,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           step,
           sourceTab,
           linkUrl,
+          preparedSourceId: preparedSource?.sourceId ?? null,
           mode,
           lang,
           preferAudio,
@@ -330,7 +365,46 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     } catch {
       // ignore storage quota errors
     }
-  }, [step, sourceTab, linkUrl, mode, lang, preferAudio, voiceId, look, activeJobId]);
+  }, [
+    step,
+    sourceTab,
+    linkUrl,
+    preparedSource?.sourceId,
+    mode,
+    lang,
+    preferAudio,
+    voiceId,
+    look,
+    activeJobId,
+  ]);
+
+  useEffect(() => {
+    if (!preparedSource || preparedSource.status !== "DOWNLOADING") return;
+
+    const timer = setInterval(() => {
+      void apiFetch<{ source: PreparedLinkSource }>(
+        `/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`,
+      ).then((res) => {
+        if (!res.ok) return;
+        const src = res.data.source;
+        setPreparedSource(src);
+        if (src.status === "READY") {
+          if (src.durationSeconds) setProbedDuration(src.durationSeconds);
+          setInfoText(t["studio.linkDownloadedReady"]);
+        } else if (src.status === "FAILED") {
+          setErrorText(
+            formatApiError(
+              src.errorCode ?? "LINK_UNREACHABLE",
+              src.errorMessage ?? t.errors.LINK_UNREACHABLE,
+            ),
+          );
+        }
+      });
+    }, 2000);
+
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preparedSource?.sourceId, preparedSource?.status]);
 
   useEffect(() => {
     void (async () => {
@@ -557,10 +631,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
   function handleResetDraft() {
     if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
+    if (preparedSource?.sourceId) {
+      void apiFetch(`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`, {
+        method: "DELETE",
+      });
+    }
     setFile(null);
     setFilePreviewUrl(null);
     setPreviewThumbUrl(null);
     setLinkUrl("");
+    setLinkInspect(null);
+    setLinkInspecting(false);
+    setPreparedSource(null);
     setActiveJobId(null);
     setRerenderJob(null);
     setReviewJob(null);
@@ -578,6 +660,56 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     } catch {
       // ignore
     }
+  }
+
+  async function handleInspectLink() {
+    const clean = linkUrl.trim();
+    if (!clean || linkInspecting) return;
+    setErrorText(null);
+    setInfoText(null);
+    setLinkInspecting(true);
+    const res = await apiFetch<{ url: string; platform: string; title: string | null }>(
+      "/api/sources/link",
+      {
+        method: "POST",
+        body: JSON.stringify({ url: clean, action: "inspect" }),
+      },
+    );
+    setLinkInspecting(false);
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    setLinkInspect(res.data);
+  }
+
+  async function handleConfirmDownloadLink() {
+    const targetUrl = (linkInspect?.url ?? linkUrl).trim();
+    if (!targetUrl) return;
+    setErrorText(null);
+    setInfoText(null);
+    const res = await apiFetch<{ source: PreparedLinkSource }>("/api/sources/link", {
+      method: "POST",
+      body: JSON.stringify({ url: targetUrl, action: "download" }),
+    });
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    setLinkInspect(null);
+    setPreparedSource(res.data.source);
+  }
+
+  async function handleClearPreparedSource() {
+    if (preparedSource?.sourceId) {
+      await apiFetch(`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`, {
+        method: "DELETE",
+      });
+    }
+    setPreparedSource(null);
+    setLinkInspect(null);
+    setErrorText(null);
+    setInfoText(null);
   }
 
   function handleOpenJob(job: JobItem) {
@@ -740,7 +872,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }
 
   async function handleSubmitLink() {
-    if (!linkUrl.trim()) return;
+    const cleanUrl = (preparedSource?.url ?? linkUrl).trim();
+    if (!cleanUrl && preparedSource?.status !== "READY") return;
     setErrorText(null);
     setInfoText(null);
     setUploading(true);
@@ -750,13 +883,19 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         : mode === "MANUAL" && voiceId && voiceId !== "none"
           ? voiceId
           : undefined;
+    const isPrepared = preparedSource?.status === "READY";
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
         mode,
-        sourceKind: "LINK",
-        sourceUrl: linkUrl.trim(),
-        sourceName: linkUrl.trim(),
+        sourceKind: isPrepared ? "VIDEO" : "LINK",
+        preparedSourceId: isPrepared ? preparedSource.sourceId : undefined,
+        sourceUrl: cleanUrl || undefined,
+        sourceName:
+          isPrepared && preparedSource.title
+            ? `${preparedSource.title}.mp4`
+            : cleanUrl || undefined,
+        sourceSeconds: isPrepared ? (preparedSource.durationSeconds ?? probedDuration) : undefined,
         lang,
         voiceId: resolvedVoice,
         fontId: look.fontId,
@@ -771,6 +910,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
 
     setLinkUrl("");
+    setLinkInspect(null);
+    setPreparedSource(null);
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
     await loadJobs();
@@ -821,6 +962,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }
 
   async function handleCancelJob(id: string) {
+    if (busyJobIds[id]) return;
+    setBusyJobIds((prev) => ({ ...prev, [id]: true }));
     if (typeof localStorage !== "undefined") {
       try {
         for (let i = localStorage.length - 1; i >= 0; i -= 1) {
@@ -833,12 +976,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         // ignore storage errors
       }
     }
-    await apiFetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
-    await loadJobs();
-    window.dispatchEvent(new Event("alice-auth-change"));
+    try {
+      await apiFetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+      await loadJobs();
+      window.dispatchEvent(new Event("alice-auth-change"));
+    } finally {
+      setBusyJobIds((prev) => ({ ...prev, [id]: false }));
+    }
   }
 
   async function handleDeleteJob(id: string) {
+    if (busyJobIds[id]) return;
+    setBusyJobIds((prev) => ({ ...prev, [id]: true }));
     setErrorText(null);
     if (typeof localStorage !== "undefined") {
       try {
@@ -852,14 +1001,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         // ignore storage errors
       }
     }
-    const res = await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (!res.ok) {
-      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
-      return;
+    try {
+      const res = await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+        return;
+      }
+      setJobs((prev) => prev.filter((j) => j.id !== id));
+      if (selectedJobEventsId === id) setSelectedJobEventsId(null);
+      window.dispatchEvent(new Event("alice-auth-change"));
+    } finally {
+      setBusyJobIds((prev) => ({ ...prev, [id]: false }));
     }
-    setJobs((prev) => prev.filter((j) => j.id !== id));
-    if (selectedJobEventsId === id) setSelectedJobEventsId(null);
-    window.dispatchEvent(new Event("alice-auth-change"));
   }
 
   async function handleCleanupFailedJobs() {
@@ -879,19 +1032,26 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }
 
   async function handleRetryJob(id: string) {
+    if (busyJobIds[id]) return;
+    setBusyJobIds((prev) => ({ ...prev, [id]: true }));
     setErrorText(null);
-    const res = await apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
-      method: "POST",
-    });
-    if (!res.ok) {
-      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
-    } else {
-      renderingJobsRef.current.delete(id);
-      setSelectedJobEventsId(id);
-      await loadEvents(id);
+    try {
+      const res = await apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      } else {
+        setJobs((prev) => prev.map((item) => (item.id === id ? res.data.job : item)));
+        renderingJobsRef.current.delete(id);
+        setSelectedJobEventsId(id);
+        await loadEvents(id);
+      }
+      await loadJobs();
+      window.dispatchEvent(new Event("alice-auth-change"));
+    } finally {
+      setBusyJobIds((prev) => ({ ...prev, [id]: false }));
     }
-    await loadJobs();
-    window.dispatchEvent(new Event("alice-auth-change"));
   }
 
   async function handleForceServerRender(id: string) {
@@ -989,6 +1149,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
   const persistentPreviewUrl = useMemo(() => {
     if (filePreviewUrl) return filePreviewUrl;
+    if (preparedSource?.status === "READY") {
+      return `/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}?preview=1`;
+    }
     if (
       activeJob &&
       activeJob.sourceKind !== "LINK" &&
@@ -998,9 +1161,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       return `/api/jobs/${encodeURIComponent(activeJob.id)}/source?preview=1`;
     }
     return null;
-  }, [activeJob, filePreviewUrl]);
+  }, [activeJob, filePreviewUrl, preparedSource?.sourceId, preparedSource?.status]);
 
-  const persistentPreviewTitle = file?.name ?? activeJob?.sourceName ?? linkUrl.trim() ?? null;
+  const persistentPreviewTitle =
+    file?.name ??
+    preparedSource?.title ??
+    preparedSource?.url ??
+    activeJob?.sourceName ??
+    (linkUrl.trim() || null);
 
   return (
     <div className="space-y-8">
@@ -1224,16 +1392,166 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 </div>
               </div>
             ) : (
-              <label className="block space-y-1.5 text-sm">
-                <span className="text-xs font-medium text-white/70">{t["studio.linkUrlLabel"]}</span>
-                <input
-                  type="url"
-                  value={linkUrl}
-                  onChange={(e) => setLinkUrl(e.target.value)}
-                  placeholder={t["studio.linkUrlPlaceholder"]}
-                  className="studio-input"
-                />
-              </label>
+              <div className="space-y-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <label className="block flex-1 space-y-1.5 text-sm">
+                    <span className="text-xs font-medium text-white/70">
+                      {t["studio.linkUrlLabel"]}
+                    </span>
+                    <input
+                      type="url"
+                      value={linkUrl}
+                      disabled={preparedSource?.status === "DOWNLOADING"}
+                      onChange={(e) => {
+                        setLinkUrl(e.target.value);
+                        setLinkInspect(null);
+                        setErrorText(null);
+                      }}
+                      placeholder={t["studio.linkUrlPlaceholder"]}
+                      className="studio-input"
+                    />
+                  </label>
+
+                  {preparedSource?.status === "READY" ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearPreparedSource()}
+                      className="studio-btn-secondary shrink-0 !text-xs"
+                    >
+                      {t["studio.linkChangeBtn"]}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={
+                        !linkUrl.trim() ||
+                        linkInspecting ||
+                        preparedSource?.status === "DOWNLOADING"
+                      }
+                      onClick={() => void handleInspectLink()}
+                      className="studio-btn-primary shrink-0 !text-xs"
+                    >
+                      <IconDownload className="h-4 w-4" />
+                      {linkInspecting
+                        ? t["studio.linkInspecting"]
+                        : t["studio.linkCheckDownloadBtn"]}
+                    </button>
+                  )}
+                </div>
+
+                {/* Confirmation card ("Are you sure?") before Step 1 download */}
+                {linkInspect ? (
+                  <div className="studio-subcard space-y-3 border-amber-500/50 bg-amber-500/10 p-4 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 font-semibold text-amber-200">
+                        {linkInspect.platform}
+                      </span>
+                      {linkInspect.title ? (
+                        <span className="font-semibold text-white">{linkInspect.title}</span>
+                      ) : null}
+                    </div>
+                    <p className="truncate font-mono text-[11px] text-white/60">
+                      {linkInspect.url}
+                    </p>
+                    <p className="leading-relaxed text-amber-100">
+                      {t["studio.linkConfirmQuestion"]}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmDownloadLink()}
+                        className="studio-btn-primary !px-3.5 !py-1.5 !text-xs"
+                      >
+                        <IconDownload className="h-3.5 w-3.5" />
+                        {t["studio.linkConfirmYes"]}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLinkInspect(null)}
+                        className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                      >
+                        {t["common.cancel"]}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Step 1 Download progress */}
+                {preparedSource?.status === "DOWNLOADING" ? (
+                  <div className="studio-subcard space-y-2.5 border-rose-500/40 bg-rose-500/10 p-4 text-xs">
+                    <div className="flex items-center justify-between gap-2 text-rose-100">
+                      <span className="flex items-center gap-2 font-medium">
+                        <IconDownload className="h-4 w-4 animate-bounce text-rose-400" />
+                        {t["studio.linkDownloading"]} ({preparedSource.platform})
+                      </span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                      <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-500" />
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Step 1 Downloaded Video Ready + Playable Preview */}
+                {preparedSource?.status === "READY" ? (
+                  <div className="studio-subcard space-y-3 border-emerald-500/40 p-4 text-xs text-emerald-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-semibold text-emerald-200">
+                        <IconCheck className="h-4 w-4 text-emerald-400" />
+                        {preparedSource.title ?? preparedSource.platform}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-white/75">
+                        {preparedSource.bytes
+                          ? `${(preparedSource.bytes / (1024 * 1024)).toFixed(1)} MB`
+                          : ""}
+                        {preparedSource.durationSeconds
+                          ? ` · ~${Math.round(preparedSource.durationSeconds)}s`
+                          : ""}
+                      </span>
+                    </div>
+                    <video
+                      src={`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}?preview=1`}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="max-h-60 w-full rounded-xl bg-black object-contain"
+                    />
+                    <p className="text-[11px] text-emerald-300">
+                      {t["studio.linkDownloadedReady"]}
+                    </p>
+                  </div>
+                ) : null}
+
+                {/* Step 1 Download Error */}
+                {preparedSource?.status === "FAILED" ? (
+                  <div className="studio-subcard space-y-2 border-rose-500/45 bg-rose-500/10 p-3.5 text-xs text-rose-200">
+                    <p className="flex items-center gap-2 font-medium">
+                      <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
+                      <span>
+                        {formatApiError(
+                          preparedSource.errorCode ?? "LINK_UNREACHABLE",
+                          preparedSource.errorMessage ?? t.errors.LINK_UNREACHABLE,
+                        )}
+                      </span>
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleInspectLink()}
+                        className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                      >
+                        {t["common.retry"]}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSourceTab("file")}
+                        className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                      >
+                        {t["studio.sourceFileTab"]}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             )}
             <p className="text-xs text-white/40">{t["studio.copyright"]}</p>
           </div>
@@ -1482,7 +1800,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             ) : null}
 
             <div className="flex flex-wrap items-center gap-3">
-              {sourceTab === "file" ? (
+              {sourceTab === "file" && (!preparedSource || Boolean(file)) ? (
                 <>
                   <button
                     type="button"
@@ -1506,7 +1824,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               ) : (
                 <button
                   type="button"
-                  disabled={!linkUrl.trim() || uploading}
+                  disabled={
+                    uploading ||
+                    preparedSource?.status === "DOWNLOADING" ||
+                    (preparedSource?.status !== "READY" && !linkUrl.trim())
+                  }
                   onClick={() => void handleSubmitLink()}
                   className="studio-btn-primary"
                 >
@@ -1530,8 +1852,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </button>
           <button
             type="button"
-            disabled={step === 5}
-            onClick={() => setStep((prev) => (prev < 5 ? ((prev + 1) as typeof step) : prev))}
+            disabled={step === 5 || (step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING")}
+            onClick={() => {
+              if (
+                step === 1 &&
+                sourceTab === "link" &&
+                linkUrl.trim() &&
+                preparedSource?.status !== "READY"
+              ) {
+                setInfoText(t["studio.linkNeedDownloadFirst"]);
+                if (!linkInspect) {
+                  void handleInspectLink();
+                }
+                return;
+              }
+              setStep((prev) => (prev < 5 ? ((prev + 1) as typeof step) : prev));
+            }}
             className="studio-btn-primary !text-xs"
           >
             {t["common.next"]} →
@@ -1984,8 +2320,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                       {job.status === "FAILED" || job.status === "CANCELLED" ? (
                         <button
                           type="button"
+                          disabled={Boolean(busyJobIds[job.id])}
                           onClick={() => void handleRetryJob(job.id)}
-                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs disabled:opacity-50"
                         >
                           {t["common.retry"]}
                         </button>
@@ -1998,8 +2335,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                       job.status === "AWAITING_BROWSER_RENDER" ? (
                         <button
                           type="button"
+                          disabled={Boolean(busyJobIds[job.id])}
                           onClick={() => void handleCancelJob(job.id)}
-                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                          className="studio-btn-secondary !px-2.5 !py-1 !text-xs disabled:opacity-50"
                         >
                           {t["common.cancel"]}
                         </button>
@@ -2015,8 +2353,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
                       <button
                         type="button"
+                        disabled={Boolean(busyJobIds[job.id])}
                         onClick={() => void handleDeleteJob(job.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1 text-xs text-rose-200 hover:bg-rose-500/15"
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1 text-xs text-rose-200 hover:bg-rose-500/15 disabled:opacity-50"
                       >
                         <IconTrash className="h-3 w-3" />
                         <span>{t["common.delete"]}</span>

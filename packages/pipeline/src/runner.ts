@@ -611,7 +611,7 @@ export async function runStage(
           url: job.sourceUrl,
           outAbsPath: absOut,
           maxLenMin,
-          includeVideo: job.mode === "AI" || job.mode === "PRO",
+          includeVideo: job.mode !== "MANUAL" || Boolean(job.voiceId),
           aiMock,
           signal,
         });

@@ -236,41 +236,152 @@ export const defaultMediaTools: MediaTools = {
       return { durationSeconds: 60, hasAudio: true, hasVideo: Boolean(includeVideo), format: "wav" };
     }
 
-    const ytArgs = includeVideo
+    const baseFormatArgs = includeVideo
       ? [
-          "--no-playlist",
-          "--max-filesize",
-          "1G",
           "-f",
-          "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/best",
+          "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
           "--merge-output-format",
           "mp4",
-          "-o",
-          outAbsPath,
-          "--",
-          url,
         ]
-      : [
-          "--no-playlist",
-          "--max-filesize",
-          "1G",
-          "-f",
-          "bestaudio/best",
-          "-o",
-          outAbsPath,
-          "--",
-          url,
-        ];
+      : ["-f", "bestaudio/best"];
 
+    let tempCookieFile: string | null = null;
+    const extraAuthArgs: string[] = [];
+    const stderrParts: string[] = [];
     try {
-      await execFileAsync("yt-dlp", ytArgs, { timeout: 600_000, signal });
+      const cookiesPath = process.env.YTDLP_COOKIES_PATH?.trim();
+      const cookiesB64 = process.env.YTDLP_COOKIES_B64?.trim();
+      if (cookiesPath) {
+        extraAuthArgs.push("--cookies", cookiesPath);
+      } else if (cookiesB64) {
+        tempCookieFile = path.join(os.tmpdir(), `alice-yt-cookies-${Date.now()}.txt`);
+        await fs.writeFile(tempCookieFile, Buffer.from(cookiesB64, "base64"));
+        extraAuthArgs.push("--cookies", tempCookieFile);
+      }
+      const proxy = process.env.YTDLP_PROXY?.trim();
+      if (proxy) {
+        extraAuthArgs.push("--proxy", proxy);
+      }
 
-      // If yt-dlp appended .mp4 when merging, rename cleanly to outAbsPath if needed
+      const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(url);
+      const commonTail = ["--max-filesize", "1G", "-o", outAbsPath, "--", url];
+
+      const attempts: string[][] = isYouTube
+        ? [
+            [
+              "--force-ipv4",
+              "--no-playlist",
+              "--geo-bypass",
+              "--js-runtimes",
+              "node",
+              "--extractor-args",
+              "youtube:player_client=android_vr,android,ios,mweb",
+              ...extraAuthArgs,
+              ...baseFormatArgs,
+              ...commonTail,
+            ],
+            [
+              "--force-ipv4",
+              "--no-playlist",
+              "--geo-bypass",
+              "--js-runtimes",
+              "node",
+              "--impersonate",
+              "chrome",
+              "--extractor-args",
+              "youtube:player_client=tv_embedded,web_safari,web",
+              ...extraAuthArgs,
+              ...baseFormatArgs,
+              ...commonTail,
+            ],
+          ]
+        : [
+            [
+              "--force-ipv4",
+              "--no-playlist",
+              "--geo-bypass",
+              "--impersonate",
+              "chrome",
+              ...extraAuthArgs,
+              ...baseFormatArgs,
+              ...commonTail,
+            ],
+            [
+              "--force-ipv4",
+              "--no-playlist",
+              "--geo-bypass",
+              ...extraAuthArgs,
+              ...baseFormatArgs,
+              ...commonTail,
+            ],
+          ];
+
+      let lastErr: unknown = null;
+      let downloaded = false;
+
+      for (const args of attempts) {
+        try {
+          await execFileAsync("yt-dlp", args, { timeout: 600_000, signal });
+          downloaded = true;
+          break;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          lastErr = err;
+          if (typeof err === "object" && err !== null && "stderr" in err) {
+            stderrParts.push(String((err as { stderr?: string }).stderr ?? ""));
+          }
+          if (isEnoent(err)) break;
+        }
+      }
+
+      // Optional Cobalt API fallback when datacenter IP is bot-checked by YouTube/TikTok/FB
+      if (!downloaded && process.env.COBALT_API_URL?.trim()) {
+        try {
+          const cobaltBase = process.env.COBALT_API_URL.trim().replace(/\/$/, "");
+          const cRes = await fetch(cobaltBase, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              url,
+              videoQuality: "1080",
+              downloadMode: includeVideo ? "auto" : "audio",
+            }),
+            signal: AbortSignal.timeout(45_000),
+          });
+          if (cRes.ok) {
+            const cData = (await cRes.json()) as { status?: string; url?: string };
+            if (cData.url && isAllowedSourceUrl(cData.url)) {
+              const dl = await fetch(cData.url, { signal });
+              if (dl.ok && dl.body) {
+                const buf = Buffer.from(await dl.arrayBuffer());
+                if (buf.byteLength > 1024) {
+                  await fs.writeFile(outAbsPath, buf);
+                  downloaded = true;
+                }
+              }
+            }
+          }
+        } catch {
+          // fall through to lastErr handling
+        }
+      }
+
+      if (!downloaded) {
+        throw lastErr ?? new Error("yt-dlp failed");
+      }
+
+      // Normalize yt-dlp output suffix if merged to .mp4 / .mkv / .webm
       const existsDirect = await fs.stat(outAbsPath).catch(() => null);
       if (!existsDirect) {
-        const withMp4 = `${outAbsPath}.mp4`;
-        if (await fs.stat(withMp4).catch(() => null)) {
-          await fs.rename(withMp4, outAbsPath);
+        for (const ext of [".mp4", ".mkv", ".webm", ".m4a", ".opus"]) {
+          const candidate = `${outAbsPath}${ext}`;
+          if (await fs.stat(candidate).catch(() => null)) {
+            await fs.rename(candidate, outAbsPath);
+            break;
+          }
         }
       }
 
@@ -285,12 +396,14 @@ export const defaultMediaTools: MediaTools = {
       if (err instanceof ApiError) throw err;
       if (err instanceof DOMException && err.name === "AbortError") throw err;
 
-      const stderr =
+      const combinedStderr = [
+        ...stderrParts,
         typeof err === "object" && err !== null && "stderr" in err
           ? String((err as { stderr?: string }).stderr ?? "")
-          : "";
+          : "",
+      ].join("\n");
 
-      if (/429|403|sign in to confirm|bot|blocked|captcha/i.test(stderr)) {
+      if (/429|403|sign in to confirm|bot|blocked|captcha|login required/i.test(combinedStderr)) {
         throw new ApiError(
           "LINK_IP_BLOCKED",
           "This site blocks our server from downloading it. Please upload the file.",
@@ -313,6 +426,10 @@ export const defaultMediaTools: MediaTools = {
         "LINK_UNREACHABLE",
         "Could not read that link. Try uploading the file instead.",
       );
+    } finally {
+      if (tempCookieFile) {
+        await fs.rm(tempCookieFile, { force: true }).catch(() => {});
+      }
     }
   },
 
@@ -540,3 +657,70 @@ export const defaultMediaTools: MediaTools = {
     }
   },
 };
+
+export type LinkMeta = {
+  platform: "YouTube" | "TikTok" | "Facebook" | "Other";
+  title: string | null;
+  durationSeconds: number | null;
+};
+
+export function detectLinkPlatform(url: string): LinkMeta["platform"] {
+  if (/(?:youtube\.com|youtu\.be)/i.test(url)) return "YouTube";
+  if (/tiktok\.com/i.test(url)) return "TikTok";
+  if (/(?:facebook\.com|fb\.watch|fb\.com)/i.test(url)) return "Facebook";
+  return "Other";
+}
+
+export async function probeLinkMeta(opts: {
+  url: string;
+  aiMock?: boolean;
+}): Promise<LinkMeta> {
+  const platform = detectLinkPlatform(opts.url);
+  if (opts.aiMock) {
+    return {
+      platform,
+      title: `${platform} Video`,
+      durationSeconds: 60,
+    };
+  }
+
+  // Fast non-blocking oEmbed check for YouTube / TikTok (usually <400ms, never IP-blocked)
+  try {
+    if (platform === "YouTube") {
+      const res = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(opts.url)}&format=json`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      if (res.ok) {
+        const json = (await res.json()) as { title?: string };
+        return {
+          platform,
+          title: typeof json.title === "string" && json.title.trim() ? json.title.trim() : null,
+          durationSeconds: null,
+        };
+      }
+    } else if (platform === "TikTok") {
+      const res = await fetch(
+        `https://www.tiktok.com/oembed?url=${encodeURIComponent(opts.url)}`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      if (res.ok) {
+        const json = (await res.json()) as { title?: string };
+        return {
+          platform,
+          title: typeof json.title === "string" && json.title.trim() ? json.title.trim() : null,
+          durationSeconds: null,
+        };
+      }
+    }
+  } catch {
+    // ignore oEmbed failure
+  }
+
+  return {
+    platform,
+    title: null,
+    durationSeconds: null,
+  };
+}
+

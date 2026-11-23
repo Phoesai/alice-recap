@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
@@ -10,8 +12,16 @@ import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 import { ACTIVE_JOB_STATUSES, maxUploadBytes, toPublicJob, utcDayStart } from "@/lib/jobs";
+import {
+  deleteLinkSource,
+  getLinkSourceMediaAbsPath,
+  LINK_SOURCE_ID_RE,
+  readLinkSource,
+  type LinkSourceRecord,
+} from "@/lib/link-sources";
 import { enqueuePipelineStart } from "@/lib/queue";
 import { randomToken } from "@/lib/session";
+import { resolveSafeStoragePath } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +32,7 @@ const createJobSchema = z.object({
   sourceSize: z.number().int().positive().optional(),
   sourceSeconds: z.number().positive().max(86_400).optional(),
   sourceUrl: z.string().trim().url().max(2048).optional(),
+  preparedSourceId: z.string().regex(LINK_SOURCE_ID_RE).optional(),
   lang: z.enum(["my", "en"]).default("my"),
   sourceLang: z.string().trim().min(2).max(16).optional(),
   voiceId: z.string().trim().max(64).optional(),
@@ -72,21 +83,43 @@ export async function POST(request: NextRequest) {
     const body = await parseJson(request, createJobSchema);
     const cfg = env();
 
-    if (body.sourceKind !== "LINK" && body.sourceSize && body.sourceSize > maxUploadBytes()) {
+    let prepared: LinkSourceRecord | null = null;
+    let preparedAbsPath: string | null = null;
+    let preparedBytes: number | null = null;
+
+    if (body.preparedSourceId) {
+      prepared = await readLinkSource(ctx.user.id, body.preparedSourceId);
+      if (prepared.status !== "READY") {
+        throw new ApiError("JOB_NOT_READY", "Please wait until the Step 1 video download finishes.");
+      }
+      const { mediaAbs } = getLinkSourceMediaAbsPath(ctx.user.id, body.preparedSourceId);
+      const stat = await fs.stat(mediaAbs).catch(() => null);
+      if (!stat?.isFile() || stat.size <= 0) {
+        throw new ApiError("NOT_FOUND", "Downloaded Step 1 video was not found. Please download again.");
+      }
+      if (stat.size > maxUploadBytes()) {
+        throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
+      }
+      preparedAbsPath = mediaAbs;
+      preparedBytes = stat.size;
+    }
+
+    if (!prepared && body.sourceKind !== "LINK" && body.sourceSize && body.sourceSize > maxUploadBytes()) {
       throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
     }
 
-    if (body.sourceKind === "LINK") {
+    if (!prepared && body.sourceKind === "LINK") {
       if (!body.sourceUrl || !isAllowedSourceUrl(body.sourceUrl)) {
         throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
       }
     }
 
+    const effectiveSeconds = prepared?.durationSeconds ?? body.sourceSeconds;
     const isAdminUser = isUnlimitedAdmin(ctx.user);
     const maxLenMin = isAdminUser
       ? Math.max(ctx.wallet.maxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
       : ctx.wallet.maxLenMin;
-    if (body.sourceSeconds && body.sourceSeconds > maxLenMin * 60) {
+    if (effectiveSeconds && effectiveSeconds > maxLenMin * 60) {
       throw new ApiError("PLAN_LIMIT_VIDEO_LENGTH", `Video exceeds ${maxLenMin} minute limit.`, {
         max: maxLenMin,
       });
@@ -116,7 +149,7 @@ export async function POST(request: NextRequest) {
       const cost =
         isUnlimitedAdmin(freshUser) || body.mode === "MANUAL"
           ? 0
-          : creditsForJob(body.sourceSeconds ?? 60, body.mode);
+          : creditsForJob(effectiveSeconds ?? 60, body.mode);
 
       const admission = checkJobAdmission({
         role: freshUser.role,
@@ -135,8 +168,13 @@ export async function POST(request: NextRequest) {
       }
 
       const jobId = `job_${randomToken(12)}`;
-      const initialStatus = body.sourceKind === "LINK" ? "QUEUED" : "AWAITING_VIDEO";
-      const sourcePath = body.sourceKind === "LINK" ? null : `jobs/${jobId}/source.bin`;
+      const isPrepared = Boolean(prepared && preparedBytes !== null);
+      const initialStatus = isPrepared || body.sourceKind === "LINK" ? "QUEUED" : "AWAITING_VIDEO";
+      const sourcePath = isPrepared
+        ? `jobs/${jobId}/source.bin`
+        : body.sourceKind === "LINK"
+          ? null
+          : `jobs/${jobId}/source.bin`;
 
       if (cost > 0) {
         const debited = await tx.user.updateMany({
@@ -156,6 +194,14 @@ export async function POST(request: NextRequest) {
         },
       });
 
+      const resolvedSourceKind = isPrepared ? "VIDEO" : body.sourceKind;
+      const resolvedSourceName = isPrepared
+        ? body.sourceName ??
+          (prepared?.title
+            ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.mp4`
+            : `${(prepared?.platform ?? "video").toLowerCase()}-video.mp4`)
+        : body.sourceName ?? null;
+
       const created = await tx.job.create({
         data: {
           id: jobId,
@@ -164,13 +210,17 @@ export async function POST(request: NextRequest) {
           status: initialStatus,
           stage: initialStatus === "QUEUED" ? "probe" : "upload",
           progress: 0,
-          sourceKind: body.sourceKind,
-          sourceName: body.sourceName ?? null,
-          sourceSize: body.sourceSize !== undefined ? BigInt(body.sourceSize) : null,
-          sourceReceived: BigInt(0),
-          sourceSeconds: body.sourceSeconds ?? null,
+          sourceKind: resolvedSourceKind,
+          sourceName: resolvedSourceName,
+          sourceSize: isPrepared
+            ? BigInt(preparedBytes!)
+            : body.sourceSize !== undefined
+              ? BigInt(body.sourceSize)
+              : null,
+          sourceReceived: isPrepared ? BigInt(preparedBytes!) : BigInt(0),
+          sourceSeconds: effectiveSeconds ?? null,
           sourcePath,
-          sourceUrl: body.sourceUrl ?? null,
+          sourceUrl: prepared?.url ?? body.sourceUrl ?? null,
           sourceLang: body.sourceLang ?? null,
           lang: body.lang ?? "my",
           voiceId: body.voiceId ?? null,
@@ -216,15 +266,26 @@ export async function POST(request: NextRequest) {
       return created;
     });
 
-    if (job.sourceKind === "LINK") {
+    if (prepared && preparedAbsPath && job.sourcePath) {
+      const targetAbs = resolveSafeStoragePath(job.sourcePath);
+      await fs.mkdir(path.dirname(targetAbs), { recursive: true });
+      try {
+        await fs.rename(preparedAbsPath, targetAbs);
+      } catch {
+        await fs.copyFile(preparedAbsPath, targetAbs);
+      }
+      await deleteLinkSource(ctx.user.id, prepared.sourceId);
+      await enqueuePipelineStart(job.id, "probe");
+    } else if (job.sourceKind === "LINK") {
       await enqueuePipelineStart(job.id, "probe");
     }
 
     return NextResponse.json(
       {
         job: toPublicJob(job),
-        upload:
-          job.sourceKind === "LINK"
+        upload: prepared
+          ? { mode: "prepared" }
+          : job.sourceKind === "LINK"
             ? { mode: "link" }
             : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
       },
