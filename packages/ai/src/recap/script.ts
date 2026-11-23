@@ -89,8 +89,8 @@ function buildSystemInstruction(input: {
   const targetLang = languageDisplayName(input.lang);
   const paceHint =
     input.lang === "my"
-      ? "Write roughly 10-12 characters of narration per second of clip length."
-      : "Write roughly 2.2 words of narration per second of clip length.";
+      ? "Write roughly 10-12 characters of narration per second of clip length. CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER translate or transliterate names into Burmese script. Use accurate standard Myanmar Unicode spelling and smooth natural spoken storytelling phrasing (no Zawgyi)."
+      : "Write roughly 2.2 words of narration per second of clip length. Keep character names in original spelling.";
 
   return [
     "Select the most engaging intervals for a short video recap and write a true visual storytelling movie recap script.",

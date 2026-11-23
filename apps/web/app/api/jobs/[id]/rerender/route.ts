@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { lookSchema } from "@alice/core/look";
+import { canRerenderJob } from "@alice/core/manual";
 import { rerenderJobWithLook } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -16,6 +17,7 @@ const rerenderSchema = z.object({
   look: lookSchema,
   voiceId: z.string().trim().max(64).optional(),
   lang: z.enum(["my", "en"]).optional(),
+  async: z.boolean().optional(),
 });
 
 export async function POST(
@@ -34,8 +36,84 @@ export async function POST(
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
 
+    const parsedLook = lookSchema.parse(body.look);
+
+    if (body.async) {
+      const check = canRerenderJob(job);
+      if (!check.ok) {
+        throw new ApiError("RERENDER_UNAVAILABLE", check.reason);
+      }
+
+      const running = await prisma.$transaction(async (tx) => {
+        const row = await tx.job.update({
+          where: { id: job.id },
+          data: {
+            status: "RUNNING",
+            stage: "render",
+            progress: 82,
+            look: parsedLook as object,
+            ...(body.lang ? { lang: body.lang } : {}),
+            ...(body.voiceId ? { voiceId: body.voiceId === "none" ? null : body.voiceId } : {}),
+          },
+        });
+        await tx.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "render",
+            status: "RUNNING",
+            level: "info",
+            message: "Rendering updated Look & subtitles in background...",
+          },
+        });
+        return row;
+      });
+
+      setImmediate(() => {
+        void (async () => {
+          // Restore DONE temporarily before calling rerenderJobWithLook's check
+          await prisma.job.update({
+            where: { id: job.id },
+            data: { status: "DONE" },
+          });
+          await rerenderJobWithLook(job.id, {
+            look: parsedLook,
+            voiceId: body.voiceId === "none" ? undefined : body.voiceId,
+            lang: body.lang,
+            deps: {
+              db: prisma,
+              aiMock: env().AI_MOCK,
+            },
+          });
+        })().catch(async (err) => {
+          const msg = err instanceof Error ? err.message : "Re-render failed";
+          await prisma.job
+            .update({
+              where: { id: job.id },
+              data: { status: "DONE", errorMessage: msg },
+            })
+            .catch(() => {});
+          await prisma.jobEvent
+            .create({
+              data: {
+                jobId: job.id,
+                stage: "render",
+                status: "DONE",
+                level: "error",
+                message: `Re-render failed: ${msg}`,
+              },
+            })
+            .catch(() => {});
+        });
+      });
+
+      return NextResponse.json(
+        { job: toPublicJob(running), async: true },
+        { status: 202, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     const updated = await rerenderJobWithLook(job.id, {
-      look: lookSchema.parse(body.look),
+      look: parsedLook,
       voiceId: body.voiceId,
       lang: body.lang,
       deps: {

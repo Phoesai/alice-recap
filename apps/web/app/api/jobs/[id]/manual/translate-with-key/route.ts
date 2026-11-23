@@ -5,11 +5,11 @@ import { ApiError } from "@alice/core/errors";
 import { buildManualGeminiPrompt } from "@alice/core/manual";
 import { assertValidTransition } from "@alice/core/pipeline";
 import { createAiRegistry } from "@alice/ai";
-import { runStage, type JobScriptData } from "@alice/pipeline";
+import { runJobPipeline, runStage, type JobScriptData } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
-import { jsonError, parseJson } from "@/lib/http";
+import { jsonError } from "@/lib/http";
 import { toPublicJob } from "@/lib/jobs";
 import { getDecryptedUserKeys } from "@/lib/keys";
 
@@ -18,7 +18,76 @@ export const dynamic = "force-dynamic";
 const bodySchema = z.object({
   runWithSavedKey: z.boolean().optional(),
   style: z.enum(["recap", "literal"]).optional(),
+  lang: z.enum(["my", "en"]).optional(),
+  voiceId: z.string().trim().min(1).max(64).optional(),
+  renderVideo: z.boolean().optional(),
+  async: z.boolean().optional(),
 });
+
+async function runSavedKeyTranslationJob(params: {
+  jobId: string;
+  userKeys: Awaited<ReturnType<typeof getDecryptedUserKeys>>;
+  fromLang: string;
+  toLang: string;
+  style: "recap" | "literal";
+  aiMock: boolean;
+  wantsRender: boolean;
+}) {
+  const { jobId, userKeys, fromLang, toLang, style, aiMock, wantsRender } = params;
+  const fresh = await prisma.job.findUnique({ where: { id: jobId } });
+  if (!fresh) return;
+  const freshScript = (fresh.script as JobScriptData | null) ?? {};
+  const freshSegments = freshScript.segments ?? [];
+  const ai = createAiRegistry({ aiMock });
+
+  const trRes = await ai.translate(
+    {
+      segments: freshSegments,
+      from: fromLang,
+      to: toLang,
+      style,
+    },
+    { mode: "MANUAL", userKeys },
+  );
+
+  await prisma.$transaction(async (tx) => {
+    await tx.job.update({
+      where: { id: jobId },
+      data: {
+        status: "RUNNING",
+        stage: "captions",
+        progress: 68,
+        script: {
+          ...freshScript,
+          segments: trRes.segments,
+          manualAutoRender: wantsRender,
+        } as object,
+      },
+    });
+    await tx.jobEvent.create({
+      data: {
+        jobId,
+        stage: "translate",
+        status: "RUNNING",
+        level: "info",
+        message: `Translated ${trRes.segments.length} segments using ${trRes.provider}`,
+        meta: {
+          provider: trRes.provider,
+          usedUserKey: true,
+          cacheHits: trRes.cacheHits,
+        },
+      },
+    });
+  });
+
+  if (wantsRender) {
+    await runJobPipeline(jobId, { startStage: "captions", deps: { db: prisma, aiMock } });
+  } else {
+    await runStage("captions", jobId, { deps: { db: prisma, aiMock } });
+  }
+
+  return trRes.provider;
+}
 
 export async function POST(
   request: NextRequest,
@@ -43,6 +112,10 @@ export async function POST(
     }
 
     const style = body.style ?? "literal";
+    const targetLang = body.lang ?? job.lang;
+    const wantsRender = Boolean(body.renderVideo);
+    const nextVoiceId =
+      body.voiceId === "none" ? null : body.voiceId !== undefined ? body.voiceId : job.voiceId;
 
     if (body.runWithSavedKey) {
       await requireNotMaintenance();
@@ -56,45 +129,96 @@ export async function POST(
         throw new ApiError("GEMINI_KEY_NEEDED", "Add your Gemini key in Settings → My API keys.");
       }
 
-      const ai = createAiRegistry({ aiMock });
-      const trRes = await ai.translate(
-        {
-          segments,
-          from: job.sourceLang ?? script.sourceLanguage ?? "en",
-          to: job.lang,
-          style,
-        },
-        { mode: "MANUAL", userKeys },
-      );
+      const fromLang = job.sourceLang ?? script.sourceLanguage ?? "en";
 
-      assertValidTransition(job.status, "RUNNING");
-      await prisma.$transaction(async (tx) => {
-        await tx.job.update({
-          where: { id: job.id },
-          data: {
-            status: "RUNNING",
-            stage: "captions",
-            script: { ...script, segments: trRes.segments } as object,
-          },
-        });
-        await tx.jobEvent.create({
-          data: {
-            jobId: job.id,
-            stage: "translate",
-            status: "RUNNING",
-            level: "info",
-            message: `Translated ${trRes.segments.length} segments using ${trRes.provider}`,
-            meta: {
-              provider: trRes.provider,
-              usedUserKey: true,
-              cacheHits: trRes.cacheHits,
+      if (body.async) {
+        assertValidTransition(job.status, "RUNNING");
+        const runningJob = await prisma.$transaction(async (tx) => {
+          const row = await tx.job.update({
+            where: { id: job.id },
+            data: {
+              status: "RUNNING",
+              stage: "translate",
+              progress: 45,
+              lang: targetLang,
+              voiceId: nextVoiceId,
+              script: { ...script, manualAutoRender: wantsRender } as object,
             },
-          },
+          });
+          await tx.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "translate",
+              status: "RUNNING",
+              level: "info",
+              message: `Translating ${segments.length} segments with your saved API key...`,
+              meta: { usedUserKey: true, async: true },
+            },
+          });
+          return row;
         });
+
+        setImmediate(() => {
+          void runSavedKeyTranslationJob({
+            jobId: job.id,
+            userKeys,
+            fromLang,
+            toLang: targetLang,
+            style,
+            aiMock,
+            wantsRender,
+          }).catch(async (err) => {
+            const msg = err instanceof Error ? err.message : "Translation failed";
+            await prisma.job
+              .update({
+                where: { id: job.id },
+                data: { status: "AWAITING_TRANSLATION", stage: "translate", errorMessage: msg },
+              })
+              .catch(() => {});
+            await prisma.jobEvent
+              .create({
+                data: {
+                  jobId: job.id,
+                  stage: "translate",
+                  status: "AWAITING_TRANSLATION",
+                  level: "error",
+                  message: `Saved-key translation failed (${msg}). You can retry or paste JSON/SRT manually.`,
+                },
+              })
+              .catch(() => {});
+          });
+        });
+
+        return NextResponse.json(
+          {
+            job: toPublicJob(runningJob),
+            usedUserKey: true,
+            async: true,
+          },
+          { status: 202, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+
+      // Synchronous path (keeps tests & non-async API callers returning 200 DONE directly)
+      assertValidTransition(job.status, "RUNNING");
+      await prisma.job.update({
+        where: { id: job.id },
+        data: {
+          status: "RUNNING",
+          stage: "translate",
+          lang: targetLang,
+          voiceId: nextVoiceId,
+        },
       });
 
-      await runStage("captions", job.id, {
-        deps: { db: prisma, aiMock },
+      const provider = await runSavedKeyTranslationJob({
+        jobId: job.id,
+        userKeys,
+        fromLang,
+        toLang: targetLang,
+        style,
+        aiMock,
+        wantsRender,
       });
 
       const finished = await prisma.job.findUnique({ where: { id: job.id } });
@@ -102,7 +226,7 @@ export async function POST(
         {
           job: finished ? toPublicJob(finished) : toPublicJob(job),
           usedUserKey: true,
-          provider: trRes.provider,
+          provider: provider ?? "gemini",
         },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
@@ -110,14 +234,14 @@ export async function POST(
 
     const pkg = buildManualGeminiPrompt({
       segments,
-      targetLang: job.lang,
+      targetLang,
       style,
     });
 
     return NextResponse.json(
       {
         jobId: job.id,
-        targetLang: job.lang,
+        targetLang,
         ...pkg,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },

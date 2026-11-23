@@ -148,6 +148,18 @@ export async function resolveBgmInputSpec(
   return expr ? { type: "lavfi", expr } : null;
 }
 
+let renderQueueTail: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serializes real server-side FFmpeg encodes so two concurrent AI/PRO jobs do not
+ * exhaust 512MB container RAM with parallel x264 processes.
+ */
+function withServerRenderLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = renderQueueTail.then(fn, fn);
+  renderQueueTail = next.catch(() => {});
+  return next;
+}
+
 export async function renderServerVideo(opts: {
   sourceAbsPath: string;
   narrationAbsPath: string | null;
@@ -199,169 +211,180 @@ export async function renderServerVideo(opts: {
     return { sha256, bytes, seconds: computedClipDuration };
   }
 
-  const preset = opts.renderPreset ?? process.env.RENDER_PRESET ?? "veryfast";
-  const safePreset = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"].includes(
-    preset,
-  )
-    ? preset
-    : "veryfast";
+  return withServerRenderLock(async () => {
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const preset = opts.renderPreset ?? process.env.RENDER_PRESET ?? "superfast";
+    const safePreset = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"].includes(
+      preset,
+    )
+      ? preset
+      : "superfast";
 
-  const hasNarration = Boolean(opts.narrationAbsPath);
-  const { hasVideo, hasAudio } = await inspectStreams(opts.sourceAbsPath, execFn, opts.signal);
-  const bgmInputSpec = await resolveBgmInputSpec(
-    opts.look.bgm.preset,
-    opts.look.bgm.volume,
-    computedClipDuration,
-  );
+    const hasNarration = Boolean(opts.narrationAbsPath);
+    const { hasVideo, hasAudio } = await inspectStreams(opts.sourceAbsPath, execFn, opts.signal);
+    const bgmInputSpec = await resolveBgmInputSpec(
+      opts.look.bgm.preset,
+      opts.look.bgm.volume,
+      computedClipDuration,
+    );
 
-  // Path A: True Recap Clip Cutting + Concatenation (PRO mode)
-  if (clips) {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
-    try {
-      const includeSourceAudio = hasAudio && opts.look.originalAudio !== "mute";
-      const clipFiles: string[] = [];
+    // Path A: True Recap Clip Cutting + Concatenation (PRO mode)
+    if (clips) {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
+      try {
+        const includeSourceAudio = hasAudio && opts.look.originalAudio !== "mute";
+        const clipFiles: string[] = [];
 
-      for (let i = 0; i < clips.length; i += 1) {
-        if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-        const clip = clips[i]!;
-        const clipPath = path.join(tmpDir, `clip_${String(i).padStart(3, "0")}.mp4`);
-        const clipArgs = buildClipExtractFfmpegArgs({
-          sourceAbsPath: opts.sourceAbsPath,
-          outClipAbsPath: clipPath,
-          startSec: clip.start,
-          endSec: clip.end,
-          targetSeconds: clip.targetSeconds,
+        for (let i = 0; i < clips.length; i += 1) {
+          if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+          const clip = clips[i]!;
+          const clipPath = path.join(tmpDir, `clip_${String(i).padStart(3, "0")}.mp4`);
+          const clipArgs = buildClipExtractFfmpegArgs({
+            sourceAbsPath: opts.sourceAbsPath,
+            outClipAbsPath: clipPath,
+            startSec: clip.start,
+            endSec: clip.end,
+            targetSeconds: clip.targetSeconds,
+            look: opts.look,
+            dims: opts.dims,
+            includeSourceAudio,
+            hasSourceVideo: hasVideo,
+          });
+          await execFn("ffmpeg", clipArgs, { timeout: 300_000, signal: opts.signal });
+          clipFiles.push(clipPath);
+        }
+
+        const concatListPath = path.join(tmpDir, "concat.txt");
+        const concatContent = clipFiles.map((f) => `file '${escapeConcatFilePath(f)}'`).join("\n");
+        await fs.writeFile(concatListPath, concatContent, "utf8");
+
+        const finalArgs = buildFinalConcatFfmpegArgs({
+          concatListAbsPath: concatListPath,
+          narrationAbsPath: opts.narrationAbsPath,
+          assPathEscaped: escapeFilterPath(opts.assAbsPath),
+          outVideoAbsPath: opts.outVideoAbsPath,
           look: opts.look,
           dims: opts.dims,
-          includeSourceAudio,
-          hasSourceVideo: hasVideo,
+          posterBgAbsPath: validPosterPath,
+          hasConcatAudio: includeSourceAudio,
+          preset: safePreset,
+          skipSpeedScale: true,
+          bgmInputSpec,
+          enableKeyframeSplit: true,
+          targetDurationSec: computedClipDuration,
         });
-        await execFn("ffmpeg", clipArgs, { timeout: 300_000, signal: opts.signal });
-        clipFiles.push(clipPath);
+
+        await execFn("ffmpeg", finalArgs, { timeout: 1_800_000, signal: opts.signal });
+        const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
+        return { sha256, bytes, seconds: computedClipDuration };
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        if (err instanceof ApiError) throw err;
+        throw new ApiError(
+          "RENDER_FAILED",
+          err instanceof Error ? `Server FFmpeg clip render failed: ${err.message}` : "Render failed",
+        );
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
       }
+    }
 
-      const concatListPath = path.join(tmpDir, "concat.txt");
-      const concatContent = clipFiles.map((f) => `file '${escapeConcatFilePath(f)}'`).join("\n");
-      await fs.writeFile(concatListPath, concatContent, "utf8");
+    // Path B: Single-pass full-video render (AI / SUBTITLE / MANUAL video mode)
+    let nextSingleIdx = 1;
+    if (opts.narrationAbsPath) nextSingleIdx += 1;
+    const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
+    const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
+    const { videoFilter, audioFilter } = buildServerFfmpegFilter({
+      look: opts.look,
+      dims: opts.dims,
+      assPathEscaped: escapeFilterPath(opts.assAbsPath),
+      hasNarration,
+      hasSourceAudio: hasVideo && hasAudio,
+      bgmInputIndex,
+      posterInputIndex,
+    });
 
-      const finalArgs = buildFinalConcatFfmpegArgs({
-        concatListAbsPath: concatListPath,
-        narrationAbsPath: opts.narrationAbsPath,
-        assPathEscaped: escapeFilterPath(opts.assAbsPath),
-        outVideoAbsPath: opts.outVideoAbsPath,
-        look: opts.look,
-        dims: opts.dims,
-        posterBgAbsPath: validPosterPath,
-        hasConcatAudio: includeSourceAudio,
-        preset: safePreset,
-        skipSpeedScale: true,
-        bgmInputSpec,
-        enableKeyframeSplit: true,
-        targetDurationSec: computedClipDuration,
-      });
+    const args: string[] = ["-y"];
+    if (hasVideo) {
+      args.push("-i", opts.sourceAbsPath);
+    } else {
+      args.push(
+        "-f",
+        "lavfi",
+        "-i",
+        `color=c=#0b0f19:s=${opts.dims.width}x${opts.dims.height}:r=30:d=${Math.max(2, opts.durationSeconds).toFixed(2)}`,
+      );
+    }
+    if (opts.narrationAbsPath) {
+      args.push("-i", opts.narrationAbsPath);
+    }
+    if (bgmInputSpec) {
+      if (bgmInputSpec.type === "file") {
+        args.push("-stream_loop", "-1", "-i", bgmInputSpec.path);
+      } else {
+        args.push("-f", "lavfi", "-i", bgmInputSpec.expr);
+      }
+    }
+    if (validPosterPath) {
+      args.push("-loop", "1", "-i", validPosterPath);
+    }
+    const audioFallbackIdx = !hasVideo && !hasNarration && hasAudio ? nextSingleIdx++ : null;
+    if (audioFallbackIdx !== null) {
+      args.push("-i", opts.sourceAbsPath);
+    }
 
-      await execFn("ffmpeg", finalArgs, { timeout: 1_800_000, signal: opts.signal });
+    const resolvedVideoFilter = hasVideo
+      ? videoFilter
+      : `[0:v]ass='${escapeFilterPath(opts.assAbsPath)}',fps=30[vo]`;
+    const resolvedAudioFilter =
+      !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
+    const filterComplex = resolvedAudioFilter
+      ? `${resolvedVideoFilter};${resolvedAudioFilter}`
+      : resolvedVideoFilter;
+
+    args.push("-filter_complex", filterComplex, "-map", "[vo]");
+    if (resolvedAudioFilter) {
+      args.push("-map", "[ao]");
+    } else if (hasVideo && hasAudio) {
+      args.push("-map", "0:a?");
+    } else if (audioFallbackIdx !== null) {
+      args.push("-map", `${audioFallbackIdx}:a?`);
+    } else {
+      args.push("-an");
+    }
+    args.push(
+      "-threads",
+      "2",
+      "-c:v",
+      "libx264",
+      "-preset",
+      safePreset,
+      "-crf",
+      "20",
+      "-force_key_frames",
+      "expr:gte(t,n_forced*60)",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-movflags",
+      "+faststart",
+      "-shortest",
+      opts.outVideoAbsPath,
+    );
+
+    try {
+      await execFn("ffmpeg", args, { timeout: 1_800_000, signal: opts.signal });
       const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-      return { sha256, bytes, seconds: computedClipDuration };
+      return { sha256, bytes, seconds: opts.durationSeconds };
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      if (err instanceof ApiError) throw err;
       throw new ApiError(
         "RENDER_FAILED",
-        err instanceof Error ? `Server FFmpeg clip render failed: ${err.message}` : "Render failed",
+        err instanceof Error ? `Server FFmpeg render failed: ${err.message}` : "Render failed",
       );
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
-  }
-
-  // Path B: Single-pass full-video render (AI mode / unclipped fallback)
-  let nextSingleIdx = 1;
-  if (opts.narrationAbsPath) nextSingleIdx += 1;
-  const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
-  const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
-  const { videoFilter, audioFilter } = buildServerFfmpegFilter({
-    look: opts.look,
-    dims: opts.dims,
-    assPathEscaped: escapeFilterPath(opts.assAbsPath),
-    hasNarration,
-    hasSourceAudio: hasAudio,
-    bgmInputIndex,
-    posterInputIndex,
   });
-
-  const args: string[] = ["-y"];
-  if (hasVideo) {
-    args.push("-i", opts.sourceAbsPath);
-  } else {
-    args.push(
-      "-f",
-      "lavfi",
-      "-i",
-      `color=c=#0b0f19:s=${opts.dims.width}x${opts.dims.height}:r=30:d=${Math.max(2, opts.durationSeconds).toFixed(2)}`,
-    );
-  }
-  if (opts.narrationAbsPath) {
-    args.push("-i", opts.narrationAbsPath);
-  }
-  if (bgmInputSpec) {
-    if (bgmInputSpec.type === "file") {
-      args.push("-stream_loop", "-1", "-i", bgmInputSpec.path);
-    } else {
-      args.push("-f", "lavfi", "-i", bgmInputSpec.expr);
-    }
-  }
-  if (validPosterPath) {
-    args.push("-loop", "1", "-i", validPosterPath);
-  }
-
-  const resolvedVideoFilter = hasVideo
-    ? videoFilter
-    : `[0:v]ass='${escapeFilterPath(opts.assAbsPath)}',fps=30[vo]`;
-  const resolvedAudioFilter =
-    !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
-  const filterComplex = resolvedAudioFilter
-    ? `${resolvedVideoFilter};${resolvedAudioFilter}`
-    : resolvedVideoFilter;
-
-  args.push("-filter_complex", filterComplex, "-map", "[vo]");
-  if (resolvedAudioFilter) {
-    args.push("-map", "[ao]");
-  } else if (hasVideo && hasAudio) {
-    args.push("-map", "0:a?");
-  } else {
-    args.push("-an");
-  }
-  args.push(
-    "-c:v",
-    "libx264",
-    "-preset",
-    safePreset,
-    "-crf",
-    "20",
-    "-force_key_frames",
-    "expr:gte(t,n_forced*60)",
-    "-c:a",
-    "aac",
-    "-b:a",
-    "128k",
-    "-movflags",
-    "+faststart",
-    "-shortest",
-    opts.outVideoAbsPath,
-  );
-
-  try {
-    await execFn("ffmpeg", args, { timeout: 1_800_000, signal: opts.signal });
-    const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-    return { sha256, bytes, seconds: opts.durationSeconds };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new ApiError(
-      "RENDER_FAILED",
-      err instanceof Error ? `Server FFmpeg render failed: ${err.message}` : "Render failed",
-    );
-  }
 }
 
 export async function renderThumbnailJpeg(opts: {

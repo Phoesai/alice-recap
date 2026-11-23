@@ -8,10 +8,10 @@ export type RateLimitRule = { limit: number; windowMs: number };
 
 export const RATE_LIMITS: Record<string, RateLimitRule> = {
   auth: { limit: 10, windowMs: 60_000 },
-  job_create: { limit: 12, windowMs: 60_000 },
-  poll: { limit: 300, windowMs: 60_000 },
-  upload_chunk: { limit: 240, windowMs: 60_000 },
-  default: { limit: 180, windowMs: 60_000 },
+  job_create: { limit: 24, windowMs: 60_000 },
+  poll: { limit: 1200, windowMs: 60_000 },
+  upload_chunk: { limit: 600, windowMs: 60_000 },
+  default: { limit: 360, windowMs: 60_000 },
 };
 
 type Bucket = { hits: number[] };

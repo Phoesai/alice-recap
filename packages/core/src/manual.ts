@@ -76,9 +76,21 @@ export function buildManualGeminiPrompt(params: {
   };
 
   const input = { segments: indexed };
+  const langSpecificRules =
+    params.targetLang === "my"
+      ? [
+          "IMPORTANT FOR MYANMAR TRANSLATION:",
+          "- Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g., Alex, Sarah, John, Emma) — NEVER translate or transliterate people's names into Burmese script.",
+          "- Use accurate, natural standard Myanmar Unicode spelling and smooth spoken Burmese phrasing (no Zawgyi, no broken syllables).",
+        ]
+      : [
+          "Keep character names, person names, and proper nouns accurately preserved.",
+        ];
+
   const prompt = [
     `Translate every segment into language code "${params.targetLang}".`,
     styleText,
+    ...langSpecificRules,
     `Keep segment count (${indexed.length}) and index "i" identical (0..${Math.max(0, indexed.length - 1)}).`,
     `Keep each line <= ${maxChars} characters. Output JSON only matching:`,
     `{"segments":[{"i":0,"text":"..."}]}`,
@@ -96,8 +108,65 @@ export type ManualLineInput = {
   text: string;
 };
 
+function parseSrtTimestampSec(raw: string): number {
+  const clean = raw.trim().replace(",", ".");
+  const parts = clean.split(":");
+  if (parts.length === 3) {
+    const h = Number.parseFloat(parts[0] ?? "0") || 0;
+    const m = Number.parseFloat(parts[1] ?? "0") || 0;
+    const s = Number.parseFloat(parts[2] ?? "0") || 0;
+    return Math.max(0, h * 3600 + m * 60 + s);
+  }
+  if (parts.length === 2) {
+    const m = Number.parseFloat(parts[0] ?? "0") || 0;
+    const s = Number.parseFloat(parts[1] ?? "0") || 0;
+    return Math.max(0, m * 60 + s);
+  }
+  return 0;
+}
+
+function tryParseSrtOrVtt(
+  raw: string,
+  existing: readonly TranscriptSegment[],
+): TranscriptSegment[] | null {
+  const normalized = raw.replace(/\r\n/g, "\n").replace(/^WEBVTT[^\n]*\n+/i, "").trim();
+  if (!normalized.includes("-->")) return null;
+
+  const blocks = normalized.split(/\n\s*\n+/);
+  const parsed: TranscriptSegment[] = [];
+  const tsLineRe = /^((?:\d{1,2}:)?\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*((?:\d{1,2}:)?\d{2}:\d{2}[,.]\d{1,3})/;
+
+  for (const block of blocks) {
+    const rawLines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (rawLines.length === 0) continue;
+
+    let tsIdx = rawLines.findIndex((l) => tsLineRe.test(l));
+    if (tsIdx === -1) continue;
+
+    const match = rawLines[tsIdx]!.match(tsLineRe);
+    if (!match) continue;
+
+    const start = parseSrtTimestampSec(match[1]!);
+    const end = Math.max(start + 0.1, parseSrtTimestampSec(match[2]!));
+    const text = rawLines.slice(tsIdx + 1).join(" ").trim();
+    if (!text) continue;
+
+    const idx = parsed.length;
+    const orig = existing[idx];
+    parsed.push({
+      start,
+      end,
+      text: orig?.text ?? text,
+      translated: text,
+    });
+  }
+
+  return parsed.length > 0 ? parsed : null;
+}
+
 /**
- * Parses either structured `{ lines: [{ start, end, text }] }` OR raw Gemini JSON `{ segments: [{ i, text }] }`.
+ * Parses structured `{ lines }`, Gemini JSON (`{ segments }`, `{ lines }`, or array),
+ * translated SRT/WebVTT blocks, OR numbered/plain line-by-line text.
  */
 export function parseManualTranslatedSubmission(params: {
   lines?: ManualLineInput[];
@@ -126,46 +195,99 @@ export function parseManualTranslatedSubmission(params: {
   if (params.rawJson && params.rawJson.trim()) {
     const stripped = params.rawJson
       .trim()
-      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/^```(?:json|srt|text)?\s*/i, "")
       .replace(/\s*```$/i, "")
       .trim();
-    const parsed = JSON.parse(stripped) as {
-      segments?: Array<{ i?: number; start?: number; end?: number; text?: string }>;
-      lines?: Array<{ start?: number; end?: number; text?: string }>;
-    };
 
-    const items = Array.isArray(parsed.segments)
-      ? parsed.segments
-      : Array.isArray(parsed.lines)
-        ? parsed.lines
-        : null;
-
-    if (!items || items.length === 0) {
-      throw new Error("Expected JSON with non-empty segments or lines array");
+    // 1) Try JSON first (object with segments/lines, or top-level array)
+    let jsonObj: unknown = null;
+    let jsonOk = false;
+    try {
+      jsonObj = JSON.parse(stripped);
+      jsonOk = true;
+    } catch {
+      const startObj = stripped.indexOf("{");
+      const endObj = stripped.lastIndexOf("}");
+      if (startObj !== -1 && endObj > startObj) {
+        try {
+          jsonObj = JSON.parse(stripped.slice(startObj, endObj + 1));
+          jsonOk = true;
+        } catch {
+          // fall through to SRT / plain lines
+        }
+      }
     }
 
-    return items
-      .map((item, idx) => {
-        const segIdx =
-          "i" in item && typeof item.i === "number" && Number.isInteger(item.i) ? item.i : idx;
-        const orig = existing[segIdx] ?? existing[idx];
-        const clean = String(item.text ?? "").trim();
-        const start =
-          typeof item.start === "number" && Number.isFinite(item.start)
-            ? Math.max(0, item.start)
-            : orig?.start ?? idx * 3;
-        const end =
-          typeof item.end === "number" && Number.isFinite(item.end)
-            ? Math.max(start + 0.1, item.end)
-            : orig?.end ?? start + 3;
+    if (jsonOk && jsonObj !== null) {
+      const parsed = jsonObj as
+        | Array<{ i?: number; start?: number; end?: number; text?: string }>
+        | {
+            segments?: Array<{ i?: number; start?: number; end?: number; text?: string }>;
+            lines?: Array<{ start?: number; end?: number; text?: string }>;
+          };
+
+      const items = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed.segments)
+          ? parsed.segments
+          : Array.isArray(parsed.lines)
+            ? parsed.lines
+            : null;
+
+      if (!items || items.length === 0) {
+        throw new Error("Expected JSON with non-empty segments or lines array");
+      }
+
+      return items
+        .map((item, idx) => {
+          const segIdx =
+            "i" in item && typeof item.i === "number" && Number.isInteger(item.i) ? item.i : idx;
+          const orig = existing[segIdx] ?? existing[idx];
+          const clean = String(item.text ?? "").trim();
+          const start =
+            typeof item.start === "number" && Number.isFinite(item.start)
+              ? Math.max(0, item.start)
+              : orig?.start ?? idx * 3;
+          const end =
+            typeof item.end === "number" && Number.isFinite(item.end)
+              ? Math.max(start + 0.1, item.end)
+              : orig?.end ?? start + 3;
+          return {
+            start,
+            end,
+            text: orig?.text ?? clean,
+            translated: clean,
+          };
+        })
+        .filter((s) => (s.translated ?? "").length > 0);
+    }
+
+    // 2) Try SRT / WebVTT blocks (e.g., user translated downloaded SRT directly)
+    const srtParsed = tryParseSrtOrVtt(stripped, existing);
+    if (srtParsed) {
+      return srtParsed;
+    }
+
+    // 3) Fallback: numbered or plain lines mapped onto existing segments
+    const plainLines = stripped
+      .split(/\r?\n/)
+      .map((l) => l.trim().replace(/^\[?\d+\]?[.):\-]\s+/, ""))
+      .filter(Boolean);
+    if (plainLines.length > 0 && !stripped.startsWith("{") && !stripped.startsWith("[")) {
+      return plainLines.map((clean, idx) => {
+        const orig = existing[idx];
+        const start = orig?.start ?? idx * 3;
+        const end = orig?.end ?? start + 3;
         return {
           start,
           end,
           text: orig?.text ?? clean,
           translated: clean,
         };
-      })
-      .filter((s) => (s.translated ?? "").length > 0);
+      });
+    }
+
+    throw new Error("Invalid JSON or SRT format. Paste Gemini JSON or SRT subtitle text.");
   }
 
   throw new Error("Either lines or rawJson must be provided");

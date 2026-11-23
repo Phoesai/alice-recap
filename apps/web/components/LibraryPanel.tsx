@@ -169,7 +169,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
       `/api/jobs/${encodeURIComponent(rerenderJob.id)}/rerender`,
       {
         method: "POST",
-        body: JSON.stringify({ look: rerenderLook }),
+        body: JSON.stringify({ look: rerenderLook, async: true }),
       },
     );
     setRerenderBusy(false);
@@ -376,7 +376,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                 <div className="flex flex-wrap gap-2">
                   {job.status === "AWAITING_REVIEW" ? (
                     <a
-                      href="/studio"
+                      href={`/studio?job=${encodeURIComponent(job.id)}`}
                       className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200"
                     >
                       {t["studio.reviewAction"]} →
@@ -455,6 +455,12 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       {t["studio.rerender"]}
                     </button>
                   ) : null}
+                  <a
+                    href={`/studio?job=${encodeURIComponent(job.id)}`}
+                    className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-white/80 hover:border-rose-400/50 hover:text-white"
+                  >
+                    {t["studio.openJob"]}
+                  </a>
                   <button
                     type="button"
                     onClick={() => void handleDelete(job.id)}

@@ -10,6 +10,7 @@ import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 import { toPublicJob } from "@/lib/jobs";
+import { enqueuePipelineStart } from "@/lib/queue";
 
 export const dynamic = "force-dynamic";
 
@@ -24,13 +25,17 @@ const translationSchema = z
         }),
       )
       .min(1)
-      .max(2000)
+      .max(5000)
       .optional(),
-    rawJson: z.string().trim().min(2).max(200_000).optional(),
+    rawJson: z.string().trim().min(2).max(2_000_000).optional(),
     sourceLang: z.string().trim().min(2).max(16).optional(),
+    lang: z.enum(["my", "en"]).optional(),
+    voiceId: z.string().trim().min(1).max(64).optional(),
+    renderVideo: z.boolean().optional(),
+    async: z.boolean().optional(),
   })
   .refine((v) => Boolean(v.lines?.length || v.rawJson), {
-    message: "Provide lines or pasted JSON output.",
+    message: "Provide lines or pasted JSON / SRT output.",
   });
 
 export async function POST(
@@ -68,20 +73,27 @@ export async function POST(
       );
     }
 
+    const wantsRender = Boolean(body.renderVideo);
+    const nextVoiceId =
+      body.voiceId === "none" ? null : body.voiceId !== undefined ? body.voiceId : job.voiceId;
+
     const nextScript: JobScriptData = {
       ...currentScript,
       segments: translatedSegments,
+      manualAutoRender: wantsRender,
     };
 
     assertValidTransition(job.status, "RUNNING");
 
-    await prisma.$transaction(async (tx) => {
-      await tx.job.update({
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.job.update({
         where: { id: job.id },
         data: {
           status: "RUNNING",
           stage: "captions",
           sourceLang: body.sourceLang ?? job.sourceLang,
+          lang: body.lang ?? job.lang,
+          voiceId: nextVoiceId,
           script: nextScript as object,
         },
       });
@@ -95,7 +107,17 @@ export async function POST(
           meta: { provider: "manual-paste", usedUserKey: true },
         },
       });
+      return row;
     });
+
+    if (wantsRender || body.async) {
+      await enqueuePipelineStart(job.id, "captions", { syncInTest: true });
+      const current = await prisma.job.findUnique({ where: { id: job.id } });
+      return NextResponse.json(
+        { job: current ? toPublicJob(current) : toPublicJob(updated), async: true },
+        { status: wantsRender ? 202 : 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
 
     await runStage("captions", job.id, {
       deps: { db: prisma, aiMock: env().AI_MOCK },

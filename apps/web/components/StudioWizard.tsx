@@ -102,6 +102,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [voiceId, setVoiceId] = useState("my-nilar");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
   const [draftRestored, setDraftRestored] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [fonts, setFonts] = useState<FontOption[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
@@ -158,6 +159,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const abortRef = useRef<AbortController | null>(null);
   const renderingJobsRef = useRef<Set<string>>(new Set());
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
+  const draftHydratedRef = useRef(false);
 
   const loadJobs = useCallback(async () => {
     const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
@@ -235,16 +237,29 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
     void loadJobs();
     try {
+      const urlJob =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("job")
+          : null;
       const saved = window.localStorage.getItem("alice_studio_draft_v1");
       if (saved) {
         const parsed = JSON.parse(saved) as {
+          step?: 1 | 2 | 3 | 4 | 5;
+          sourceTab?: "file" | "link";
+          linkUrl?: string;
           mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
           lang?: "my" | "en";
+          preferAudio?: boolean;
           voiceId?: string;
           look?: Look;
+          activeJobId?: string | null;
         };
+        if (parsed.step && parsed.step >= 1 && parsed.step <= 5) setStep(parsed.step);
+        if (parsed.sourceTab === "file" || parsed.sourceTab === "link") setSourceTab(parsed.sourceTab);
+        if (typeof parsed.linkUrl === "string") setLinkUrl(parsed.linkUrl);
         if (parsed.mode) setMode(parsed.mode);
         if (parsed.lang === "my" || parsed.lang === "en") setLang(parsed.lang);
+        if (typeof parsed.preferAudio === "boolean") setPreferAudio(parsed.preferAudio);
         if (parsed.voiceId) setVoiceId(parsed.voiceId);
         if (parsed.look) {
           setLook({
@@ -253,10 +268,21 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(parsed.look.fbPoster ?? {}) },
           });
         }
+        if (parsed.activeJobId && !urlJob) {
+          setActiveJobId(parsed.activeJobId);
+          setSelectedJobEventsId(parsed.activeJobId);
+        }
         setDraftRestored(true);
+      }
+      if (urlJob) {
+        setActiveJobId(urlJob);
+        setSelectedJobEventsId(urlJob);
+        void loadEvents(urlJob);
       }
     } catch {
       // ignore invalid draft storage
+    } finally {
+      draftHydratedRef.current = true;
     }
 
     void (async () => {
@@ -282,18 +308,29 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         setWallet(meRes.data.wallet);
       }
     })();
-  }, [loadJobs]);
+  }, [loadEvents, loadJobs]);
 
   useEffect(() => {
+    if (!draftHydratedRef.current) return;
     try {
       window.localStorage.setItem(
         "alice_studio_draft_v1",
-        JSON.stringify({ mode, lang, voiceId, look }),
+        JSON.stringify({
+          step,
+          sourceTab,
+          linkUrl,
+          mode,
+          lang,
+          preferAudio,
+          voiceId,
+          look,
+          activeJobId,
+        }),
       );
     } catch {
       // ignore storage quota errors
     }
-  }, [mode, lang, voiceId, look]);
+  }, [step, sourceTab, linkUrl, mode, lang, preferAudio, voiceId, look, activeJobId]);
 
   useEffect(() => {
     void (async () => {
@@ -301,7 +338,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       if (vRes.ok && vRes.data.voices.length > 0) {
         setVoices(vRes.data.voices);
         const firstVoice = vRes.data.voices[0];
-        if (firstVoice && !vRes.data.voices.some((v) => v.id === voiceId)) {
+        if (firstVoice && voiceId !== "none" && !vRes.data.voices.some((v) => v.id === voiceId)) {
           setVoiceId(firstVoice.id);
         }
       }
@@ -309,23 +346,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }, [lang, voiceId]);
 
   useEffect(() => {
-    if (mode === "AI" || mode === "PRO") {
-      setPreferAudio(false);
-    } else {
-      setPreferAudio(true);
-    }
-  }, [mode]);
-
-  useEffect(() => {
     const hasActive = jobs.some((j) => ACTIVE_POLL_STATUSES.has(j.status));
     if (!hasActive) return;
 
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void loadJobs();
       if (selectedJobEventsId) {
         void loadEvents(selectedJobEventsId);
       }
-    }, 2000);
+    }, 3000);
 
     return () => clearInterval(timer);
   }, [jobs, loadEvents, loadJobs, selectedJobEventsId]);
@@ -493,6 +523,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
     setFile(nextFile);
     setFilePreviewUrl(nextFile ? URL.createObjectURL(nextFile) : null);
+    setActiveJobId(null);
     setProgress(null);
     setActivePath(null);
     setErrorText(null);
@@ -510,16 +541,85 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   function handleSelectMode(nextMode: (typeof MODES)[number]) {
     setMode(nextMode);
     if (nextMode === "SUBTITLE") {
+      setPreferAudio(false);
       setLook((prev) => ({ ...prev, originalAudio: "keep" }));
     } else if (nextMode === "AI" || nextMode === "PRO") {
+      setPreferAudio(false);
       setLook((prev) => ({
         ...prev,
         originalAudio: prev.originalAudio === "keep" ? "duck" : prev.originalAudio,
       }));
+    } else {
+      // MANUAL: default to fast audio-only unless a narrator voice is chosen
+      setPreferAudio(voiceId === "none");
+    }
+  }
+
+  function handleResetDraft() {
+    if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
+    setFile(null);
+    setFilePreviewUrl(null);
+    setPreviewThumbUrl(null);
+    setLinkUrl("");
+    setActiveJobId(null);
+    setRerenderJob(null);
+    setReviewJob(null);
+    setStep(1);
+    setProgress(null);
+    setActivePath(null);
+    setErrorText(null);
+    setInfoText(null);
+    setDraftRestored(false);
+    try {
+      window.localStorage.removeItem("alice_studio_draft_v1");
+      if (window.location.search.includes("job=")) {
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleOpenJob(job: JobItem) {
+    setErrorText(null);
+    setInfoText(null);
+    setActiveJobId(job.id);
+    setSelectedJobEventsId(job.id);
+    if (job.mode === "MANUAL" || job.mode === "SUBTITLE" || job.mode === "AI" || job.mode === "PRO") {
+      setMode(job.mode);
+    }
+    if (job.lang === "my" || job.lang === "en") {
+      setLang(job.lang);
+    }
+    if (job.voiceId) {
+      setVoiceId(job.voiceId);
+    }
+    if (job.look && typeof job.look === "object") {
+      const l = job.look as Partial<Look>;
+      setLook({
+        ...DEFAULT_LOOK,
+        ...l,
+        fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(l.fbPoster ?? {}) },
+      });
+    }
+    setStep(5);
+    void loadEvents(job.id);
+    if (job.status === "AWAITING_REVIEW") {
+      void openReviewModal(job);
+    } else if (job.status === "DONE") {
+      setRerenderJob(job);
+      setRerenderLook((job.look as Look) || DEFAULT_LOOK);
+    }
+    try {
+      window.history.replaceState(null, "", `?job=${encodeURIComponent(job.id)}`);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {
+      // ignore
     }
   }
 
   async function handlePreviewVoice() {
+    if (!voiceId || voiceId === "none") return;
     setErrorText(null);
     setPreviewLoading(true);
     try {
@@ -553,7 +653,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       method: "PUT",
       body: JSON.stringify({
         font: look.fontId,
-        voice: voiceId,
+        voice: voiceId === "none" ? undefined : voiceId,
         quality: look.quality,
         look,
       }),
@@ -593,6 +693,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
       setActivePath(sourceKind);
 
+      const resolvedVoice =
+        mode === "AI" || mode === "PRO"
+          ? voiceId
+          : mode === "MANUAL" && voiceId && voiceId !== "none"
+            ? voiceId
+            : undefined;
+
       const done = await uploadResumable({
         sourceMeta: { name: file.name, size: file.size, lastModified: file.lastModified },
         payload,
@@ -602,7 +709,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           sourceName,
           sourceSeconds: durationSeconds,
           lang,
-          voiceId: mode === "AI" || mode === "PRO" ? voiceId : undefined,
+          voiceId: resolvedVoice,
           fontId: look.fontId,
           look,
         },
@@ -611,6 +718,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       });
 
       setUploading(false);
+      setActiveJobId(done.jobId);
       setSelectedJobEventsId(done.jobId);
       await loadJobs();
       await loadEvents(done.jobId);
@@ -636,6 +744,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setErrorText(null);
     setInfoText(null);
     setUploading(true);
+    const resolvedVoice =
+      mode === "AI" || mode === "PRO"
+        ? voiceId
+        : mode === "MANUAL" && voiceId && voiceId !== "none"
+          ? voiceId
+          : undefined;
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -644,7 +758,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         sourceUrl: linkUrl.trim(),
         sourceName: linkUrl.trim(),
         lang,
-        voiceId: mode === "AI" || mode === "PRO" ? voiceId : undefined,
+        voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
       }),
@@ -657,6 +771,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
 
     setLinkUrl("");
+    setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
     await loadJobs();
     await loadEvents(res.data.job.id);
@@ -667,11 +782,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (!rerenderJob) return;
     setErrorText(null);
     setRerenderBusy(true);
-    const res = await apiFetch<{ job: JobItem }>(
+    const res = await apiFetch<{ job: JobItem; async?: boolean }>(
       `/api/jobs/${encodeURIComponent(rerenderJob.id)}/rerender`,
       {
         method: "POST",
-        body: JSON.stringify({ look: rerenderLook }),
+        body: JSON.stringify({ look: rerenderLook, async: true }),
       },
     );
     setRerenderBusy(false);
@@ -680,9 +795,29 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       setErrorText(formatApiError(res.error.code, res.error.error));
       return;
     }
+    const targetId = rerenderJob.id;
     setRerenderJob(null);
+    setSelectedJobEventsId(targetId);
     await loadJobs();
-    await loadEvents(res.data.job.id);
+    await loadEvents(targetId);
+  }
+
+  async function handleRenderVideoNow(job: JobItem) {
+    setErrorText(null);
+    const res = await apiFetch<{ job: JobItem }>(
+      `/api/jobs/${encodeURIComponent(job.id)}/rerender`,
+      {
+        method: "POST",
+        body: JSON.stringify({ look: (job.look as Look) || look, async: true }),
+      },
+    );
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error));
+      return;
+    }
+    setSelectedJobEventsId(job.id);
+    await loadJobs();
+    await loadEvents(job.id);
   }
 
   async function handleCancelJob(id: string) {
@@ -847,6 +982,26 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     PRO: IconFilm,
   } as const;
 
+  const activeJob = useMemo(
+    () => (activeJobId ? jobs.find((j) => j.id === activeJobId) ?? null : null),
+    [jobs, activeJobId],
+  );
+
+  const persistentPreviewUrl = useMemo(() => {
+    if (filePreviewUrl) return filePreviewUrl;
+    if (
+      activeJob &&
+      activeJob.sourceKind !== "LINK" &&
+      activeJob.status !== "AWAITING_VIDEO" &&
+      activeJob.status !== "EXPIRED"
+    ) {
+      return `/api/jobs/${encodeURIComponent(activeJob.id)}/source?preview=1`;
+    }
+    return null;
+  }, [activeJob, filePreviewUrl]);
+
+  const persistentPreviewTitle = file?.name ?? activeJob?.sourceName ?? linkUrl.trim() ?? null;
+
   return (
     <div className="space-y-8">
       {isInAppBrowser ? (
@@ -872,9 +1027,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/55">
               <span>{t["upload.resumable"]}</span>
               {draftRestored ? (
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
-                  Draft auto-saved
-                </span>
+                <>
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                    Draft auto-saved
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetDraft}
+                    className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-white/75 hover:border-rose-400/50 hover:text-white"
+                  >
+                    {t["studio.newDraftBtn"]}
+                  </button>
+                </>
               ) : null}
             </div>
           </div>
@@ -945,6 +1109,36 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </div>
         ) : null}
 
+        {/* Persistent Step 1 Video Preview across Steps 2–5 */}
+        {step !== 1 && (persistentPreviewUrl || persistentPreviewTitle) ? (
+          <div className="studio-subcard space-y-2 border-emerald-500/25 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-white/75">
+              <span className="flex items-center gap-2 truncate font-medium text-emerald-200">
+                <IconFilm className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className="truncate">
+                  {t["studio.sourcePreviewTitle"]}: {persistentPreviewTitle}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="rounded-lg border border-white/15 px-2 py-0.5 text-[11px] text-white/75 hover:border-rose-400/50 hover:text-white"
+              >
+                {t["studio.step1"]}
+              </button>
+            </div>
+            {persistentPreviewUrl ? (
+              <video
+                src={persistentPreviewUrl}
+                controls
+                playsInline
+                preload="metadata"
+                className="max-h-44 w-full rounded-xl bg-black object-contain"
+              />
+            ) : null}
+          </div>
+        ) : null}
+
         {/* STEP 1: Source */}
         {step === 1 ? (
           <div className="space-y-4">
@@ -987,17 +1181,21 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   />
                 </label>
 
-                {file ? (
+                {file || persistentPreviewUrl ? (
                   <div className="studio-subcard space-y-3 border-emerald-500/35 p-3.5 text-xs text-emerald-200">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{file.name}</span>
-                      <span className="shrink-0 tabular-nums">
-                        {Math.round(file.size / 1024)} KB · ~{Math.round(probedDuration)}s
+                      <span className="truncate font-medium">
+                        {file?.name ?? persistentPreviewTitle}
                       </span>
+                      {file ? (
+                        <span className="shrink-0 tabular-nums">
+                          {Math.round(file.size / 1024)} KB · ~{Math.round(probedDuration)}s
+                        </span>
+                      ) : null}
                     </div>
-                    {filePreviewUrl ? (
+                    {persistentPreviewUrl ? (
                       <video
-                        src={filePreviewUrl}
+                        src={persistentPreviewUrl}
                         controls
                         playsInline
                         preload="metadata"
@@ -1086,7 +1284,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                             : m === "AI"
                               ? "Full Dubbing"
                               : m === "SUBTITLE"
-                                ? "Captions Only"
+                                ? "Video + Captions"
                                 : "BYOK / SRT"}
                         </span>
                         {locked ? (
@@ -1129,7 +1327,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     : t["studio.modeAiNote"]}
             </div>
 
-            <div className={`grid gap-4 ${mode === "AI" || mode === "PRO" ? "sm:grid-cols-2" : ""}`}>
+            <div className={`grid gap-4 ${mode !== "SUBTITLE" ? "sm:grid-cols-2" : ""}`}>
               <label className="block space-y-1.5 text-xs">
                 <span className="font-medium text-white/70">{t["studio.langLabel"]}</span>
                 <select
@@ -1157,10 +1355,30 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     ))}
                   </select>
                 </label>
+              ) : mode === "MANUAL" ? (
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium text-white/70">{t["studio.modeManualVoiceLabel"]}</span>
+                  <select
+                    value={voiceId}
+                    onChange={(e) => {
+                      const nextV = e.target.value;
+                      setVoiceId(nextV);
+                      if (nextV !== "none") setPreferAudio(false);
+                    }}
+                    className="studio-input"
+                  >
+                    <option value="none">{t["studio.noVoiceSubtitlesOnly"]}</option>
+                    {voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.gender})
+                      </option>
+                    ))}
+                  </select>
+                </label>
               ) : null}
             </div>
 
-            {mode === "AI" || mode === "PRO" ? (
+            {(mode === "AI" || mode === "PRO" || (mode === "MANUAL" && voiceId !== "none")) ? (
               <div className="studio-subcard flex flex-wrap items-center gap-3 p-3.5">
                 <button
                   type="button"
@@ -1218,7 +1436,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               <div>
                 <span className="text-white/50">{t["studio.voiceLabel"]}</span>
                 <p className="mt-0.5 truncate font-semibold text-white">
-                  {mode === "AI" || mode === "PRO"
+                  {mode === "AI" || mode === "PRO" || (mode === "MANUAL" && voiceId !== "none")
                     ? voices.find((v) => v.id === voiceId)?.name ?? voiceId
                     : t["studio.origAudioKeep"]}
                 </p>
@@ -1588,14 +1806,23 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               const retention = formatRetentionCountdown(job.expiresAt);
 
               return (
-                <div key={job.id} className="studio-card space-y-2.5 p-4 text-sm">
+                <div
+                  key={job.id}
+                  className={`studio-card space-y-2.5 p-4 text-sm transition ${
+                    activeJobId === job.id ? "border-rose-500/60 ring-1 ring-rose-500/30" : ""
+                  }`}
+                >
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-white/80">
                       {job.mode}
                     </span>
-                    <span className="max-w-xs truncate font-medium text-white">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenJob(job)}
+                      className="max-w-xs truncate text-left font-medium text-white underline-offset-2 hover:text-rose-300 hover:underline"
+                    >
                       {job.sourceName ?? job.id}
-                    </span>
+                    </button>
                     <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/70">
                       {job.sourceKind}
                     </span>
@@ -1713,6 +1940,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                         </>
                       ) : null}
 
+                      {job.status === "DONE" && !job.hasVideo && job.sourceKind !== "AUDIO" && job.sourceKind !== "LINK" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleRenderVideoNow(job)}
+                          className="rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1 text-xs font-medium text-fuchsia-200 hover:bg-fuchsia-500/25"
+                        >
+                          {t["studio.renderVideoBtn"]}
+                        </button>
+                      ) : null}
+
                       {job.status === "DONE" ? (
                         <button
                           type="button"
@@ -1725,6 +1962,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                           {t["studio.rerender"]}
                         </button>
                       ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenJob(job)}
+                        className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-xs text-white/80 hover:border-rose-400/50 hover:text-white"
+                      >
+                        {t["studio.openJob"]}
+                      </button>
 
                       {job.status === "AWAITING_BROWSER_RENDER" ? (
                         <button

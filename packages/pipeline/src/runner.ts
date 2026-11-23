@@ -122,6 +122,7 @@ export type JobScriptData = {
   recap?: RecapPlan;
   narrationSeconds?: number;
   reviewed?: boolean;
+  manualAutoRender?: boolean;
   splitParts?: RecapSplitPart[];
   telegram?: TelegramJobRef;
 };
@@ -1075,7 +1076,100 @@ export async function runStage(
       const postKitRel = `jobs/${job.id}/postkit.txt`;
       await store.writeFile(postKitRel, postKitText);
 
-      if (job.mode === "SUBTITLE" || job.mode === "MANUAL") {
+      if (job.mode === "SUBTITLE") {
+        const hasSourceVideo =
+          job.sourceKind !== "AUDIO" &&
+          Boolean(job.sourcePath) &&
+          Boolean(await store.stat(job.sourcePath!));
+
+        if (hasSourceVideo) {
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              stage: "render",
+              renderPath: "server",
+              progress: cumulativeProgress("captions", 1),
+              srtPath: srtRel,
+              postKitPath: postKitRel,
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "captions",
+              status: "RUNNING",
+              level: "info",
+              message: "Subtitles ready — burning captions & Look onto output video",
+            },
+          });
+          return { nextStage: "render", status: "RUNNING" };
+        }
+
+        await settleJobSuccess(
+          job.id,
+          {
+            srtPath: srtRel,
+            postKitPath: postKitRel,
+            script: currentScript,
+            progress: 100,
+            stage: "captions",
+          },
+          opts?.deps,
+        );
+        return { nextStage: null, status: "DONE" };
+      }
+
+      if (job.mode === "MANUAL") {
+        const wantsVideoRender =
+          Boolean(currentScript.manualAutoRender) &&
+          Boolean(job.sourcePath) &&
+          Boolean(await store.stat(job.sourcePath!));
+
+        if (wantsVideoRender) {
+          let nextScript = currentScript;
+          const narrationRel = `jobs/${job.id}/narration.wav`;
+          if (job.voiceId && job.voiceId !== "none" && !(await store.stat(narrationRel))) {
+            const ttsOut = await synthesizeJobNarration({
+              jobId: job.id,
+              mode: job.mode,
+              lang: job.lang,
+              voiceId: job.voiceId,
+              speed: look.speed,
+              script: currentScript,
+              ai,
+              media,
+              store,
+              aiMock,
+              signal,
+            });
+            nextScript = ttsOut.script;
+          }
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              stage: "render",
+              renderPath: "server",
+              progress: cumulativeProgress("captions", 1),
+              srtPath: srtRel,
+              postKitPath: postKitRel,
+              script: nextScript as object,
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "captions",
+              status: "RUNNING",
+              level: "info",
+              message:
+                job.voiceId && job.voiceId !== "none"
+                  ? "Manual translation & voice ready — rendering dubbed output video"
+                  : "Manual subtitles ready — burning captions onto output video",
+            },
+          });
+          return { nextStage: "render", status: "RUNNING" };
+        }
+
         await settleJobSuccess(
           job.id,
           {
@@ -1369,9 +1463,11 @@ export async function rerenderJobWithLook(
   let engine = job.engine;
   let updatedScript: JobScriptData = currentScript;
 
+  const hasSavedSource = Boolean(job.sourcePath && (await store.stat(job.sourcePath)));
+
   if (job.mode === "AI" || job.mode === "PRO") {
     const srcRel = job.sourcePath;
-    if (!srcRel || !(await store.stat(srcRel))) {
+    if (!srcRel || !hasSavedSource) {
       throw new ApiError(
         "RERENDER_UNAVAILABLE",
         "There is no saved source media to re-render this video.",
@@ -1392,6 +1488,30 @@ export async function rerenderJobWithLook(
         mode: job.mode,
         lang: nextLang,
         voiceId: nextVoiceId ?? null,
+        speed: nextLook.speed,
+        script: currentScript,
+        ai,
+        media: opts.deps?.media ?? defaultMediaTools,
+        store,
+        aiMock,
+      });
+      updatedScript = ttsOut.script;
+    }
+  } else if (job.mode === "MANUAL" && hasSavedSource && nextVoiceId && nextVoiceId !== "none") {
+    const narrationRel = `jobs/${job.id}/narration.wav`;
+    const prevLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+    const needTts =
+      nextVoiceId !== job.voiceId ||
+      nextLang !== job.lang ||
+      Math.abs(nextLook.speed - prevLook.speed) > 0.01 ||
+      !(await store.stat(narrationRel));
+
+    if (needTts) {
+      const ttsOut = await synthesizeJobNarration({
+        jobId: job.id,
+        mode: job.mode,
+        lang: nextLang,
+        voiceId: nextVoiceId,
         speed: nextLook.speed,
         script: currentScript,
         ai,
@@ -1428,7 +1548,7 @@ export async function rerenderJobWithLook(
     }),
   );
 
-  if (job.mode === "AI" || job.mode === "PRO") {
+  if (job.mode === "AI" || job.mode === "PRO" || hasSavedSource) {
     const srcRel = job.sourcePath!;
     const narrationRel = `jobs/${job.id}/narration.wav`;
     const hasNarration = Boolean(await store.stat(narrationRel));

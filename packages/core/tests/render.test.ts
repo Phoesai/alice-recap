@@ -317,5 +317,21 @@ describe("@alice/core/render", () => {
     expect(blurFilter.videoFilter).toContain("split=2[vsrc_bg][vsrc_fg]");
     expect(blurFilter.videoFilter).toContain("gblur=sigma=16");
     expect(blurFilter.videoFilter).toContain("force_original_aspect_ratio=decrease");
+
+    // Verify PRO clip extraction with blur_fill + source audio never emits duplicate -map [vo]
+    const blurClipArgs = buildClipExtractFfmpegArgs({
+      sourceAbsPath: "/tmp/source.mp4",
+      outClipAbsPath: "/tmp/clip_blur.mp4",
+      startSec: 10,
+      endSec: 20,
+      targetSeconds: 10,
+      look: blurLook,
+      dims: { width: 720, height: 1280 },
+      includeSourceAudio: true,
+      hasSourceVideo: true,
+    });
+    expect(blurClipArgs.filter((a) => a === "[vo]")).toHaveLength(1);
+    expect(blurClipArgs).toContain("-threads");
+    expect(blurClipArgs).toContain("0:a?");
   });
 });

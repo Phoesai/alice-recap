@@ -41,6 +41,25 @@ describe("@alice/core/manual", () => {
       lines: [{ start: 1, end: 4, text: "Line one" }],
     });
     expect(parsedLines[0]?.translated).toBe("Line one");
+
+    expect(pkg.prompt).toContain("NEVER translate or transliterate people's names");
+
+    const parsedSrt = parseManualTranslatedSubmission({
+      rawJson: [
+        "219",
+        "00:15:10,101 --> 00:15:13,641",
+        "Alex အခန်းထဲကို ဝင်သွားတယ်။",
+        "",
+        "220",
+        "00:15:14,000 --> 00:15:16,500",
+        "Sarah က စောင့်နေတယ်။",
+      ].join("\n"),
+      existingSegments: existing,
+    });
+    expect(parsedSrt).toHaveLength(2);
+    expect(parsedSrt[0]?.start).toBeCloseTo(910.101, 2);
+    expect(parsedSrt[0]?.translated).toBe("Alex အခန်းထဲကို ဝင်သွားတယ်။");
+    expect(parsedSrt[1]?.translated).toBe("Sarah က စောင့်နေတယ်။");
   });
 
   it("formats retention countdowns and checks re-render availability", () => {

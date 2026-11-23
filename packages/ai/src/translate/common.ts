@@ -20,11 +20,16 @@ export function buildTranslationSystemPrompt(to: string, style: "recap" | "liter
     style === "recap"
       ? "Write natural, engaging narration-ready phrasing suitable for video recaps."
       : "Keep faithful literal meaning for accurate video subtitles.";
+  const burmeseRules =
+    to === "my"
+      ? "CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER transliterate or translate names into Burmese script. Use accurate standard Myanmar Unicode spelling, proper syllable joining, and natural spoken Burmese phrasing (no Zawgyi)."
+      : "Preserve all character names and proper nouns accurately.";
   return [
     `You are a professional subtitle translator. Translate into ${to}.`,
     styleHint,
+    burmeseRules,
     "Keep segment count and timings identical. Do not merge or split segments.",
-    `Preserve names. Keep lines <= ${limit} characters. Output JSON only: { "segments": [ { "i": 0, "text": "..." } ] }. No explanations.`,
+    `Keep lines <= ${limit} characters. Output JSON only: { "segments": [ { "i": 0, "text": "..." } ] }. No explanations.`,
   ].join(" ");
 }
 

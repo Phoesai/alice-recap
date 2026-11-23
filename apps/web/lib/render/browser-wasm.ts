@@ -27,28 +27,8 @@ export async function renderWithBrowserWasm(
     return window.__ALICE_FFMPEG_WASM__.render(input);
   }
 
-  // Probe same-origin self-hosted wasm core availability before loading heavy assets
-  try {
-    const probe = await fetch("/vendor/ffmpeg/ffmpeg-core.js", {
-      method: "HEAD",
-      signal: input.signal,
-    });
-    if (!probe.ok) {
-      throw new ApiError(
-        "RENDER_UNSUPPORTED_BROWSER",
-        "Self-hosted ffmpeg.wasm core not present — using server render",
-      );
-    }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new ApiError(
-      "RENDER_UNSUPPORTED_BROWSER",
-      "Browser WASM renderer unavailable — switching to server render",
-    );
-  }
-
   throw new ApiError(
     "RENDER_UNSUPPORTED_BROWSER",
-    "Browser WASM core requires runtime hook — switching to server render",
+    "Browser WASM core unavailable — switching to server render",
   );
 }

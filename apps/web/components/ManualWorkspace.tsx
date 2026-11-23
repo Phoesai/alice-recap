@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { type Locale } from "@alice/core/i18n";
+import { DEFAULT_LOOK, type Look } from "@alice/core/look";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
-import { IconCheck, IconKey, IconSparkles } from "./Icons";
+import { IconCheck, IconDownload, IconKey, IconSparkles } from "./Icons";
 
 type QuoteRes = {
   seconds: number;
@@ -24,13 +25,22 @@ type UsageRes = {
   };
 };
 
+type VoiceOption = { id: string; name: string; lang: string; gender: string };
+
 type ManualJobItem = {
   id: string;
   mode: string;
   status: string;
+  stage: string | null;
+  progress: number;
+  errorMessage: string | null;
   lang: string;
+  voiceId: string | null;
+  sourceKind: string;
   sourceName: string | null;
+  look: unknown;
   hasSrt: boolean;
+  hasVideo: boolean;
   hasPostKit: boolean;
   createdAt: string;
 };
@@ -48,6 +58,10 @@ export function ManualWorkspace({
   const [usage, setUsage] = useState<UsageRes | null>(null);
   const [jobs, setJobs] = useState<ManualJobItem[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>(initialJobId ?? "");
+  const [targetLang, setTargetLang] = useState<"my" | "en">("my");
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>("none");
+  const [wantsRenderVideo, setWantsRenderVideo] = useState<boolean>(false);
   const [promptText, setPromptText] = useState<string | null>(null);
   const [rawJson, setRawJson] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,6 +97,50 @@ export function ManualWorkspace({
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    void (async () => {
+      const vRes = await apiFetch<{ voices: VoiceOption[] }>(`/api/voices?lang=${targetLang}`);
+      if (vRes.ok) {
+        setVoices(vRes.data.voices);
+        if (
+          selectedVoiceId !== "none" &&
+          !vRes.data.voices.some((v) => v.id === selectedVoiceId)
+        ) {
+          setSelectedVoiceId(vRes.data.voices[0]?.id ?? "none");
+        }
+      }
+    })();
+  }, [targetLang, selectedVoiceId]);
+
+  const selectedJob = useMemo(
+    () => jobs.find((j) => j.id === selectedJobId) ?? null,
+    [jobs, selectedJobId],
+  );
+
+  useEffect(() => {
+    if (!selectedJob) return;
+    if (selectedJob.lang === "my" || selectedJob.lang === "en") {
+      setTargetLang(selectedJob.lang);
+    }
+    setSelectedVoiceId(selectedJob.voiceId ?? "none");
+    if (selectedJob.sourceKind !== "AUDIO" && selectedJob.sourceKind !== "LINK") {
+      setWantsRenderVideo(Boolean(selectedJob.voiceId));
+    } else {
+      setWantsRenderVideo(false);
+    }
+  }, [selectedJob?.id]);
+
+  // Poll while any Manual job is running translation/TTS/render in background
+  useEffect(() => {
+    const hasRunning = jobs.some((j) => j.status === "RUNNING" || j.status === "QUEUED");
+    if (!hasRunning) return;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadData();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [jobs, loadData]);
+
   async function refreshQuote(secStr: string) {
     setSecondsInput(secStr);
     const num = Math.max(10, Number.parseInt(secStr || "60", 10) || 60);
@@ -96,7 +154,7 @@ export function ManualWorkspace({
     setSelectedJobId(jobId);
     const res = await apiFetch<{ prompt: string }>(
       `/api/jobs/${encodeURIComponent(jobId)}/manual/translate-with-key`,
-      { method: "POST", body: JSON.stringify({ style: "literal" }) },
+      { method: "POST", body: JSON.stringify({ style: "literal", lang: targetLang }) },
     );
     if (!res.ok) {
       setErrorText(errMsg(res.error.code, res.error.error));
@@ -111,16 +169,27 @@ export function ManualWorkspace({
     setErrorText(null);
     setInfoText(null);
     setBusy(true);
-    const res = await apiFetch<{ job: ManualJobItem }>(
+    const res = await apiFetch<{ job: ManualJobItem; async?: boolean }>(
       `/api/jobs/${encodeURIComponent(jobId)}/manual/translate-with-key`,
-      { method: "POST", body: JSON.stringify({ runWithSavedKey: true }) },
+      {
+        method: "POST",
+        body: JSON.stringify({
+          runWithSavedKey: true,
+          lang: targetLang,
+          voiceId: selectedVoiceId,
+          renderVideo: wantsRenderVideo,
+          async: true,
+        }),
+      },
     );
     setBusy(false);
     if (!res.ok) {
       setErrorText(errMsg(res.error.code, res.error.error));
       return;
     }
-    setInfoText(t["job.status.DONE"]);
+    setInfoText(
+      res.data.async ? t["job.status.RUNNING"] : t["job.status.DONE"],
+    );
     await loadData();
   }
 
@@ -131,11 +200,17 @@ export function ManualWorkspace({
     setInfoText(null);
     setBusy(true);
 
-    const res = await apiFetch<{ job: ManualJobItem }>(
+    const res = await apiFetch<{ job: ManualJobItem; async?: boolean }>(
       `/api/jobs/${encodeURIComponent(selectedJobId)}/manual/translation`,
       {
         method: "POST",
-        body: JSON.stringify({ rawJson }),
+        body: JSON.stringify({
+          rawJson,
+          lang: targetLang,
+          voiceId: selectedVoiceId,
+          renderVideo: wantsRenderVideo,
+          async: wantsRenderVideo,
+        }),
       },
     );
     setBusy(false);
@@ -146,11 +221,36 @@ export function ManualWorkspace({
     }
     setRawJson("");
     setPromptText(null);
-    setInfoText(t["job.status.DONE"]);
+    setInfoText(res.data.async ? t["job.status.RUNNING"] : t["job.status.DONE"]);
     await loadData();
   }
 
-  async function handleDownload(jobId: string, kind: "srt" | "postkit") {
+  async function handleRenderVideoForJob(job: ManualJobItem) {
+    setErrorText(null);
+    setInfoText(null);
+    setBusy(true);
+    const res = await apiFetch<{ job: ManualJobItem }>(
+      `/api/jobs/${encodeURIComponent(job.id)}/rerender`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          look: (job.look as Look) || DEFAULT_LOOK,
+          lang: targetLang,
+          voiceId: selectedVoiceId === "none" ? undefined : selectedVoiceId,
+          async: true,
+        }),
+      },
+    );
+    setBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setInfoText(t["job.status.RUNNING"]);
+    await loadData();
+  }
+
+  async function handleDownload(jobId: string, kind: "srt" | "postkit" | "video") {
     const res = await apiFetch<{ url: string }>(
       `/api/jobs/${encodeURIComponent(jobId)}/download-url?kind=${kind}`,
     );
@@ -162,6 +262,10 @@ export function ManualWorkspace({
   }
 
   const awaitingJobs = jobs.filter((j) => j.status === "AWAITING_TRANSLATION");
+  const runningJobs = jobs.filter((j) => j.status === "RUNNING" || j.status === "QUEUED");
+  const canRenderVideoOnSelected = Boolean(
+    selectedJob && selectedJob.sourceKind !== "AUDIO" && selectedJob.sourceKind !== "LINK",
+  );
 
   return (
     <div className="space-y-8">
@@ -175,10 +279,26 @@ export function ManualWorkspace({
             <p className="text-xs text-white/55">{t["manual.subtitle"]}</p>
           </div>
         </div>
-        <a href="/settings" className="studio-btn-secondary !text-xs">
-          {t["nav.settings"]} →
-        </a>
+        <div className="flex items-center gap-2">
+          <a href="/studio" className="studio-btn-secondary !text-xs">
+            ← {t["nav.studio"]}
+          </a>
+          <a href="/settings" className="studio-btn-secondary !text-xs">
+            {t["nav.settings"]} →
+          </a>
+        </div>
       </div>
+
+      {/* Step-by-step Manual Mode Guide */}
+      <section className="studio-card border-emerald-500/30 bg-emerald-500/[0.04] p-5">
+        <h2 className="text-sm font-semibold text-emerald-200">{t["manual.guideTitle"]}</h2>
+        <ol className="mt-2.5 grid gap-2 text-xs leading-relaxed text-white/80 sm:grid-cols-2">
+          <li className="studio-subcard p-3">{t["manual.guideStep1"]}</li>
+          <li className="studio-subcard p-3">{t["manual.guideStep2"]}</li>
+          <li className="studio-subcard p-3">{t["manual.guideStep3"]}</li>
+          <li className="studio-subcard p-3">{t["manual.guideStep4"]}</li>
+        </ol>
+      </section>
 
       {errorText ? (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
@@ -254,9 +374,82 @@ export function ManualWorkspace({
         </section>
       </div>
 
+      {/* Running jobs progress banner */}
+      {runningJobs.length > 0 ? (
+        <section className="studio-card space-y-2.5 border-amber-500/40 p-5">
+          {runningJobs.map((job) => (
+            <div key={job.id} className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between text-amber-200">
+                <span className="font-medium">{job.sourceName ?? job.id}</span>
+                <span className="tabular-nums">
+                  {job.stage ? translate(locale, `studio.stage.${job.stage}`) : t["job.status.RUNNING"]} · {job.progress}%
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all"
+                  style={{ width: `${job.progress}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
       {/* Jobs waiting for translation */}
       <section className="studio-card space-y-4 p-6">
         <h2 className="text-base font-semibold">{t["manual.awaitingTitle"]}</h2>
+
+        {/* Output Language, Voiceover & MP4 options */}
+        {awaitingJobs.length > 0 ? (
+          <div className="studio-subcard grid gap-4 p-4 sm:grid-cols-2">
+            <label className="block space-y-1.5 text-xs">
+              <span className="font-medium text-white/75">{t["studio.langLabel"]}</span>
+              <select
+                value={targetLang}
+                onChange={(e) => setTargetLang(e.target.value as "my" | "en")}
+                className="studio-input"
+              >
+                <option value="my">Burmese (my)</option>
+                <option value="en">English (en)</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1.5 text-xs">
+              <span className="font-medium text-white/75">{t["manual.voiceOptionalLabel"]}</span>
+              <select
+                value={selectedVoiceId}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setSelectedVoiceId(v);
+                  if (v !== "none" && canRenderVideoOnSelected) {
+                    setWantsRenderVideo(true);
+                  }
+                }}
+                className="studio-input"
+              >
+                <option value="none">{t["studio.noVoiceSubtitlesOnly"]}</option>
+                {voices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} ({v.gender})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {canRenderVideoOnSelected ? (
+              <label className="flex items-center gap-2 text-xs text-white/85 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={wantsRenderVideo}
+                  onChange={(e) => setWantsRenderVideo(e.target.checked)}
+                  className="h-4 w-4 accent-rose-500"
+                />
+                <span>{t["manual.renderMp4Check"]}</span>
+              </label>
+            ) : null}
+          </div>
+        ) : null}
 
         {awaitingJobs.length === 0 ? (
           <div className="studio-subcard p-6 text-center text-sm text-white/50">
@@ -267,18 +460,22 @@ export function ManualWorkspace({
             {awaitingJobs.map((job) => (
               <div
                 key={job.id}
-                className={`rounded-xl border px-4 py-3.5 text-sm transition ${
+                onClick={() => setSelectedJobId(job.id)}
+                className={`cursor-pointer rounded-xl border px-4 py-3.5 text-sm transition ${
                   selectedJobId === job.id
                     ? "border-rose-500/60 bg-rose-500/10"
-                    : "border-white/10 bg-black/35"
+                    : "border-white/10 bg-black/35 hover:border-white/25"
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-medium text-white">{job.sourceName ?? job.id}</span>
                   <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-white/70">
-                    → {job.lang}
+                    → {targetLang} · {job.sourceKind}
                   </span>
-                  <div className="ml-auto flex flex-wrap gap-2">
+                  {job.errorMessage ? (
+                    <span className="text-xs text-rose-300">{job.errorMessage}</span>
+                  ) : null}
+                  <div className="ml-auto flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                     {job.hasSrt ? (
                       <button
                         type="button"
@@ -334,13 +531,13 @@ export function ManualWorkspace({
           </div>
         ) : null}
 
-        {selectedJobId ? (
+        {selectedJobId && selectedJob?.status === "AWAITING_TRANSLATION" ? (
           <form onSubmit={handleSubmitTranslation} className="space-y-3 pt-2">
             <label className="block space-y-1.5 text-xs">
-              <span className="font-medium text-white/75">{t["manual.pasteJsonLabel"]}</span>
+              <span className="font-medium text-white/75">{t["manual.pasteJsonOrSrtLabel"]}</span>
               <textarea
                 required
-                rows={4}
+                rows={5}
                 value={rawJson}
                 onChange={(e) => setRawJson(e.target.value)}
                 placeholder={t["manual.pasteJsonPlaceholder"]}
@@ -376,7 +573,26 @@ export function ManualWorkspace({
                   <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
                     {t["job.status.DONE"]}
                   </span>
-                  <div className="ml-auto flex gap-2">
+                  <div className="ml-auto flex flex-wrap gap-2">
+                    {job.hasVideo ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownload(job.id, "video")}
+                        className="studio-btn-primary !px-3 !py-1 !text-xs"
+                      >
+                        <IconDownload className="h-3.5 w-3.5" />
+                        {t["studio.downloadVideo"]}
+                      </button>
+                    ) : job.sourceKind !== "AUDIO" && job.sourceKind !== "LINK" ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRenderVideoForJob(job)}
+                        className="rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-3 py-1 text-xs font-medium text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-50"
+                      >
+                        {t["studio.renderVideoBtn"]}
+                      </button>
+                    ) : null}
                     {job.hasSrt ? (
                       <button
                         type="button"
@@ -395,6 +611,12 @@ export function ManualWorkspace({
                         {t["studio.downloadPostKit"]}
                       </button>
                     ) : null}
+                    <a
+                      href={`/studio?job=${encodeURIComponent(job.id)}`}
+                      className="rounded-lg border border-white/15 bg-white/5 px-3 py-1 text-xs text-white/80 hover:border-rose-400/50 hover:text-white"
+                    >
+                      {t["studio.openJob"]}
+                    </a>
                   </div>
                 </div>
               ))}

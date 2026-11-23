@@ -1046,9 +1046,9 @@ export function LookEditor({
             }}
           >
             <span
-              className={`inline-block rounded px-2 py-0.5 transition ${
+              className={`inline-block rounded-lg px-3 py-1 transition ${
                 captionBoxBg
-                  ? "bg-black/75 box-decoration-clone"
+                  ? "bg-black/60 backdrop-blur-md shadow-lg ring-1 ring-white/15 box-decoration-clone"
                   : draggingCaption
                     ? "ring-1 ring-rose-400/80 bg-black/35"
                     : "hover:ring-1 hover:ring-white/40"

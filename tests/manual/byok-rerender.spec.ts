@@ -535,6 +535,9 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       deps: { db: prisma, aiMock: true },
     });
     expect(subOut.status).toBe("DONE");
+    const subRow = await mockPrisma.job.findUnique({ where: { id: subJob.id } });
+    expect(subRow?.srtPath).toBeTruthy();
+    expect(subRow?.outputPath).toBeTruthy();
 
     // 2. AI mode never records usedUserKey=true even when user has BYOK keys saved (Invariant I2)
     const aiRes = await jobsPOST(

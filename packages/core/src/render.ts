@@ -169,11 +169,15 @@ export function segmentsToAss(
     ? Math.round((dims.width / 720) * 32 * (look.captionStyle.size / 100))
     : Math.round((dims.height / 720) * 34 * (look.captionStyle.size / 100));
   const primaryColor = hexToAssColor(look.captionStyle.color);
-  const outlineColor = hexToAssColor(look.captionStyle.strokeColor);
-  const outlineWidth = look.captionStyle.strokeWidth;
+  const strokeColor = hexToAssColor(look.captionStyle.strokeColor);
+  const rawOutline = look.captionStyle.strokeWidth;
   const boldFlag = look.captionStyle.bold === false ? 0 : 1;
-  const borderStyle = look.captionStyle.boxBg ? 3 : 1;
-  const backColor = look.captionStyle.boxBg ? "&H78000000" : "&H64000000";
+  const hasBoxBg = Boolean(look.captionStyle.boxBg);
+  const borderStyle = hasBoxBg ? 3 : 1;
+  // In libass BorderStyle=3, OutlineColour is the backdrop box color (alpha 58 = translucent frosted dark pill)
+  const outlineColor = hasBoxBg ? "&H58000000" : strokeColor;
+  const outlineWidth = hasBoxBg ? Math.max(10, rawOutline + 6) : rawOutline;
+  const backColor = hasBoxBg ? "&H78000000" : "&H64000000";
 
   let alignment: number;
   let marginV: number;
@@ -509,9 +513,11 @@ function buildPosterCompositeVideoFilter(params: {
   }
 
   const autoBlurSigma = Math.max(4, rawBlur);
+  const bgW = Math.max(180, Math.round(dims.width / 4) & ~1);
+  const bgH = Math.max(180, Math.round(dims.height / 4) & ~1);
   return [
     `[0:v]split=2[vsrc_bg][vsrc_fg]`,
-    `[vsrc_bg]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase,crop=${dims.width}:${dims.height},gblur=sigma=${autoBlurSigma},eq=brightness=${bgBrightness},fps=30,setsar=1,format=yuv420p[vbg]`,
+    `[vsrc_bg]scale=${bgW}:${bgH}:force_original_aspect_ratio=increase,crop=${bgW}:${bgH},gblur=sigma=${autoBlurSigma},eq=brightness=${bgBrightness},scale=${dims.width}:${dims.height}:flags=bilinear,fps=30,setsar=1,format=yuv420p[vbg]`,
     `[vsrc_fg]${fgExpr}[vfg]`,
     `[vbg][vfg]overlay=(W-w)/2:(H-h)/2,ass='${assPathEscaped}',fps=30,format=yuv420p[vo]`,
   ].join(";");
@@ -552,6 +558,8 @@ export function buildServerFfmpegFilter(params: {
   } else if (look.frameBg === "blur_fill") {
     const blurSigma = Math.max(2, Math.min(35, look.blurStrength ?? 14));
     const dimBr = (-Math.min(0.45, Math.max(0, look.frameDim ?? 0.38) * 0.55)).toFixed(2);
+    const bgW = Math.max(180, Math.round(dims.width / 4) & ~1);
+    const bgH = Math.max(180, Math.round(dims.height / 4) & ~1);
     const fgSteps = [
       `scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease`,
       ...(look.mirror ? ["hflip"] : []),
@@ -561,7 +569,7 @@ export function buildServerFfmpegFilter(params: {
     ];
     videoFilter = [
       `[0:v]split=2[vsrc_bg][vsrc_fg]`,
-      `[vsrc_bg]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase,crop=${dims.width}:${dims.height},gblur=sigma=${blurSigma},eq=brightness=${dimBr},fps=30,setsar=1,format=yuv420p[vbg]`,
+      `[vsrc_bg]scale=${bgW}:${bgH}:force_original_aspect_ratio=increase,crop=${bgW}:${bgH},gblur=sigma=${blurSigma},eq=brightness=${dimBr},scale=${dims.width}:${dims.height}:flags=bilinear,fps=30,setsar=1,format=yuv420p[vbg]`,
       `[vsrc_fg]${fgSteps.join(",")}[vfg]`,
       `[vbg][vfg]overlay=(W-w)/2:(H-h)/2,ass='${assPathEscaped}',fps=30[vo]`,
     ].join(";");
@@ -661,42 +669,55 @@ export function buildClipExtractFfmpegArgs(params: {
     }
   }
 
-  if (hasSourceVideo && look.layout === "standard" && look.frameBg === "blur_fill") {
+  const useMappedVideo =
+    hasSourceVideo && look.layout === "standard" && look.frameBg === "blur_fill";
+
+  if (useMappedVideo) {
     const blurSigma = Math.max(2, Math.min(35, look.blurStrength ?? 14));
     const dimBr = (-Math.min(0.45, Math.max(0, look.frameDim ?? 0.38) * 0.55)).toFixed(2);
+    const bgW = Math.max(180, Math.round(clipDims.width / 4) & ~1);
+    const bgH = Math.max(180, Math.round(clipDims.height / 4) & ~1);
     const fgScale = [
       `scale=${clipDims.width}:${clipDims.height}:force_original_aspect_ratio=decrease`,
       ...(look.mirror ? ["hflip"] : []),
       ...timingSteps,
     ].join(",");
     const bgScale = [
-      `scale=${clipDims.width}:${clipDims.height}:force_original_aspect_ratio=increase`,
-      `crop=${clipDims.width}:${clipDims.height}`,
+      `scale=${bgW}:${bgH}:force_original_aspect_ratio=increase`,
+      `crop=${bgW}:${bgH}`,
       `gblur=sigma=${blurSigma}`,
       `eq=brightness=${dimBr}`,
+      `scale=${clipDims.width}:${clipDims.height}:flags=bilinear`,
       ...timingSteps,
     ].join(",");
     args.push(
       "-filter_complex",
       `[0:v]split=2[vsrc_bg][vsrc_fg];[vsrc_bg]${bgScale}[vbg];[vsrc_fg]${fgScale}[vfg];[vbg][vfg]overlay=(W-w)/2:(H-h)/2[vo]`,
-      "-map",
-      "[vo]",
     );
   } else {
     vChain.push(...timingSteps);
     args.push("-vf", vChain.join(","));
   }
   args.push("-t", targetDur.toFixed(3));
-  args.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p");
+  args.push(
+    "-threads",
+    "2",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-crf",
+    "19",
+    "-pix_fmt",
+    "yuv420p",
+  );
 
   if (includeSourceAudio) {
-    const aInputIdx = hasSourceVideo ? "0:a" : "1:a";
+    const aInputIdx = hasSourceVideo ? "0:a?" : "1:a?";
     const afParts = ["aresample=44100", "asetpts=PTS-STARTPTS"];
     if (targetDur > origDur + 0.05) {
       afParts.push(`apad=whole_dur=${targetDur.toFixed(3)}`);
     }
-    const useMappedVideo =
-      hasSourceVideo && look.layout === "standard" && look.frameBg === "blur_fill";
     args.push(
       "-map",
       useMappedVideo ? "[vo]" : hasSourceVideo ? "0:v:0" : "0:v",
@@ -714,6 +735,9 @@ export function buildClipExtractFfmpegArgs(params: {
       "128k",
     );
   } else {
+    if (useMappedVideo) {
+      args.push("-map", "[vo]");
+    }
     args.push("-an");
   }
 
@@ -823,7 +847,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     args.push("-an");
   }
 
-  args.push("-c:v", "libx264", "-preset", preset, "-crf", "20");
+  args.push("-threads", "2", "-c:v", "libx264", "-preset", preset, "-crf", "20");
   if (enableKeyframeSplit) {
     args.push("-force_key_frames", "expr:gte(t,n_forced*60)");
   }
