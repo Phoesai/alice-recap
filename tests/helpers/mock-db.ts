@@ -155,7 +155,7 @@ export type MockUserKey = {
 function matchesJobWhere(
   job: MockJob,
   where?: {
-    id?: string;
+    id?: string | { in?: string[] };
     userId?: string | { in?: string[] };
     status?: string | { in?: string[]; notIn?: string[] };
     mode?: string;
@@ -163,7 +163,13 @@ function matchesJobWhere(
   },
 ): boolean {
   if (!where) return true;
-  if (where.id && job.id !== where.id) return false;
+  if (where.id) {
+    if (typeof where.id === "string") {
+      if (job.id !== where.id) return false;
+    } else if (where.id.in && !where.id.in.includes(job.id)) {
+      return false;
+    }
+  }
   if (where.userId) {
     if (typeof where.userId === "string") {
       if (job.userId !== where.userId) return false;
@@ -623,14 +629,14 @@ export function createMockPrisma() {
       },
     },
     job: {
-      async create({ data }: { data: Partial<MockJob> & { id: string; userId: string; mode: string; status: string; stage: string; sourceKind: string; lang: string } }) {
+      async create({ data }: { data: Partial<MockJob> & { userId: string; mode: string; status: string; sourceKind: string; lang: string } }) {
         const now = new Date();
         const row: MockJob = {
-          id: data.id,
+          id: data.id ?? `job_${randomUUID().slice(0, 12)}`,
           userId: data.userId,
           mode: data.mode,
           status: data.status,
-          stage: data.stage,
+          stage: data.stage ?? "UPLOAD",
           progress: data.progress ?? 0,
           sourceKind: data.sourceKind,
           sourceName: data.sourceName ?? null,
@@ -714,6 +720,27 @@ export function createMockPrisma() {
       async count({ where }: { where?: Parameters<typeof matchesJobWhere>[1] } = {}) {
         if (!where) return jobs.size;
         return [...jobs.values()].filter((j) => matchesJobWhere(j, where)).length;
+      },
+      async delete({ where }: { where: { id: string } }) {
+        const existing = jobs.get(where.id);
+        if (!existing) throw new Error("Job not found");
+        jobs.delete(where.id);
+        for (let i = jobEvents.length - 1; i >= 0; i -= 1) {
+          if (jobEvents[i]?.jobId === where.id) jobEvents.splice(i, 1);
+        }
+        return existing;
+      },
+      async deleteMany({ where }: { where?: Parameters<typeof matchesJobWhere>[1] } = {}) {
+        let count = 0;
+        for (const [id, j] of [...jobs.entries()]) {
+          if (where && !matchesJobWhere(j, where)) continue;
+          jobs.delete(id);
+          for (let i = jobEvents.length - 1; i >= 0; i -= 1) {
+            if (jobEvents[i]?.jobId === id) jobEvents.splice(i, 1);
+          }
+          count += 1;
+        }
+        return { count };
       },
     },
     jobEvent: {
@@ -818,6 +845,30 @@ export function createMockPrisma() {
       async count({ where }: { where?: { userId?: string } } = {}) {
         if (!where?.userId) return ledgerEntries.size;
         return [...ledgerEntries.values()].filter((e) => e.userId === where.userId).length;
+      },
+      async updateMany({
+        where,
+        data,
+      }: {
+        where: { jobId?: string | { in?: string[] } };
+        data: { jobId?: string | null };
+      }) {
+        let count = 0;
+        for (const [k, row] of ledgerEntries.entries()) {
+          if (where.jobId !== undefined) {
+            if (typeof where.jobId === "string" && row.jobId !== where.jobId) continue;
+            if (
+              typeof where.jobId === "object" &&
+              where.jobId?.in &&
+              (!row.jobId || !where.jobId.in.includes(row.jobId))
+            ) {
+              continue;
+            }
+          }
+          ledgerEntries.set(k, { ...row, ...data });
+          count += 1;
+        }
+        return { count };
       },
     },
     order: {

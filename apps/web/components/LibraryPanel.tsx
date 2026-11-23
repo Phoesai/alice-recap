@@ -34,9 +34,11 @@ type JobItem = {
 export function LibraryPanel({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
   const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [statusFilter, setStatusFilter] = useState("");
   const [modeFilter, setModeFilter] = useState("");
   const [loading, setLoading] = useState(true);
+  const [busyDelete, setBusyDelete] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [rerenderJob, setRerenderJob] = useState<JobItem | null>(null);
   const [rerenderLook, setRerenderLook] = useState<Look>(DEFAULT_LOOK);
@@ -60,6 +62,8 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     setLoading(false);
     if (res.ok) {
       setJobs(res.data.items);
+      const validIds = new Set(res.data.items.map((j) => j.id));
+      setSelectedIds((prev) => new Set([...prev].filter((id) => validIds.has(id))));
     } else {
       setErrorText(errMsg(res.error.code, res.error.error));
     }
@@ -89,13 +93,72 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
   }
 
   async function handleDelete(jobId: string) {
+    setErrorText(null);
     const res = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setJobs((prev) => prev.filter((j) => j.id !== jobId));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(jobId);
+      return next;
+    });
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleBulkDeleteSelected() {
+    if (selectedIds.size === 0) return;
+    setErrorText(null);
+    setBusyDelete(true);
+    const ids = [...selectedIds];
+    const res = await apiFetch<{ ok: boolean; deletedCount: number }>("/api/jobs/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    });
+    setBusyDelete(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setSelectedIds(new Set());
+    await loadJobs();
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleCleanFailedCancelled() {
+    setErrorText(null);
+    setBusyDelete(true);
+    const res = await apiFetch<{ ok: boolean; deletedCount: number }>("/api/jobs/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ cleanupFailedCancelled: true }),
+    });
+    setBusyDelete(false);
     if (!res.ok) {
       setErrorText(errMsg(res.error.code, res.error.error));
       return;
     }
     await loadJobs();
     window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const allSelected = jobs.length > 0 && selectedIds.size === jobs.length;
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(jobs.map((j) => j.id)));
+    }
   }
 
   async function handleApplyRerender() {
@@ -117,6 +180,10 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     setRerenderJob(null);
     await loadJobs();
   }
+
+  const hasFailedOrCancelled = jobs.some(
+    (j) => j.status === "FAILED" || j.status === "CANCELLED" || j.status === "EXPIRED",
+  );
 
   return (
     <div className="space-y-6">
@@ -141,39 +208,77 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
         </div>
       ) : null}
 
-      <div className="studio-subcard flex flex-wrap gap-3 p-3.5">
-        <label className="flex items-center gap-2 text-xs text-white/70">
-          <span>{t["library.filterStatus"]}</span>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="studio-input !w-auto !py-1 !text-xs"
-          >
-            <option value="">{t["library.all"]}</option>
-            <option value="DONE">{t["job.status.DONE"]}</option>
-            <option value="RUNNING">{t["job.status.RUNNING"]}</option>
-            <option value="AWAITING_TRANSLATION">{t["job.status.AWAITING_TRANSLATION"]}</option>
-            <option value="AWAITING_REVIEW">{t["job.status.AWAITING_REVIEW"]}</option>
-            <option value="AWAITING_BROWSER_RENDER">{t["job.status.AWAITING_BROWSER_RENDER"]}</option>
-            <option value="FAILED">{t["job.status.FAILED"]}</option>
-            <option value="EXPIRED">{t["job.status.EXPIRED"]}</option>
-          </select>
-        </label>
+      <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3.5">
+        <div className="flex flex-wrap items-center gap-3">
+          {jobs.length > 0 ? (
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-white/85">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className="h-4 w-4 accent-rose-500"
+              />
+              <span>{t["library.selectAll"]}</span>
+            </label>
+          ) : null}
 
-        <label className="flex items-center gap-2 text-xs text-white/70">
-          <span>{t["library.filterMode"]}</span>
-          <select
-            value={modeFilter}
-            onChange={(e) => setModeFilter(e.target.value)}
-            className="studio-input !w-auto !py-1 !text-xs"
-          >
-            <option value="">{t["library.all"]}</option>
-            <option value="AI">AI</option>
-            <option value="PRO">PRO</option>
-            <option value="SUBTITLE">SUBTITLE</option>
-            <option value="MANUAL">MANUAL</option>
-          </select>
-        </label>
+          <label className="flex items-center gap-2 text-xs text-white/70">
+            <span>{t["library.filterStatus"]}</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="studio-input !w-auto !py-1 !text-xs"
+            >
+              <option value="">{t["library.all"]}</option>
+              <option value="DONE">{t["job.status.DONE"]}</option>
+              <option value="RUNNING">{t["job.status.RUNNING"]}</option>
+              <option value="AWAITING_TRANSLATION">{t["job.status.AWAITING_TRANSLATION"]}</option>
+              <option value="AWAITING_REVIEW">{t["job.status.AWAITING_REVIEW"]}</option>
+              <option value="AWAITING_BROWSER_RENDER">{t["job.status.AWAITING_BROWSER_RENDER"]}</option>
+              <option value="FAILED">{t["job.status.FAILED"]}</option>
+              <option value="CANCELLED">{t["job.status.CANCELLED"]}</option>
+              <option value="EXPIRED">{t["job.status.EXPIRED"]}</option>
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-white/70">
+            <span>{t["library.filterMode"]}</span>
+            <select
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+              className="studio-input !w-auto !py-1 !text-xs"
+            >
+              <option value="">{t["library.all"]}</option>
+              <option value="AI">AI</option>
+              <option value="PRO">PRO</option>
+              <option value="SUBTITLE">SUBTITLE</option>
+              <option value="MANUAL">MANUAL</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedIds.size > 0 ? (
+            <button
+              type="button"
+              disabled={busyDelete}
+              onClick={() => void handleBulkDeleteSelected()}
+              className="rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 hover:bg-rose-500/30 disabled:opacity-50"
+            >
+              {translate(locale, "library.deleteSelected", { count: selectedIds.size })}
+            </button>
+          ) : null}
+          {hasFailedOrCancelled ? (
+            <button
+              type="button"
+              disabled={busyDelete}
+              onClick={() => void handleCleanFailedCancelled()}
+              className="rounded-lg border border-white/15 bg-black/40 px-3 py-1.5 text-xs text-white/75 hover:border-rose-500/40 hover:text-rose-200 disabled:opacity-50"
+            >
+              {t["library.cleanFailed"]}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {rerenderJob ? (
@@ -217,6 +322,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
           {jobs.map((job) => {
             const statusLabel = translate(locale, `job.status.${job.status}`);
             const retention = formatRetentionCountdown(job.expiresAt);
+            const checked = selectedIds.has(job.id);
             const badgeColor =
               job.status === "DONE"
                 ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
@@ -227,8 +333,17 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
             return (
               <div
                 key={job.id}
-                className="studio-card flex flex-wrap items-center gap-3 p-4 text-sm"
+                className={`studio-card flex flex-wrap items-center gap-3 p-4 text-sm transition ${
+                  checked ? "border-rose-500/50 bg-rose-500/[0.04]" : ""
+                }`}
               >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleSelect(job.id)}
+                  aria-label={job.sourceName ?? job.id}
+                  className="h-4 w-4 shrink-0 accent-rose-500"
+                />
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-rose-300">
                   <IconFilm className="h-4 w-4" />
                 </span>

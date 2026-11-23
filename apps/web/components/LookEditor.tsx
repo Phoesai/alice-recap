@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type Locale } from "@alice/core/i18n";
 import {
   BGM_PRESETS,
@@ -26,17 +26,17 @@ const SAMPLE_CAPTION_BY_LANG: Record<string, string> = {
 };
 
 const ASPECT_CLASS_BY_RATIO: Record<Look["ratio"], string> = {
-  "9:16": "aspect-[9/16] max-w-[185px]",
-  "4:5": "aspect-[4/5] max-w-[205px]",
-  "1:1": "aspect-square max-w-[220px]",
-  "16:9": "aspect-video max-w-[300px]",
-  original: "aspect-video max-w-[300px]",
+  "9:16": "aspect-[9/16] max-w-[270px]",
+  "4:5": "aspect-[4/5] max-w-[320px]",
+  "1:1": "aspect-square max-w-[350px]",
+  "16:9": "aspect-video max-w-[540px]",
+  original: "aspect-video max-w-[540px]",
 };
 
 function defaultVerticalPct(position: Look["captionStyle"]["position"], isPosterBg: boolean): number {
-  if (position === "top") return 10;
+  if (position === "top") return 12;
   if (position === "middle") return 50;
-  return isPosterBg ? 74 : 86;
+  return isPosterBg ? 74 : 84;
 }
 
 export function LookEditor({
@@ -61,6 +61,8 @@ export function LookEditor({
   const t = dictionary(locale);
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
+  const [draggingCaption, setDraggingCaption] = useState(false);
+  const previewFrameRef = useRef<HTMLDivElement | null>(null);
 
   const fontList =
     fonts && fonts.length > 0
@@ -89,8 +91,8 @@ export function LookEditor({
   const sampleTextRaw = SAMPLE_CAPTION_BY_LANG[lang] ?? SAMPLE_CAPTION_BY_LANG.my!;
   const sampleText = look.captionStyle.uppercase ? sampleTextRaw.toUpperCase() : sampleTextRaw;
   const previewFontPx = Math.max(
-    9,
-    Math.round((isPosterBg ? 9.5 : 11.5) * (look.captionStyle.size / 100)),
+    11,
+    Math.round((isPosterBg ? 12 : 16) * (look.captionStyle.size / 100)),
   );
 
   const activeVerticalPct =
@@ -103,12 +105,12 @@ export function LookEditor({
 
   const logoPosClass =
     look.logo.corner === "tl"
-      ? "top-2 left-2"
+      ? "top-2.5 left-2.5"
       : look.logo.corner === "tr"
-        ? "top-2 right-2"
+        ? "top-2.5 right-2.5"
         : look.logo.corner === "bl"
-          ? "bottom-2 left-2"
-          : "bottom-2 right-2";
+          ? "bottom-2.5 left-2.5"
+          : "bottom-2.5 right-2.5";
 
   function patchFbPoster(patch: Partial<Look["fbPoster"]>) {
     onChange({
@@ -129,6 +131,15 @@ export function LookEditor({
         verticalPct: clamped,
       },
     });
+  }
+
+  function updatePctFromClientY(clientY: number) {
+    const frame = previewFrameRef.current;
+    if (!frame) return;
+    const rect = frame.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const rawPct = ((clientY - rect.top) / rect.height) * 100;
+    setCaptionVerticalPct(rawPct);
   }
 
   async function handleUploadPoster(file: File | null) {
@@ -167,7 +178,7 @@ export function LookEditor({
   };
 
   return (
-    <div className="grid items-start gap-5 lg:grid-cols-[1.45fr_0.95fr]">
+    <div className="grid items-start gap-6 lg:grid-cols-[1.05fr_1.15fr]">
       <div className="space-y-4">
         {/* Layout Switcher: Standard Frame vs Blur-Fill vs Facebook 9:16 Poster-Background Composite */}
         <div className="studio-subcard space-y-3 p-3.5">
@@ -571,7 +582,7 @@ export function LookEditor({
                 { label: t["look.captionPresetTop"], pct: 12 },
                 { label: t["look.captionPresetCenter"], pct: 50 },
                 { label: t["look.captionPresetReels"], pct: 74 },
-                { label: t["look.captionPresetBottom"], pct: 88 },
+                { label: t["look.captionPresetBottom"], pct: 86 },
               ].map((preset) => (
                 <button
                   key={preset.pct}
@@ -591,9 +602,9 @@ export function LookEditor({
 
           <input
             type="range"
-            min={8}
+            min={6}
             max={92}
-            step={2}
+            step={1}
             value={activeVerticalPct}
             onChange={(e) => setCaptionVerticalPct(Number(e.target.value))}
             className="w-full accent-rose-500"
@@ -847,8 +858,8 @@ export function LookEditor({
         ) : null}
       </div>
 
-      {/* Compact Sticky Live Preview Canvas Panel */}
-      <div className="studio-subcard flex flex-col items-center space-y-3 p-4 lg:sticky lg:top-6">
+      {/* Large Interactive Touch-Draggable Live Preview Canvas Panel */}
+      <div className="studio-subcard flex flex-col items-center space-y-3 p-4 sm:p-5 lg:sticky lg:top-6">
         <div className="flex w-full items-center justify-between text-xs text-white/60">
           <span className="flex items-center gap-1.5 font-medium">
             <span className="h-2 w-2 rounded-full bg-rose-500" />
@@ -864,14 +875,32 @@ export function LookEditor({
         </div>
 
         <div
-          className={`relative w-full overflow-hidden rounded-2xl border border-white/15 bg-black shadow-2xl ${
-            isPosterBg ? ASPECT_CLASS_BY_RATIO["9:16"] : ASPECT_CLASS_BY_RATIO[look.ratio]
-          }`}
+          ref={previewFrameRef}
+          onPointerDown={(e) => {
+            setDraggingCaption(true);
+            e.currentTarget.setPointerCapture(e.pointerId);
+            updatePctFromClientY(e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (!draggingCaption) return;
+            updatePctFromClientY(e.clientY);
+          }}
+          onPointerUp={(e) => {
+            if (!draggingCaption) return;
+            setDraggingCaption(false);
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          }}
+          onPointerCancel={() => setDraggingCaption(false)}
+          className={`relative w-full touch-none select-none overflow-hidden rounded-2xl border bg-black shadow-2xl transition-colors ${
+            draggingCaption ? "border-rose-400 cursor-ns-resize" : "border-white/15 cursor-ns-resize"
+          } ${isPosterBg ? ASPECT_CLASS_BY_RATIO["9:16"] : ASPECT_CLASS_BY_RATIO[look.ratio]}`}
         >
           {isPosterBg ? (
             <>
               <div
-                className="absolute inset-0 bg-slate-900"
+                className="pointer-events-none absolute inset-0 bg-slate-900"
                 style={{
                   filter: `blur(${Math.min(14, Math.round(fb.bgBlur / 2))}px)`,
                 }}
@@ -891,14 +920,14 @@ export function LookEditor({
                 )}
               </div>
               <div
-                className="absolute inset-0 bg-black"
+                className="pointer-events-none absolute inset-0 bg-black"
                 style={{ opacity: Math.max(0.15, fb.bgDim) }}
               />
 
-              <div className="absolute inset-x-2 top-[7%] z-10 flex flex-col items-center space-y-1 text-center">
+              <div className="pointer-events-none absolute inset-x-2 top-[7%] z-10 flex flex-col items-center space-y-1 text-center">
                 {fb.hookLine1 ? (
                   <p
-                    className="text-[11px] font-extrabold leading-tight text-yellow-400 drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)]"
+                    className="text-[12px] font-extrabold leading-tight text-yellow-400 drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)]"
                     style={{ fontFamily }}
                   >
                     {fb.hookLine1}
@@ -906,7 +935,7 @@ export function LookEditor({
                 ) : null}
                 {fb.hookLine2 ? (
                   <p
-                    className="text-[11px] font-extrabold leading-tight text-red-500 drop-shadow-[0_2px_2px_rgba(255,255,255,0.85)]"
+                    className="text-[12px] font-extrabold leading-tight text-red-500 drop-shadow-[0_2px_2px_rgba(255,255,255,0.85)]"
                     style={{ fontFamily }}
                   >
                     {fb.hookLine2}
@@ -915,9 +944,9 @@ export function LookEditor({
               </div>
 
               {fb.titleTag ? (
-                <div className="absolute inset-x-2 top-[28%] z-10 flex justify-center">
+                <div className="pointer-events-none absolute inset-x-2 top-[28%] z-10 flex justify-center">
                   <span
-                    className="rounded bg-black/55 px-2 py-0.5 text-[9px] font-bold text-yellow-300 shadow"
+                    className="rounded bg-black/55 px-2 py-0.5 text-[10px] font-bold text-yellow-300 shadow"
                     style={{ fontFamily }}
                   >
                     {fb.titleTag}
@@ -925,7 +954,7 @@ export function LookEditor({
                 </div>
               ) : null}
 
-              <div className="absolute inset-x-0 top-1/2 z-10 aspect-video -translate-y-1/2 overflow-hidden border-y border-white/15 bg-black">
+              <div className="pointer-events-none absolute inset-x-0 top-1/2 z-10 aspect-video -translate-y-1/2 overflow-hidden border-y border-white/15 bg-black">
                 <img
                   src={sampleImgSrc}
                   alt="Middle Clip"
@@ -941,7 +970,7 @@ export function LookEditor({
                   }}
                 />
                 {look.logo.enabled || look.watermark ? (
-                  <span className="absolute bottom-1 right-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[8px] font-semibold text-white/85">
+                  <span className="absolute bottom-1 right-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold text-white/85">
                     {look.logo.text.trim() || "ALICE"}
                   </span>
                 ) : null}
@@ -952,16 +981,16 @@ export function LookEditor({
               <img
                 src={sampleImgSrc}
                 alt="Blurred Backdrop"
-                className="absolute inset-0 h-full w-full object-cover transition-all duration-150"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-all duration-150"
                 style={{
                   filter: `blur(${Math.max(2, Math.min(18, Math.round(blurStrength / 2)))}px)`,
                 }}
               />
               <div
-                className="absolute inset-0 bg-black"
+                className="pointer-events-none absolute inset-0 bg-black"
                 style={{ opacity: Math.min(0.65, Math.max(0.1, frameDim)) }}
               />
-              <div className="relative z-10 flex h-full w-full items-center justify-center">
+              <div className="pointer-events-none relative z-10 flex h-full w-full items-center justify-center">
                 <img
                   src={sampleImgSrc}
                   alt="Movie Preview Frame"
@@ -976,7 +1005,7 @@ export function LookEditor({
             <img
               src={sampleImgSrc}
               alt="Movie Preview Frame"
-              className="absolute inset-0 h-full w-full object-cover transition-transform duration-150"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-150"
               style={{
                 transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
               }}
@@ -984,22 +1013,29 @@ export function LookEditor({
           )}
 
           {look.introText.trim() ? (
-            <div className="absolute left-2 top-2 z-20 rounded-md bg-black/70 px-2 py-0.5 text-[9px] text-amber-200">
+            <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 rounded-md bg-black/70 px-2 py-0.5 text-[10px] text-amber-200">
               {look.introText}
             </div>
           ) : null}
 
           {!isPosterBg && (look.logo.enabled || look.watermark) ? (
             <div
-              className={`absolute z-20 rounded-md bg-black/55 px-2 py-0.5 text-[9px] font-medium text-white backdrop-blur ${logoPosClass}`}
+              className={`pointer-events-none absolute z-20 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur ${logoPosClass}`}
               style={{ opacity: look.logo.opacity }}
             >
               {look.logo.text.trim() || "ALICE Recap"}
             </div>
           ) : null}
 
+          {draggingCaption ? (
+            <div
+              className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-rose-400/90"
+              style={{ top: `${activeVerticalPct}%` }}
+            />
+          ) : null}
+
           <div
-            className="absolute inset-x-2.5 z-20 -translate-y-1/2 text-center leading-snug"
+            className="absolute inset-x-3 z-30 -translate-y-1/2 text-center leading-snug"
             style={{
               top: `${activeVerticalPct}%`,
               fontFamily,
@@ -1010,15 +1046,26 @@ export function LookEditor({
             }}
           >
             <span
-              className={
-                captionBoxBg ? "inline-block rounded bg-black/70 px-1.5 py-0.5 box-decoration-clone" : ""
-              }
+              className={`inline-block rounded px-2 py-0.5 transition ${
+                captionBoxBg
+                  ? "bg-black/75 box-decoration-clone"
+                  : draggingCaption
+                    ? "ring-1 ring-rose-400/80 bg-black/35"
+                    : "hover:ring-1 hover:ring-white/40"
+              }`}
             >
               {sampleText}
             </span>
           </div>
+
+          <div className="pointer-events-none absolute bottom-1.5 right-2 z-20 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-white/80">
+            ↕ Y: {activeVerticalPct}%
+          </div>
         </div>
 
+        <p className="text-center text-[11px] font-medium text-rose-300/90">
+          {t["look.dragHint"]}
+        </p>
         <p className="text-center text-[11px] text-white/50">
           {fontFamily} ·{" "}
           {look.bgm.preset !== "none" ? `BGM: ${look.bgm.preset}` : audioOptionLabel(look.originalAudio)}

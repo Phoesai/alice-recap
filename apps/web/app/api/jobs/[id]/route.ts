@@ -91,11 +91,6 @@ export async function DELETE(
           data: {
             status: "CANCELLED",
             creditsHeld: 0,
-            sourcePath: null,
-            outputPath: null,
-            srtPath: null,
-            thumbPath: null,
-            postKitPath: null,
             finishedAt: freshJob.finishedAt ?? new Date(),
           },
         });
@@ -110,27 +105,22 @@ export async function DELETE(
               type: "REFUND",
               amount: freshJob.creditsHeld,
               balanceAfter: updatedUser.credits,
-              jobId: freshJob.id,
+              jobId: null,
               idempotencyKey: `settle:${freshJob.id}`,
               note: "Refund on job delete",
             },
           });
         }
-        return;
       }
 
-      await tx.job.update({
+      // Preserve every LedgerEntry for audit / I1 invariance while detaching the deleted Job FK
+      await tx.ledgerEntry.updateMany({
+        where: { jobId: freshJob.id },
+        data: { jobId: null },
+      });
+
+      await tx.job.delete({
         where: { id: freshJob.id },
-        data: {
-          status: freshTerminal ? freshJob.status : "CANCELLED",
-          creditsHeld: 0,
-          sourcePath: null,
-          outputPath: null,
-          srtPath: null,
-          thumbPath: null,
-          postKitPath: null,
-          finishedAt: freshJob.finishedAt ?? new Date(),
-        },
       });
     });
 

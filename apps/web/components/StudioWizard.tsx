@@ -26,6 +26,7 @@ import {
   IconPlay,
   IconSliders,
   IconSparkles,
+  IconTrash,
   IconUpload,
 } from "./Icons";
 import { LookEditor } from "./LookEditor";
@@ -90,8 +91,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [sourceTab, setSourceTab] = useState<"file" | "link">("file");
   const [file, setFile] = useState<File | null>(null);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
   const [probedDuration, setProbedDuration] = useState<number>(60);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
   const [lang, setLang] = useState<"my" | "en">("my");
@@ -480,8 +483,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     return msg.startsWith("errors.") ? fallbackMessage : msg;
   }
 
+  useEffect(() => {
+    return () => {
+      if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
+    };
+  }, [filePreviewUrl]);
+
   async function handleSelectFile(nextFile: File | null) {
+    if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
     setFile(nextFile);
+    setFilePreviewUrl(nextFile ? URL.createObjectURL(nextFile) : null);
     setProgress(null);
     setActivePath(null);
     setErrorText(null);
@@ -688,6 +699,46 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       }
     }
     await apiFetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+    await loadJobs();
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleDeleteJob(id: string) {
+    setErrorText(null);
+    if (typeof localStorage !== "undefined") {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith("alice_upl:") && localStorage.getItem(k) === id) {
+            localStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    const res = await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    setJobs((prev) => prev.filter((j) => j.id !== id));
+    if (selectedJobEventsId === id) setSelectedJobEventsId(null);
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleCleanupFailedJobs() {
+    setErrorText(null);
+    setCleanupBusy(true);
+    const res = await apiFetch<{ deleted: number }>("/api/jobs/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ cleanupFailedCancelled: true }),
+    });
+    setCleanupBusy(false);
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
     await loadJobs();
     window.dispatchEvent(new Event("alice-auth-change"));
   }
@@ -937,11 +988,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 </label>
 
                 {file ? (
-                  <div className="studio-subcard flex items-center justify-between border-emerald-500/35 px-4 py-2.5 text-xs text-emerald-200">
-                    <span className="truncate font-medium">{file.name}</span>
-                    <span className="shrink-0 tabular-nums">
-                      {Math.round(file.size / 1024)} KB · ~{Math.round(probedDuration)}s
-                    </span>
+                  <div className="studio-subcard space-y-3 border-emerald-500/35 p-3.5 text-xs text-emerald-200">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium">{file.name}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {Math.round(file.size / 1024)} KB · ~{Math.round(probedDuration)}s
+                      </span>
+                    </div>
+                    {filePreviewUrl ? (
+                      <video
+                        src={filePreviewUrl}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="max-h-60 w-full rounded-xl bg-black object-contain"
+                      />
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -1492,9 +1554,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
       {/* Recent Jobs */}
       <section className="space-y-3">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">
-          {t["studio.recentJobs"]}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">
+            {t["studio.recentJobs"]}
+          </h2>
+          {jobs.some((j) => j.status === "FAILED" || j.status === "CANCELLED" || j.status === "EXPIRED") ? (
+            <button
+              type="button"
+              disabled={cleanupBusy}
+              onClick={() => void handleCleanupFailedJobs()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+            >
+              <IconTrash className="h-3 w-3" />
+              <span>{t["studio.cleanJobs"]}</span>
+            </button>
+          ) : null}
+        </div>
 
         {jobs.length === 0 ? (
           <div className="studio-subcard p-6 text-center text-sm text-white/50">
@@ -1692,8 +1767,29 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                       >
                         {t["studio.events"]}
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteJob(job.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1 text-xs text-rose-200 hover:bg-rose-500/15"
+                      >
+                        <IconTrash className="h-3 w-3" />
+                        <span>{t["common.delete"]}</span>
+                      </button>
                     </div>
                   </div>
+
+                  {job.status === "AWAITING_TRANSLATION" ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100">
+                      <span>{t["studio.manualWaitingBanner"]}</span>
+                      <a
+                        href={`/manual?job=${encodeURIComponent(job.id)}`}
+                        className="rounded-lg bg-amber-500 px-3 py-1 font-semibold text-black hover:bg-amber-400"
+                      >
+                        {t["nav.manual"]} →
+                      </a>
+                    </div>
+                  ) : null}
 
                   {job.status === "AWAITING_BROWSER_RENDER" ? (
                     <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
