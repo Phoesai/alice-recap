@@ -127,6 +127,27 @@ export type JobScriptData = {
   telegram?: TelegramJobRef;
 };
 
+type JobPrepCache = {
+  mode: string;
+  lang: string;
+  completedStages: string[];
+  durationSeconds?: number | null;
+  sourceLanguage?: string | null;
+  script?: JobScriptData | null;
+};
+
+async function readJobPrepCache(
+  store: typeof defaultStorage,
+  jobId: string,
+): Promise<JobPrepCache | null> {
+  try {
+    const buf = await store.readFile(`jobs/${jobId}/prep.json`);
+    return JSON.parse(buf.toString("utf8")) as JobPrepCache;
+  } catch {
+    return null;
+  }
+}
+
 async function synthesizeJobNarration(params: {
   jobId: string;
   mode: string;
@@ -601,6 +622,39 @@ export async function runStage(
       let probeResult;
       let resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;
 
+      const prep = await readJobPrepCache(store, job.id);
+      if (
+        job.sourceKind !== "LINK" &&
+        prep?.completedStages?.includes("probe") &&
+        (await store.stat(resolvedSourcePath))
+      ) {
+        const cachedDur = prep.durationSeconds ?? job.sourceSeconds ?? 60;
+        if (cachedDur > maxLenMin * 60) {
+          throw new ApiError(
+            "PLAN_LIMIT_VIDEO_LENGTH",
+            `Video exceeds your plan limit of ${maxLenMin} minutes.`,
+          );
+        }
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            sourcePath: resolvedSourcePath,
+            sourceSeconds: cachedDur,
+            progress: cumulativeProgress("probe", 1),
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "probe",
+            status: "RUNNING",
+            level: "info",
+            message: `Media pre-verified in Step 1/2 (${Math.round(cachedDur)}s)`,
+          },
+        });
+        return { nextStage: "extract", status: "RUNNING" };
+      }
+
       if (job.sourceKind === "LINK") {
         if (!job.sourceUrl) {
           throw new ApiError("LINK_UNREACHABLE", "Missing video URL.");
@@ -650,6 +704,24 @@ export async function runStage(
     case "extract": {
       const srcRel = job.sourcePath ?? `jobs/${job.id}/source.bin`;
       const audioRel = `jobs/${job.id}/audio.wav`;
+      const prep = await readJobPrepCache(store, job.id);
+      if (prep?.completedStages?.includes("extract") && (await store.stat(audioRel))) {
+        await db.job.update({
+          where: { id: job.id },
+          data: { progress: cumulativeProgress("extract", 1) },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "extract",
+            status: "RUNNING",
+            level: "info",
+            message: "16 kHz mono audio reused from Step 2 preparation",
+          },
+        });
+        return { nextStage: "transcribe", status: "RUNNING" };
+      }
+
       await media.extractAudio({
         sourceAbsPath: resolveSafeStoragePath(srcRel),
         outAudioAbsPath: resolveSafeStoragePath(audioRel),
@@ -675,6 +747,77 @@ export async function runStage(
     }
 
     case "transcribe": {
+      const prep = await readJobPrepCache(store, job.id);
+      if (
+        prep?.completedStages?.includes("transcribe") &&
+        prep.script?.segments &&
+        prep.script.segments.length > 0
+      ) {
+        const sttLang = prep.sourceLanguage ?? job.sourceLang ?? "en";
+        const preScript: JobScriptData = {
+          ...((job.script as JobScriptData | null) ?? {}),
+          sourceLanguage: sttLang,
+          segments: prep.script.segments,
+          ...(prep.script.sourceSegments ? { sourceSegments: prep.script.sourceSegments } : {}),
+          ...(prep.script.recap ? { recap: prep.script.recap } : {}),
+        };
+
+        if (job.mode === "MANUAL" && !prep.completedStages.includes("translate")) {
+          const draftSrt = segmentsToSrt(prep.script.segments, sttLang);
+          const srtRel = `jobs/${job.id}/subtitles.srt`;
+          await store.writeFile(srtRel, draftSrt);
+
+          assertValidTransition("RUNNING", "AWAITING_TRANSLATION");
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              status: "AWAITING_TRANSLATION",
+              stage: "translate",
+              progress: cumulativeProgress("transcribe", 1),
+              sourceLang: job.sourceLang ?? sttLang,
+              srtPath: srtRel,
+              script: preScript as object,
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "transcribe",
+              status: "AWAITING_TRANSLATION",
+              level: "info",
+              message: `Reused Step 2 transcript (${prep.script.segments.length} segments) — awaiting manual translation`,
+            },
+          });
+          return { nextStage: null, status: "AWAITING_TRANSLATION" };
+        }
+
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            progress: cumulativeProgress("transcribe", 1),
+            sourceLang: job.sourceLang ?? sttLang,
+            script: preScript as object,
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "transcribe",
+            status: "RUNNING",
+            level: "info",
+            message: `Reused Step 2 transcript (${prep.script.segments.length} segments)`,
+          },
+        });
+        const proCanDirect =
+          job.mode === "PRO" &&
+          !prep.completedStages.includes("translate") &&
+          (aiMock || Boolean(process.env.GEMINI_API_KEY?.trim()) || Boolean(opts?.deps?.ai));
+        return {
+          nextStage: proCanDirect ? "recap-script" : "translate",
+          status: "RUNNING",
+        };
+      }
+
       const audioBuf = await store.readFile(`jobs/${job.id}/audio.wav`);
       const userKeys =
         job.mode === "MANUAL"
@@ -786,6 +929,39 @@ export async function runStage(
     }
 
     case "translate": {
+      const prep = await readJobPrepCache(store, job.id);
+      if (
+        prep?.mode === job.mode &&
+        prep?.lang === job.lang &&
+        prep.completedStages?.includes("translate") &&
+        prep.script?.segments &&
+        prep.script.segments.length > 0
+      ) {
+        const nextScript: JobScriptData = {
+          ...((job.script as JobScriptData | null) ?? {}),
+          ...prep.script,
+        };
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            progress: cumulativeProgress("translate", 1),
+            script: nextScript as object,
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "translate",
+            status: "RUNNING",
+            level: "info",
+            message: `Reused Step 2/3 translation (${prep.script.segments.length} segments)`,
+          },
+        });
+        const nextStage: PipelineStage =
+          job.mode === "AI" || job.mode === "PRO" ? "recap-script" : "captions";
+        return { nextStage, status: "RUNNING" };
+      }
+
       const currentScript = (job.script as JobScriptData | null) ?? {};
       const segments: Segment[] = currentScript.segments ?? [];
       if (segments.length === 0) {
@@ -856,6 +1032,65 @@ export async function runStage(
 
     case "recap-script": {
       const currentScript = (job.script as JobScriptData | null) ?? {};
+      const prep = await readJobPrepCache(store, job.id);
+      if (
+        prep?.mode === job.mode &&
+        prep?.lang === job.lang &&
+        prep.completedStages?.includes("recap-script") &&
+        prep.script?.recap
+      ) {
+        const plan = prep.script.recap;
+        const nextScript: JobScriptData = {
+          ...currentScript,
+          ...prep.script,
+          recap: plan,
+        };
+        const shouldPauseForReview =
+          (job.mode === "AI" || job.mode === "PRO") && !currentScript.reviewed;
+
+        if (shouldPauseForReview) {
+          nextScript.reviewed = false;
+          assertValidTransition("RUNNING", "AWAITING_REVIEW");
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              status: "AWAITING_REVIEW",
+              stage: "tts",
+              progress: cumulativeProgress("recap-script", 1),
+              script: nextScript as object,
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "recap-script",
+              status: "AWAITING_REVIEW",
+              level: "info",
+              message: `Reused Step 2/3 script (${plan.keep.length} scenes) — awaiting script & credit review`,
+            },
+          });
+          return { nextStage: null, status: "AWAITING_REVIEW" };
+        }
+
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            progress: cumulativeProgress("recap-script", 1),
+            script: nextScript as object,
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "recap-script",
+            status: "RUNNING",
+            level: "info",
+            message: `Reused Step 2/3 script (${plan.keep.length} scenes)`,
+          },
+        });
+        return { nextStage: "tts", status: "RUNNING" };
+      }
+
       const sourceSegments = currentScript.sourceSegments ?? currentScript.segments ?? [];
       const durationSec = job.sourceSeconds ?? 60;
       const isPro = job.mode === "PRO";

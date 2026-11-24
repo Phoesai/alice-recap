@@ -32,6 +32,7 @@ function toPublicSource(s: LinkSourceRecord) {
     bytes: s.bytes,
     totalBytes: s.totalBytes ?? s.bytes,
     receivedBytes: s.receivedBytes ?? s.bytes ?? 0,
+    uploadedRanges: s.uploadedRanges ?? [],
     format: s.format,
     errorCode: s.errorCode,
     errorMessage: s.errorMessage,

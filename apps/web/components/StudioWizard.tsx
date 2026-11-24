@@ -105,6 +105,22 @@ type PreparedSource = {
   errorMessage: string | null;
 };
 
+type SourcePrepState = {
+  sourceId: string;
+  mode: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
+  lang: "my" | "en";
+  status: "IDLE" | "RUNNING" | "READY" | "FAILED";
+  stage: string;
+  completedStages: string[];
+  durationSeconds: number | null;
+  sourceLanguage: string | null;
+  lineCount: number;
+  sampleCaption: string | null;
+  hasSrt: boolean;
+  errorCode: string | null;
+  errorMessage: string | null;
+};
+
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
 const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO"] as const;
 
@@ -125,6 +141,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     title: string | null;
   } | null>(null);
   const [preparedSource, setPreparedSource] = useState<PreparedSource | null>(null);
+  const [sourcePrep, setSourcePrep] = useState<SourcePrepState | null>(null);
+  const lastPrepKeyRef = useRef<string | null>(null);
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
   const [lang, setLang] = useState<"my" | "en">("my");
@@ -323,6 +341,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           setSourceTab(picked.kind === "UPLOAD" ? "file" : "link");
           if (picked.durationSeconds) setProbedDuration(picked.durationSeconds);
           setDraftRestored(true);
+          if (picked.status === "READY") {
+            void apiFetch<{ prep: SourcePrepState | null }>(
+              `/api/sources/${encodeURIComponent(picked.sourceId)}/prepare`,
+            ).then((prepRes) => {
+              if (prepRes.ok && prepRes.data.prep) {
+                setSourcePrep(prepRes.data.prep);
+                lastPrepKeyRef.current = `${picked.sourceId}:${prepRes.data.prep.mode}:${prepRes.data.prep.lang}`;
+              }
+            });
+          }
         });
       }
       if (urlJob) {
@@ -422,6 +450,56 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preparedSource?.sourceId, preparedSource?.status]);
+
+  const triggerSourcePrep = useCallback(
+    async (
+      srcId: string,
+      prepMode: "MANUAL" | "SUBTITLE" | "AI" | "PRO",
+      prepLang: "my" | "en",
+      retry = false,
+    ) => {
+      const key = `${srcId}:${prepMode}:${prepLang}`;
+      if (!retry && lastPrepKeyRef.current === key) return;
+      lastPrepKeyRef.current = key;
+      const res = await apiFetch<{ prep: SourcePrepState | null }>(
+        `/api/sources/${encodeURIComponent(srcId)}/prepare`,
+        {
+          method: "POST",
+          body: JSON.stringify({ mode: prepMode, lang: prepLang, retry }),
+        },
+      );
+      if (res.ok && res.data.prep) {
+        setSourcePrep(res.data.prep);
+      } else if (!res.ok) {
+        lastPrepKeyRef.current = null;
+      }
+    },
+    [],
+  );
+
+  // Step 2/3 automatic background preparation once Step 1 source is READY
+  useEffect(() => {
+    if (preparedSource?.status !== "READY" || step < 2) return;
+    const timer = setTimeout(() => {
+      void triggerSourcePrep(preparedSource.sourceId, mode, lang);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [preparedSource?.sourceId, preparedSource?.status, step, mode, lang, triggerSourcePrep]);
+
+  // Poll Step 2/3 background preparation status while RUNNING
+  useEffect(() => {
+    if (!preparedSource?.sourceId || sourcePrep?.status !== "RUNNING") return;
+    const timer = setInterval(() => {
+      void apiFetch<{ prep: SourcePrepState | null }>(
+        `/api/sources/${encodeURIComponent(preparedSource.sourceId)}/prepare`,
+      ).then((res) => {
+        if (res.ok && res.data.prep) {
+          setSourcePrep(res.data.prep);
+        }
+      });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [preparedSource?.sourceId, sourcePrep?.status]);
 
   useEffect(() => {
     void (async () => {
@@ -707,6 +785,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         { method: "DELETE" },
       );
       setPreparedSource(null);
+      setSourcePrep(null);
+      lastPrepKeyRef.current = null;
     }
 
     setFile(nextFile);
@@ -776,6 +856,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setLinkInspect(null);
     setLinkInspecting(false);
     setPreparedSource(null);
+    setSourcePrep(null);
+    lastPrepKeyRef.current = null;
     setActiveJobId(null);
     setRerenderJob(null);
     setReviewJob(null);
@@ -852,6 +934,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setProgress(null);
     setActivePath(null);
     setPreparedSource(null);
+    setSourcePrep(null);
+    lastPrepKeyRef.current = null;
     setLinkInspect(null);
     setErrorText(null);
     setInfoText(null);
@@ -989,6 +1073,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setLinkUrl("");
     setLinkInspect(null);
     setPreparedSource(null);
+    setSourcePrep(null);
+    lastPrepKeyRef.current = null;
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
     await loadJobs();
@@ -1330,6 +1416,73 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     return 0;
   }, [progress, preparedSource]);
 
+  const prepStatusBanner =
+    preparedSource?.status === "READY" && sourcePrep ? (
+      <div className="studio-subcard space-y-2 border-white/15 p-3.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {sourcePrep.status === "RUNNING" ? (
+              <IconSparkles className="h-4 w-4 animate-spin text-rose-400" />
+            ) : sourcePrep.status === "FAILED" ? (
+              <IconAlert className="h-4 w-4 text-rose-400" />
+            ) : (
+              <IconCheck className="h-4 w-4 text-emerald-400" />
+            )}
+            <span className="font-medium text-white">
+              {sourcePrep.status === "RUNNING"
+                ? translate(locale, "studio.prepRunning", {
+                    stage: translate(locale, `studio.stage.${sourcePrep.stage}`).startsWith("studio.stage.")
+                      ? sourcePrep.stage
+                      : translate(locale, `studio.stage.${sourcePrep.stage}`),
+                  })
+                : sourcePrep.status === "FAILED"
+                  ? translate(locale, "studio.prepFailed", { stage: sourcePrep.stage })
+                  : sourcePrep.lineCount > 0
+                    ? translate(locale, "studio.prepReady", { count: sourcePrep.lineCount })
+                    : t["studio.prepAudioReady"]}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {sourcePrep.hasSrt ? (
+              <a
+                href={`/api/sources/${encodeURIComponent(preparedSource.sourceId)}/prepare?download=srt`}
+                className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+              >
+                <IconDownload className="h-3.5 w-3.5 text-emerald-400" />
+                {t["studio.prepDownloadSrt"]}
+              </a>
+            ) : null}
+            {sourcePrep.status === "FAILED" ? (
+              <button
+                type="button"
+                onClick={() =>
+                  void triggerSourcePrep(preparedSource.sourceId, mode, lang, true)
+                }
+                className="studio-btn-primary !px-2.5 !py-1 !text-[11px]"
+              >
+                {t["studio.prepResumeBtn"]}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {sourcePrep.completedStages.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5 text-[10px]">
+            {sourcePrep.completedStages.map((st) => (
+              <span
+                key={st}
+                className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-200"
+              >
+                ✓ {st}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {sourcePrep.status === "FAILED" && sourcePrep.errorMessage ? (
+          <p className="text-[11px] text-rose-300">{sourcePrep.errorMessage}</p>
+        ) : null}
+      </div>
+    ) : null;
+
   return (
     <div className="space-y-8">
       {isInAppBrowser ? (
@@ -1437,15 +1590,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </div>
         ) : null}
 
-        {/* Persistent Step 1 Video Preview + background upload progress across Steps 2–5 */}
-        {step !== 1 && (persistentPreviewUrl || persistentPreviewTitle || uploading || extracting) ? (
-          <div className="studio-subcard space-y-2 border-emerald-500/25 p-3 text-xs">
+        {/* Compact Source Status Strip on Steps 2, 3, and 5 (hidden on Step 1 & Step 4) */}
+        {step !== 1 && step !== 4 && (persistentPreviewTitle || uploading || extracting) ? (
+          <div className="studio-subcard space-y-2 border-emerald-500/25 px-3.5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 text-white/75">
               <span className="flex items-center gap-2 truncate font-medium text-emerald-200">
                 <IconFilm className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <span className="truncate">
-                  {t["studio.sourcePreviewTitle"]}: {persistentPreviewTitle}
-                </span>
+                <span className="truncate">{persistentPreviewTitle}</span>
                 {uploading ? (
                   <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] text-rose-200 tabular-nums">
                     {displayUploadPct}%
@@ -1474,19 +1625,6 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 </div>
                 <p className="text-[11px] text-white/55">{t["studio.fileUploadingBackground"]}</p>
               </div>
-            ) : null}
-            {persistentPreviewUrl ? (
-              preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl ? (
-                <audio src={persistentPreviewUrl} controls className="h-10 w-full" />
-              ) : (
-                <video
-                  src={persistentPreviewUrl}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="max-h-44 w-full rounded-xl bg-black object-contain"
-                />
-              )
             ) : null}
           </div>
         ) : null}
@@ -1901,6 +2039,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 );
               })}
             </div>
+            {prepStatusBanner}
           </div>
         ) : null}
 
@@ -1994,6 +2133,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 ) : null}
               </div>
             ) : null}
+            {prepStatusBanner}
           </div>
         ) : null}
 
@@ -2008,6 +2148,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               fonts={fonts}
               mode={mode}
               previewThumbUrl={previewThumbUrl}
+              previewVideoUrl={
+                preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl
+                  ? null
+                  : persistentPreviewUrl
+              }
+              sampleCaptionText={sourcePrep?.sampleCaption}
             />
             <div>
               <button
@@ -2024,6 +2170,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         {/* STEP 5: Export */}
         {step === 5 ? (
           <div className="space-y-4">
+            {prepStatusBanner}
             <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-5">
               <div>
                 <span className="text-white/50">{t["studio.modeLabel"]}</span>

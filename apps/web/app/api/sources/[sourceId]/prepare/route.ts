@@ -1,0 +1,86 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { ApiError } from "@alice/core/errors";
+import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { verifyCsrf } from "@/lib/csrf";
+import { jsonError } from "@/lib/http";
+import {
+  readSourcePrep,
+  readSourcePrepSrt,
+  startSourcePrep,
+  toPublicPrep,
+} from "@/lib/source-prep";
+
+export const dynamic = "force-dynamic";
+
+const prepareSchema = z.object({
+  mode: z.enum(["MANUAL", "SUBTITLE", "AI", "PRO"]),
+  lang: z.enum(["my", "en"]).default("my"),
+  retry: z.boolean().optional(),
+});
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ sourceId: string }> },
+) {
+  try {
+    const ctx = await requireAuth(request);
+    const { sourceId } = await context.params;
+
+    if (request.nextUrl.searchParams.get("download") === "srt") {
+      const srt = await readSourcePrepSrt(ctx.user.id, sourceId);
+      if (!srt) {
+        throw new ApiError("NOT_FOUND", "Prepared subtitle file is not ready yet.");
+      }
+      const safeName = srt.fileName.replace(/["\r\n]/g, "_");
+      return new NextResponse(srt.srtText, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-subrip; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${safeName}"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    const prep = await readSourcePrep(ctx.user.id, sourceId);
+    return NextResponse.json(
+      { prep: toPublicPrep(prep) },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (err) {
+    return jsonError(err);
+  }
+}
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ sourceId: string }> },
+) {
+  try {
+    verifyCsrf(request);
+    const ctx = await requireAuth(request);
+    await requireNotMaintenance();
+    const { sourceId } = await context.params;
+
+    const parsed = prepareSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      throw new ApiError("VALIDATION_FAILED", "Invalid preparation parameters.");
+    }
+
+    const prep = await startSourcePrep({
+      userId: ctx.user.id,
+      sourceId,
+      mode: parsed.data.mode,
+      lang: parsed.data.lang,
+      forceRetry: parsed.data.retry,
+    });
+
+    return NextResponse.json(
+      { prep: toPublicPrep(prep) },
+      { status: prep.status === "READY" ? 200 : 202, headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (err) {
+    return jsonError(err);
+  }
+}

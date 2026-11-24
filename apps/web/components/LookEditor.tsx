@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Locale } from "@alice/core/i18n";
 import {
   BGM_PRESETS,
@@ -48,6 +48,8 @@ export function LookEditor({
   compact = false,
   mode,
   previewThumbUrl,
+  previewVideoUrl,
+  sampleCaptionText,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -57,12 +59,20 @@ export function LookEditor({
   compact?: boolean;
   mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
   previewThumbUrl?: string | null;
+  previewVideoUrl?: string | null;
+  sampleCaptionText?: string | null;
 }) {
   const t = dictionary(locale);
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
   const [draggingCaption, setDraggingCaption] = useState(false);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewMuted, setPreviewMuted] = useState(true);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
   const previewFrameRef = useRef<HTMLDivElement | null>(null);
+  const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+  const bgVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const fontList =
     fonts && fonts.length > 0
@@ -88,12 +98,57 @@ export function LookEditor({
   };
 
   const sampleImgSrc = previewThumbUrl || "/demo/scene-1.jpg";
-  const sampleTextRaw = SAMPLE_CAPTION_BY_LANG[lang] ?? SAMPLE_CAPTION_BY_LANG.my!;
+  const sampleTextRaw =
+    sampleCaptionText?.trim() || SAMPLE_CAPTION_BY_LANG[lang] || SAMPLE_CAPTION_BY_LANG.my!;
   const sampleText = look.captionStyle.uppercase ? sampleTextRaw.toUpperCase() : sampleTextRaw;
   const previewFontPx = Math.max(
     11,
     Math.round((isPosterBg ? 12 : 16) * (look.captionStyle.size / 100)),
   );
+
+  useEffect(() => {
+    if (mainVideoRef.current) {
+      mainVideoRef.current.playbackRate = look.speed;
+    }
+    if (bgVideoRef.current) {
+      bgVideoRef.current.playbackRate = look.speed;
+    }
+  }, [look.speed, previewVideoUrl, isPosterBg, isBlurFill]);
+
+  useEffect(() => {
+    setPreviewPlaying(false);
+    setVideoTime(0);
+  }, [previewVideoUrl]);
+
+  function togglePreviewPlayback() {
+    const main = mainVideoRef.current;
+    if (!main) return;
+    if (main.paused) {
+      void main.play().catch(() => {});
+      if (bgVideoRef.current) {
+        bgVideoRef.current.currentTime = main.currentTime;
+        void bgVideoRef.current.play().catch(() => {});
+      }
+      setPreviewPlaying(true);
+    } else {
+      main.pause();
+      bgVideoRef.current?.pause();
+      setPreviewPlaying(false);
+    }
+  }
+
+  function seekPreviewVideo(nextSec: number) {
+    setVideoTime(nextSec);
+    if (mainVideoRef.current) mainVideoRef.current.currentTime = nextSec;
+    if (bgVideoRef.current) bgVideoRef.current.currentTime = nextSec;
+  }
+
+  function fmtMediaSec(sec: number): string {
+    const whole = Math.max(0, Math.floor(sec));
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
 
   const activeVerticalPct =
     typeof look.captionStyle.verticalPct === "number"
@@ -911,6 +966,16 @@ export function LookEditor({
                     alt="Poster Background"
                     className="h-full w-full object-cover"
                   />
+                ) : previewVideoUrl ? (
+                  <video
+                    ref={bgVideoRef}
+                    src={previewVideoUrl}
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
+                    className="h-full w-full object-cover opacity-85"
+                  />
                 ) : (
                   <img
                     src={sampleImgSrc}
@@ -955,20 +1020,44 @@ export function LookEditor({
               ) : null}
 
               <div className="pointer-events-none absolute inset-x-0 top-1/2 z-10 aspect-video -translate-y-1/2 overflow-hidden border-y border-white/15 bg-black">
-                <img
-                  src={sampleImgSrc}
-                  alt="Middle Clip"
-                  className="h-full w-full object-cover transition-transform duration-150"
-                  style={{
-                    transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
-                    filter:
-                      fb.clipGrade === "noir_bw"
-                        ? "grayscale(1) contrast(1.18)"
-                        : fb.clipGrade === "cinematic"
-                          ? "contrast(1.1) saturate(1.15)"
-                          : undefined,
-                  }}
-                />
+                {previewVideoUrl ? (
+                  <video
+                    ref={mainVideoRef}
+                    src={previewVideoUrl}
+                    muted={previewMuted}
+                    loop
+                    playsInline
+                    preload="metadata"
+                    onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+                    onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
+                    onEnded={() => setPreviewPlaying(false)}
+                    className="h-full w-full object-cover transition-transform duration-150"
+                    style={{
+                      transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
+                      filter:
+                        fb.clipGrade === "noir_bw"
+                          ? "grayscale(1) contrast(1.18)"
+                          : fb.clipGrade === "cinematic"
+                            ? "contrast(1.1) saturate(1.15)"
+                            : undefined,
+                    }}
+                  />
+                ) : (
+                  <img
+                    src={sampleImgSrc}
+                    alt="Middle Clip"
+                    className="h-full w-full object-cover transition-transform duration-150"
+                    style={{
+                      transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
+                      filter:
+                        fb.clipGrade === "noir_bw"
+                          ? "grayscale(1) contrast(1.18)"
+                          : fb.clipGrade === "cinematic"
+                            ? "contrast(1.1) saturate(1.15)"
+                            : undefined,
+                    }}
+                  />
+                )}
                 {look.logo.enabled || look.watermark ? (
                   <span className="absolute bottom-1 right-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold text-white/85">
                     {look.logo.text.trim() || "ALICE"}
@@ -978,29 +1067,78 @@ export function LookEditor({
             </>
           ) : isBlurFill ? (
             <>
-              <img
-                src={sampleImgSrc}
-                alt="Blurred Backdrop"
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-all duration-150"
-                style={{
-                  filter: `blur(${Math.max(2, Math.min(18, Math.round(blurStrength / 2)))}px)`,
-                }}
-              />
+              {previewVideoUrl ? (
+                <video
+                  ref={bgVideoRef}
+                  src={previewVideoUrl}
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-all duration-150"
+                  style={{
+                    filter: `blur(${Math.max(2, Math.min(18, Math.round(blurStrength / 2)))}px)`,
+                  }}
+                />
+              ) : (
+                <img
+                  src={sampleImgSrc}
+                  alt="Blurred Backdrop"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-all duration-150"
+                  style={{
+                    filter: `blur(${Math.max(2, Math.min(18, Math.round(blurStrength / 2)))}px)`,
+                  }}
+                />
+              )}
               <div
                 className="pointer-events-none absolute inset-0 bg-black"
                 style={{ opacity: Math.min(0.65, Math.max(0.1, frameDim)) }}
               />
               <div className="pointer-events-none relative z-10 flex h-full w-full items-center justify-center">
-                <img
-                  src={sampleImgSrc}
-                  alt="Movie Preview Frame"
-                  className="max-h-full w-full object-contain transition-transform duration-150"
-                  style={{
-                    transform: `scaleX(${look.mirror ? -1 : 1})`,
-                  }}
-                />
+                {previewVideoUrl ? (
+                  <video
+                    ref={mainVideoRef}
+                    src={previewVideoUrl}
+                    muted={previewMuted}
+                    loop
+                    playsInline
+                    preload="metadata"
+                    onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+                    onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
+                    onEnded={() => setPreviewPlaying(false)}
+                    className="max-h-full w-full object-contain transition-transform duration-150"
+                    style={{
+                      transform: `scaleX(${look.mirror ? -1 : 1})`,
+                    }}
+                  />
+                ) : (
+                  <img
+                    src={sampleImgSrc}
+                    alt="Movie Preview Frame"
+                    className="max-h-full w-full object-contain transition-transform duration-150"
+                    style={{
+                      transform: `scaleX(${look.mirror ? -1 : 1})`,
+                    }}
+                  />
+                )}
               </div>
             </>
+          ) : previewVideoUrl ? (
+            <video
+              ref={mainVideoRef}
+              src={previewVideoUrl}
+              muted={previewMuted}
+              loop
+              playsInline
+              preload="metadata"
+              onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+              onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
+              onEnded={() => setPreviewPlaying(false)}
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-150"
+              style={{
+                transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
+              }}
+            />
           ) : (
             <img
               src={sampleImgSrc}
@@ -1062,6 +1200,38 @@ export function LookEditor({
             ↕ Y: {activeVerticalPct}%
           </div>
         </div>
+
+        {previewVideoUrl ? (
+          <div className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-black/45 px-3 py-1.5 text-xs">
+            <button
+              type="button"
+              onClick={togglePreviewPlayback}
+              className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:border-rose-400/60"
+            >
+              {previewPlaying ? "⏸ Pause" : "▶ Play"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewMuted((m) => !m)}
+              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/80 hover:border-white/30"
+              title={previewMuted ? "Unmute" : "Mute"}
+            >
+              {previewMuted ? "🔇" : "🔊"}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, Math.floor(videoDuration || 100))}
+              step={1}
+              value={Math.min(Math.floor(videoTime), Math.floor(videoDuration || 100))}
+              onChange={(e) => seekPreviewVideo(Number(e.target.value))}
+              className="flex-1 accent-rose-500"
+            />
+            <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/65">
+              {fmtMediaSec(videoTime)} / {fmtMediaSec(videoDuration)}
+            </span>
+          </div>
+        ) : null}
 
         <p className="text-center text-[11px] font-medium text-rose-300/90">
           {t["look.dragHint"]}

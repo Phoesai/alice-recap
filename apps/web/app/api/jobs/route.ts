@@ -19,6 +19,7 @@ import {
   readLinkSource,
   type LinkSourceRecord,
 } from "@/lib/link-sources";
+import { copySourcePrepToJob } from "@/lib/source-prep";
 import { enqueuePipelineStart } from "@/lib/queue";
 import { randomToken } from "@/lib/session";
 import { resolveSafeStoragePath } from "@/lib/storage";
@@ -276,6 +277,22 @@ export async function POST(request: NextRequest) {
         await fs.rename(preparedAbsPath, targetAbs);
       } catch {
         await fs.copyFile(preparedAbsPath, targetAbs);
+      }
+      const copied = await copySourcePrepToJob({
+        userId: ctx.user.id,
+        sourceId: prepared.sourceId,
+        jobId: job.id,
+        mode: job.mode,
+        lang: job.lang,
+      }).catch(() => null);
+      if (copied?.srtPath) {
+        await prisma.job.update({
+          where: { id: job.id },
+          data: {
+            srtPath: copied.srtPath,
+            ...(copied.script ? { script: copied.script as object } : {}),
+          },
+        }).catch(() => {});
       }
       await deleteLinkSource(ctx.user.id, prepared.sourceId);
       await enqueuePipelineStart(job.id, "probe");

@@ -1,5 +1,9 @@
 import type { Look } from "@alice/core/look";
-import { CLIENT_CHUNK_SIZE, FAST_UPLOAD_CHUNK_SIZE } from "@alice/core/upload";
+import {
+  CLIENT_CHUNK_SIZE,
+  FAST_UPLOAD_CHUNK_SIZE,
+  FAST_UPLOAD_CONCURRENCY,
+} from "@alice/core/upload";
 import { CSRF_COOKIE, CSRF_HEADER } from "@/lib/session";
 
 export type UploadProgress = {
@@ -432,8 +436,35 @@ export type PreparedUploadSource = {
   bytes: number | null;
   totalBytes: number | null;
   receivedBytes: number;
+  uploadedRanges?: Array<[number, number]>;
   format: string | null;
 };
+
+function computeMissingChunkParts(
+  total: number,
+  chunkSize: number,
+  uploadedRanges: Array<[number, number]> | undefined,
+): Array<{ start: number; end: number }> {
+  const ranges = (uploadedRanges ?? []).slice().sort((a, b) => a[0] - b[0]);
+  const gaps: Array<[number, number]> = [];
+  let cursor = 0;
+  for (const [s, e] of ranges) {
+    if (s > cursor) gaps.push([cursor, Math.min(total, s)]);
+    if (e > cursor) cursor = Math.min(total, e);
+  }
+  if (cursor < total) gaps.push([cursor, total]);
+
+  const chunks: Array<{ start: number; end: number }> = [];
+  for (const [gs, ge] of gaps) {
+    let pos = gs;
+    while (pos < ge) {
+      const end = Math.min(ge, pos + chunkSize);
+      chunks.push({ start: pos, end });
+      pos = end;
+    }
+  }
+  return chunks;
+}
 
 export async function uploadSourcePrepared(params: {
   sourceMeta: { name: string; size: number; lastModified: number };
@@ -441,6 +472,7 @@ export async function uploadSourcePrepared(params: {
   sourceKind: "VIDEO" | "AUDIO";
   durationSeconds?: number;
   chunkSize?: number;
+  concurrency?: number;
   onSourceInit?: (source: PreparedUploadSource) => void;
   onProgress?: (progress: {
     sourceId: string;
@@ -503,178 +535,219 @@ export async function uploadSourcePrepared(params: {
 
   let source = initJson.source;
   const chunkSize = params.chunkSize ?? initJson.chunkSize ?? FAST_UPLOAD_CHUNK_SIZE;
-  let received = source.receivedBytes ?? 0;
+  const concurrency = Math.max(
+    1,
+    params.concurrency ?? (params.fetchImpl ? 1 : FAST_UPLOAD_CONCURRENCY),
+  );
+
+  let completedBytes = source.receivedBytes ?? 0;
+  const inFlightBytes = new Map<number, number>();
+  let maxReported = completedBytes;
+
+  const emitProgress = (retrying?: boolean) => {
+    let inflight = 0;
+    for (const v of inFlightBytes.values()) inflight += v;
+    const current = Math.min(total, Math.max(maxReported, completedBytes + inflight));
+    maxReported = current;
+    params.onProgress?.({
+      sourceId: source.sourceId,
+      received: current,
+      total,
+      percent: total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0,
+      retrying,
+    });
+  };
 
   params.onSourceInit?.(source);
-  params.onProgress?.({
-    sourceId: source.sourceId,
-    received,
-    total,
-    percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
-  });
+  emitProgress();
 
   if (source.status === "READY") {
     return source;
   }
 
-  let retries = 0;
+  const initialRanges =
+    source.uploadedRanges && source.uploadedRanges.length > 0
+      ? source.uploadedRanges
+      : completedBytes > 0
+        ? ([[0, completedBytes]] as Array<[number, number]>)
+        : [];
+  const queue = computeMissingChunkParts(total, chunkSize, initialRanges);
 
-  while (received < total) {
-    if (params.signal?.aborted) {
-      throw new DOMException("Upload aborted", "AbortError");
-    }
-
-    const end = Math.min(total, received + chunkSize);
-    const slice = params.payload.slice(received, end);
-    const activeCsrf = await csrfToken();
-    const putUrl = `/api/sources/upload/${encodeURIComponent(source.sourceId)}?offset=${received}`;
-
-    let status = 0;
-    let bodyText = "";
-    let networkErr: unknown = null;
-
-    try {
-      if (params.fetchImpl || typeof XMLHttpRequest === "undefined") {
-        const res = await fetchFn(putUrl, {
-          method: "PUT",
-          signal: params.signal,
-          headers: {
-            "Content-Type": "application/octet-stream",
-            [CSRF_HEADER]: activeCsrf,
-          },
-          body: slice,
-        });
-        status = res.status;
-        bodyText = await res.text().catch(() => "");
-      } else {
-        const res = await uploadChunkWithXhr({
-          url: putUrl,
-          csrf: activeCsrf,
-          chunk: slice,
-          signal: params.signal,
-          onProgress: (loadedBytes) => {
-            const current = Math.min(total, received + loadedBytes);
-            params.onProgress?.({
-              sourceId: source.sourceId,
-              received: current,
-              total,
-              percent: total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0,
-            });
-          },
-        });
-        status = res.status;
-        bodyText = res.bodyText;
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      if (err instanceof Error && err.name === "AbortError") throw err;
-      networkErr = err;
-    }
-
-    if (networkErr === null && status >= 200 && status < 300) {
-      retries = 0;
-      const body = (bodyText ? JSON.parse(bodyText) : {}) as {
-        received?: number;
-        status?: string;
-        source?: PreparedUploadSource;
-      };
-      received = typeof body.received === "number" ? body.received : end;
-      if (body.source) {
-        source = body.source;
-      }
-      params.onProgress?.({
-        sourceId: source.sourceId,
-        received,
-        total,
-        percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 100,
-      });
-      if (source.status === "READY") {
-        return source;
-      }
-      continue;
-    }
-
-    if (networkErr === null && status === 409) {
-      let conflict: { received?: number; code?: string; error?: string } = {};
-      try {
-        conflict = bodyText ? JSON.parse(bodyText) : {};
-      } catch {
-        conflict = {};
-      }
-      if (typeof conflict.received === "number") {
-        received = conflict.received;
-        params.onProgress?.({
-          sourceId: source.sourceId,
-          received,
-          total,
-          percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
-          retrying: true,
-        });
-        retries += 1;
-        if (retries > 6) {
-          throw new UploadClientError("UPLOAD_OFFSET_CONFLICT", "Upload offset conflict persisted.", 409);
-        }
-        continue;
-      }
-      throw new UploadClientError(
-        conflict.code ?? "JOB_NOT_READY",
-        conflict.error ?? "Upload state conflict",
-        409,
-      );
-    }
-
-    const transient =
-      networkErr !== null || status >= 500 || status === 408 || status === 429 || status === 0;
-
-    if (!transient) {
-      let errJson: { code?: string; error?: string; details?: Record<string, unknown> } = {};
-      try {
-        errJson = bodyText ? JSON.parse(bodyText) : {};
-      } catch {
-        errJson = {};
-      }
-      throw new UploadClientError(
-        errJson.code ?? "INTERNAL",
-        errJson.error ?? `Upload failed (HTTP ${status})`,
-        status,
-        errJson.details,
-      );
-    }
-
-    if (retries >= 6) {
-      throw new UploadClientError("UPLOAD_INCOMPLETE", "Upload failed after retries.", status || 503);
-    }
-
-    const delayMs = Math.min(8000, 800 * 2 ** retries);
-    retries += 1;
-    params.onProgress?.({
-      sourceId: source.sourceId,
-      received,
-      total,
-      percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
-      retrying: true,
-    });
-    await sleep(delayMs);
-
-    const syncRes = await fetchFn(
-      `/api/sources/upload/${encodeURIComponent(source.sourceId)}`,
-      { cache: "no-store" },
-    ).catch(() => null);
-    if (syncRes?.ok) {
-      const syncJson = (await syncRes.json()) as { source?: PreparedUploadSource };
-      if (syncJson.source) {
-        source = syncJson.source;
-        if (typeof syncJson.source.receivedBytes === "number") {
-          received = syncJson.source.receivedBytes;
-        }
-        if (syncJson.source.status === "READY") {
-          return syncJson.source;
-        }
-      }
-    }
+  // Upload chunk 0 first when starting from scratch so invalid file formats fail fast
+  let firstChunk: { start: number; end: number } | undefined;
+  if (queue.length > 1 && queue[0]?.start === 0) {
+    firstChunk = queue.shift();
   }
 
-  // Final status fetch if loop ended exactly on total without source returned
+  let queueIndex = 0;
+  let fatalError: unknown = null;
+  let readySource: PreparedUploadSource | null = null;
+
+  const uploadSinglePart = async (part: { start: number; end: number }) => {
+    let retries = 0;
+    const partSize = part.end - part.start;
+    const slice = params.payload.slice(part.start, part.end);
+
+    while (true) {
+      if (fatalError) return;
+      if (params.signal?.aborted) {
+        throw new DOMException("Upload aborted", "AbortError");
+      }
+
+      const activeCsrf = await csrfToken();
+      const putUrl = `/api/sources/upload/${encodeURIComponent(source.sourceId)}?offset=${part.start}`;
+
+      let status = 0;
+      let bodyText = "";
+      let networkErr: unknown = null;
+
+      try {
+        if (params.fetchImpl || typeof XMLHttpRequest === "undefined") {
+          const res = await fetchFn(putUrl, {
+            method: "PUT",
+            signal: params.signal,
+            headers: {
+              "Content-Type": "application/octet-stream",
+              [CSRF_HEADER]: activeCsrf,
+            },
+            body: slice,
+          });
+          status = res.status;
+          bodyText = await res.text().catch(() => "");
+        } else {
+          const res = await uploadChunkWithXhr({
+            url: putUrl,
+            csrf: activeCsrf,
+            chunk: slice,
+            signal: params.signal,
+            onProgress: (loadedBytes) => {
+              inFlightBytes.set(part.start, Math.min(partSize, loadedBytes));
+              emitProgress();
+            },
+          });
+          status = res.status;
+          bodyText = res.bodyText;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        if (err instanceof Error && err.name === "AbortError") throw err;
+        networkErr = err;
+      }
+
+      if (networkErr === null && status >= 200 && status < 300) {
+        inFlightBytes.delete(part.start);
+        const body = (bodyText ? JSON.parse(bodyText) : {}) as {
+          received?: number;
+          status?: string;
+          source?: PreparedUploadSource;
+        };
+        if (typeof body.received === "number" && body.received > completedBytes) {
+          completedBytes = body.received;
+        } else {
+          completedBytes = Math.min(total, completedBytes + partSize);
+        }
+        if (body.source) {
+          source = body.source;
+          if (body.source.status === "READY") {
+            readySource = body.source;
+          }
+        }
+        emitProgress();
+        return;
+      }
+
+      if (networkErr === null && status === 409) {
+        let conflict: { received?: number; code?: string; error?: string } = {};
+        try {
+          conflict = bodyText ? JSON.parse(bodyText) : {};
+        } catch {
+          conflict = {};
+        }
+        if (typeof conflict.received === "number") {
+          inFlightBytes.delete(part.start);
+          retries += 1;
+          if (retries > 6) {
+            throw new UploadClientError(
+              "UPLOAD_OFFSET_CONFLICT",
+              "Upload offset conflict persisted.",
+              409,
+            );
+          }
+          emitProgress(true);
+          continue;
+        }
+        throw new UploadClientError(
+          conflict.code ?? "JOB_NOT_READY",
+          conflict.error ?? "Upload state conflict",
+          409,
+        );
+      }
+
+      const transient =
+        networkErr !== null || status >= 500 || status === 408 || status === 429 || status === 0;
+
+      if (!transient) {
+        let errJson: { code?: string; error?: string; details?: Record<string, unknown> } = {};
+        try {
+          errJson = bodyText ? JSON.parse(bodyText) : {};
+        } catch {
+          errJson = {};
+        }
+        throw new UploadClientError(
+          errJson.code ?? "INTERNAL",
+          errJson.error ?? `Upload failed (HTTP ${status})`,
+          status,
+          errJson.details,
+        );
+      }
+
+      if (retries >= 6) {
+        throw new UploadClientError(
+          "UPLOAD_INCOMPLETE",
+          "Upload failed after retries.",
+          status || 503,
+        );
+      }
+
+      inFlightBytes.delete(part.start);
+      const delayMs = Math.min(8000, 800 * 2 ** retries);
+      retries += 1;
+      emitProgress(true);
+      await sleep(delayMs);
+    }
+  };
+
+  if (firstChunk) {
+    await uploadSinglePart(firstChunk);
+  }
+
+  const workerCount = Math.min(concurrency, Math.max(1, queue.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!fatalError) {
+        const idx = queueIndex;
+        queueIndex += 1;
+        const part = queue[idx];
+        if (!part) return;
+        try {
+          await uploadSinglePart(part);
+        } catch (err) {
+          fatalError = err;
+          return;
+        }
+      }
+    }),
+  );
+
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  if (readySource) {
+    return readySource;
+  }
+
+  // Final status fetch if last worker completed before source was attached
   const finalRes = await fetchFn(
     `/api/sources/upload/${encodeURIComponent(source.sourceId)}`,
     { cache: "no-store" },

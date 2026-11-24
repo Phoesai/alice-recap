@@ -24,6 +24,7 @@ export type LinkSourceRecord = {
   bytes: number | null;
   totalBytes?: number | null;
   receivedBytes?: number | null;
+  uploadedRanges?: Array<[number, number]>;
   lastModified?: number | null;
   format: string | null;
   errorCode: string | null;
@@ -48,6 +49,34 @@ function withSourceWriteLock<T>(sourceId: string, fn: () => Promise<T>): Promise
   return next;
 }
 
+export function mergeRanges(
+  existing: Array<[number, number]>,
+  added: [number, number],
+): Array<[number, number]> {
+  if (added[1] <= added[0]) return existing;
+  const all = [...existing, added].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: Array<[number, number]> = [];
+  for (const [s, e] of all) {
+    if (e <= s) continue;
+    const prev = out[out.length - 1];
+    if (!prev || s > prev[1]) {
+      out.push([s, e]);
+    } else if (e > prev[1]) {
+      prev[1] = e;
+    }
+  }
+  return out;
+}
+
+export function rangesTotalBytes(ranges: Array<[number, number]> | undefined): number {
+  if (!ranges || ranges.length === 0) return 0;
+  let sum = 0;
+  for (const [s, e] of ranges) {
+    if (e > s) sum += e - s;
+  }
+  return sum;
+}
+
 export function assertValidSourceId(sourceId: string): string {
   if (!LINK_SOURCE_ID_RE.test(sourceId)) {
     throw new ApiError("NOT_FOUND", "Source not found.");
@@ -55,7 +84,7 @@ export function assertValidSourceId(sourceId: string): string {
   return sourceId;
 }
 
-function sourceRelPaths(userId: string, sourceId: string) {
+export function sourceRelPaths(userId: string, sourceId: string) {
   if (!SAFE_USER_ID_RE.test(userId)) {
     throw new ApiError("AUTH_REQUIRED", "Invalid user context.");
   }
@@ -93,8 +122,14 @@ export async function readLinkSource(userId: string, sourceId: string): Promise<
     throw new ApiError("NOT_FOUND", "Source not found.");
   }
   if (parsed.status === "UPLOADING") {
-    const st = await fs.stat(mediaAbs).catch(() => null);
-    parsed.receivedBytes = st?.isFile() ? st.size : 0;
+    if (Array.isArray(parsed.uploadedRanges)) {
+      parsed.receivedBytes = rangesTotalBytes(parsed.uploadedRanges);
+    } else {
+      const st = await fs.stat(mediaAbs).catch(() => null);
+      const sz = st?.isFile() ? st.size : 0;
+      parsed.receivedBytes = sz;
+      parsed.uploadedRanges = sz > 0 ? [[0, sz]] : [];
+    }
   }
   return parsed;
 }
@@ -113,11 +148,15 @@ export function getLinkSourceMediaAbsPath(userId: string, sourceId: string): {
 }
 
 export async function deleteLinkSource(userId: string, sourceId: string): Promise<void> {
-  const { metaAbs, mediaAbs } = sourceRelPaths(userId, sourceId);
-  await Promise.all([
-    fs.rm(metaAbs, { force: true }).catch(() => {}),
-    fs.rm(mediaAbs, { force: true }).catch(() => {}),
-  ]);
+  const { metaAbs } = sourceRelPaths(userId, sourceId);
+  const dir = path.dirname(metaAbs);
+  const entries = await fs.readdir(dir).catch(() => []);
+  const prefix = `${sourceId}.`;
+  await Promise.all(
+    entries
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => fs.rm(path.join(dir, name), { force: true }).catch(() => {})),
+  );
 }
 
 async function pruneOldUserLinkSources(userId: string): Promise<void> {
@@ -170,7 +209,6 @@ export async function initUploadSource(opts: {
   sourceKind: "VIDEO" | "AUDIO";
   durationSeconds?: number | null;
 }): Promise<LinkSourceRecord> {
-  // Check for existing resumable upload matching file metadata
   const existing = await listUserSources(opts.userId);
   const match = existing.find(
     (s) =>
@@ -184,13 +222,38 @@ export async function initUploadSource(opts: {
   if (match) {
     const { mediaAbs, metaAbs } = sourceRelPaths(opts.userId, match.sourceId);
     const st = await fs.stat(mediaAbs).catch(() => null);
-    const received = st?.isFile() ? st.size : 0;
-    if (received === opts.size && match.status !== "READY") {
+    if (!st?.isFile()) {
+      await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
+      const fh = await fs.open(mediaAbs, "w");
+      await fh.close().catch(() => {});
+      const reset: LinkSourceRecord = {
+        ...match,
+        status: "UPLOADING",
+        bytes: null,
+        receivedBytes: 0,
+        uploadedRanges: [],
+        updatedAt: new Date().toISOString(),
+      };
+      await writeMeta(metaAbs, reset);
+      return reset;
+    }
+
+    const ranges = Array.isArray(match.uploadedRanges)
+      ? match.uploadedRanges
+      : st.size > 0
+        ? ([[0, st.size]] as Array<[number, number]>)
+        : [];
+    const received = rangesTotalBytes(ranges);
+    const complete =
+      ranges.length === 1 && ranges[0]![0] === 0 && ranges[0]![1] === opts.size;
+
+    if (complete && match.status !== "READY") {
       const ready: LinkSourceRecord = {
         ...match,
         status: "READY",
-        bytes: received,
-        receivedBytes: received,
+        bytes: opts.size,
+        receivedBytes: opts.size,
+        uploadedRanges: ranges,
         updatedAt: new Date().toISOString(),
       };
       await writeMeta(metaAbs, ready);
@@ -198,12 +261,17 @@ export async function initUploadSource(opts: {
     }
     return {
       ...match,
+      uploadedRanges: ranges,
       receivedBytes: received,
     };
   }
 
   const sourceId = `src_${randomToken(10)}`;
-  const { metaAbs } = sourceRelPaths(opts.userId, sourceId);
+  const { metaAbs, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
+  await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
+  const fh = await fs.open(mediaAbs, "w");
+  await fh.close().catch(() => {});
+
   const now = new Date().toISOString();
   const initial: LinkSourceRecord = {
     sourceId,
@@ -218,6 +286,7 @@ export async function initUploadSource(opts: {
     bytes: null,
     totalBytes: opts.size,
     receivedBytes: 0,
+    uploadedRanges: [],
     lastModified: opts.lastModified ?? null,
     format: null,
     errorCode: null,
@@ -240,65 +309,98 @@ export async function appendUploadSourceChunk(opts: {
   | { conflict: true; received: number }
   | { conflict: false; received: number; status: LinkSourceStatus; record: LinkSourceRecord }
 > {
+  const initialRecord = await readLinkSource(opts.userId, opts.sourceId);
+  if (initialRecord.kind !== "UPLOAD" || initialRecord.status !== "UPLOADING") {
+    throw new ApiError("JOB_NOT_READY", "This source is not accepting file chunks.");
+  }
+
+  const nextEnd = opts.offset + opts.chunk.length;
+  if (nextEnd > opts.maxUploadBytes) {
+    throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
+  }
+  if (initialRecord.totalBytes && nextEnd > initialRecord.totalBytes) {
+    throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Upload exceeds declared file size.");
+  }
+
+  const mediaKind = initialRecord.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO";
+  let detectedFormatFromHead: string | null = null;
+  if (opts.offset === 0) {
+    const fmt = detectMediaFormat(opts.chunk, mediaKind);
+    if (!fmt) {
+      throw new ApiError(
+        "SOURCE_UNSUPPORTED",
+        "This file type is not supported. Use MP4, MOV, MKV or WebM.",
+      );
+    }
+    detectedFormatFromHead = fmt;
+  }
+
+  const { mediaAbs, metaAbs } = sourceRelPaths(opts.userId, opts.sourceId);
+  await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
+  const fh = await fs.open(mediaAbs, "r+").catch(async () => fs.open(mediaAbs, "w+"));
+  try {
+    await fh.write(opts.chunk, 0, opts.chunk.length, opts.offset);
+  } finally {
+    await fh.close().catch(() => {});
+  }
+
   return withSourceWriteLock(opts.sourceId, async () => {
     const record = await readLinkSource(opts.userId, opts.sourceId);
-    if (record.kind !== "UPLOAD" || record.status !== "UPLOADING") {
+    if (record.kind !== "UPLOAD") {
       throw new ApiError("JOB_NOT_READY", "This source is not accepting file chunks.");
     }
-    const { mediaAbs, metaAbs } = sourceRelPaths(opts.userId, opts.sourceId);
-    await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
-    const st = await fs.stat(mediaAbs).catch(() => null);
-    const receivedSoFar = st?.isFile() ? st.size : 0;
-
-    if (opts.offset !== receivedSoFar) {
-      return { conflict: true, received: receivedSoFar };
+    if (record.status === "READY") {
+      return {
+        conflict: false,
+        received: record.bytes ?? record.totalBytes ?? 0,
+        status: "READY",
+        record,
+      };
     }
 
-    const nextReceived = opts.offset + opts.chunk.length;
-    if (nextReceived > opts.maxUploadBytes) {
-      throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
-    }
-    if (record.totalBytes && nextReceived > record.totalBytes) {
-      throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Upload exceeds declared file size.");
-    }
+    const mergedRanges = mergeRanges(record.uploadedRanges ?? [], [opts.offset, nextEnd]);
+    const received = rangesTotalBytes(mergedRanges);
+    const total = record.totalBytes ?? 0;
+    const isDone =
+      total > 0 &&
+      mergedRanges.length === 1 &&
+      mergedRanges[0]![0] === 0 &&
+      mergedRanges[0]![1] === total;
 
-    let detectedFormat = record.format;
-    if (opts.offset === 0) {
-      const mediaKind = record.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO";
-      const fmt = detectMediaFormat(opts.chunk, mediaKind);
-      if (!fmt) {
-        throw new ApiError(
-          "SOURCE_UNSUPPORTED",
-          "This file type is not supported. Use MP4, MOV, MKV or WebM.",
-        );
+    let finalFormat = detectedFormatFromHead ?? record.format;
+    if (isDone && !finalFormat) {
+      const headFh = await fs.open(mediaAbs, "r");
+      try {
+        const headBuf = Buffer.alloc(64);
+        const { bytesRead } = await headFh.read(headBuf, 0, 64, 0);
+        const fmt = detectMediaFormat(headBuf.subarray(0, bytesRead), mediaKind);
+        if (!fmt) {
+          throw new ApiError(
+            "SOURCE_UNSUPPORTED",
+            "This file type is not supported. Use MP4, MOV, MKV or WebM.",
+          );
+        }
+        finalFormat = fmt;
+      } finally {
+        await headFh.close().catch(() => {});
       }
-      detectedFormat = fmt;
     }
 
-    const fh = await fs.open(mediaAbs, opts.offset === 0 ? "w" : "r+");
-    try {
-      await fh.write(opts.chunk, 0, opts.chunk.length, opts.offset);
-    } finally {
-      await fh.close().catch(() => {});
-    }
-
-    const isDone = Boolean(record.totalBytes && nextReceived >= record.totalBytes);
     const updated: LinkSourceRecord = {
       ...record,
       status: isDone ? "READY" : "UPLOADING",
-      bytes: isDone ? nextReceived : null,
-      receivedBytes: nextReceived,
-      format: detectedFormat,
+      bytes: isDone ? total : null,
+      receivedBytes: received,
+      uploadedRanges: mergedRanges,
+      format: finalFormat,
       updatedAt: new Date().toISOString(),
     };
 
-    if (isDone || opts.offset === 0) {
-      await writeMeta(metaAbs, updated);
-    }
+    await writeMeta(metaAbs, updated);
 
     return {
       conflict: false,
-      received: nextReceived,
+      received,
       status: updated.status,
       record: updated,
     };
@@ -341,6 +443,7 @@ export async function startLinkSourceDownload(opts: {
     bytes: null,
     totalBytes: null,
     receivedBytes: null,
+    uploadedRanges: [],
     lastModified: null,
     format: null,
     errorCode: null,
@@ -378,6 +481,7 @@ export async function startLinkSourceDownload(opts: {
         bytes: stat.size,
         totalBytes: stat.size,
         receivedBytes: stat.size,
+        uploadedRanges: [[0, stat.size]],
         format: probeResult.format,
         updatedAt: new Date().toISOString(),
       };

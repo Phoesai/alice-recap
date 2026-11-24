@@ -5,7 +5,8 @@ import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { hashPassword } from "@alice/core/passwords";
-import { FAST_UPLOAD_CHUNK_SIZE } from "@alice/core/upload";
+import { FAST_UPLOAD_CHUNK_SIZE, FAST_UPLOAD_CONCURRENCY } from "@alice/core/upload";
+import { runJobPipeline } from "@alice/pipeline";
 import type { MockPrisma } from "../helpers/mock-db";
 
 vi.mock("@alice/db", async () => {
@@ -19,6 +20,10 @@ const mockPrisma = prisma as unknown as MockPrisma;
 import { POST as jobsPOST } from "@/app/api/jobs/route";
 import { POST as jobRetryPOST } from "@/app/api/jobs/[id]/retry/route";
 import { DELETE as jobDELETE } from "@/app/api/jobs/[id]/route";
+import {
+  GET as prepGET,
+  POST as prepPOST,
+} from "@/app/api/sources/[sourceId]/prepare/route";
 import { GET as uploadListGET, POST as uploadInitPOST } from "@/app/api/sources/upload/route";
 import {
   DELETE as uploadItemDELETE,
@@ -311,5 +316,151 @@ describe("Step 1 Fast Prepared File Upload, Reload Persistence, IDOR & Missing-D
     } finally {
       process.env.AI_MOCK = "true";
     }
+  });
+
+  it("uploads with 3 concurrent chunk streams, preps Step 2/3 text & SRT in temp staging, enforces IDOR, and fast-forwards Step 5 pipeline", async () => {
+    expect(FAST_UPLOAD_CONCURRENCY).toBe(3);
+
+    const a = await mkSession("parallel-prep-a@example.com", 30);
+    const b = await mkSession("parallel-prep-b@example.com", 30);
+    const realFetch = makeDispatchFetch(a.sid);
+
+    const totalSize = 512_000;
+    const rawBytes = buildFakeMp4(totalSize);
+    const payload = new Blob([new Uint8Array(rawBytes)], { type: "video/mp4" });
+    const sourceMeta = { name: "ParallelMovie.mp4", size: totalSize, lastModified: 1700009999 };
+
+    // 1. Upload concurrently using 3 streams
+    const uploaded = await uploadSourcePrepared({
+      sourceMeta,
+      payload,
+      sourceKind: "VIDEO",
+      durationSeconds: 180,
+      chunkSize: 100_000,
+      concurrency: 3,
+      fetchImpl: realFetch,
+      sleepImpl: async () => {},
+      getCsrfToken: async () => CSRF,
+    });
+    expect(uploaded.status).toBe("READY");
+    expect(uploaded.bytes).toBe(totalSize);
+
+    // Verify assembled bytes on disk are byte-for-byte identical
+    const storedPath = path.join(tmpStorage, "sources", a.user.id, `${uploaded.sourceId}.mp4`);
+    const diskBuf = await fs.readFile(storedPath);
+    expect(diskBuf.length).toBe(totalSize);
+    expect(Buffer.compare(diskBuf, Buffer.from(rawBytes))).toBe(0);
+
+    const aHeaders = {
+      "Content-Type": "application/json",
+      Cookie: `${SESSION_COOKIE}=${a.sid}; ${CSRF_COOKIE}=${CSRF}`,
+      [CSRF_HEADER]: CSRF,
+    };
+    const bHeaders = {
+      "Content-Type": "application/json",
+      Cookie: `${SESSION_COOKIE}=${b.sid}; ${CSRF_COOKIE}=${CSRF}`,
+      [CSRF_HEADER]: CSRF,
+    };
+
+    // 2. Step 2 background prep (SUBTITLE -> Burmese text + SRT)
+    const prepInitRes = await prepPOST(
+      new NextRequest(`http://localhost:3000/api/sources/${uploaded.sourceId}/prepare`, {
+        method: "POST",
+        headers: aHeaders,
+        body: JSON.stringify({ mode: "SUBTITLE", lang: "my" }),
+      }),
+      { params: Promise.resolve({ sourceId: uploaded.sourceId }) },
+    );
+    expect([200, 202]).toContain(prepInitRes.status);
+
+    let readyPrep: {
+      status: string;
+      completedStages: string[];
+      hasSrt: boolean;
+      lineCount: number;
+      sampleCaption: string | null;
+    } | null = null;
+    for (let i = 0; i < 40; i += 1) {
+      const pollRes = await prepGET(
+        new NextRequest(`http://localhost:3000/api/sources/${uploaded.sourceId}/prepare`, {
+          headers: aHeaders,
+        }),
+        { params: Promise.resolve({ sourceId: uploaded.sourceId }) },
+      );
+      expect(pollRes.status).toBe(200);
+      const body = (await pollRes.json()) as { prep: typeof readyPrep };
+      if (body.prep?.status === "READY") {
+        readyPrep = body.prep;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(readyPrep?.status).toBe("READY");
+    expect(readyPrep?.completedStages).toEqual(
+      expect.arrayContaining(["probe", "extract", "transcribe", "translate"]),
+    );
+    expect(readyPrep?.hasSrt).toBe(true);
+    expect((readyPrep?.lineCount ?? 0) > 0).toBe(true);
+    expect(Boolean(readyPrep?.sampleCaption)).toBe(true);
+
+    // 3. Download .srt straight from Step 2/3
+    const srtRes = await prepGET(
+      new NextRequest(
+        `http://localhost:3000/api/sources/${uploaded.sourceId}/prepare?download=srt`,
+        { headers: aHeaders },
+      ),
+      { params: Promise.resolve({ sourceId: uploaded.sourceId }) },
+    );
+    expect(srtRes.status).toBe(200);
+    expect(srtRes.headers.get("content-type")).toContain("application/x-subrip");
+    expect(await srtRes.text()).toContain("-->");
+
+    // 4. IDOR: User B cannot access or trigger prep on User A's source
+    const bPrep = await prepGET(
+      new NextRequest(`http://localhost:3000/api/sources/${uploaded.sourceId}/prepare`, {
+        headers: bHeaders,
+      }),
+      { params: Promise.resolve({ sourceId: uploaded.sourceId }) },
+    );
+    expect(bPrep.status).toBe(404);
+
+    // 5. Step 5 job creation reuses prepped stages & skips extract/transcribe/translate
+    const jobRes = await jobsPOST(
+      new NextRequest("http://localhost:3000/api/jobs", {
+        method: "POST",
+        headers: aHeaders,
+        body: JSON.stringify({
+          mode: "SUBTITLE",
+          sourceKind: "VIDEO",
+          preparedSourceId: uploaded.sourceId,
+          sourceName: "ParallelMovie.mp4",
+          sourceSeconds: 180,
+          lang: "my",
+        }),
+      }),
+    );
+    expect(jobRes.status).toBe(201);
+    const created = (await jobRes.json()) as { job: { id: string } };
+
+    await runJobPipeline(created.job.id, {
+      startStage: "probe",
+      retryDelayMs: 0,
+      deps: { db: prisma, aiMock: true },
+    });
+
+    const events = await mockPrisma.jobEvent.findMany({ where: { jobId: created.job.id } });
+    const messages = events.map((e) => e.message ?? "");
+    expect(messages.some((m) => m.includes("Media pre-verified in Step 1/2"))).toBe(true);
+    expect(messages.some((m) => m.includes("reused from Step 2 preparation"))).toBe(true);
+    expect(messages.some((m) => m.includes("Reused Step 2 transcript"))).toBe(true);
+    expect(messages.some((m) => m.includes("Reused Step 2/3 translation"))).toBe(true);
+
+    await jobDELETE(
+      new NextRequest(`http://localhost:3000/api/jobs/${created.job.id}`, {
+        method: "DELETE",
+        headers: aHeaders,
+      }),
+      { params: Promise.resolve({ id: created.job.id }) },
+    );
   });
 });
