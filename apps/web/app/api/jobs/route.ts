@@ -194,12 +194,15 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      const resolvedSourceKind = isPrepared ? "VIDEO" : body.sourceKind;
+      const resolvedSourceKind = isPrepared
+        ? (prepared?.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO")
+        : body.sourceKind;
+      const defaultPreparedExt = resolvedSourceKind === "AUDIO" ? "wav" : "mp4";
       const resolvedSourceName = isPrepared
         ? body.sourceName ??
           (prepared?.title
-            ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.mp4`
-            : `${(prepared?.platform ?? "video").toLowerCase()}-video.mp4`)
+            ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.${defaultPreparedExt}`
+            : `${(prepared?.platform ?? "video").toLowerCase()}-video.${defaultPreparedExt}`)
         : body.sourceName ?? null;
 
       const created = await tx.job.create({
@@ -220,7 +223,7 @@ export async function POST(request: NextRequest) {
           sourceReceived: isPrepared ? BigInt(preparedBytes!) : BigInt(0),
           sourceSeconds: effectiveSeconds ?? null,
           sourcePath,
-          sourceUrl: prepared?.url ?? body.sourceUrl ?? null,
+          sourceUrl: prepared?.url ? prepared.url : body.sourceUrl ?? null,
           sourceLang: body.sourceLang ?? null,
           lang: body.lang ?? "my",
           voiceId: body.voiceId ?? null,

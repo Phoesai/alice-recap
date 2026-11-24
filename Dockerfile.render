@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   ca-certificates \
   curl \
   && pip3 install --no-cache-dir --break-system-packages --upgrade edge-tts "yt-dlp[default]" curl_cffi \
+  && fc-cache -f \
   && rm -rf /var/lib/apt/lists/*
 
 RUN corepack enable && corepack prepare pnpm@12.21.0 --activate

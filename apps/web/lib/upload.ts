@@ -1,5 +1,5 @@
 import type { Look } from "@alice/core/look";
-import { CLIENT_CHUNK_SIZE } from "@alice/core/upload";
+import { CLIENT_CHUNK_SIZE, FAST_UPLOAD_CHUNK_SIZE } from "@alice/core/upload";
 import { CSRF_COOKIE, CSRF_HEADER } from "@/lib/session";
 
 export type UploadProgress = {
@@ -418,4 +418,270 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
     status: completeJson.status ?? "QUEUED",
     received: total,
   };
+}
+
+export type PreparedUploadSource = {
+  sourceId: string;
+  kind: "UPLOAD";
+  sourceKind: "VIDEO" | "AUDIO";
+  status: "UPLOADING" | "READY" | "FAILED";
+  platform: string;
+  title: string | null;
+  url: string;
+  durationSeconds: number | null;
+  bytes: number | null;
+  totalBytes: number | null;
+  receivedBytes: number;
+  format: string | null;
+};
+
+export async function uploadSourcePrepared(params: {
+  sourceMeta: { name: string; size: number; lastModified: number };
+  payload: Blob;
+  sourceKind: "VIDEO" | "AUDIO";
+  durationSeconds?: number;
+  chunkSize?: number;
+  onSourceInit?: (source: PreparedUploadSource) => void;
+  onProgress?: (progress: {
+    sourceId: string;
+    received: number;
+    total: number;
+    percent: number;
+    retrying?: boolean;
+  }) => void;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  sleepImpl?: (ms: number) => Promise<void>;
+  getCsrfToken?: () => Promise<string>;
+}): Promise<PreparedUploadSource> {
+  const fetchFn = params.fetchImpl ?? fetch;
+  const sleep = params.sleepImpl ?? defaultSleep;
+  const total = params.payload.size;
+
+  const csrfToken = async (): Promise<string> => {
+    if (params.getCsrfToken) return params.getCsrfToken();
+    const existing = readCookieFromDocument(CSRF_COOKIE);
+    if (existing && existing.length >= 16) return existing;
+    const meRes = await fetchFn("/api/auth/me", { cache: "no-store" });
+    const meJson = (await meRes.json().catch(() => ({}))) as { csrf?: string };
+    return meJson.csrf ?? readCookieFromDocument(CSRF_COOKIE) ?? "";
+  };
+
+  const csrf = await csrfToken();
+  const initRes = await fetchFn("/api/sources/upload", {
+    method: "POST",
+    signal: params.signal,
+    headers: {
+      "Content-Type": "application/json",
+      [CSRF_HEADER]: csrf,
+    },
+    body: JSON.stringify({
+      fileName: params.sourceMeta.name,
+      size: total,
+      lastModified: params.sourceMeta.lastModified,
+      sourceKind: params.sourceKind,
+      durationSeconds: params.durationSeconds,
+    }),
+  });
+
+  const initJson = (await initRes.json().catch(() => ({}))) as {
+    source?: PreparedUploadSource;
+    chunkSize?: number;
+    code?: string;
+    error?: string;
+    details?: Record<string, unknown>;
+  };
+
+  if (!initRes.ok || !initJson.source) {
+    throw new UploadClientError(
+      initJson.code ?? "INTERNAL",
+      initJson.error ?? "Failed to start file upload.",
+      initRes.status,
+      initJson.details,
+    );
+  }
+
+  let source = initJson.source;
+  const chunkSize = params.chunkSize ?? initJson.chunkSize ?? FAST_UPLOAD_CHUNK_SIZE;
+  let received = source.receivedBytes ?? 0;
+
+  params.onSourceInit?.(source);
+  params.onProgress?.({
+    sourceId: source.sourceId,
+    received,
+    total,
+    percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
+  });
+
+  if (source.status === "READY") {
+    return source;
+  }
+
+  let retries = 0;
+
+  while (received < total) {
+    if (params.signal?.aborted) {
+      throw new DOMException("Upload aborted", "AbortError");
+    }
+
+    const end = Math.min(total, received + chunkSize);
+    const slice = params.payload.slice(received, end);
+    const activeCsrf = await csrfToken();
+    const putUrl = `/api/sources/upload/${encodeURIComponent(source.sourceId)}?offset=${received}`;
+
+    let status = 0;
+    let bodyText = "";
+    let networkErr: unknown = null;
+
+    try {
+      if (params.fetchImpl || typeof XMLHttpRequest === "undefined") {
+        const res = await fetchFn(putUrl, {
+          method: "PUT",
+          signal: params.signal,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            [CSRF_HEADER]: activeCsrf,
+          },
+          body: slice,
+        });
+        status = res.status;
+        bodyText = await res.text().catch(() => "");
+      } else {
+        const res = await uploadChunkWithXhr({
+          url: putUrl,
+          csrf: activeCsrf,
+          chunk: slice,
+          signal: params.signal,
+          onProgress: (loadedBytes) => {
+            const current = Math.min(total, received + loadedBytes);
+            params.onProgress?.({
+              sourceId: source.sourceId,
+              received: current,
+              total,
+              percent: total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0,
+            });
+          },
+        });
+        status = res.status;
+        bodyText = res.bodyText;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (err instanceof Error && err.name === "AbortError") throw err;
+      networkErr = err;
+    }
+
+    if (networkErr === null && status >= 200 && status < 300) {
+      retries = 0;
+      const body = (bodyText ? JSON.parse(bodyText) : {}) as {
+        received?: number;
+        status?: string;
+        source?: PreparedUploadSource;
+      };
+      received = typeof body.received === "number" ? body.received : end;
+      if (body.source) {
+        source = body.source;
+      }
+      params.onProgress?.({
+        sourceId: source.sourceId,
+        received,
+        total,
+        percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 100,
+      });
+      if (source.status === "READY") {
+        return source;
+      }
+      continue;
+    }
+
+    if (networkErr === null && status === 409) {
+      let conflict: { received?: number; code?: string; error?: string } = {};
+      try {
+        conflict = bodyText ? JSON.parse(bodyText) : {};
+      } catch {
+        conflict = {};
+      }
+      if (typeof conflict.received === "number") {
+        received = conflict.received;
+        params.onProgress?.({
+          sourceId: source.sourceId,
+          received,
+          total,
+          percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
+          retrying: true,
+        });
+        retries += 1;
+        if (retries > 6) {
+          throw new UploadClientError("UPLOAD_OFFSET_CONFLICT", "Upload offset conflict persisted.", 409);
+        }
+        continue;
+      }
+      throw new UploadClientError(
+        conflict.code ?? "JOB_NOT_READY",
+        conflict.error ?? "Upload state conflict",
+        409,
+      );
+    }
+
+    const transient =
+      networkErr !== null || status >= 500 || status === 408 || status === 429 || status === 0;
+
+    if (!transient) {
+      let errJson: { code?: string; error?: string; details?: Record<string, unknown> } = {};
+      try {
+        errJson = bodyText ? JSON.parse(bodyText) : {};
+      } catch {
+        errJson = {};
+      }
+      throw new UploadClientError(
+        errJson.code ?? "INTERNAL",
+        errJson.error ?? `Upload failed (HTTP ${status})`,
+        status,
+        errJson.details,
+      );
+    }
+
+    if (retries >= 6) {
+      throw new UploadClientError("UPLOAD_INCOMPLETE", "Upload failed after retries.", status || 503);
+    }
+
+    const delayMs = Math.min(8000, 800 * 2 ** retries);
+    retries += 1;
+    params.onProgress?.({
+      sourceId: source.sourceId,
+      received,
+      total,
+      percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
+      retrying: true,
+    });
+    await sleep(delayMs);
+
+    const syncRes = await fetchFn(
+      `/api/sources/upload/${encodeURIComponent(source.sourceId)}`,
+      { cache: "no-store" },
+    ).catch(() => null);
+    if (syncRes?.ok) {
+      const syncJson = (await syncRes.json()) as { source?: PreparedUploadSource };
+      if (syncJson.source) {
+        source = syncJson.source;
+        if (typeof syncJson.source.receivedBytes === "number") {
+          received = syncJson.source.receivedBytes;
+        }
+        if (syncJson.source.status === "READY") {
+          return syncJson.source;
+        }
+      }
+    }
+  }
+
+  // Final status fetch if loop ended exactly on total without source returned
+  const finalRes = await fetchFn(
+    `/api/sources/upload/${encodeURIComponent(source.sourceId)}`,
+    { cache: "no-store" },
+  );
+  const finalJson = (await finalRes.json().catch(() => ({}))) as { source?: PreparedUploadSource };
+  if (finalRes.ok && finalJson.source?.status === "READY") {
+    return finalJson.source;
+  }
+  throw new UploadClientError("UPLOAD_INCOMPLETE", "Upload did not finalize cleanly.", 500);
 }

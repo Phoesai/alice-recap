@@ -14,7 +14,12 @@ import {
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { runRenderLadder } from "@/lib/render/ladder";
-import { UploadClientError, uploadResumable, type UploadProgress } from "@/lib/upload";
+import {
+  UploadClientError,
+  uploadSourcePrepared,
+  type PreparedUploadSource,
+  type UploadProgress,
+} from "@/lib/upload";
 import {
   IconAlert,
   IconCheck,
@@ -83,14 +88,18 @@ type WalletSnapshot = {
   unlimited?: boolean;
 };
 
-type PreparedLinkSource = {
+type PreparedSource = {
   sourceId: string;
-  status: "DOWNLOADING" | "READY" | "FAILED";
+  kind?: "LINK" | "UPLOAD";
+  sourceKind?: "VIDEO" | "AUDIO";
+  status: "UPLOADING" | "DOWNLOADING" | "READY" | "FAILED";
   platform: string;
   title: string | null;
   url: string;
   durationSeconds: number | null;
   bytes: number | null;
+  totalBytes?: number | null;
+  receivedBytes?: number | null;
   format: string | null;
   errorCode: string | null;
   errorMessage: string | null;
@@ -115,11 +124,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     platform: string;
     title: string | null;
   } | null>(null);
-  const [preparedSource, setPreparedSource] = useState<PreparedLinkSource | null>(null);
+  const [preparedSource, setPreparedSource] = useState<PreparedSource | null>(null);
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
   const [lang, setLang] = useState<"my" | "en">("my");
-  const [preferAudio, setPreferAudio] = useState(true);
+  const [preferAudio, setPreferAudio] = useState(false);
   const [voiceId, setVoiceId] = useState("my-nilar");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
   const [draftRestored, setDraftRestored] = useState(false);
@@ -132,6 +141,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [extracting, setExtracting] = useState(false);
   const [activePath, setActivePath] = useState<"AUDIO" | "VIDEO" | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
@@ -263,6 +273,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           ? new URLSearchParams(window.location.search).get("job")
           : null;
       const saved = window.localStorage.getItem("alice_studio_draft_v1");
+      let draftSourceId: string | null = null;
       if (saved) {
         const parsed = JSON.parse(saved) as {
           step?: 1 | 2 | 3 | 4 | 5;
@@ -279,18 +290,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         if (parsed.step && parsed.step >= 1 && parsed.step <= 5) setStep(parsed.step);
         if (parsed.sourceTab === "file" || parsed.sourceTab === "link") setSourceTab(parsed.sourceTab);
         if (typeof parsed.linkUrl === "string") setLinkUrl(parsed.linkUrl);
-        if (parsed.preparedSourceId && !urlJob) {
-          void apiFetch<{ source: PreparedLinkSource }>(
-            `/api/sources/link/${encodeURIComponent(parsed.preparedSourceId)}`,
-          ).then((res) => {
-            if (res.ok) {
-              setPreparedSource(res.data.source);
-              if (res.data.source.durationSeconds) {
-                setProbedDuration(res.data.source.durationSeconds);
-              }
-            }
-          });
-        }
+        draftSourceId = parsed.preparedSourceId ?? null;
         if (parsed.mode) setMode(parsed.mode);
         if (parsed.lang === "my" || parsed.lang === "en") setLang(parsed.lang);
         if (typeof parsed.preferAudio === "boolean") setPreferAudio(parsed.preferAudio);
@@ -307,6 +307,23 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           setSelectedJobEventsId(parsed.activeJobId);
         }
         setDraftRestored(true);
+      }
+      if (!urlJob) {
+        void apiFetch<{ sources: PreparedSource[] }>("/api/sources/upload").then((srcRes) => {
+          if (!srcRes.ok || srcRes.data.sources.length === 0) return;
+          const picked =
+            (draftSourceId
+              ? srcRes.data.sources.find((s) => s.sourceId === draftSourceId)
+              : undefined) ??
+            srcRes.data.sources.find(
+              (s) => s.status === "READY" || s.status === "DOWNLOADING" || s.status === "UPLOADING",
+            );
+          if (!picked) return;
+          setPreparedSource(picked);
+          setSourceTab(picked.kind === "UPLOAD" ? "file" : "link");
+          if (picked.durationSeconds) setProbedDuration(picked.durationSeconds);
+          setDraftRestored(true);
+        });
       }
       if (urlJob) {
         setActiveJobId(urlJob);
@@ -382,7 +399,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (!preparedSource || preparedSource.status !== "DOWNLOADING") return;
 
     const timer = setInterval(() => {
-      void apiFetch<{ source: PreparedLinkSource }>(
+      void apiFetch<{ source: PreparedSource }>(
         `/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`,
       ).then((res) => {
         if (!res.ok) return;
@@ -593,22 +610,126 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     };
   }, [filePreviewUrl]);
 
+  function sourceEndpointFor(src: PreparedSource | null | undefined): string {
+    return src?.kind === "UPLOAD" ? "/api/sources/upload" : "/api/sources/link";
+  }
+
+  async function startStep1FileUpload(
+    targetFile: File,
+    durationSeconds: number,
+    useAudioOnly: boolean,
+  ): Promise<PreparedUploadSource | null> {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setUploading(true);
+    setProgress(null);
+    setErrorText(null);
+    setInfoText(null);
+
+    try {
+      let payload: Blob = targetFile;
+      let sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
+
+      if (useAudioOnly) {
+        setExtracting(true);
+        const wav = await extractAudioOnlyWav(targetFile);
+        setExtracting(false);
+        if (controller.signal.aborted) return null;
+        if (wav) {
+          payload = wav;
+          sourceKind = "AUDIO";
+        }
+      }
+
+      setActivePath(sourceKind);
+
+      const done = await uploadSourcePrepared({
+        sourceMeta: {
+          name: targetFile.name,
+          size: targetFile.size,
+          lastModified: targetFile.lastModified,
+        },
+        payload,
+        sourceKind,
+        durationSeconds,
+        signal: controller.signal,
+        onSourceInit: (src) => {
+          setPreparedSource({ ...src, errorCode: null, errorMessage: null });
+        },
+        onProgress: (p) => {
+          setProgress({
+            jobId: p.sourceId,
+            received: p.received,
+            total: p.total,
+            percent: p.percent,
+            retrying: p.retrying,
+          });
+        },
+      });
+
+      if (controller.signal.aborted) return null;
+      setPreparedSource({ ...done, errorCode: null, errorMessage: null });
+      setUploading(false);
+      setInfoText(t["studio.fileUploadedReady"]);
+      return done;
+    } catch (err) {
+      setExtracting(false);
+      setUploading(false);
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return null;
+      }
+      if (err instanceof Error && err.name === "AbortError") {
+        return null;
+      }
+      if (err instanceof UploadClientError) {
+        setErrorText(formatApiError(err.code, err.message, err.details));
+      } else {
+        setErrorText(t.errors.INTERNAL);
+      }
+      return null;
+    }
+  }
+
   async function handleSelectFile(nextFile: File | null) {
+    abortRef.current?.abort();
     if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
+    if (
+      preparedSource?.sourceId &&
+      (!nextFile ||
+        preparedSource.kind !== "UPLOAD" ||
+        preparedSource.title !== nextFile.name ||
+        preparedSource.totalBytes !== nextFile.size)
+    ) {
+      void apiFetch(
+        `${sourceEndpointFor(preparedSource)}/${encodeURIComponent(preparedSource.sourceId)}`,
+        { method: "DELETE" },
+      );
+      setPreparedSource(null);
+    }
+
     setFile(nextFile);
     setFilePreviewUrl(nextFile ? URL.createObjectURL(nextFile) : null);
     setActiveJobId(null);
     setProgress(null);
     setActivePath(null);
     setErrorText(null);
+    setInfoText(null);
     setPreviewThumbUrl(null);
     if (nextFile) {
       const [sec, thumb] = await Promise.all([
         probeVideoDurationSeconds(nextFile).catch(() => 60),
         captureVideoThumbnailDataUrl(nextFile).catch(() => null),
       ]);
-      setProbedDuration(sec ?? 60);
+      const resolvedSec = sec ?? 60;
+      setProbedDuration(resolvedSec);
       if (thumb) setPreviewThumbUrl(thumb);
+      void startStep1FileUpload(
+        nextFile,
+        resolvedSec,
+        preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE",
+      );
     }
   }
 
@@ -623,18 +744,30 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         ...prev,
         originalAudio: prev.originalAudio === "keep" ? "duck" : prev.originalAudio,
       }));
-    } else {
-      // MANUAL: default to fast audio-only unless a narrator voice is chosen
-      setPreferAudio(voiceId === "none");
+    }
+
+    if (
+      nextMode !== "MANUAL" &&
+      preparedSource?.kind === "UPLOAD" &&
+      preparedSource.sourceKind === "AUDIO"
+    ) {
+      if (file) {
+        void startStep1FileUpload(file, probedDuration, false);
+      } else {
+        void handleClearPreparedSource();
+        setErrorText(t["studio.linkNeedDownloadFirst"]);
+      }
     }
   }
 
   function handleResetDraft() {
+    abortRef.current?.abort();
     if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
     if (preparedSource?.sourceId) {
-      void apiFetch(`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`, {
-        method: "DELETE",
-      });
+      void apiFetch(
+        `${sourceEndpointFor(preparedSource)}/${encodeURIComponent(preparedSource.sourceId)}`,
+        { method: "DELETE" },
+      );
     }
     setFile(null);
     setFilePreviewUrl(null);
@@ -647,6 +780,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setRerenderJob(null);
     setReviewJob(null);
     setStep(1);
+    setUploading(false);
+    setSubmitting(false);
     setProgress(null);
     setActivePath(null);
     setErrorText(null);
@@ -688,7 +823,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (!targetUrl) return;
     setErrorText(null);
     setInfoText(null);
-    const res = await apiFetch<{ source: PreparedLinkSource }>("/api/sources/link", {
+    const res = await apiFetch<{ source: PreparedSource }>("/api/sources/link", {
       method: "POST",
       body: JSON.stringify({ url: targetUrl, action: "download" }),
     });
@@ -701,11 +836,21 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }
 
   async function handleClearPreparedSource() {
+    abortRef.current?.abort();
+    if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
     if (preparedSource?.sourceId) {
-      await apiFetch(`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`, {
-        method: "DELETE",
-      });
+      await apiFetch(
+        `${sourceEndpointFor(preparedSource)}/${encodeURIComponent(preparedSource.sourceId)}`,
+        { method: "DELETE" },
+      );
     }
+    setFile(null);
+    setFilePreviewUrl(null);
+    setPreviewThumbUrl(null);
+    setUploading(false);
+    setExtracting(false);
+    setProgress(null);
+    setActivePath(null);
     setPreparedSource(null);
     setLinkInspect(null);
     setErrorText(null);
@@ -797,112 +942,109 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setInfoText(t["studio.defaultsSaved"]);
   }
 
-  async function handleStart() {
-    if (!file) return;
+  async function submitPreparedJob(src: PreparedSource) {
     setErrorText(null);
     setInfoText(null);
-    setUploading(true);
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    try {
-      const durationSeconds = await probeVideoDurationSeconds(file);
-
-      let payload: Blob = file;
-      let sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
-      let sourceName = file.name;
-
-      if (preferAudio && mode !== "AI" && mode !== "PRO") {
-        setExtracting(true);
-        const wav = await extractAudioOnlyWav(file);
-        setExtracting(false);
-        if (wav) {
-          payload = wav;
-          sourceKind = "AUDIO";
-          sourceName = `${file.name}.wav`;
-        }
-      }
-
-      setActivePath(sourceKind);
-
-      const resolvedVoice =
-        mode === "AI" || mode === "PRO"
-          ? voiceId
-          : mode === "MANUAL" && voiceId && voiceId !== "none"
-            ? voiceId
-            : undefined;
-
-      const done = await uploadResumable({
-        sourceMeta: { name: file.name, size: file.size, lastModified: file.lastModified },
-        payload,
-        createPayload: {
-          mode,
-          sourceKind,
-          sourceName,
-          sourceSeconds: durationSeconds,
-          lang,
-          voiceId: resolvedVoice,
-          fontId: look.fontId,
-          look,
-        },
-        signal: controller.signal,
-        onProgress: (p) => setProgress(p),
-      });
-
-      setUploading(false);
-      setActiveJobId(done.jobId);
-      setSelectedJobEventsId(done.jobId);
-      await loadJobs();
-      await loadEvents(done.jobId);
-      window.dispatchEvent(new Event("alice-auth-change"));
-    } catch (err) {
-      setExtracting(false);
-      setUploading(false);
-      if (err instanceof DOMException && err.name === "AbortError") {
-        await loadJobs();
-        return;
-      }
-      if (err instanceof UploadClientError) {
-        setErrorText(formatApiError(err.code, err.message, err.details));
-      } else {
-        setErrorText(t.errors.INTERNAL);
-      }
-      await loadJobs();
-    }
-  }
-
-  async function handleSubmitLink() {
-    const cleanUrl = (preparedSource?.url ?? linkUrl).trim();
-    if (!cleanUrl && preparedSource?.status !== "READY") return;
-    setErrorText(null);
-    setInfoText(null);
-    setUploading(true);
+    setSubmitting(true);
     const resolvedVoice =
       mode === "AI" || mode === "PRO"
         ? voiceId
         : mode === "MANUAL" && voiceId && voiceId !== "none"
           ? voiceId
           : undefined;
-    const isPrepared = preparedSource?.status === "READY";
+
+    const cleanName = src.title
+      ? src.kind === "UPLOAD"
+        ? src.title
+        : `${src.title}.mp4`
+      : src.url || undefined;
+
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
         mode,
-        sourceKind: isPrepared ? "VIDEO" : "LINK",
-        preparedSourceId: isPrepared ? preparedSource.sourceId : undefined,
-        sourceUrl: cleanUrl || undefined,
-        sourceName:
-          isPrepared && preparedSource.title
-            ? `${preparedSource.title}.mp4`
-            : cleanUrl || undefined,
-        sourceSeconds: isPrepared ? (preparedSource.durationSeconds ?? probedDuration) : undefined,
+        sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
+        preparedSourceId: src.sourceId,
+        sourceUrl: src.url || undefined,
+        sourceName: cleanName,
+        sourceSeconds: src.durationSeconds ?? probedDuration,
         lang,
         voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
       }),
     });
-    setUploading(false);
+    setSubmitting(false);
+
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+
+    if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
+    setFile(null);
+    setFilePreviewUrl(null);
+    setProgress(null);
+    setActivePath(null);
+    setLinkUrl("");
+    setLinkInspect(null);
+    setPreparedSource(null);
+    setActiveJobId(res.data.job.id);
+    setSelectedJobEventsId(res.data.job.id);
+    await loadJobs();
+    await loadEvents(res.data.job.id);
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
+  async function handleStart() {
+    if (preparedSource?.status === "READY") {
+      await submitPreparedJob(preparedSource);
+      return;
+    }
+    if (file) {
+      const done = await startStep1FileUpload(
+        file,
+        probedDuration,
+        preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE",
+      );
+      if (done?.status === "READY") {
+        await submitPreparedJob({ ...done, errorCode: null, errorMessage: null });
+      }
+      return;
+    }
+    await handleSubmitLink();
+  }
+
+  async function handleSubmitLink() {
+    if (preparedSource?.status === "READY") {
+      await submitPreparedJob(preparedSource);
+      return;
+    }
+    const cleanUrl = (preparedSource?.url ?? linkUrl).trim();
+    if (!cleanUrl) return;
+    setErrorText(null);
+    setInfoText(null);
+    setSubmitting(true);
+    const resolvedVoice =
+      mode === "AI" || mode === "PRO"
+        ? voiceId
+        : mode === "MANUAL" && voiceId && voiceId !== "none"
+          ? voiceId
+          : undefined;
+    const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
+      method: "POST",
+      body: JSON.stringify({
+        mode,
+        sourceKind: "LINK",
+        sourceUrl: cleanUrl,
+        sourceName: cleanUrl,
+        lang,
+        voiceId: resolvedVoice,
+        fontId: look.fontId,
+        look,
+      }),
+    });
+    setSubmitting(false);
 
     if (!res.ok) {
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
@@ -1150,7 +1292,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const persistentPreviewUrl = useMemo(() => {
     if (filePreviewUrl) return filePreviewUrl;
     if (preparedSource?.status === "READY") {
-      return `/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}?preview=1`;
+      const route = preparedSource.kind === "UPLOAD" ? "upload" : "link";
+      return `/api/sources/${route}/${encodeURIComponent(preparedSource.sourceId)}?preview=1`;
     }
     if (
       activeJob &&
@@ -1161,7 +1304,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       return `/api/jobs/${encodeURIComponent(activeJob.id)}/source?preview=1`;
     }
     return null;
-  }, [activeJob, filePreviewUrl, preparedSource?.sourceId, preparedSource?.status]);
+  }, [
+    activeJob,
+    filePreviewUrl,
+    preparedSource?.kind,
+    preparedSource?.sourceId,
+    preparedSource?.status,
+  ]);
 
   const persistentPreviewTitle =
     file?.name ??
@@ -1169,6 +1318,17 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     preparedSource?.url ??
     activeJob?.sourceName ??
     (linkUrl.trim() || null);
+
+  const displayUploadPct = useMemo(() => {
+    if (progress) return progress.percent;
+    if (preparedSource?.kind === "UPLOAD" && preparedSource.totalBytes) {
+      return Math.min(
+        100,
+        Math.round(((preparedSource.receivedBytes ?? 0) / preparedSource.totalBytes) * 100),
+      );
+    }
+    return 0;
+  }, [progress, preparedSource]);
 
   return (
     <div className="space-y-8">
@@ -1277,8 +1437,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </div>
         ) : null}
 
-        {/* Persistent Step 1 Video Preview across Steps 2–5 */}
-        {step !== 1 && (persistentPreviewUrl || persistentPreviewTitle) ? (
+        {/* Persistent Step 1 Video Preview + background upload progress across Steps 2–5 */}
+        {step !== 1 && (persistentPreviewUrl || persistentPreviewTitle || uploading || extracting) ? (
           <div className="studio-subcard space-y-2 border-emerald-500/25 p-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 text-white/75">
               <span className="flex items-center gap-2 truncate font-medium text-emerald-200">
@@ -1286,6 +1446,15 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 <span className="truncate">
                   {t["studio.sourcePreviewTitle"]}: {persistentPreviewTitle}
                 </span>
+                {uploading ? (
+                  <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] text-rose-200 tabular-nums">
+                    {displayUploadPct}%
+                  </span>
+                ) : preparedSource?.status === "READY" ? (
+                  <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-200">
+                    ✓ Ready
+                  </span>
+                ) : null}
               </span>
               <button
                 type="button"
@@ -1295,14 +1464,29 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 {t["studio.step1"]}
               </button>
             </div>
+            {uploading && progress ? (
+              <div className="space-y-1">
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-500 to-fuchsia-500 transition-all"
+                    style={{ width: `${progress.percent}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-white/55">{t["studio.fileUploadingBackground"]}</p>
+              </div>
+            ) : null}
             {persistentPreviewUrl ? (
-              <video
-                src={persistentPreviewUrl}
-                controls
-                playsInline
-                preload="metadata"
-                className="max-h-44 w-full rounded-xl bg-black object-contain"
-              />
+              preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl ? (
+                <audio src={persistentPreviewUrl} controls className="h-10 w-full" />
+              ) : (
+                <video
+                  src={persistentPreviewUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="max-h-44 w-full rounded-xl bg-black object-contain"
+                />
+              )
             ) : null}
           </div>
         ) : null}
@@ -1349,26 +1533,118 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   />
                 </label>
 
+                {preparedSource?.kind === "UPLOAD" &&
+                preparedSource.status === "UPLOADING" &&
+                !file &&
+                !uploading ? (
+                  <div className="studio-subcard flex flex-wrap items-center justify-between gap-2 border-amber-500/45 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+                    <span>
+                      {translate(locale, "studio.fileResumeHint", {
+                        pct: displayUploadPct,
+                        name: preparedSource.title ?? "video",
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearPreparedSource()}
+                      className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                    >
+                      {t["studio.fileChangeBtn"]}
+                    </button>
+                  </div>
+                ) : null}
+
+                {extracting ? (
+                  <div className="studio-subcard border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
+                    {t["studio.extractingAudio"]}
+                  </div>
+                ) : null}
+
+                {uploading && progress ? (
+                  <div className="studio-subcard space-y-2 border-rose-500/40 bg-rose-500/10 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-rose-100">
+                      <span className="flex items-center gap-2 font-medium">
+                        <IconUpload className="h-4 w-4 animate-bounce text-rose-400" />
+                        {t["studio.fileUploadingStep1"]}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="tabular-nums text-white/80">
+                          {progress.percent}% ({(progress.received / (1024 * 1024)).toFixed(1)} /{" "}
+                          {(progress.total / (1024 * 1024)).toFixed(1)} MB)
+                        </span>
+                        {progress.retrying ? (
+                          <span className="text-amber-300">{t["common.retry"]}</span>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => abortRef.current?.abort()}
+                          className="studio-btn-secondary !px-2 !py-0.5 !text-[11px]"
+                        >
+                          {t["studio.pauseUpload"]}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-500 transition-all"
+                        style={{ width: `${progress.percent}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-white/60">
+                      {activePath === "AUDIO" ? t["studio.pathAudio"] : t["studio.pathVideo"]} ·{" "}
+                      {t["studio.fileUploadingBackground"]}
+                    </p>
+                  </div>
+                ) : null}
+
                 {file || persistentPreviewUrl ? (
                   <div className="studio-subcard space-y-3 border-emerald-500/35 p-3.5 text-xs text-emerald-200">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">
-                        {file?.name ?? persistentPreviewTitle}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 truncate font-medium">
+                        {preparedSource?.kind === "UPLOAD" && preparedSource.status === "READY" ? (
+                          <IconCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                        ) : null}
+                        <span className="truncate">{file?.name ?? persistentPreviewTitle}</span>
                       </span>
-                      {file ? (
-                        <span className="shrink-0 tabular-nums">
-                          {Math.round(file.size / 1024)} KB · ~{Math.round(probedDuration)}s
-                        </span>
-                      ) : null}
+                      <div className="flex items-center gap-2">
+                        {file ? (
+                          <span className="shrink-0 tabular-nums text-white/75">
+                            {(file.size / (1024 * 1024)).toFixed(1)} MB · ~{Math.round(probedDuration)}s
+                          </span>
+                        ) : preparedSource?.bytes ? (
+                          <span className="shrink-0 tabular-nums text-white/75">
+                            {(preparedSource.bytes / (1024 * 1024)).toFixed(1)} MB
+                            {preparedSource.durationSeconds
+                              ? ` · ~${Math.round(preparedSource.durationSeconds)}s`
+                              : ""}
+                          </span>
+                        ) : null}
+                        {preparedSource?.kind === "UPLOAD" || file ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearPreparedSource()}
+                            className="studio-btn-secondary !px-2 !py-0.5 !text-[11px]"
+                          >
+                            {t["studio.fileChangeBtn"]}
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                     {persistentPreviewUrl ? (
-                      <video
-                        src={persistentPreviewUrl}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="max-h-60 w-full rounded-xl bg-black object-contain"
-                      />
+                      preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl ? (
+                        <audio src={persistentPreviewUrl} controls className="h-10 w-full" />
+                      ) : (
+                        <video
+                          src={persistentPreviewUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="max-h-60 w-full rounded-xl bg-black object-contain"
+                        />
+                      )
+                    ) : null}
+                    {preparedSource?.kind === "UPLOAD" && preparedSource.status === "READY" ? (
+                      <p className="text-[11px] text-emerald-300">{t["studio.fileUploadedReady"]}</p>
                     ) : null}
                   </div>
                 ) : null}
@@ -1377,15 +1653,21 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   <label className="flex items-center gap-2.5 text-sm text-white/85">
                     <input
                       type="checkbox"
-                      checked={preferAudio && mode !== "AI" && mode !== "PRO"}
-                      disabled={mode === "AI" || mode === "PRO"}
-                      onChange={(e) => setPreferAudio(e.target.checked)}
+                      checked={preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE"}
+                      disabled={mode === "AI" || mode === "PRO" || mode === "SUBTITLE"}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setPreferAudio(checked);
+                        if (file && mode === "MANUAL") {
+                          void startStep1FileUpload(file, probedDuration, checked);
+                        }
+                      }}
                       className="h-4 w-4 accent-rose-500 disabled:opacity-40"
                     />
                     <span>{t["studio.preferAudio"]}</span>
                   </label>
                   <p className="mt-1 pl-6 text-xs text-white/50">
-                    {preferAudio && mode !== "AI" && mode !== "PRO"
+                    {preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE"
                       ? t["upload.audioOnly"]
                       : t["upload.fullVideo"]}
                   </p>
@@ -1800,16 +2082,26 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             ) : null}
 
             <div className="flex flex-wrap items-center gap-3">
-              {sourceTab === "file" && (!preparedSource || Boolean(file)) ? (
+              {preparedSource?.status === "READY" ? (
+                <button
+                  type="button"
+                  disabled={submitting || uploading}
+                  onClick={() => void handleStart()}
+                  className="studio-btn-primary"
+                >
+                  <IconSparkles className="h-4 w-4" />
+                  {submitting ? t["common.loading"] : t["studio.startProcessing"]}
+                </button>
+              ) : sourceTab === "file" ? (
                 <>
                   <button
                     type="button"
-                    disabled={!file || uploading}
+                    disabled={!file || uploading || submitting}
                     onClick={() => void handleStart()}
                     className="studio-btn-primary"
                   >
                     <IconSparkles className="h-4 w-4" />
-                    {uploading ? t["common.loading"] : t["studio.startUpload"]}
+                    {uploading || submitting ? t["common.loading"] : t["studio.startProcessing"]}
                   </button>
                   {uploading ? (
                     <button
@@ -1825,15 +2117,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 <button
                   type="button"
                   disabled={
+                    submitting ||
                     uploading ||
                     preparedSource?.status === "DOWNLOADING" ||
-                    (preparedSource?.status !== "READY" && !linkUrl.trim())
+                    !linkUrl.trim()
                   }
                   onClick={() => void handleSubmitLink()}
                   className="studio-btn-primary"
                 >
                   <IconSparkles className="h-4 w-4" />
-                  {uploading ? t["common.loading"] : t["studio.submitLink"]}
+                  {submitting ? t["common.loading"] : t["studio.submitLink"]}
                 </button>
               )}
             </div>

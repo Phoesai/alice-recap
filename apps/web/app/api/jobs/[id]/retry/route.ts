@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { checkJobAdmission, creditsForJob, isUnlimitedAdmin } from "@alice/core/credit";
@@ -9,6 +10,7 @@ import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { ACTIVE_JOB_STATUSES, toPublicJob } from "@/lib/jobs";
 import { enqueuePipelineStart } from "@/lib/queue";
+import { resolveSafeStoragePath } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +34,20 @@ export async function POST(
       throw new ApiError("JOB_NOT_READY", "Only failed or cancelled jobs can be retried.");
     }
 
-    if (job.sourceKind !== "LINK" && !job.sourcePath) {
-      throw new ApiError("UPLOAD_INCOMPLETE", "Source media is no longer available to retry.");
+    if (job.sourceKind !== "LINK") {
+      if (!job.sourcePath) {
+        throw new ApiError("UPLOAD_INCOMPLETE", "Source media is no longer available to retry.");
+      }
+      if (!cfg.AI_MOCK) {
+        const abs = resolveSafeStoragePath(job.sourcePath);
+        const st = await fs.stat(abs).catch(() => null);
+        if (!st?.isFile() || st.size <= 0) {
+          throw new ApiError(
+            "UPLOAD_INCOMPLETE",
+            "Uploaded media file was not found on server — please start a new upload.",
+          );
+        }
+      }
     }
 
     const updated = await prisma.$transaction(async (tx) => {

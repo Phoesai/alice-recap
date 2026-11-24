@@ -3,7 +3,8 @@
  * Shared between client and server so chunk sizes and accepted media stay in sync.
  */
 export const CHUNK_SIZE = 10 * 1024 * 1024; // 10 MiB server hard ceiling per chunk
-export const CLIENT_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB browser chunk for fast progress & proxy safety
+export const CLIENT_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB default chunk constant
+export const FAST_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024; // 8 MiB fast browser chunk for Step 1 uploads
 
 export type SourceKind = "VIDEO" | "AUDIO" | "LINK";
 

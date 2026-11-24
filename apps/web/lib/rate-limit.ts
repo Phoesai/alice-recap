@@ -123,8 +123,9 @@ export function ruleIdForPath(pathname: string, method = "GET"): string {
   if (pathname.startsWith("/api/auth")) return "auth";
   if (pathname === "/api/jobs" && m === "POST") return "job_create";
   if (/^\/api\/jobs(\/[^/]+(\/events)?)?$/.test(pathname) && m === "GET") return "poll";
-  if (/^\/api\/sources\/link\/[^/]+$/.test(pathname) && m === "GET") return "poll";
+  if (/^\/api\/sources\/(link|upload)(\/[^/]+)?$/.test(pathname) && m === "GET") return "poll";
   if (/^\/api\/jobs\/[^/]+\/source/.test(pathname)) return "upload_chunk";
+  if (/^\/api\/sources\/upload\/[^/]+$/.test(pathname) && m === "PUT") return "upload_chunk";
   return "default";
 }
 

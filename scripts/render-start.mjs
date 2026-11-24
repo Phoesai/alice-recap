@@ -47,7 +47,7 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 
 const webProc = spawn(
   process.execPath,
-  ["node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", port],
+  ["--max-old-space-size=256", "node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", port],
   {
     cwd: path.join(repoRoot, "apps/web"),
     stdio: "inherit",
@@ -71,14 +71,18 @@ webProc.on("exit", (code) => {
 
 if (process.env.REDIS_URL?.trim()) {
   console.log("[render-start] REDIS_URL detected — starting @alice/worker in same container");
-  const workerProc = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
-    cwd: path.join(repoRoot, "apps/worker"),
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      STORAGE_ROOT: storageRoot,
+  const workerProc = spawn(
+    process.execPath,
+    ["--max-old-space-size=160", "--import", "tsx", "src/index.ts"],
+    {
+      cwd: path.join(repoRoot, "apps/worker"),
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        STORAGE_ROOT: storageRoot,
+      },
     },
-  });
+  );
   children.push(workerProc);
 
   workerProc.on("exit", (code) => {

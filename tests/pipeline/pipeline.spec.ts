@@ -806,4 +806,60 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
       await fs.rm(tmp, { recursive: true, force: true });
     }
   });
+
+  it("rescues 1080p OOM/SIGKILL server render cleanly by falling back to 720p ultrafast single-thread", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "alice-rescue-"));
+    try {
+      const sourcePath = path.join(tmp, "source.bin");
+      const narrationPath = path.join(tmp, "narration.wav");
+      const assPath = path.join(tmp, "captions.ass");
+      const outPath = path.join(tmp, "output.mp4");
+      await fs.writeFile(sourcePath, buildFakeMp4(2048));
+      await fs.writeFile(narrationPath, Buffer.alloc(1024));
+      await fs.writeFile(assPath, "[Script Info]\nTitle: test\n");
+
+      const ffmpegFilterArgs: string[] = [];
+      const mockExec = async (bin: string, args: string[]) => {
+        if (bin === "ffprobe") {
+          return {
+            stdout: JSON.stringify({ streams: [{ codec_type: "video" }, { codec_type: "audio" }] }),
+            stderr: "",
+          };
+        }
+        const fcIdx = args.indexOf("-filter_complex");
+        const fc = fcIdx >= 0 ? args[fcIdx + 1] ?? "" : "";
+        ffmpegFilterArgs.push(fc);
+
+        if (ffmpegFilterArgs.length === 1) {
+          throw new Error("ffmpeg killed by OS (SIGKILL — likely out of memory)");
+        }
+        const outTarget = args[args.length - 1];
+        if (outTarget) {
+          await fs.writeFile(outTarget, buildFakeMp4(4096));
+        }
+        return { stdout: "", stderr: "" };
+      };
+
+      const result = await renderServerVideo({
+        sourceAbsPath: sourcePath,
+        narrationAbsPath: narrationPath,
+        assAbsPath: assPath,
+        assSegments: [{ start: 0, end: 5, text: "Hello", translated: "မင်္ဂလာပါ" }],
+        lang: "my",
+        outVideoAbsPath: outPath,
+        look: { ...DEFAULT_LOOK, layout: "fb_poster_bg", quality: "1080p", ratio: "16:9" },
+        dims: { width: 1080, height: 1920 },
+        durationSeconds: 1200,
+        aiMock: false,
+        execFn: mockExec,
+      });
+
+      expect(result.bytes).toBe(4096);
+      expect(ffmpegFilterArgs).toHaveLength(2);
+      expect(ffmpegFilterArgs[0]).toContain("scale=1080:1920");
+      expect(ffmpegFilterArgs[1]).toContain("scale=720:1280");
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
 });

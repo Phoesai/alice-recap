@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -6,13 +6,15 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
 import type { Look } from "@alice/core/look";
-import type { RecapKeepRange, RecapSplitPart } from "@alice/core/pipeline";
+import type { RecapKeepRange, RecapSplitPart, TranscriptSegment } from "@alice/core/pipeline";
 import {
   buildBgmLavfiSpec,
   buildClipExtractFfmpegArgs,
   buildFinalConcatFfmpegArgs,
   buildSegmentSplitFfmpegArgs,
   buildServerFfmpegFilter,
+  resolveEffectiveRenderDimensions,
+  segmentsToAss,
   type BgmInputSpec,
 } from "@alice/core/render";
 import { detectMediaFormat } from "@alice/core/upload";
@@ -26,8 +28,94 @@ export type ExecFfmpegFn = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const defaultExec: ExecFfmpegFn = async (file, args, opts) => {
-  const res = await execFileAsync(file, args, { ...opts, encoding: "utf8" });
-  return { stdout: String(res.stdout), stderr: String(res.stderr) };
+  const finalArgs =
+    file === "ffmpeg" && !args.includes("-loglevel")
+      ? ["-nostdin", "-loglevel", "error", ...args]
+      : args;
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, finalArgs, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const stdoutChunks: Buffer[] = [];
+    let stdoutLen = 0;
+    const MAX_STDOUT = 2 * 1024 * 1024;
+    let stderrTail = "";
+    const MAX_STDERR_TAIL = 8192;
+    let settled = false;
+    let timedOut = false;
+
+    const finishError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    };
+
+    const onAbort = () => {
+      child.kill("SIGKILL");
+      finishError(new DOMException("Aborted", "AbortError") as unknown as Error);
+    };
+
+    if (opts?.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    opts?.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const timer =
+      opts?.timeout && opts.timeout > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill("SIGKILL");
+          }, opts.timeout)
+        : null;
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdoutLen < MAX_STDOUT) {
+        stdoutChunks.push(chunk);
+        stdoutLen += chunk.byteLength;
+      }
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrTail += chunk.toString("utf8");
+      if (stderrTail.length > MAX_STDERR_TAIL) {
+        stderrTail = stderrTail.slice(-MAX_STDERR_TAIL);
+      }
+    });
+
+    child.on("error", (err) => {
+      finishError(err);
+    });
+
+    child.on("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onAbort);
+
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderr = stderrTail.trim();
+      if (code === 0 && !signal) {
+        resolve({ stdout, stderr });
+        return;
+      }
+
+      const reason = timedOut
+        ? `Timed out after ${Math.round((opts?.timeout ?? 0) / 1000)}s`
+        : signal
+          ? `${file} killed by OS (${signal}${signal === "SIGKILL" ? " — likely out of memory" : ""})`
+          : `${file} exited with code ${code}`;
+      const detail = stderr ? `${reason}: ${stderr.slice(-400)}` : reason;
+      const err = new Error(detail) as Error & { stderr?: string; exitSignal?: string | null };
+      err.stderr = stderr;
+      err.exitSignal = signal;
+      reject(err);
+    });
+  });
 };
 
 function isEnoent(err: unknown): boolean {
@@ -164,6 +252,8 @@ export async function renderServerVideo(opts: {
   sourceAbsPath: string;
   narrationAbsPath: string | null;
   assAbsPath: string;
+  assSegments?: readonly TranscriptSegment[];
+  lang?: string;
   outVideoAbsPath: string;
   look: Look;
   dims: { width: number; height: number };
@@ -213,12 +303,14 @@ export async function renderServerVideo(opts: {
 
   return withServerRenderLock(async () => {
     if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const preset = opts.renderPreset ?? process.env.RENDER_PRESET ?? "superfast";
+    const isLowMem = Boolean(process.env.RENDER) || os.totalmem() <= 1.5 * 1024 * 1024 * 1024;
+    const preset =
+      opts.renderPreset ?? process.env.RENDER_PRESET ?? (isLowMem ? "ultrafast" : "superfast");
     const safePreset = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"].includes(
       preset,
     )
       ? preset
-      : "superfast";
+      : "ultrafast";
 
     const hasNarration = Boolean(opts.narrationAbsPath);
     const { hasVideo, hasAudio } = await inspectStreams(opts.sourceAbsPath, execFn, opts.signal);
@@ -228,157 +320,240 @@ export async function renderServerVideo(opts: {
       computedClipDuration,
     );
 
-    // Path A: True Recap Clip Cutting + Concatenation (PRO mode)
-    if (clips) {
-      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
-      try {
-        const includeSourceAudio = hasAudio && opts.look.originalAudio !== "mute";
-        const clipFiles: string[] = [];
+    const applyLowMemArgs = (rawArgs: string[], forceLowMem: boolean): string[] => {
+      if ((!isLowMem && !forceLowMem) || rawArgs.length < 2) return rawArgs;
+      const out = [...rawArgs];
+      const tIdx = out.indexOf("-threads");
+      if (tIdx >= 0 && tIdx + 1 < out.length) out[tIdx + 1] = "1";
+      const pIdx = out.indexOf("-preset");
+      if (pIdx >= 0 && pIdx + 1 < out.length) out[pIdx + 1] = "ultrafast";
+      const outFile = out.pop()!;
+      if (!out.includes("-x264-params")) {
+        out.push("-x264-params", "rc-lookahead=8:sync-lookahead=0:threads=1");
+      }
+      if (!out.includes("-max_muxing_queue_size")) {
+        out.push("-max_muxing_queue_size", "1024");
+      }
+      out.push(outFile);
+      return out;
+    };
 
-        for (let i = 0; i < clips.length; i += 1) {
-          if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-          const clip = clips[i]!;
-          const clipPath = path.join(tmpDir, `clip_${String(i).padStart(3, "0")}.mp4`);
-          const clipArgs = buildClipExtractFfmpegArgs({
-            sourceAbsPath: opts.sourceAbsPath,
-            outClipAbsPath: clipPath,
-            startSec: clip.start,
-            endSec: clip.end,
-            targetSeconds: clip.targetSeconds,
-            look: opts.look,
-            dims: opts.dims,
-            includeSourceAudio,
-            hasSourceVideo: hasVideo,
-          });
-          await execFn("ffmpeg", clipArgs, { timeout: 300_000, signal: opts.signal });
-          clipFiles.push(clipPath);
+    const runPass = async (pass: {
+      look: Look;
+      dims: { width: number; height: number };
+      assAbsPath: string;
+      preset: string;
+      forceLowMem: boolean;
+    }): Promise<{ bytes: number; sha256: string; seconds: number }> => {
+      await fs.rm(opts.outVideoAbsPath, { force: true }).catch(() => {});
+
+      // Path A: True Recap Clip Cutting + Concatenation (PRO mode)
+      if (clips) {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
+        try {
+          const includeSourceAudio = hasAudio && pass.look.originalAudio !== "mute";
+          const clipFiles: string[] = [];
+
+          for (let i = 0; i < clips.length; i += 1) {
+            if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+            const clip = clips[i]!;
+            const clipPath = path.join(tmpDir, `clip_${String(i).padStart(3, "0")}.mp4`);
+            const clipArgs = applyLowMemArgs(
+              buildClipExtractFfmpegArgs({
+                sourceAbsPath: opts.sourceAbsPath,
+                outClipAbsPath: clipPath,
+                startSec: clip.start,
+                endSec: clip.end,
+                targetSeconds: clip.targetSeconds,
+                look: pass.look,
+                dims: pass.dims,
+                includeSourceAudio,
+                hasSourceVideo: hasVideo,
+              }),
+              pass.forceLowMem,
+            );
+            await execFn("ffmpeg", clipArgs, { timeout: 300_000, signal: opts.signal });
+            clipFiles.push(clipPath);
+          }
+
+          const concatListPath = path.join(tmpDir, "concat.txt");
+          const concatContent = clipFiles.map((f) => `file '${escapeConcatFilePath(f)}'`).join("\n");
+          await fs.writeFile(concatListPath, concatContent, "utf8");
+
+          const finalArgs = applyLowMemArgs(
+            buildFinalConcatFfmpegArgs({
+              concatListAbsPath: concatListPath,
+              narrationAbsPath: opts.narrationAbsPath,
+              assPathEscaped: escapeFilterPath(pass.assAbsPath),
+              outVideoAbsPath: opts.outVideoAbsPath,
+              look: pass.look,
+              dims: pass.dims,
+              posterBgAbsPath: validPosterPath,
+              hasConcatAudio: includeSourceAudio,
+              preset: pass.preset,
+              skipSpeedScale: true,
+              bgmInputSpec,
+              enableKeyframeSplit: true,
+              targetDurationSec: computedClipDuration,
+            }),
+            pass.forceLowMem,
+          );
+
+          await execFn("ffmpeg", finalArgs, { timeout: 1_800_000, signal: opts.signal });
+          const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
+          return { sha256, bytes, seconds: computedClipDuration };
+        } finally {
+          await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
         }
-
-        const concatListPath = path.join(tmpDir, "concat.txt");
-        const concatContent = clipFiles.map((f) => `file '${escapeConcatFilePath(f)}'`).join("\n");
-        await fs.writeFile(concatListPath, concatContent, "utf8");
-
-        const finalArgs = buildFinalConcatFfmpegArgs({
-          concatListAbsPath: concatListPath,
-          narrationAbsPath: opts.narrationAbsPath,
-          assPathEscaped: escapeFilterPath(opts.assAbsPath),
-          outVideoAbsPath: opts.outVideoAbsPath,
-          look: opts.look,
-          dims: opts.dims,
-          posterBgAbsPath: validPosterPath,
-          hasConcatAudio: includeSourceAudio,
-          preset: safePreset,
-          skipSpeedScale: true,
-          bgmInputSpec,
-          enableKeyframeSplit: true,
-          targetDurationSec: computedClipDuration,
-        });
-
-        await execFn("ffmpeg", finalArgs, { timeout: 1_800_000, signal: opts.signal });
-        const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-        return { sha256, bytes, seconds: computedClipDuration };
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") throw err;
-        if (err instanceof ApiError) throw err;
-        throw new ApiError(
-          "RENDER_FAILED",
-          err instanceof Error ? `Server FFmpeg clip render failed: ${err.message}` : "Render failed",
-        );
-      } finally {
-        await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
       }
-    }
 
-    // Path B: Single-pass full-video render (AI / SUBTITLE / MANUAL video mode)
-    let nextSingleIdx = 1;
-    if (opts.narrationAbsPath) nextSingleIdx += 1;
-    const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
-    const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
-    const { videoFilter, audioFilter } = buildServerFfmpegFilter({
-      look: opts.look,
-      dims: opts.dims,
-      assPathEscaped: escapeFilterPath(opts.assAbsPath),
-      hasNarration,
-      hasSourceAudio: hasVideo && hasAudio,
-      bgmInputIndex,
-      posterInputIndex,
-    });
+      // Path B: Single-pass full-video render (AI / SUBTITLE / MANUAL video mode)
+      let nextSingleIdx = 1;
+      if (opts.narrationAbsPath) nextSingleIdx += 1;
+      const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
+      const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
+      const { videoFilter, audioFilter } = buildServerFfmpegFilter({
+        look: pass.look,
+        dims: pass.dims,
+        assPathEscaped: escapeFilterPath(pass.assAbsPath),
+        hasNarration,
+        hasSourceAudio: hasVideo && hasAudio,
+        bgmInputIndex,
+        posterInputIndex,
+      });
 
-    const args: string[] = ["-y"];
-    if (hasVideo) {
-      args.push("-i", opts.sourceAbsPath);
-    } else {
-      args.push(
-        "-f",
-        "lavfi",
-        "-i",
-        `color=c=#0b0f19:s=${opts.dims.width}x${opts.dims.height}:r=30:d=${Math.max(2, opts.durationSeconds).toFixed(2)}`,
-      );
-    }
-    if (opts.narrationAbsPath) {
-      args.push("-i", opts.narrationAbsPath);
-    }
-    if (bgmInputSpec) {
-      if (bgmInputSpec.type === "file") {
-        args.push("-stream_loop", "-1", "-i", bgmInputSpec.path);
+      const args: string[] = ["-y"];
+      if (hasVideo) {
+        args.push("-i", opts.sourceAbsPath);
       } else {
-        args.push("-f", "lavfi", "-i", bgmInputSpec.expr);
+        args.push(
+          "-f",
+          "lavfi",
+          "-i",
+          `color=c=#0b0f19:s=${pass.dims.width}x${pass.dims.height}:r=30:d=${Math.max(2, opts.durationSeconds).toFixed(2)}`,
+        );
       }
-    }
-    if (validPosterPath) {
-      args.push("-loop", "1", "-i", validPosterPath);
-    }
-    const audioFallbackIdx = !hasVideo && !hasNarration && hasAudio ? nextSingleIdx++ : null;
-    if (audioFallbackIdx !== null) {
-      args.push("-i", opts.sourceAbsPath);
-    }
+      if (opts.narrationAbsPath) {
+        args.push("-i", opts.narrationAbsPath);
+      }
+      if (bgmInputSpec) {
+        if (bgmInputSpec.type === "file") {
+          args.push("-stream_loop", "-1", "-i", bgmInputSpec.path);
+        } else {
+          args.push("-f", "lavfi", "-i", bgmInputSpec.expr);
+        }
+      }
+      if (validPosterPath) {
+        args.push("-loop", "1", "-i", validPosterPath);
+      }
+      const audioFallbackIdx = !hasVideo && !hasNarration && hasAudio ? nextSingleIdx++ : null;
+      if (audioFallbackIdx !== null) {
+        args.push("-i", opts.sourceAbsPath);
+      }
 
-    const resolvedVideoFilter = hasVideo
-      ? videoFilter
-      : `[0:v]ass='${escapeFilterPath(opts.assAbsPath)}',fps=30[vo]`;
-    const resolvedAudioFilter =
-      !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
-    const filterComplex = resolvedAudioFilter
-      ? `${resolvedVideoFilter};${resolvedAudioFilter}`
-      : resolvedVideoFilter;
+      const resolvedVideoFilter = hasVideo
+        ? videoFilter
+        : `[0:v]ass='${escapeFilterPath(pass.assAbsPath)}',fps=30[vo]`;
+      const resolvedAudioFilter =
+        !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
+      const filterComplex = resolvedAudioFilter
+        ? `${resolvedVideoFilter};${resolvedAudioFilter}`
+        : resolvedVideoFilter;
 
-    args.push("-filter_complex", filterComplex, "-map", "[vo]");
-    if (resolvedAudioFilter) {
-      args.push("-map", "[ao]");
-    } else if (hasVideo && hasAudio) {
-      args.push("-map", "0:a?");
-    } else if (audioFallbackIdx !== null) {
-      args.push("-map", `${audioFallbackIdx}:a?`);
-    } else {
-      args.push("-an");
-    }
-    args.push(
-      "-threads",
-      "2",
-      "-c:v",
-      "libx264",
-      "-preset",
-      safePreset,
-      "-crf",
-      "20",
-      "-force_key_frames",
-      "expr:gte(t,n_forced*60)",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "128k",
-      "-movflags",
-      "+faststart",
-      "-shortest",
-      opts.outVideoAbsPath,
-    );
+      args.push("-filter_complex", filterComplex, "-map", "[vo]");
+      if (resolvedAudioFilter) {
+        args.push("-map", "[ao]");
+      } else if (hasVideo && hasAudio) {
+        args.push("-map", "0:a?");
+      } else if (audioFallbackIdx !== null) {
+        args.push("-map", `${audioFallbackIdx}:a?`);
+      } else {
+        args.push("-an");
+      }
+      args.push(
+        "-threads",
+        isLowMem || pass.forceLowMem ? "1" : "2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        pass.preset,
+        "-crf",
+        "20",
+        "-force_key_frames",
+        "expr:gte(t,n_forced*60)",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+        opts.outVideoAbsPath,
+      );
 
-    try {
-      await execFn("ffmpeg", args, { timeout: 1_800_000, signal: opts.signal });
+      await execFn("ffmpeg", applyLowMemArgs(args, pass.forceLowMem), {
+        timeout: 1_800_000,
+        signal: opts.signal,
+      });
       const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
       return { sha256, bytes, seconds: opts.durationSeconds };
+    };
+
+    try {
+      return await runPass({
+        look: opts.look,
+        dims: opts.dims,
+        assAbsPath: opts.assAbsPath,
+        preset: safePreset,
+        forceLowMem: false,
+      });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (isEnoent(err)) {
+        throw new ApiError("RENDER_FAILED", "FFmpeg is not installed on this server.");
+      }
+
+      const canRescueTo720p = Math.max(opts.dims.width, opts.dims.height) > 1280;
+      if (canRescueTo720p) {
+        const rescueLook: Look = { ...opts.look, quality: "720p" };
+        const rescueDims = resolveEffectiveRenderDimensions(rescueLook);
+        let tempAssPath: string | null = null;
+        try {
+          let rescueAssPath = opts.assAbsPath;
+          if (opts.assSegments && opts.assSegments.length > 0) {
+            tempAssPath = path.join(os.tmpdir(), `alice-rescue-720p-${Date.now()}.ass`);
+            const rescueAss = segmentsToAss(
+              opts.assSegments,
+              rescueLook,
+              opts.lang ?? "my",
+              rescueDims,
+              computedClipDuration,
+            );
+            await fs.writeFile(tempAssPath, rescueAss, "utf8");
+            rescueAssPath = tempAssPath;
+          }
+          return await runPass({
+            look: rescueLook,
+            dims: rescueDims,
+            assAbsPath: rescueAssPath,
+            preset: "ultrafast",
+            forceLowMem: true,
+          });
+        } catch (rescueErr) {
+          if (rescueErr instanceof DOMException && rescueErr.name === "AbortError") throw rescueErr;
+          throw new ApiError(
+            "RENDER_FAILED",
+            rescueErr instanceof Error
+              ? `Server FFmpeg render failed (including 720p fallback): ${rescueErr.message}`
+              : "Render failed",
+          );
+        } finally {
+          if (tempAssPath) {
+            await fs.rm(tempAssPath, { force: true }).catch(() => {});
+          }
+        }
+      }
+
       throw new ApiError(
         "RENDER_FAILED",
         err instanceof Error ? `Server FFmpeg render failed: ${err.message}` : "Render failed",
