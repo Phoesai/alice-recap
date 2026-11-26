@@ -803,7 +803,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
       expect(ffmpegCalls[2]!.args).toContain("concat");
       const finalFilterIdx = ffmpegCalls[2]!.args.indexOf("-filter_complex");
       expect(ffmpegCalls[2]!.args[finalFilterIdx + 1]).toContain(
-        `fontsdir='${path.resolve("packages/core/assets/fonts")}'`,
+        `fontsdir='${path.resolve("packages/core/assets/fonts").replace(/\\/g, "/").replace(":", "\\:")}'`,
       );
       expect(ffmpegCalls[2]!.args[ffmpegCalls[2]!.args.length - 1]).toBe(outPath);
     } finally {
