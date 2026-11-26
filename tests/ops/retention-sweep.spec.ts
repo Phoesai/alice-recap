@@ -174,12 +174,8 @@ describe("runRetentionSweep global sources/ orphan cleanup & prep_quota pruning"
     // 4. Symlink escape safeguard: outside file linked inside sources/ must NEVER be deleted
     const outsideVictim = path.join(outsideRoot, "secret.txt");
     await writeTimedFile(outsideVictim, "do-not-delete", oldTime);
-    try {
-    await fs.symlink(outsideRoot, path.join(storageRoot, "sources", "user_symlink_escape"), "dir");
-    await fs.symlink(outsideVictim, path.join(betaDir, "src_symlnk000001.mp4"), "file");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== "EPERM") throw err;
-  }
+    await fs.symlink(outsideRoot, path.join(storageRoot, "sources", "user_symlink_escape"));
+    await fs.symlink(outsideVictim, path.join(betaDir, "src_symlnk000001.mp4"));
 
     // Dry run reports exact counts/bytes without deleting anything
     const dryRes = await runRetentionSweep({

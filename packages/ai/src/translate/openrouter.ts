@@ -20,7 +20,11 @@ export function createOpenRouterTranslateAdapter(opts: {
         throw new ApiError("TRANSLATE_UNREACHABLE", "OpenRouter API key missing");
       }
 
-      const systemPrompt = buildTranslationSystemPrompt(input.to, input.style ?? "literal");
+      const systemPrompt = buildTranslationSystemPrompt(
+        input.to,
+        input.style ?? "literal",
+        input.movieContext,
+      );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
         const res = await fetchFn("https://openrouter.ai/api/v1/chat/completions", {

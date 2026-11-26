@@ -1,5 +1,6 @@
 import type { Readable } from "node:stream";
-import type { RecapPlan } from "@alice/core/pipeline";
+import type { VoiceGenre } from "@alice/core/look";
+import type { MovieContext, RecapPlan } from "@alice/core/pipeline";
 
 export type Segment = {
   start: number;
@@ -36,7 +37,13 @@ export interface TranslateAdapter {
     | "user-openrouter"
     | "mock";
   translate(
-    input: { segments: Segment[]; from: string; to: string; style?: "recap" | "literal" },
+    input: {
+      segments: Segment[];
+      from: string;
+      to: string;
+      style?: "recap" | "literal";
+      movieContext?: MovieContext;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<{ segments: Segment[] }>;
   healthCheck(key?: string): Promise<{ ok: boolean; message?: string }>;
@@ -45,7 +52,13 @@ export interface TranslateAdapter {
 export interface TtsAdapter {
   id: "edge" | "gemini" | "mock";
   synthesize(
-    input: { text: string; voiceId: string; rate?: number; pitch?: number },
+    input: {
+      text: string;
+      voiceId: string;
+      rate?: number;
+      pitch?: number;
+      genre?: Exclude<VoiceGenre, "auto">;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<{ audio: Buffer; seconds: number }>;
 }
@@ -66,6 +79,7 @@ export interface RecapScriptAdapter {
       lang: string;
       keyframes?: RecapKeyframe[];
       titleHint?: string;
+      movieContext?: MovieContext;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<RecapPlan>;

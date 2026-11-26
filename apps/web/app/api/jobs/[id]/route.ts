@@ -2,7 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
-import { estimateSpeechDurationSeconds, type TranscriptSegment } from "@alice/core/pipeline";
+import {
+  analyzeDurationMismatch,
+  estimateSpeechDurationSeconds,
+  type TranscriptSegment,
+} from "@alice/core/pipeline";
+import { resolveVoiceProsody } from "@alice/core/render";
 import { abortRunningJob, type JobScriptData } from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -27,8 +32,13 @@ export async function GET(
 
     const script = (job.script as JobScriptData | null) ?? null;
     const segments: TranscriptSegment[] = Array.isArray(script?.segments) ? script.segments : [];
-    const look = lookSchema.safeParse(job.look ?? DEFAULT_LOOK);
-    const speed = look.success ? look.data.speed : 1;
+    const parsedLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+    const prosody = resolveVoiceProsody({
+      voiceGenre: parsedLook.voiceGenre,
+      speechRate: parsedLook.speechRate,
+      movieTone: script?.movieContext?.suggestedTone,
+      preserveExactRate: parsedLook.durationFitMode === "speed_up",
+    });
 
     const beatText =
       script?.recap?.keep
@@ -41,20 +51,28 @@ export async function GET(
       .join(" ");
     const combinedText = beatText || segText;
     const estimatedSeconds = combinedText
-      ? estimateSpeechDurationSeconds(combinedText, job.lang, speed)
+      ? estimateSpeechDurationSeconds(combinedText, job.lang, prosody.effectiveRate)
       : Math.round(job.sourceSeconds ?? 0);
+    const durationMismatch = analyzeDurationMismatch({
+      sourceDurationSec: job.sourceSeconds ?? 0,
+      narrationDurationSec: estimatedSeconds,
+      currentSpeechRate: prosody.effectiveRate,
+      lang: job.lang,
+    });
 
     return NextResponse.json(
       {
         job: toPublicJob(job),
         segments,
         recap: script?.recap ?? null,
+        movieContext: script?.movieContext ?? null,
         reviewSummary: {
           reviewed: Boolean(script?.reviewed),
           creditsHeld: job.creditsHeld,
           creditsCharged: job.creditsCharged,
           estimatedSeconds,
           characterCount: [...combinedText].length,
+          durationMismatch,
         },
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },

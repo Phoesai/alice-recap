@@ -1,9 +1,20 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createAiRegistry, type Segment } from "@alice/ai";
+import {
+  createAiRegistry,
+  ensureProRecapLocalized,
+  inferHeuristicMovieContext,
+  type Segment,
+} from "@alice/ai";
 import { isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
-import { remapSegmentsToRecapTimeline, segmentsToSrt } from "@alice/core/pipeline";
+import {
+  estimateSpeechDurationSeconds,
+  remapSegmentsToRecapTimeline,
+  sanitizeMovieTitle,
+  segmentsToSrt,
+  type MovieContext,
+} from "@alice/core/pipeline";
 import { prisma } from "@alice/db";
 import { defaultMediaTools, type JobScriptData } from "@alice/pipeline";
 import { env } from "@/lib/env";
@@ -25,7 +36,10 @@ export type SourcePrepManifest = {
   stage: SourcePrepStage;
   completedStages: SourcePrepStage[];
   durationSeconds: number | null;
+  estimatedNarrationSeconds?: number | null;
   sourceLanguage: string | null;
+  movieTitle?: string | null;
+  movieContext?: MovieContext | null;
   lineCount: number;
   sampleCaption: string | null;
   hasSrt: boolean;
@@ -99,20 +113,7 @@ async function writeJsonAtomic(absPath: string, data: unknown): Promise<void> {
   await fs.mkdir(path.dirname(absPath), { recursive: true });
   const tmp = `${absPath}.${randomToken(4)}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(data), "utf8");
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    try {
-      await fs.rename(tmp, absPath);
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 5) {
-        await new Promise((r) => setTimeout(r, 10 * (attempt + 1)));
-        continue;
-      }
-      await fs.unlink(tmp).catch(() => {});
-      throw err;
-    }
-  }
+  await fs.rename(tmp, absPath);
 }
 
 async function readJsonSafe<T>(absPath: string | null): Promise<T | null> {
@@ -126,24 +127,40 @@ async function readJsonSafe<T>(absPath: string | null): Promise<T | null> {
   }
 }
 
-function pickSampleCaption(script: JobScriptData | undefined): {
+function hasProDirectLlmKey(): boolean {
+  if (process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEYS?.trim()) return true;
+  if (process.env.OPENROUTER_API_KEY?.trim() || process.env.OPENROUTER_API_KEYS?.trim()) return true;
+  for (let i = 1; i <= 20; i += 1) {
+    if (process.env[`GEMINI_API_KEY_${i}`]?.trim()) return true;
+    if (process.env[`OPENROUTER_API_KEY_${i}`]?.trim()) return true;
+  }
+  return false;
+}
+
+function pickSampleCaption(script: JobScriptData | undefined, lang = "my"): {
   lineCount: number;
   sampleCaption: string | null;
+  estimatedNarrationSeconds: number | null;
 } {
   const segs = script?.segments ?? [];
   const lines = segs
     .map((s) => (s.translated ?? s.text ?? "").trim())
     .filter(Boolean);
-  if (lines.length > 0) {
-    return { lineCount: lines.length, sampleCaption: lines[0] ?? null };
-  }
   const beats = (script?.recap?.keep ?? [])
     .map((k) => (k.narration ?? "").trim())
     .filter(Boolean);
-  if (beats.length > 0) {
-    return { lineCount: beats.length, sampleCaption: beats[0] ?? null };
+  const combinedText = (beats.length > 0 ? beats : lines).join(" ");
+  const estimatedNarrationSeconds = combinedText
+    ? estimateSpeechDurationSeconds(combinedText, lang, 1)
+    : null;
+
+  if (lines.length > 0) {
+    return { lineCount: lines.length, sampleCaption: lines[0] ?? null, estimatedNarrationSeconds };
   }
-  return { lineCount: 0, sampleCaption: null };
+  if (beats.length > 0) {
+    return { lineCount: beats.length, sampleCaption: beats[0] ?? null, estimatedNarrationSeconds };
+  }
+  return { lineCount: 0, sampleCaption: null, estimatedNarrationSeconds: null };
 }
 
 export async function readSourcePrep(
@@ -183,7 +200,10 @@ export function toPublicPrep(m: SourcePrepManifest | null) {
     stage: m.stage,
     completedStages: m.completedStages,
     durationSeconds: m.durationSeconds,
+    estimatedNarrationSeconds: m.estimatedNarrationSeconds ?? null,
     sourceLanguage: m.sourceLanguage,
+    movieTitle: m.movieTitle ?? m.script?.movieTitle ?? null,
+    movieContext: m.movieContext ?? m.script?.movieContext ?? null,
     lineCount: m.lineCount,
     sampleCaption: m.sampleCaption,
     hasSrt: m.hasSrt,
@@ -198,6 +218,7 @@ export async function startSourcePrep(opts: {
   sourceId: string;
   mode: SourcePrepMode;
   lang: "my" | "en";
+  movieTitle?: string;
   forceRetry?: boolean;
 }): Promise<SourcePrepManifest> {
   const dedupeKey = `${opts.userId}:${opts.sourceId}:${opts.mode}:${opts.lang}`;
@@ -226,6 +247,7 @@ async function startSourcePrepInner(opts: {
   sourceId: string;
   mode: SourcePrepMode;
   lang: "my" | "en";
+  movieTitle?: string;
   forceRetry?: boolean;
 }): Promise<SourcePrepManifest> {
   const source = await readLinkSource(opts.userId, opts.sourceId);
@@ -235,6 +257,7 @@ async function startSourcePrepInner(opts: {
 
   const paths = prepPaths(opts.userId, opts.sourceId, opts.mode, opts.lang);
   const targetKey = `${opts.sourceId}:${opts.mode}:${opts.lang}`;
+  const cleanTitle = sanitizeMovieTitle(opts.movieTitle || source.title || "") || undefined;
 
   // If this exact mode+lang prep is already running, return current manifest without charging quota
   const currentRunning = activePrepKeys.get(opts.sourceId);
@@ -461,6 +484,7 @@ async function startSourcePrepInner(opts: {
 
       let script: JobScriptData = {
         sourceLanguage: stt.language,
+        ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
         segments: stt.segments,
       };
 
@@ -475,22 +499,41 @@ async function startSourcePrepInner(opts: {
       if (opts.mode === "MANUAL") {
         const hasLlmKey = Boolean(userKeys?.gemini || userKeys?.openrouter);
         if (!aiMock && !hasLlmKey) {
-          const preview = pickSampleCaption(script);
+          const preview = pickSampleCaption(script, opts.lang);
           state.script = script;
           await saveProgress({
             status: "READY",
             stage: "transcribe",
+            movieTitle: cleanTitle ?? null,
             lineCount: preview.lineCount,
             sampleCaption: preview.sampleCaption,
+            estimatedNarrationSeconds: preview.estimatedNarrationSeconds,
           });
           if (paths.modeLangAbs) await writeJsonAtomic(paths.modeLangAbs, state);
           return;
         }
       }
 
-      // 4. Translate (unless PRO direct Gemini story recap skips separate translate)
-      const proCanDirect =
-        opts.mode === "PRO" && (aiMock || Boolean(process.env.GEMINI_API_KEY?.trim()));
+      // Lookup/infer movie context once when a meaningful title is available
+      let resolvedMovieContext: MovieContext | null = null;
+      if (cleanTitle) {
+        resolvedMovieContext =
+          opts.mode === "MANUAL"
+            ? inferHeuristicMovieContext(cleanTitle, "heuristic")
+            : await ai
+                .lookupMovieContext({ title: cleanTitle }, { signal })
+                .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"));
+      }
+      if (resolvedMovieContext) {
+        script = { ...script, movieContext: resolvedMovieContext };
+        state.movieContext = resolvedMovieContext;
+      }
+      if (cleanTitle) {
+        state.movieTitle = cleanTitle;
+      }
+
+      // 4. Translate (unless PRO direct Gemini/OpenRouter story recap skips separate translate)
+      const proCanDirect = opts.mode === "PRO" && (aiMock || hasProDirectLlmKey());
 
       if (!proCanDirect) {
         await saveProgress({ stage: "translate" });
@@ -500,11 +543,13 @@ async function startSourcePrepInner(opts: {
             from: stt.language || "en",
             to: opts.lang,
             style: opts.mode === "SUBTITLE" ? "literal" : "recap",
+            movieContext: resolvedMovieContext ?? undefined,
           },
           { mode: opts.mode, userKeys, signal },
         );
         if (signal.aborted) return;
         script = {
+          ...script,
           sourceLanguage: stt.language,
           segments: trRes.segments,
         };
@@ -537,17 +582,31 @@ async function startSourcePrepInner(opts: {
                 .catch(() => [])
             : [];
 
-        const planRes = await ai.planRecap(
+        const rawPlan = await ai.planRecap(
           {
             segments: sourceSegments,
             durationSeconds: durationSec,
             mode: isPro ? "PRO" : "AI",
             lang: opts.lang,
             keyframes,
-            titleHint: source.title ?? undefined,
+            titleHint: cleanTitle ?? source.title ?? undefined,
+            movieContext: resolvedMovieContext ?? undefined,
           },
           { signal },
         );
+        if (signal.aborted) return;
+
+        const planRes = isPro
+          ? await ensureProRecapLocalized({
+              plan: rawPlan,
+              sourceSegments,
+              sourceLanguage: stt.language || "en",
+              targetLang: opts.lang,
+              titleHint: cleanTitle,
+              movieContext: resolvedMovieContext ?? undefined,
+              translateFn: (trInput) => ai.translate(trInput, { mode: opts.mode, signal }),
+            }).catch(() => rawPlan)
+          : rawPlan;
         if (signal.aborted) return;
 
         script = { ...script, recap: planRes };
@@ -556,6 +615,8 @@ async function startSourcePrepInner(opts: {
           planRes.narrationSegments = recapSegs;
           script = {
             sourceLanguage: stt.language,
+            ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
+            ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
             sourceSegments,
             segments: recapSegs,
             recap: planRes,
@@ -576,12 +637,13 @@ async function startSourcePrepInner(opts: {
         ];
       }
 
-      const preview = pickSampleCaption(script);
+      const preview = pickSampleCaption(script, opts.lang);
       state.script = script;
       await saveProgress({
         status: "READY",
         lineCount: preview.lineCount,
         sampleCaption: preview.sampleCaption,
+        estimatedNarrationSeconds: preview.estimatedNarrationSeconds,
         errorCode: null,
         errorMessage: null,
       });

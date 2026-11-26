@@ -4,6 +4,7 @@ import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import {
+  analyzeDurationMismatch,
   applyCharacterReplacements,
   assertValidTransition,
   estimateSpeechDurationSeconds,
@@ -11,7 +12,7 @@ import {
   type RecapPlan,
   type TranscriptSegment,
 } from "@alice/core/pipeline";
-import { resolveVoiceConfig } from "@alice/core/render";
+import { resolveVoiceConfig, resolveVoiceProsody } from "@alice/core/render";
 import type { JobScriptData } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -25,6 +26,8 @@ const reviewSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   hook: z.string().trim().max(400).optional(),
   voiceId: z.string().trim().min(1).max(64).optional(),
+  speechRate: z.number().min(0.75).max(1.75).optional(),
+  durationFitMode: z.enum(["auto", "speed_up", "condense", "extend_video"]).optional(),
   characterReplacements: z
     .array(
       z.object({
@@ -148,8 +151,19 @@ export async function POST(
       ? resolveVoiceConfig(body.voiceId, job.lang).id
       : job.voiceId;
 
-    const look = lookSchema.safeParse(job.look ?? DEFAULT_LOOK);
-    const speed = look.success ? look.data.speed : 1;
+    const currentLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+    const nextLook = lookSchema.parse({
+      ...currentLook,
+      ...(body.speechRate !== undefined ? { speechRate: body.speechRate } : {}),
+      ...(body.durationFitMode !== undefined ? { durationFitMode: body.durationFitMode } : {}),
+    });
+    const prosody = resolveVoiceProsody({
+      voiceGenre: nextLook.voiceGenre,
+      speechRate: nextLook.speechRate,
+      movieTone: currentScript.movieContext?.suggestedTone,
+      preserveExactRate: nextLook.durationFitMode === "speed_up",
+    });
+
     const beatText =
       nextPlan?.keep
         ?.map((k) => k.narration?.trim())
@@ -160,7 +174,17 @@ export async function POST(
       .filter(Boolean)
       .join(" ");
     const combinedText = beatText || segText;
-    const estimatedSeconds = estimateSpeechDurationSeconds(combinedText, job.lang, speed);
+    const estimatedSeconds = estimateSpeechDurationSeconds(
+      combinedText,
+      job.lang,
+      prosody.effectiveRate,
+    );
+    const durationMismatch = analyzeDurationMismatch({
+      sourceDurationSec: job.sourceSeconds ?? 0,
+      narrationDurationSec: estimatedSeconds,
+      currentSpeechRate: prosody.effectiveRate,
+      lang: job.lang,
+    });
 
     const nextScript: JobScriptData = {
       ...currentScript,
@@ -174,6 +198,7 @@ export async function POST(
         where: { id: job.id },
         data: {
           voiceId: nextVoiceId,
+          look: nextLook as object,
           script: nextScript as object,
         },
       });
@@ -182,12 +207,14 @@ export async function POST(
           job: toPublicJob(saved),
           segments: nextSegments,
           recap: nextPlan ?? null,
+          movieContext: nextScript.movieContext ?? null,
           reviewSummary: {
             reviewed: false,
             creditsHeld: saved.creditsHeld,
             creditsCharged: saved.creditsCharged,
             estimatedSeconds,
             characterCount: [...combinedText].length,
+            durationMismatch,
           },
         },
         { status: 200, headers: { "Cache-Control": "no-store" } },
@@ -208,6 +235,7 @@ export async function POST(
           status: "RUNNING",
           stage: "tts",
           voiceId: nextVoiceId,
+          look: nextLook as object,
           script: nextScript as object,
         },
       });
@@ -223,6 +251,8 @@ export async function POST(
             replacements: replacements.length,
             estimatedSeconds,
             voiceId: nextVoiceId,
+            speechRate: prosody.effectiveRate,
+            durationFitMode: nextLook.durationFitMode,
           },
         },
       });
@@ -237,12 +267,14 @@ export async function POST(
         job: toPublicJob(updated),
         segments: nextSegments,
         recap: nextPlan ?? null,
+        movieContext: nextScript.movieContext ?? null,
         reviewSummary: {
           reviewed: true,
           creditsHeld: updated.creditsHeld,
           creditsCharged: updated.creditsCharged,
           estimatedSeconds,
           characterCount: [...combinedText].length,
+          durationMismatch,
         },
         driver,
       },

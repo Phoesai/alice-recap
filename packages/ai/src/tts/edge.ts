@@ -30,28 +30,35 @@ export function createEdgeTtsAdapter(opts?: {
         if (opts?.execImpl) {
           await opts.execImpl(voice.edgeVoice, text, tmpFile, input.rate, input.pitch, callOpts?.signal);
         } else {
-          const ratePct = Math.round(((input.rate ?? 1) - 1) * 100);
+          const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
+          const ratePct = Math.round((safeRate - 1) * 100);
           const rateStr = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
-          await execFileAsync(
-            "edge-tts",
-            [
-              "--voice",
-              voice.edgeVoice,
-              `--rate=${rateStr}`,
-              "--text",
-              text,
-              "--write-media",
-              tmpFile,
-            ],
-            { timeout: 120_000, signal: callOpts?.signal },
-          );
+          const pitchHz =
+            typeof input.pitch === "number" && Number.isFinite(input.pitch)
+              ? Math.round(Math.max(-30, Math.min(30, input.pitch)))
+              : 0;
+          const args = [
+            "--voice",
+            voice.edgeVoice,
+            `--rate=${rateStr}`,
+            ...(pitchHz !== 0 ? [`--pitch=${pitchHz > 0 ? "+" : ""}${pitchHz}Hz`] : []),
+            "--text",
+            text,
+            "--write-media",
+            tmpFile,
+          ];
+          await execFileAsync("edge-tts", args, {
+            timeout: 120_000,
+            signal: callOpts?.signal,
+          });
         }
 
         const audio = await fs.readFile(tmpFile);
         if (audio.byteLength === 0) {
           throw new ApiError("TTS_FAILED", "Edge TTS produced empty audio");
         }
-        const estSeconds = Math.max(1, Number((text.length / 13).toFixed(2)));
+        const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
+        const estSeconds = Math.max(1, Number((text.length / (13 * safeRate)).toFixed(2)));
         return { audio, seconds: estSeconds };
       } catch (err) {
         if (err instanceof ApiError) throw err;

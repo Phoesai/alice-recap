@@ -7,7 +7,18 @@ import { z } from "zod";
 
 export const RATIOS = ["16:9", "9:16", "1:1", "4:5", "original"] as const;
 export const QUALITIES = ["720p", "1080p"] as const;
-export const BGM_PRESETS = ["none", "calm", "emotional", "suspense"] as const;
+export const VOICE_GENRES = ["auto", "horror", "romance", "action", "mystery"] as const;
+export const SUBTITLE_LANGUAGES = ["same", "my", "en", "dual", "none"] as const;
+export const GENRE_BGM_PRESETS = [
+  "none",
+  "horror-ambient",
+  "romance-piano",
+  "action-pulse",
+  "mystery-pad",
+] as const;
+export const LEGACY_BGM_PRESETS = ["calm", "emotional", "suspense"] as const;
+export const BGM_PRESETS = [...GENRE_BGM_PRESETS, ...LEGACY_BGM_PRESETS] as const;
+export const DURATION_FIT_MODES = ["auto", "speed_up", "condense", "extend_video"] as const;
 export const ORIGINAL_AUDIO = ["keep", "duck", "mute"] as const;
 export const LOGO_CORNERS = ["tl", "tr", "bl", "br"] as const;
 export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
@@ -15,6 +26,30 @@ export const RECAP_LAYOUTS = ["standard", "fb_poster_bg"] as const;
 export const FRAME_BGS = ["crop", "blur_fill"] as const;
 export const FB_BG_MODES = ["auto_blur", "poster_image"] as const;
 export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
+
+export type VoiceGenre = (typeof VOICE_GENRES)[number];
+export type SubtitleLanguage = (typeof SUBTITLE_LANGUAGES)[number];
+export type GenreBgmPreset = (typeof GENRE_BGM_PRESETS)[number];
+export type DurationFitMode = (typeof DURATION_FIT_MODES)[number];
+
+export function normalizeBgmPreset(preset?: string | null): GenreBgmPreset {
+  switch (preset) {
+    case "calm":
+      return "mystery-pad";
+    case "emotional":
+      return "romance-piano";
+    case "suspense":
+      return "horror-ambient";
+    case "horror-ambient":
+    case "romance-piano":
+    case "action-pulse":
+    case "mystery-pad":
+    case "none":
+      return preset;
+    default:
+      return "none";
+  }
+}
 
 export const captionStyleSchema = z.object({
   size: z.number().min(50).max(200).default(100),
@@ -51,12 +86,17 @@ export const lookSchema = z.object({
   mirror: z.boolean().default(false),
   randCropPx: z.number().int().min(0).max(20).default(0),
   speed: z.number().min(0.5).max(2).default(1),
+  voiceGenre: z.enum(VOICE_GENRES).default("auto"),
+  speechRate: z.number().min(0.75).max(1.75).default(1),
+  subtitleLang: z.enum(SUBTITLE_LANGUAGES).default("same"),
+  durationFitMode: z.enum(DURATION_FIT_MODES).default("auto"),
   fontId: z.string().min(1).default("noto-sans-myanmar"),
   captionStyle: captionStyleSchema.default({}),
   bgm: z
     .object({
       preset: z.enum(BGM_PRESETS).default("none"),
       volume: z.number().min(0).max(1).default(0.15),
+      autoDuck: z.boolean().optional(),
     })
     .default({}),
   logo: z

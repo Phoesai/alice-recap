@@ -5,10 +5,14 @@ import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
 import { canRerenderJob } from "@alice/core/manual";
 import {
   assertValidTransition,
+  buildSubtitleSegmentsForLook,
   getOrderedRecapClips,
+  hasTargetLanguageScript,
   remapSegmentsToRecapTimeline,
+  sanitizeMovieTitle,
   segmentsToSrt,
   type JobStatus,
+  type MovieContext,
   type RecapPlan,
   type RecapSplitPart,
   type TranscriptSegment,
@@ -17,9 +21,16 @@ import {
   generatePostKit,
   resolveEffectiveRenderDimensions,
   resolveVoiceConfig,
+  resolveVoiceProsody,
   segmentsToAss,
 } from "@alice/core/render";
-import { createAiRegistry, type AiRegistry, type Segment } from "@alice/ai";
+import {
+  createAiRegistry,
+  ensureProRecapLocalized,
+  inferHeuristicMovieContext,
+  type AiRegistry,
+  type Segment,
+} from "@alice/ai";
 import { prisma as defaultPrisma } from "@alice/db";
 import { defaultMediaTools, type MediaTools } from "./media";
 import { renderServerVideo, renderThumbnailJpeg, splitVideoIntoParts } from "./render-server";
@@ -115,8 +126,77 @@ export function abortRunningJob(jobId: string): boolean {
   return true;
 }
 
+function hasProDirectLlmKey(): boolean {
+  if (process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEYS?.trim()) return true;
+  if (process.env.OPENROUTER_API_KEY?.trim() || process.env.OPENROUTER_API_KEYS?.trim()) return true;
+  for (let i = 1; i <= 20; i += 1) {
+    if (process.env[`GEMINI_API_KEY_${i}`]?.trim()) return true;
+    if (process.env[`OPENROUTER_API_KEY_${i}`]?.trim()) return true;
+  }
+  return false;
+}
+
+async function ensureSecondarySubtitles(params: {
+  segments: TranscriptSegment[];
+  voiceLang: string;
+  subtitleLang: Look["subtitleLang"];
+  mode: string;
+  movieContext?: MovieContext | null;
+  ai: AiRegistry;
+  signal?: AbortSignal;
+}): Promise<TranscriptSegment[]> {
+  const { segments, voiceLang, subtitleLang, mode, movieContext, ai, signal } = params;
+  if (
+    !subtitleLang ||
+    subtitleLang === "none" ||
+    subtitleLang === "same" ||
+    subtitleLang === voiceLang ||
+    mode === "MANUAL" ||
+    segments.length === 0
+  ) {
+    return segments;
+  }
+
+  const neededLang =
+    subtitleLang === "dual" ? (voiceLang === "my" ? "en" : "my") : subtitleLang;
+
+  const alreadyHasNeeded = segments.every((s) => {
+    if (s.subtitleText && hasTargetLanguageScript(s.subtitleText, neededLang)) return true;
+    const raw = (s.text ?? "").trim();
+    if (neededLang === "my") return hasTargetLanguageScript(raw, "my");
+    return Boolean(raw) && !hasTargetLanguageScript(raw, "my");
+  });
+  if (alreadyHasNeeded) return segments;
+
+  try {
+    const trInput: Segment[] = segments.map((s) => ({
+      start: s.start,
+      end: s.end,
+      text: (s.translated ?? s.text ?? "").trim(),
+    }));
+    const res = await ai.translate(
+      {
+        segments: trInput,
+        from: voiceLang,
+        to: neededLang,
+        style: "literal",
+        movieContext: movieContext ?? undefined,
+      },
+      { mode, signal },
+    );
+    return segments.map((s, idx) => ({
+      ...s,
+      subtitleText: res.segments[idx]?.translated?.trim() || s.subtitleText,
+    }));
+  } catch {
+    return segments;
+  }
+}
+
 export type JobScriptData = {
   sourceLanguage?: string;
+  movieTitle?: string | null;
+  movieContext?: MovieContext | null;
   segments?: TranscriptSegment[];
   sourceSegments?: TranscriptSegment[];
   recap?: RecapPlan;
@@ -153,7 +233,7 @@ async function synthesizeJobNarration(params: {
   mode: string;
   lang: string;
   voiceId: string | null;
-  speed: number;
+  look: Look;
   script: JobScriptData;
   ai: AiRegistry;
   media: MediaTools;
@@ -166,8 +246,14 @@ async function synthesizeJobNarration(params: {
   provider: string;
   fallback?: { from: string; to: string; reason: string };
 }> {
-  const { jobId, mode, lang, voiceId, speed, script, ai, media, store, aiMock, signal } = params;
+  const { jobId, mode, lang, voiceId, look, script, ai, media, store, aiMock, signal } = params;
   const voice = resolveVoiceConfig(voiceId, lang);
+  const prosody = resolveVoiceProsody({
+    voiceGenre: look.voiceGenre,
+    speechRate: look.speechRate,
+    movieTone: script.movieContext?.suggestedTone,
+    preserveExactRate: look.durationFitMode === "speed_up",
+  });
   const narrationRel = `jobs/${jobId}/narration.wav`;
   const segments = script.segments ?? [];
 
@@ -194,7 +280,9 @@ async function synthesizeJobNarration(params: {
           {
             text: entry.clip.narration!.trim(),
             voiceId: voice.id,
-            rate: speed,
+            rate: prosody.effectiveRate,
+            pitch: prosody.pitchHz,
+            genre: prosody.resolvedGenre,
           },
           { signal },
         );
@@ -254,7 +342,9 @@ async function synthesizeJobNarration(params: {
     {
       text: narrationText || "Recap narration.",
       voiceId: voice.id,
-      rate: speed,
+      rate: prosody.effectiveRate,
+      pitch: prosody.pitchHz,
+      genre: prosody.resolvedGenre,
     },
     { signal },
   );
@@ -811,7 +901,7 @@ export async function runStage(
         const proCanDirect =
           job.mode === "PRO" &&
           !prep.completedStages.includes("translate") &&
-          (aiMock || Boolean(process.env.GEMINI_API_KEY?.trim()) || Boolean(opts?.deps?.ai));
+          (aiMock || hasProDirectLlmKey() || Boolean(opts?.deps?.ai));
         return {
           nextStage: proCanDirect ? "recap-script" : "translate",
           status: "RUNNING",
@@ -921,7 +1011,7 @@ export async function runStage(
 
       const proCanDirectStoryRecap =
         job.mode === "PRO" &&
-        (aiMock || Boolean(process.env.GEMINI_API_KEY?.trim()) || Boolean(opts?.deps?.ai));
+        (aiMock || hasProDirectLlmKey() || Boolean(opts?.deps?.ai));
       return {
         nextStage: proCanDirectStoryRecap ? "recap-script" : "translate",
         status: "RUNNING",
@@ -968,6 +1058,17 @@ export async function runStage(
         throw new ApiError("SOURCE_NO_AUDIO", "No speech segments to translate.");
       }
 
+      const cleanTitle = sanitizeMovieTitle(currentScript.movieTitle || job.sourceName || "") || undefined;
+      let resolvedMovieContext = currentScript.movieContext ?? null;
+      if (!resolvedMovieContext && cleanTitle) {
+        resolvedMovieContext =
+          typeof ai.lookupMovieContext === "function"
+            ? await ai
+                .lookupMovieContext({ title: cleanTitle }, { signal })
+                .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"))
+            : inferHeuristicMovieContext(cleanTitle, "heuristic");
+      }
+
       const userKeys =
         job.mode === "MANUAL"
           ? opts?.deps?.userKeysResolver
@@ -981,6 +1082,7 @@ export async function runStage(
           from: job.sourceLang ?? currentScript.sourceLanguage ?? "en",
           to: job.lang,
           style: job.mode === "SUBTITLE" ? "literal" : "recap",
+          movieContext: resolvedMovieContext ?? undefined,
         },
         { mode: job.mode, userKeys, signal },
       );
@@ -1000,6 +1102,8 @@ export async function runStage(
 
       const nextScript: JobScriptData = {
         ...currentScript,
+        ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
+        ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
         segments: trRes.segments,
       };
 
@@ -1094,6 +1198,16 @@ export async function runStage(
       const sourceSegments = currentScript.sourceSegments ?? currentScript.segments ?? [];
       const durationSec = job.sourceSeconds ?? 60;
       const isPro = job.mode === "PRO";
+      const cleanTitle = sanitizeMovieTitle(currentScript.movieTitle || job.sourceName || "") || undefined;
+      let resolvedMovieContext = currentScript.movieContext ?? null;
+      if (!resolvedMovieContext && cleanTitle) {
+        resolvedMovieContext =
+          typeof ai.lookupMovieContext === "function"
+            ? await ai
+                .lookupMovieContext({ title: cleanTitle }, { signal })
+                .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"))
+            : inferHeuristicMovieContext(cleanTitle, "heuristic");
+      }
 
       const srcRel = job.sourcePath ?? `jobs/${job.id}/source.bin`;
       const keyframes =
@@ -1109,20 +1223,35 @@ export async function runStage(
               .catch(() => [])
           : [];
 
-      const plan = await ai.planRecap(
+      const rawPlan = await ai.planRecap(
         {
           segments: sourceSegments,
           durationSeconds: durationSec,
           mode: isPro ? "PRO" : "AI",
           lang: job.lang,
           keyframes,
-          titleHint: job.sourceName ?? undefined,
+          titleHint: cleanTitle,
+          movieContext: resolvedMovieContext ?? undefined,
         },
         { signal },
       );
 
+      const plan = isPro
+        ? await ensureProRecapLocalized({
+            plan: rawPlan,
+            sourceSegments,
+            sourceLanguage: job.sourceLang ?? currentScript.sourceLanguage ?? "en",
+            targetLang: job.lang,
+            titleHint: cleanTitle,
+            movieContext: resolvedMovieContext ?? undefined,
+            translateFn: (trInput) => ai.translate(trInput, { mode: job.mode, signal }),
+          }).catch(() => rawPlan)
+        : rawPlan;
+
       let nextScript: JobScriptData = {
         ...currentScript,
+        ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
+        ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
         recap: plan,
       };
 
@@ -1141,6 +1270,7 @@ export async function runStage(
                 from: sourceLang,
                 to: job.lang,
                 style: "recap",
+                movieContext: resolvedMovieContext ?? undefined,
               },
               { mode: job.mode, signal },
             )
@@ -1153,6 +1283,8 @@ export async function runStage(
 
         nextScript = {
           ...currentScript,
+          ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
+          ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
           sourceSegments,
           segments: recapSegments,
           recap: plan,
@@ -1240,7 +1372,7 @@ export async function runStage(
         mode: job.mode,
         lang: job.lang,
         voiceId: job.voiceId,
-        speed: look.speed,
+        look,
         script: currentScript,
         ai,
         media,
@@ -1295,11 +1427,25 @@ export async function runStage(
             )
           : job.sourceSeconds ?? 30);
 
-      const srtText = segmentsToSrt(segments, job.lang);
+      const enrichedSegments = await ensureSecondarySubtitles({
+        segments,
+        voiceLang: job.lang,
+        subtitleLang: look.subtitleLang,
+        mode: job.mode,
+        movieContext: currentScript.movieContext,
+        ai,
+        signal,
+      });
+      const subSegments = buildSubtitleSegmentsForLook(enrichedSegments, {
+        voiceLang: job.lang,
+        subtitleLang: look.subtitleLang,
+      });
+      const srtSegments = subSegments.length > 0 ? subSegments : enrichedSegments;
+      const srtText = segmentsToSrt(srtSegments, job.lang);
       const srtRel = `jobs/${job.id}/subtitles.srt`;
       await store.writeFile(srtRel, srtText);
 
-      const assText = segmentsToAss(segments, look, job.lang, dims, totalAssDuration);
+      const assText = segmentsToAss(subSegments, look, job.lang, dims, totalAssDuration);
       await store.writeFile(`jobs/${job.id}/captions.ass`, assText);
 
       const postKitText = generatePostKit({
@@ -1369,7 +1515,7 @@ export async function runStage(
               mode: job.mode,
               lang: job.lang,
               voiceId: job.voiceId,
-              speed: look.speed,
+              look,
               script: currentScript,
               ai,
               media,
@@ -1488,11 +1634,17 @@ export async function runStage(
             )
           : currentScript.narrationSeconds ?? job.sourceSeconds ?? 30;
 
+      const subSegments = buildSubtitleSegmentsForLook(segments, {
+        voiceLang: job.lang,
+        subtitleLang: look.subtitleLang,
+      });
+      const srtSegments = subSegments.length > 0 ? subSegments : segments;
+
       const assRel = `jobs/${job.id}/captions.ass`;
       if (!(await store.stat(assRel))) {
         await store.writeFile(
           assRel,
-          segmentsToAss(segments, look, job.lang, dims, estimatedOutputDuration),
+          segmentsToAss(subSegments, look, job.lang, dims, estimatedOutputDuration),
         );
       }
 
@@ -1511,7 +1663,7 @@ export async function runStage(
 
       const srtRel = job.srtPath ?? `jobs/${job.id}/subtitles.srt`;
       if (!(await store.stat(srtRel))) {
-        await store.writeFile(srtRel, segmentsToSrt(segments, job.lang));
+        await store.writeFile(srtRel, segmentsToSrt(srtSegments, job.lang));
       }
 
       const narrationRel = `jobs/${job.id}/narration.wav`;
@@ -1524,12 +1676,14 @@ export async function runStage(
         sourceAbsPath: resolveSafeStoragePath(srcRel),
         narrationAbsPath: hasNarration ? resolveSafeStoragePath(narrationRel) : null,
         assAbsPath: resolveSafeStoragePath(assRel),
-        assSegments: segments,
+        assSegments: subSegments,
         lang: job.lang,
         outVideoAbsPath: resolveSafeStoragePath(outRel),
         look,
         dims,
         durationSeconds: estimatedOutputDuration,
+        sourceVideoSeconds: job.sourceSeconds ?? undefined,
+        narrationSeconds: currentScript.narrationSeconds ?? undefined,
         recapClips,
         posterBgAbsPath,
         aiMock,
@@ -1713,10 +1867,23 @@ export async function rerenderJobWithLook(
 
     const narrationRel = `jobs/${job.id}/narration.wav`;
     const prevLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+    const prevProsody = resolveVoiceProsody({
+      voiceGenre: prevLook.voiceGenre,
+      speechRate: prevLook.speechRate,
+      movieTone: currentScript.movieContext?.suggestedTone,
+      preserveExactRate: prevLook.durationFitMode === "speed_up",
+    });
+    const nextProsody = resolveVoiceProsody({
+      voiceGenre: nextLook.voiceGenre,
+      speechRate: nextLook.speechRate,
+      movieTone: currentScript.movieContext?.suggestedTone,
+      preserveExactRate: nextLook.durationFitMode === "speed_up",
+    });
     const needTts =
       nextVoiceId !== job.voiceId ||
       nextLang !== job.lang ||
-      Math.abs(nextLook.speed - prevLook.speed) > 0.01 ||
+      Math.abs(nextProsody.effectiveRate - prevProsody.effectiveRate) > 0.01 ||
+      nextProsody.pitchHz !== prevProsody.pitchHz ||
       !(await store.stat(narrationRel));
 
     if (needTts) {
@@ -1725,7 +1892,7 @@ export async function rerenderJobWithLook(
         mode: job.mode,
         lang: nextLang,
         voiceId: nextVoiceId ?? null,
-        speed: nextLook.speed,
+        look: nextLook,
         script: currentScript,
         ai,
         media: opts.deps?.media ?? defaultMediaTools,
@@ -1737,10 +1904,23 @@ export async function rerenderJobWithLook(
   } else if (job.mode === "MANUAL" && hasSavedSource && nextVoiceId && nextVoiceId !== "none") {
     const narrationRel = `jobs/${job.id}/narration.wav`;
     const prevLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+    const prevProsody = resolveVoiceProsody({
+      voiceGenre: prevLook.voiceGenre,
+      speechRate: prevLook.speechRate,
+      movieTone: currentScript.movieContext?.suggestedTone,
+      preserveExactRate: prevLook.durationFitMode === "speed_up",
+    });
+    const nextProsody = resolveVoiceProsody({
+      voiceGenre: nextLook.voiceGenre,
+      speechRate: nextLook.speechRate,
+      movieTone: currentScript.movieContext?.suggestedTone,
+      preserveExactRate: nextLook.durationFitMode === "speed_up",
+    });
     const needTts =
       nextVoiceId !== job.voiceId ||
       nextLang !== job.lang ||
-      Math.abs(nextLook.speed - prevLook.speed) > 0.01 ||
+      Math.abs(nextProsody.effectiveRate - prevProsody.effectiveRate) > 0.01 ||
+      nextProsody.pitchHz !== prevProsody.pitchHz ||
       !(await store.stat(narrationRel));
 
     if (needTts) {
@@ -1749,7 +1929,7 @@ export async function rerenderJobWithLook(
         mode: job.mode,
         lang: nextLang,
         voiceId: nextVoiceId,
-        speed: nextLook.speed,
+        look: nextLook,
         script: currentScript,
         ai,
         media: opts.deps?.media ?? defaultMediaTools,
@@ -1760,7 +1940,19 @@ export async function rerenderJobWithLook(
     }
   }
 
-  const finalSegments = updatedScript.segments ?? segments;
+  const finalSegments = await ensureSecondarySubtitles({
+    segments: updatedScript.segments ?? segments,
+    voiceLang: nextLang,
+    subtitleLang: nextLook.subtitleLang,
+    mode: job.mode,
+    movieContext: updatedScript.movieContext,
+    ai,
+  });
+  const subSegments = buildSubtitleSegmentsForLook(finalSegments, {
+    voiceLang: nextLang,
+    subtitleLang: nextLook.subtitleLang,
+  });
+  const srtSegments = subSegments.length > 0 ? subSegments : finalSegments;
   const recapClipsForAss =
     job.mode === "PRO" && updatedScript.recap?.keep?.length
       ? getOrderedRecapClips(updatedScript.recap, job.sourceSeconds ?? undefined)
@@ -1773,8 +1965,8 @@ export async function rerenderJobWithLook(
         )
       : updatedScript.narrationSeconds ?? job.sourceSeconds ?? 30;
 
-  await store.writeFile(srtRel, segmentsToSrt(finalSegments, nextLang));
-  await store.writeFile(assRel, segmentsToAss(finalSegments, nextLook, nextLang, dims, totalAssDuration));
+  await store.writeFile(srtRel, segmentsToSrt(srtSegments, nextLang));
+  await store.writeFile(assRel, segmentsToAss(subSegments, nextLook, nextLang, dims, totalAssDuration));
   await store.writeFile(
     postKitRel,
     generatePostKit({
@@ -1797,12 +1989,14 @@ export async function rerenderJobWithLook(
       sourceAbsPath: resolveSafeStoragePath(srcRel),
       narrationAbsPath: hasNarration ? resolveSafeStoragePath(narrationRel) : null,
       assAbsPath: resolveSafeStoragePath(assRel),
-      assSegments: finalSegments,
+      assSegments: subSegments,
       lang: nextLang,
       outVideoAbsPath: resolveSafeStoragePath(outRel),
       look: nextLook,
       dims,
       durationSeconds: totalAssDuration,
+      sourceVideoSeconds: job.sourceSeconds ?? undefined,
+      narrationSeconds: updatedScript.narrationSeconds ?? undefined,
       recapClips,
       posterBgAbsPath: nextPosterBgAbsPath,
       aiMock,

@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { ApiError } from "./errors";
+import type { SubtitleLanguage } from "./look";
 
 export const JOB_STATUSES = [
   "QUEUED",
@@ -53,7 +55,244 @@ export type TranscriptSegment = {
   end: number;
   text: string;
   translated?: string;
+  /** Optional secondary subtitle text when subtitle language differs from voice language (e.g. EN on MY voice). */
+  subtitleText?: string;
 };
+
+export const MOVIE_GENRES = [
+  "horror",
+  "romance",
+  "action",
+  "mystery",
+  "drama",
+  "comedy",
+  "sci-fi",
+  "other",
+] as const;
+
+export const MOVIE_TONE_PRESETS = ["horror", "romance", "action", "mystery"] as const;
+
+export const MOVIE_BGM_SUGGESTIONS = [
+  "none",
+  "horror-ambient",
+  "romance-piano",
+  "action-pulse",
+  "mystery-pad",
+] as const;
+
+export const movieContextSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  genre: z.enum(MOVIE_GENRES).default("mystery"),
+  suggestedTone: z.enum(MOVIE_TONE_PRESETS).default("mystery"),
+  suggestedBgm: z.enum(MOVIE_BGM_SUGGESTIONS).default("mystery-pad"),
+  vibeSummary: z.string().trim().max(400).default(""),
+  toneKeywords: z.array(z.string().trim().max(40)).max(10).default([]),
+  characters: z.array(z.string().trim().max(80)).max(20).default([]),
+  plotContext: z.string().trim().max(1000).default(""),
+  source: z.enum(["ai", "heuristic", "mock"]).default("heuristic"),
+});
+
+export type MovieContext = z.infer<typeof movieContextSchema>;
+
+const MEDIA_EXT_RE = /\.(mp4|mov|mkv|webm|avi|m4v|flv|wmv|ts|m2ts|mp3|wav|m4a|aac|ogg|srt|vtt|part|bin)+$/i;
+const GENERIC_MEDIA_NAME_RE =
+  /^(?:video|clip|movie|audio|sound|source|recording|screen[\s_-]?recording|untitled|download|whatsapp[\s_-]?video|tiktok|reels|shorts|output|media|(?:vid|img|mov|clip|video|rec)[\s_-]?\d+)$/i;
+
+/**
+ * Cleans uploaded filenames or YouTube/TikTok video titles into a human-friendly Movie/Series title.
+ * Example:
+ * "The Room Below (2026) Movie Recap | Horror Thriller Mystery [OEJJK_kPWmE].mp4" -> "The Room Below (2026)"
+ */
+export function sanitizeMovieTitle(raw?: string | null): string {
+  if (!raw) return "";
+  let s = raw.trim();
+  if (!s || /^https?:\/\//i.test(s)) return "";
+
+  // Drop directory prefixes if any
+  const slashIdx = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  if (slashIdx >= 0 && slashIdx < s.length - 1) {
+    s = s.slice(slashIdx + 1).trim();
+  }
+
+  // Strip trailing media extensions (including double extensions like .mp4.part)
+  while (MEDIA_EXT_RE.test(s)) {
+    s = s.replace(MEDIA_EXT_RE, "").trim();
+  }
+
+  // Replace dot/underscore release formatting when no spaces exist
+  if (!/\s/.test(s) && (s.includes("_") || /\.(?=\()/.test(s) || (s.match(/\./g)?.length ?? 0) >= 2)) {
+    s = s.replace(/[_]+/g, " ").replace(/\.(?=\()/g, " ");
+    if ((s.match(/\./g)?.length ?? 0) >= 2) {
+      s = s.replace(/\.+/g, " ");
+    }
+  }
+
+  // Strip square-bracketed IDs / tags like [OEJJK_kPWmE], [1080p], [Eng Sub]
+  s = s.replace(/\s*\[[^\]]*\]\s*/g, " ");
+
+  // Strip parenthesized technical / generic descriptors while preserving release years like (2026)
+  s = s.replace(
+    /\s*\((?:1080p|720p|480p|2160p|4k|hd|uhd|hdrip|web-dl|webrip|bluray|official\s*(?:trailer|video|recap)|full\s*movie|recap|eng\s*sub|myanmar\s*sub)\)\s*/gi,
+    " ",
+  );
+
+  // Strip SEO pipe or double-slash suffixes like "| Horror Thriller Mystery" or "// Ending Explained"
+  s = s.replace(/\s*(?:\||\/\/)\s*.*$/, "");
+
+  // Strip dash/colon SEO recap suffixes
+  s = s.replace(
+    /\s+[-–—:]\s*(?:full\s+)?(?:movie\s+)?(?:recap|story\s+recap|ending\s+explained|story\s+explained|explained|summary|review|breakdown|trailer|teaser|full\s+movie|horror|thriller|mystery|romance|drama|action|sci-fi|part\s+\d+).*$/i,
+    "",
+  );
+
+  // Strip trailing unseparated recap / quality tags repeatedly
+  const trailingTagRe =
+    /\s+(?:full\s+movie\s+recap|movie\s+recap|story\s+recap|ending\s+explained|story\s+explained|full\s+movie|official\s+trailer|recap|explained|breakdown|summary|review|1080p|720p|480p|2160p|4k|hdrip|web-dl|webrip|bluray|x264|x265|hevc|aac|subbed|dubbed|eng\s*sub|myanmar\s*sub)\s*$/i;
+  let prev = "";
+  while (s !== prev) {
+    prev = s;
+    s = s.replace(trailingTagRe, "").trim();
+  }
+
+  // Format bare 4-digit year after release-style dots if no parens yet? Leave natural unless it's "(2026)"
+  s = s.replace(/\s+/g, " ").replace(/^[\s\-–—|:.,/]+|[\s\-–—|:.,/]+$/g, "").trim();
+  return s;
+}
+
+export function isGenericMediaTitle(raw?: string | null): boolean {
+  const clean = sanitizeMovieTitle(raw);
+  if (!clean || [...clean].length < 2) return true;
+  return GENERIC_MEDIA_NAME_RE.test(clean);
+}
+
+export function looksLikeRawFilename(text?: string | null): boolean {
+  if (!text) return false;
+  const t = text.trim();
+  if (!t) return false;
+  return MEDIA_EXT_RE.test(t) || /\[[A-Za-z0-9_-]{6,}\]\s*$/.test(t);
+}
+
+export function hasTargetLanguageScript(text: string | null | undefined, lang: string): boolean {
+  const clean = (text ?? "").trim();
+  if (!clean) return false;
+  if (lang === "my") {
+    return /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(clean);
+  }
+  if (lang === "th") {
+    return /[\u0E00-\u0E7F]/.test(clean);
+  }
+  return /[A-Za-z]/.test(clean);
+}
+
+export type DurationMismatchAction = "speed_up" | "condense" | "extend_video";
+
+export type DurationMismatchAnalysis = {
+  sourceDurationSec: number;
+  narrationDurationSec: number;
+  excessSeconds: number;
+  excessRatio: number;
+  excessPercent: number;
+  exceedsThreshold: boolean;
+  recommendedSpeechRate: number;
+  targetScriptChars: number;
+};
+
+/**
+ * Checks whether generated narration audio exceeds the source video duration by >10%,
+ * and computes concrete recovery targets for Speed Up or Condense actions.
+ */
+export function analyzeDurationMismatch(params: {
+  sourceDurationSec: number;
+  narrationDurationSec: number;
+  currentSpeechRate?: number;
+  lang?: string;
+}): DurationMismatchAnalysis {
+  const safeSource = Math.max(0, Number.isFinite(params.sourceDurationSec) ? params.sourceDurationSec : 0);
+  const safeNarr = Math.max(0, Number.isFinite(params.narrationDurationSec) ? params.narrationDurationSec : 0);
+  const safeRate = Math.max(0.75, Math.min(1.75, params.currentSpeechRate ?? 1));
+  const exceedsThreshold = safeSource > 0 && safeNarr > safeSource * 1.10;
+  const excessSeconds = Number(Math.max(0, safeNarr - safeSource).toFixed(1));
+  const excessRatio =
+    safeSource > 0 ? Number(Math.max(0, (safeNarr - safeSource) / safeSource).toFixed(3)) : 0;
+  const excessPercent = Math.max(0, Math.round(excessRatio * 100));
+
+  const idealRate = safeSource > 0 ? safeRate * (safeNarr / (safeSource * 0.97)) : safeRate;
+  const recommendedSpeechRate = Number(
+    Math.max(1.05, Math.min(1.65, Math.ceil(idealRate * 20) / 20)).toFixed(2),
+  );
+  const charsPerSecond = (params.lang ?? "my") === "my" ? 11.5 : 14.5;
+  const targetScriptChars = Math.max(40, Math.floor(safeSource * 0.95 * charsPerSecond * safeRate));
+
+  return {
+    sourceDurationSec: Number(safeSource.toFixed(2)),
+    narrationDurationSec: Number(safeNarr.toFixed(2)),
+    excessSeconds,
+    excessRatio,
+    excessPercent,
+    exceedsThreshold,
+    recommendedSpeechRate,
+    targetScriptChars,
+  };
+}
+
+/**
+ * Resolves the effective display segments for SRT/ASS captions according to Look.subtitleLang
+ * (`same`, `my`, `en`, `dual`, `none`).
+ */
+export function buildSubtitleSegmentsForLook(
+  segments: readonly TranscriptSegment[],
+  opts: {
+    voiceLang: string;
+    subtitleLang?: SubtitleLanguage;
+    secondaryTexts?: readonly string[];
+  },
+): TranscriptSegment[] {
+  const mode = opts.subtitleLang ?? "same";
+  if (mode === "none") return [];
+  if (mode === "same" || mode === opts.voiceLang) {
+    return segments.map((s) => ({ ...s }));
+  }
+
+  return segments.map((seg, idx) => {
+    const primaryVoiceText = (seg.translated ?? seg.text ?? "").trim();
+    const secondary = (opts.secondaryTexts?.[idx] ?? seg.subtitleText ?? "").trim();
+    const sourceRaw = (seg.text ?? "").trim();
+
+    if (mode === "dual") {
+      const myLine =
+        opts.voiceLang === "my"
+          ? primaryVoiceText
+          : secondary || (hasTargetLanguageScript(sourceRaw, "my") ? sourceRaw : primaryVoiceText);
+      const enLine =
+        opts.voiceLang === "en"
+          ? primaryVoiceText
+          : secondary || (sourceRaw && !hasTargetLanguageScript(sourceRaw, "my") ? sourceRaw : "");
+      const combined =
+        myLine && enLine && myLine !== enLine
+          ? `${myLine}\n${enLine}`
+          : myLine || enLine || primaryVoiceText;
+      return {
+        ...seg,
+        translated: combined,
+      };
+    }
+
+    // Requested subtitle language differs from voice language (e.g. EN subs on MY voice, or MY subs on EN voice)
+    const fallbackSameScript =
+      mode === "my"
+        ? hasTargetLanguageScript(sourceRaw, "my")
+          ? sourceRaw
+          : primaryVoiceText
+        : sourceRaw && !hasTargetLanguageScript(sourceRaw, "my")
+          ? sourceRaw
+          : primaryVoiceText;
+
+    return {
+      ...seg,
+      translated: secondary || fallbackSameScript,
+    };
+  });
+}
 
 export type RecapKeepRange = {
   start: number;

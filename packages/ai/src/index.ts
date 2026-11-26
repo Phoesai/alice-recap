@@ -16,5 +16,8 @@ export * from "./translate/openrouter";
 export * from "./tts/edge";
 export * from "./tts/gemini";
 export * from "./recap/script";
+export * from "./recap/movie-context";
+export * from "./recap/condense";
+export * from "./recap/localize";
 export * from "./key-pool";
 export * from "./registry";

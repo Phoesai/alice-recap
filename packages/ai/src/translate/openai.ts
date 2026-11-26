@@ -19,7 +19,11 @@ export function createOpenAiTranslateAdapter(opts: {
         throw new ApiError("TRANSLATE_UNREACHABLE", "OpenAI API key missing for translate");
       }
 
-      const systemPrompt = buildTranslationSystemPrompt(input.to, input.style ?? "literal");
+      const systemPrompt = buildTranslationSystemPrompt(
+        input.to,
+        input.style ?? "literal",
+        input.movieContext,
+      );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
         const res = await fetchFn("https://api.openai.com/v1/chat/completions", {

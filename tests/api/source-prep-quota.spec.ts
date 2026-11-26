@@ -98,8 +98,7 @@ function authHeaders(sid: string) {
 }
 
 async function waitPrepReady(sourceId: string, sid: string) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
+  for (let i = 0; i < 40; i += 1) {
     const res = await prepGET(
       new NextRequest(`http://localhost:3000/api/sources/${sourceId}/prepare`, {
         headers: authHeaders(sid),
@@ -112,6 +111,7 @@ async function waitPrepReady(sourceId: string, sid: string) {
   }
   throw new Error(`Timed out waiting for prep READY on ${sourceId}`);
 }
+
 describe("Step 2/3 source-prep daily quota, cooldown, coalescing & BYOK exemption", () => {
   let tmpStorage: string;
   const origLimit = process.env.SOURCE_PREP_DAILY_LIMIT;

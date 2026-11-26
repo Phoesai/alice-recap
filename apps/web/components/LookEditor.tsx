@@ -3,14 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { type Locale } from "@alice/core/i18n";
 import {
-  BGM_PRESETS,
   CAPTION_POSITIONS,
   CLIP_GRADES,
   FRAME_BGS,
+  GENRE_BGM_PRESETS,
   LOGO_CORNERS,
+  normalizeBgmPreset,
   ORIGINAL_AUDIO,
   QUALITIES,
   RATIOS,
+  SUBTITLE_LANGUAGES,
   type Look,
 } from "@alice/core/look";
 import { FONTS_CATALOG, resolveFontFamily } from "@alice/core/render";
@@ -50,6 +52,7 @@ export function LookEditor({
   previewThumbUrl,
   previewVideoUrl,
   sampleCaptionText,
+  suggestedBgm,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -61,6 +64,7 @@ export function LookEditor({
   previewThumbUrl?: string | null;
   previewVideoUrl?: string | null;
   sampleCaptionText?: string | null;
+  suggestedBgm?: Look["bgm"]["preset"] | null;
 }) {
   const t = dictionary(locale);
   const [posterUploading, setPosterUploading] = useState(false);
@@ -70,9 +74,11 @@ export function LookEditor({
   const [previewMuted, setPreviewMuted] = useState(true);
   const [videoTime, setVideoTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
+  const [bgmPreviewPlaying, setBgmPreviewPlaying] = useState(false);
   const previewFrameRef = useRef<HTMLDivElement | null>(null);
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+  const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const fontList =
     fonts && fonts.length > 0
@@ -98,13 +104,80 @@ export function LookEditor({
   };
 
   const sampleImgSrc = previewThumbUrl || "/demo/scene-1.jpg";
-  const sampleTextRaw =
+  const subtitleLangMode = look.subtitleLang ?? "same";
+  const effectiveSubMode = subtitleLangMode === "same" ? lang : subtitleLangMode;
+  const primarySampleRaw =
     sampleCaptionText?.trim() || SAMPLE_CAPTION_BY_LANG[lang] || SAMPLE_CAPTION_BY_LANG.my!;
+  const mySample = lang === "my" ? primarySampleRaw : SAMPLE_CAPTION_BY_LANG.my!;
+  const enSample = lang === "en" ? primarySampleRaw : SAMPLE_CAPTION_BY_LANG.en!;
+  const sampleTextRaw =
+    effectiveSubMode === "none"
+      ? ""
+      : effectiveSubMode === "dual"
+        ? `${mySample}\n${enSample}`
+        : effectiveSubMode === "en"
+          ? enSample
+          : mySample;
   const sampleText = look.captionStyle.uppercase ? sampleTextRaw.toUpperCase() : sampleTextRaw;
   const previewFontPx = Math.max(
     11,
     Math.round((isPosterBg ? 12 : 16) * (look.captionStyle.size / 100)),
   );
+
+  useEffect(() => {
+    return () => {
+      bgmAudioRef.current?.pause();
+      bgmAudioRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (bgmPreviewPlaying && bgmAudioRef.current) {
+      bgmAudioRef.current.volume = Math.max(0.1, Math.min(1, look.bgm.volume || 0.25));
+    }
+  }, [look.bgm.volume, bgmPreviewPlaying]);
+
+  function stopBgmPreview() {
+    bgmAudioRef.current?.pause();
+    bgmAudioRef.current = null;
+    setBgmPreviewPlaying(false);
+  }
+
+  function toggleBgmPreview() {
+    if (bgmPreviewPlaying) {
+      stopBgmPreview();
+      return;
+    }
+    const preset = normalizeBgmPreset(look.bgm.preset);
+    if (preset === "none") return;
+    stopBgmPreview();
+    const audio = new Audio(`/api/bgm/preview?preset=${encodeURIComponent(preset)}`);
+    audio.loop = true;
+    audio.volume = Math.max(0.1, Math.min(1, look.bgm.volume || 0.25));
+    audio.onended = () => setBgmPreviewPlaying(false);
+    audio.onerror = () => setBgmPreviewPlaying(false);
+    bgmAudioRef.current = audio;
+    setBgmPreviewPlaying(true);
+    void audio.play().catch(() => setBgmPreviewPlaying(false));
+  }
+
+  const normalizedBgm = normalizeBgmPreset(look.bgm.preset);
+
+  function bgmPresetLabel(preset: (typeof GENRE_BGM_PRESETS)[number]): string {
+    if (preset === "horror-ambient") return t["studio.bgmPresetHorror"];
+    if (preset === "romance-piano") return t["studio.bgmPresetRomance"];
+    if (preset === "action-pulse") return t["studio.bgmPresetAction"];
+    if (preset === "mystery-pad") return t["studio.bgmPresetMystery"];
+    return t["studio.bgmPresetNone"];
+  }
+
+  function subLangLabel(sub: (typeof SUBTITLE_LANGUAGES)[number]): string {
+    if (sub === "my") return t["studio.subLangMy"];
+    if (sub === "en") return t["studio.subLangEn"];
+    if (sub === "dual") return t["studio.subLangDual"];
+    if (sub === "none") return t["studio.subLangNone"];
+    return t["studio.subLangSame"];
+  }
 
   useEffect(() => {
     if (mainVideoRef.current) {
@@ -514,6 +587,26 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
+            <span className="text-white/65">{t["studio.subLangLabel"]}</span>
+            <select
+              value={subtitleLangMode}
+              onChange={(e) =>
+                onChange({
+                  ...look,
+                  subtitleLang: e.target.value as Look["subtitleLang"],
+                })
+              }
+              className="studio-input !py-1.5"
+            >
+              {SUBTITLE_LANGUAGES.map((sub) => (
+                <option key={sub} value={sub}>
+                  {subLangLabel(sub)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block space-y-1 text-xs">
             <span className="text-white/65">{t["studio.subSizeLabel"]}</span>
             <select
               value={String(look.captionStyle.size)}
@@ -775,66 +868,106 @@ export function LookEditor({
             </div>
 
             {mode !== "MANUAL" ? (
-              <div className="grid gap-3 sm:grid-cols-3">
-                <label className="block space-y-1 text-xs">
-                  <span className="text-white/65">{t["studio.bgmLabel"]}</span>
-                  <select
-                    value={look.bgm.preset}
-                    onChange={(e) =>
-                      onChange({
-                        ...look,
-                        bgm: { ...look.bgm, preset: e.target.value as Look["bgm"]["preset"] },
-                      })
-                    }
-                    className="studio-input !py-1.5"
-                  >
-                    {BGM_PRESETS.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="studio-subcard space-y-3 p-3.5">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-white/65">{t["studio.bgmFreeLabel"]}</span>
+                      {suggestedBgm && suggestedBgm !== "none" ? (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                          {t["studio.bgmSuggestedBadge"]}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={normalizedBgm}
+                        onChange={(e) => {
+                          stopBgmPreview();
+                          onChange({
+                            ...look,
+                            bgm: {
+                              ...look.bgm,
+                              preset: e.target.value as Look["bgm"]["preset"],
+                            },
+                          });
+                        }}
+                        className="studio-input !py-1.5 flex-1"
+                      >
+                        {GENRE_BGM_PRESETS.map((b) => (
+                          <option key={b} value={b}>
+                            {bgmPresetLabel(b)}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={normalizedBgm === "none"}
+                        onClick={toggleBgmPreview}
+                        className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-white/85 hover:border-rose-400/60 disabled:opacity-40"
+                      >
+                        {bgmPreviewPlaying ? `■ ${t["studio.bgmStopBtn"]}` : `▶ ${t["studio.bgmPreviewBtn"]}`}
+                      </button>
+                    </div>
+                  </div>
 
-                <label className="block space-y-1 text-xs">
-                  <span className="text-white/65">
-                    {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={0.6}
-                    step={0.05}
-                    value={look.bgm.volume}
-                    onChange={(e) =>
-                      onChange({
-                        ...look,
-                        bgm: { ...look.bgm, volume: Number(e.target.value) },
-                      })
-                    }
-                    className="mt-2 w-full accent-rose-500"
-                  />
-                </label>
+                  <label className="block space-y-1 text-xs">
+                    <span className="text-white/65">
+                      {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.6}
+                      step={0.05}
+                      value={look.bgm.volume}
+                      onChange={(e) =>
+                        onChange({
+                          ...look,
+                          bgm: { ...look.bgm, volume: Number(e.target.value) },
+                        })
+                      }
+                      className="mt-2 w-full accent-rose-500"
+                    />
+                  </label>
 
-                <label className="block space-y-1 text-xs">
-                  <span className="text-white/65">{t["studio.origAudioLabel"]}</span>
-                  <select
-                    value={look.originalAudio}
-                    onChange={(e) =>
-                      onChange({
-                        ...look,
-                        originalAudio: e.target.value as Look["originalAudio"],
-                      })
-                    }
-                    className="studio-input !py-1.5"
-                  >
-                    {ORIGINAL_AUDIO.map((oa) => (
-                      <option key={oa} value={oa}>
-                        {audioOptionLabel(oa)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  <label className="block space-y-1 text-xs">
+                    <span className="text-white/65">{t["studio.origAudioLabel"]}</span>
+                    <select
+                      value={look.originalAudio}
+                      onChange={(e) =>
+                        onChange({
+                          ...look,
+                          originalAudio: e.target.value as Look["originalAudio"],
+                        })
+                      }
+                      className="studio-input !py-1.5"
+                    >
+                      {ORIGINAL_AUDIO.map((oa) => (
+                        <option key={oa} value={oa}>
+                          {audioOptionLabel(oa)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {normalizedBgm !== "none" ? (
+                  <label className="flex items-center gap-2 text-xs text-white/85">
+                    <input
+                      type="checkbox"
+                      checked={look.bgm.autoDuck !== false}
+                      onChange={(e) =>
+                        onChange({
+                          ...look,
+                          bgm: { ...look.bgm, autoDuck: e.target.checked },
+                        })
+                      }
+                      className="h-4 w-4 accent-rose-500"
+                    />
+                    <span>{t["studio.bgmAutoDuckLabel"]}</span>
+                  </label>
+                ) : null}
               </div>
             ) : null}
 
@@ -1172,29 +1305,40 @@ export function LookEditor({
             />
           ) : null}
 
-          <div
-            className="absolute inset-x-3 z-30 -translate-y-1/2 text-center leading-snug"
-            style={{
-              top: `${activeVerticalPct}%`,
-              fontFamily,
-              fontSize: `${previewFontPx}px`,
-              fontWeight: captionBold ? 700 : 400,
-              color: look.captionStyle.color,
-              textShadow: `0 0 ${Math.max(1, look.captionStyle.strokeWidth)}px ${look.captionStyle.strokeColor}, 1px 1px 2px ${look.captionStyle.strokeColor}`,
-            }}
-          >
-            <span
-              className={`inline-block rounded-lg px-3 py-1 transition ${
-                captionBoxBg
-                  ? "bg-black/60 backdrop-blur-md shadow-lg ring-1 ring-white/15 box-decoration-clone"
-                  : draggingCaption
-                    ? "ring-1 ring-rose-400/80 bg-black/35"
-                    : "hover:ring-1 hover:ring-white/40"
-              }`}
+          {sampleText ? (
+            <div
+              className="absolute inset-x-3 z-30 -translate-y-1/2 whitespace-pre-line text-center leading-snug"
+              style={{
+                top: `${activeVerticalPct}%`,
+                fontFamily,
+                fontSize: `${previewFontPx}px`,
+                fontWeight: captionBold ? 700 : 400,
+                color: look.captionStyle.color,
+                textShadow: `0 0 ${Math.max(1, look.captionStyle.strokeWidth)}px ${look.captionStyle.strokeColor}, 1px 1px 2px ${look.captionStyle.strokeColor}`,
+              }}
             >
-              {sampleText}
-            </span>
-          </div>
+              <span
+                className={`inline-block rounded-lg px-3 py-1 transition ${
+                  captionBoxBg
+                    ? "bg-black/60 backdrop-blur-md shadow-lg ring-1 ring-white/15 box-decoration-clone"
+                    : draggingCaption
+                      ? "ring-1 ring-rose-400/80 bg-black/35"
+                      : "hover:ring-1 hover:ring-white/40"
+                }`}
+              >
+                {sampleText}
+              </span>
+            </div>
+          ) : (
+            <div
+              className="pointer-events-none absolute inset-x-3 z-30 -translate-y-1/2 text-center"
+              style={{ top: `${activeVerticalPct}%` }}
+            >
+              <span className="rounded-full border border-white/15 bg-black/60 px-3 py-1 text-[10px] text-white/55">
+                {t["studio.subLangNone"]}
+              </span>
+            </div>
+          )}
 
           <div className="pointer-events-none absolute bottom-1.5 right-2 z-20 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-white/80">
             ↕ Y: {activeVerticalPct}%
@@ -1238,7 +1382,7 @@ export function LookEditor({
         </p>
         <p className="text-center text-[11px] text-white/50">
           {fontFamily} ·{" "}
-          {look.bgm.preset !== "none" ? `BGM: ${look.bgm.preset}` : audioOptionLabel(look.originalAudio)}
+          {normalizedBgm !== "none" ? `BGM: ${bgmPresetLabel(normalizedBgm)}` : audioOptionLabel(look.originalAudio)}
         </p>
       </div>
     </div>

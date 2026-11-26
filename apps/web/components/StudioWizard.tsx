@@ -3,9 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { creditsForJob } from "@alice/core/credit";
 import { type Locale } from "@alice/core/i18n";
-import { DEFAULT_LOOK, type Look } from "@alice/core/look";
+import { DEFAULT_LOOK, VOICE_GENRES, type Look } from "@alice/core/look";
 import { estimateManualSelfCost, formatRetentionCountdown } from "@alice/core/manual";
-import { applyCharacterReplacements, estimateSpeechDurationSeconds } from "@alice/core/pipeline";
+import {
+  analyzeDurationMismatch,
+  applyCharacterReplacements,
+  estimateSpeechDurationSeconds,
+  sanitizeMovieTitle,
+  type MovieContext,
+} from "@alice/core/pipeline";
+import { resolveVoiceProsody, SPEECH_SPEED_PRESETS } from "@alice/core/render";
 import {
   captureVideoThumbnailDataUrl,
   extractAudioOnlyWav,
@@ -113,7 +120,10 @@ type SourcePrepState = {
   stage: string;
   completedStages: string[];
   durationSeconds: number | null;
+  estimatedNarrationSeconds?: number | null;
   sourceLanguage: string | null;
+  movieTitle?: string | null;
+  movieContext?: MovieContext | null;
   lineCount: number;
   sampleCaption: string | null;
   hasSrt: boolean;
@@ -149,6 +159,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [preferAudio, setPreferAudio] = useState(false);
   const [voiceId, setVoiceId] = useState("my-nilar");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
+  const [movieTitle, setMovieTitle] = useState("");
+  const [movieContext, setMovieContext] = useState<MovieContext | null>(null);
+  const [movieLookupLoading, setMovieLookupLoading] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [fonts, setFonts] = useState<FontOption[]>([]);
@@ -166,6 +179,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [selectedJobEventsId, setSelectedJobEventsId] = useState<string | null>(null);
@@ -202,6 +217,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   >([]);
   const [charFrom, setCharFrom] = useState("");
   const [charTo, setCharTo] = useState("");
+  const [reviewSpeechRate, setReviewSpeechRate] = useState<number>(1);
+  const [reviewDurationFitMode, setReviewDurationFitMode] =
+    useState<Look["durationFitMode"]>("auto");
+  const [reviewMovieContext, setReviewMovieContext] = useState<MovieContext | null>(null);
+  const [condenseBusy, setCondenseBusy] = useState(false);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
 
@@ -239,6 +259,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           hook?: string;
           keep?: Array<{ start: number; end: number; narration?: string }>;
         } | null;
+        movieContext?: MovieContext | null;
       }>(`/api/jobs/${encodeURIComponent(job.id)}`),
       apiFetch<{ voices: VoiceOption[] }>(`/api/voices?lang=${encodeURIComponent(job.lang)}`),
     ]);
@@ -249,8 +270,15 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
     if (!detailRes.ok) return;
 
-    const { job: fresh, segments: segs, recap } = detailRes.data;
+    const { job: fresh, segments: segs, recap, movieContext: jobCtx } = detailRes.data;
     setReviewJob(fresh);
+    setReviewMovieContext(jobCtx ?? null);
+    const jobLookObj =
+      fresh.look && typeof fresh.look === "object" ? (fresh.look as Partial<Look>) : undefined;
+    setReviewSpeechRate(
+      typeof jobLookObj?.speechRate === "number" ? jobLookObj.speechRate : 1,
+    );
+    setReviewDurationFitMode(jobLookObj?.durationFitMode ?? "auto");
     setReviewTitle(recap?.title ?? fresh.sourceName ?? "Video Recap");
     setReviewHook(recap?.hook ?? "");
     const fallbackVoiceId = voicesRes.ok ? voicesRes.data.voices[0]?.id : undefined;
@@ -303,6 +331,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           preferAudio?: boolean;
           voiceId?: string;
           look?: Look;
+          movieTitle?: string;
+          movieContext?: MovieContext | null;
           activeJobId?: string | null;
         };
         if (parsed.step && parsed.step >= 1 && parsed.step <= 5) setStep(parsed.step);
@@ -313,6 +343,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         if (parsed.lang === "my" || parsed.lang === "en") setLang(parsed.lang);
         if (typeof parsed.preferAudio === "boolean") setPreferAudio(parsed.preferAudio);
         if (parsed.voiceId) setVoiceId(parsed.voiceId);
+        if (typeof parsed.movieTitle === "string") setMovieTitle(parsed.movieTitle);
+        if (parsed.movieContext) setMovieContext(parsed.movieContext);
         if (parsed.look) {
           setLook({
             ...DEFAULT_LOOK,
@@ -404,6 +436,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           preferAudio,
           voiceId,
           look,
+          movieTitle,
+          movieContext,
           activeJobId,
         }),
       );
@@ -420,6 +454,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     preferAudio,
     voiceId,
     look,
+    movieTitle,
+    movieContext,
     activeJobId,
   ]);
 
@@ -435,6 +471,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         setPreparedSource(src);
         if (src.status === "READY") {
           if (src.durationSeconds) setProbedDuration(src.durationSeconds);
+          if (src.title) {
+            const cleaned = sanitizeMovieTitle(src.title);
+            if (cleaned) setMovieTitle((prev) => prev || cleaned);
+          }
           setInfoText(t["studio.linkDownloadedReady"]);
         } else if (src.status === "FAILED") {
           setErrorText(
@@ -457,6 +497,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       prepMode: "MANUAL" | "SUBTITLE" | "AI" | "PRO",
       prepLang: "my" | "en",
       retry = false,
+      titleHint?: string,
     ) => {
       const key = `${srcId}:${prepMode}:${prepLang}`;
       if (!retry && lastPrepKeyRef.current === key) return;
@@ -465,11 +506,19 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         `/api/sources/${encodeURIComponent(srcId)}/prepare`,
         {
           method: "POST",
-          body: JSON.stringify({ mode: prepMode, lang: prepLang, retry }),
+          body: JSON.stringify({
+            mode: prepMode,
+            lang: prepLang,
+            retry,
+            ...(titleHint?.trim() ? { movieTitle: titleHint.trim() } : {}),
+          }),
         },
       );
       if (res.ok && res.data.prep) {
         setSourcePrep(res.data.prep);
+        if (res.data.prep.movieContext) {
+          setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
+        }
       } else if (!res.ok) {
         lastPrepKeyRef.current = null;
       }
@@ -481,10 +530,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   useEffect(() => {
     if (preparedSource?.status !== "READY" || step < 2) return;
     const timer = setTimeout(() => {
-      void triggerSourcePrep(preparedSource.sourceId, mode, lang);
+      void triggerSourcePrep(preparedSource.sourceId, mode, lang, false, movieTitle);
     }, 200);
     return () => clearTimeout(timer);
-  }, [preparedSource?.sourceId, preparedSource?.status, step, mode, lang, triggerSourcePrep]);
+  }, [preparedSource?.sourceId, preparedSource?.status, step, mode, lang, movieTitle, triggerSourcePrep]);
 
   // Poll Step 2/3 background preparation status while RUNNING
   useEffect(() => {
@@ -495,6 +544,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       ).then((res) => {
         if (res.ok && res.data.prep) {
           setSourcePrep(res.data.prep);
+          if (res.data.prep.movieContext) {
+            setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
+          }
         }
       });
     }, 2000);
@@ -576,18 +628,94 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
   }, [jobs, loadEvents, loadJobs, openReviewModal]);
 
+  const reviewProsody = useMemo(() => {
+    const jobLook =
+      reviewJob?.look && typeof reviewJob.look === "object"
+        ? (reviewJob.look as Partial<Look>)
+        : undefined;
+    return resolveVoiceProsody({
+      voiceGenre: jobLook?.voiceGenre ?? look.voiceGenre,
+      speechRate: reviewSpeechRate,
+      movieTone: reviewMovieContext?.suggestedTone ?? movieContext?.suggestedTone,
+      preserveExactRate: reviewDurationFitMode === "speed_up",
+    });
+  }, [
+    look.voiceGenre,
+    movieContext?.suggestedTone,
+    reviewDurationFitMode,
+    reviewJob?.look,
+    reviewMovieContext?.suggestedTone,
+    reviewSpeechRate,
+  ]);
+
   const reviewEstSeconds = useMemo(() => {
     if (!reviewJob) return 0;
     const combined =
       reviewBeats.length > 0
         ? reviewBeats.map((b) => b.narration).join(" ")
         : reviewSegments.map((s) => s.text).join(" ");
-    const jobSpeed =
-      reviewJob.look && typeof (reviewJob.look as { speed?: unknown }).speed === "number"
-        ? Number((reviewJob.look as { speed: number }).speed)
-        : 1;
-    return estimateSpeechDurationSeconds(combined, reviewJob.lang, jobSpeed);
-  }, [reviewBeats, reviewJob, reviewSegments]);
+    return estimateSpeechDurationSeconds(combined, reviewJob.lang, reviewProsody.effectiveRate);
+  }, [reviewBeats, reviewJob, reviewProsody.effectiveRate, reviewSegments]);
+
+  const reviewMismatch = useMemo(() => {
+    if (!reviewJob || !reviewJob.sourceSeconds || reviewJob.mode === "PRO") return null;
+    return analyzeDurationMismatch({
+      sourceDurationSec: reviewJob.sourceSeconds,
+      narrationDurationSec: reviewEstSeconds,
+      currentSpeechRate: reviewProsody.effectiveRate,
+      lang: reviewJob.lang,
+    });
+  }, [reviewEstSeconds, reviewJob, reviewProsody.effectiveRate]);
+
+  async function handleCondenseReviewScript() {
+    if (!reviewJob) return;
+    setErrorText(null);
+    setCondenseBusy(true);
+    const res = await apiFetch<{
+      job: JobItem;
+      segments: Array<{ start: number; end: number; text: string; translated?: string }>;
+      recap: {
+        title?: string;
+        hook?: string;
+        keep?: Array<{ start: number; end: number; narration?: string }>;
+      } | null;
+    }>(`/api/jobs/${encodeURIComponent(reviewJob.id)}/condense`, {
+      method: "POST",
+      body: JSON.stringify({
+        targetDurationSec: reviewJob.sourceSeconds ?? undefined,
+      }),
+    });
+    setCondenseBusy(false);
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    setReviewJob(res.data.job);
+    setReviewDurationFitMode("condense");
+    if (res.data.recap) {
+      setReviewTitle(res.data.recap.title ?? reviewTitle);
+      setReviewHook(res.data.recap.hook ?? reviewHook);
+      const beats = (res.data.recap.keep ?? [])
+        .map((k, idx) => ({
+          index: idx,
+          start: k.start,
+          end: k.end,
+          narration: k.narration ?? "",
+        }))
+        .filter((b) => Boolean(b.narration.trim()));
+      if (beats.length > 0) setReviewBeats(beats);
+    }
+    setReviewSegments(
+      res.data.segments.map((s, idx) => ({
+        index: idx,
+        start: s.start,
+        end: s.end,
+        text: (s.translated ?? s.text ?? "").trim(),
+      })),
+    );
+    setInfoText(t["studio.mismatchResolvedNote"]);
+    await loadJobs();
+  }
 
   function handleApplyCharReplace() {
     const from = charFrom.trim();
@@ -605,16 +733,24 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setCharTo("");
   }
 
-  async function handleSubmitReview(action: "save" | "approve") {
+  async function handleSubmitReview(
+    action: "save" | "approve",
+    overrides?: { speechRate?: number; durationFitMode?: Look["durationFitMode"] },
+  ) {
     if (!reviewJob) return;
     setErrorText(null);
     setInfoText(null);
     setReviewBusy(true);
 
+    const nextRate = overrides?.speechRate ?? reviewSpeechRate;
+    const nextFit = overrides?.durationFitMode ?? reviewDurationFitMode;
+
     const payload: Record<string, unknown> = {
       title: reviewTitle.trim() || undefined,
       hook: reviewHook.trim(),
       voiceId: reviewVoiceId || undefined,
+      speechRate: nextRate,
+      durationFitMode: nextFit,
       action,
     };
 
@@ -645,7 +781,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
 
     if (action === "save") {
-      setInfoText(t["studio.reviewSaved"]);
+      setInfoText(
+        overrides?.durationFitMode === "extend_video"
+          ? t["studio.mismatchExtendedNote"]
+          : t["studio.reviewSaved"],
+      );
+      setReviewJob(res.data.job);
       await loadJobs();
       return;
     }
@@ -798,6 +939,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setInfoText(null);
     setPreviewThumbUrl(null);
     if (nextFile) {
+      const cleaned = sanitizeMovieTitle(nextFile.name);
+      if (cleaned) {
+        setMovieTitle(cleaned);
+        setMovieContext(null);
+      }
       const [sec, thumb] = await Promise.all([
         probeVideoDurationSeconds(nextFile).catch(() => 60),
         captureVideoThumbnailDataUrl(nextFile).catch(() => null),
@@ -857,7 +1003,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setLinkInspecting(false);
     setPreparedSource(null);
     setSourcePrep(null);
+    setMovieTitle("");
+    setMovieContext(null);
     lastPrepKeyRef.current = null;
+    stopVoicePreview();
     setActiveJobId(null);
     setRerenderJob(null);
     setReviewJob(null);
@@ -898,6 +1047,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       return;
     }
     setLinkInspect(res.data);
+    if (res.data.title) {
+      const cleaned = sanitizeMovieTitle(res.data.title);
+      if (cleaned) setMovieTitle(cleaned);
+    }
   }
 
   async function handleConfirmDownloadLink() {
@@ -979,7 +1132,57 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
   }
 
+  function stopVoicePreview() {
+    voicePreviewAudioRef.current?.pause();
+    voicePreviewAudioRef.current = null;
+    setPreviewPlaying(false);
+  }
+
+  useEffect(() => {
+    return () => {
+      voicePreviewAudioRef.current?.pause();
+      voicePreviewAudioRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    stopVoicePreview();
+    setPreviewAudioUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, [voiceId, lang, look.voiceGenre, look.speechRate]);
+
+  async function handleLookupMovieContext() {
+    const clean = sanitizeMovieTitle(movieTitle) || movieTitle.trim();
+    if (!clean || movieLookupLoading) return;
+    setErrorText(null);
+    setMovieLookupLoading(true);
+    const res = await apiFetch<{ movieContext: MovieContext }>("/api/sources/movie-context", {
+      method: "POST",
+      body: JSON.stringify({ title: clean }),
+    });
+    setMovieLookupLoading(false);
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    const ctx = res.data.movieContext;
+    setMovieTitle(ctx.title);
+    setMovieContext(ctx);
+    if (look.bgm.preset === "none" && ctx.suggestedBgm !== "none") {
+      setLook((prev) => ({
+        ...prev,
+        bgm: { ...prev.bgm, preset: ctx.suggestedBgm },
+      }));
+    }
+  }
+
   async function handlePreviewVoice() {
+    if (previewPlaying) {
+      stopVoicePreview();
+      return;
+    }
     if (!voiceId || voiceId === "none") return;
     setErrorText(null);
     setPreviewLoading(true);
@@ -991,7 +1194,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           "Content-Type": "application/json",
           "X-CSRF-Token": csrf,
         },
-        body: JSON.stringify({ voiceId, lang, rate: look.speed }),
+        body: JSON.stringify({
+          voiceId,
+          lang,
+          voiceGenre: look.voiceGenre ?? "auto",
+          speechRate: look.speechRate ?? 1,
+          movieTone: movieContext?.suggestedTone,
+        }),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
@@ -1002,6 +1211,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       if (previewAudioUrl) URL.revokeObjectURL(previewAudioUrl);
       const url = URL.createObjectURL(blob);
       setPreviewAudioUrl(url);
+      const audio = new Audio(url);
+      audio.onended = () => setPreviewPlaying(false);
+      audio.onerror = () => setPreviewPlaying(false);
+      voicePreviewAudioRef.current = audio;
+      setPreviewPlaying(true);
+      await audio.play().catch(() => setPreviewPlaying(false));
     } finally {
       setPreviewLoading(false);
     }
@@ -1056,6 +1271,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
+        ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
+        ...(movieContext ? { movieContext } : {}),
       }),
     });
     setSubmitting(false);
@@ -1128,6 +1345,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
+        ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
+        ...(movieContext ? { movieContext } : {}),
       }),
     });
     setSubmitting(false);
@@ -1415,6 +1634,36 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
     return 0;
   }, [progress, preparedSource]);
+
+  const step5Mismatch = useMemo(() => {
+    const srcSec = sourcePrep?.durationSeconds ?? preparedSource?.durationSeconds ?? probedDuration;
+    const rawNarrSec = sourcePrep?.estimatedNarrationSeconds ?? null;
+    if (!srcSec || !rawNarrSec || mode === "PRO" || mode === "SUBTITLE") return null;
+    const prosody = resolveVoiceProsody({
+      voiceGenre: look.voiceGenre,
+      speechRate: look.speechRate,
+      movieTone: movieContext?.suggestedTone,
+      preserveExactRate: look.durationFitMode === "speed_up",
+    });
+    const scaledNarrSec = Number((rawNarrSec / Math.max(0.5, prosody.effectiveRate)).toFixed(2));
+    return analyzeDurationMismatch({
+      sourceDurationSec: srcSec,
+      narrationDurationSec: scaledNarrSec,
+      currentSpeechRate: prosody.effectiveRate,
+      lang,
+    });
+  }, [
+    lang,
+    look.durationFitMode,
+    look.speechRate,
+    look.voiceGenre,
+    mode,
+    movieContext?.suggestedTone,
+    preparedSource?.durationSeconds,
+    probedDuration,
+    sourcePrep?.durationSeconds,
+    sourcePrep?.estimatedNarrationSeconds,
+  ]);
 
   const prepStatusBanner =
     preparedSource?.status === "READY" && sourcePrep ? (
@@ -1973,6 +2222,78 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 ) : null}
               </div>
             )}
+
+            {/* Movie Title & AI Vibe / Context Analyzer (optional) */}
+            <div className="studio-subcard space-y-3 p-3.5 text-xs">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                <label className="block flex-1 space-y-1">
+                  <span className="font-medium text-white/75">{t["studio.movieTitleLabel"]}</span>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={movieTitle}
+                    onChange={(e) => {
+                      setMovieTitle(e.target.value);
+                      if (!e.target.value.trim()) setMovieContext(null);
+                    }}
+                    placeholder={t["studio.movieTitlePlaceholder"]}
+                    className="studio-input !py-1.5 text-xs"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!movieTitle.trim() || movieLookupLoading}
+                  onClick={() => void handleLookupMovieContext()}
+                  className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs disabled:opacity-45"
+                >
+                  <IconSparkles className="h-3.5 w-3.5 text-fuchsia-300" />
+                  {movieLookupLoading ? t["studio.movieLookingUp"] : t["studio.movieLookupBtn"]}
+                </button>
+              </div>
+
+              {movieContext ? (
+                <div className="space-y-2 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.06] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-fuchsia-200">
+                      {t["studio.movieVibeReady"]}: {movieContext.title}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span className="rounded-full bg-fuchsia-500/20 px-2 py-0.5 uppercase text-fuchsia-200">
+                        {movieContext.genre}
+                      </span>
+                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-200">
+                        {t["studio.movieSuggestedTone"]}: {movieContext.suggestedTone} · {movieContext.suggestedBgm}
+                      </span>
+                    </div>
+                  </div>
+                  {movieContext.vibeSummary ? (
+                    <p className="text-white/80">{movieContext.vibeSummary}</p>
+                  ) : null}
+                  {movieContext.plotContext ? (
+                    <p className="text-[11px] leading-relaxed text-white/65">
+                      <strong className="text-white/80">{t["studio.moviePlotLabel"]}:</strong>{" "}
+                      {movieContext.plotContext}
+                    </p>
+                  ) : null}
+                  {movieContext.characters.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-white/60">
+                        {t["studio.movieCharactersLabel"]}:
+                      </span>
+                      {movieContext.characters.map((ch) => (
+                        <span
+                          key={ch}
+                          className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-white/85"
+                        >
+                          {ch}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
             <p className="text-xs text-white/40">{t["studio.copyright"]}</p>
           </div>
         ) : null}
@@ -2118,19 +2439,98 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             </div>
 
             {(mode === "AI" || mode === "PRO" || (mode === "MANUAL" && voiceId !== "none")) ? (
-              <div className="studio-subcard flex flex-wrap items-center gap-3 p-3.5">
-                <button
-                  type="button"
-                  disabled={previewLoading}
-                  onClick={() => void handlePreviewVoice()}
-                  className="studio-btn-secondary !text-xs"
-                >
-                  <IconPlay className="h-3.5 w-3.5 text-rose-400" />
-                  {previewLoading ? t["studio.previewing"] : t["studio.previewVoice"]}
-                </button>
-                {previewAudioUrl ? (
-                  <audio controls autoPlay src={previewAudioUrl} className="h-8 max-w-xs" />
-                ) : null}
+              <div className="studio-subcard space-y-3.5 p-3.5 text-xs">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1.5">
+                    <span className="font-medium text-white/70">{t["studio.voiceGenreLabel"]}</span>
+                    <select
+                      value={look.voiceGenre ?? "auto"}
+                      onChange={(e) =>
+                        setLook((prev) => ({
+                          ...prev,
+                          voiceGenre: e.target.value as Look["voiceGenre"],
+                        }))
+                      }
+                      className="studio-input !py-1.5"
+                    >
+                      {VOICE_GENRES.map((vg) => (
+                        <option key={vg} value={vg}>
+                          {vg === "horror"
+                            ? t["studio.voiceGenreHorror"]
+                            : vg === "romance"
+                              ? t["studio.voiceGenreRomance"]
+                              : vg === "action"
+                                ? t["studio.voiceGenreAction"]
+                                : vg === "mystery"
+                                  ? t["studio.voiceGenreMystery"]
+                                  : t["studio.voiceGenreAuto"]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-white/70">{t["studio.speechRateLabel"]}</span>
+                      <span className="font-mono text-[11px] tabular-nums text-rose-200">
+                        {(look.speechRate ?? 1).toFixed(2)}x
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SPEECH_SPEED_PRESETS.map((sp) => (
+                        <button
+                          key={sp.id}
+                          type="button"
+                          onClick={() =>
+                            setLook((prev) => ({ ...prev, speechRate: sp.rate }))
+                          }
+                          className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                            Math.abs((look.speechRate ?? 1) - sp.rate) < 0.03
+                              ? "border-rose-500/70 bg-rose-500/25 text-white"
+                              : "border-white/15 bg-black/40 text-white/65 hover:text-white"
+                          }`}
+                        >
+                          {sp.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.65}
+                      step={0.05}
+                      value={look.speechRate ?? 1}
+                      onChange={(e) =>
+                        setLook((prev) => ({
+                          ...prev,
+                          speechRate: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-rose-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    disabled={previewLoading}
+                    onClick={() => void handlePreviewVoice()}
+                    className={`studio-btn-secondary !text-xs ${
+                      previewPlaying ? "!border-rose-500/70 !bg-rose-500/20 !text-rose-100" : ""
+                    }`}
+                  >
+                    <IconPlay className="h-3.5 w-3.5 text-rose-400" />
+                    {previewLoading
+                      ? t["studio.previewing"]
+                      : previewPlaying
+                        ? t["studio.previewPlaying"]
+                        : t["studio.previewVoice"]}
+                  </button>
+                  {previewAudioUrl && !previewPlaying ? (
+                    <audio controls src={previewAudioUrl} className="h-8 max-w-xs" />
+                  ) : null}
+                </div>
               </div>
             ) : null}
             {prepStatusBanner}
@@ -2154,6 +2554,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   : persistentPreviewUrl
               }
               sampleCaptionText={sourcePrep?.sampleCaption}
+              suggestedBgm={movieContext?.suggestedBgm ?? null}
             />
             <div>
               <button
@@ -2171,6 +2572,56 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         {step === 5 ? (
           <div className="space-y-4">
             {prepStatusBanner}
+            {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
+              <div className="studio-subcard space-y-2.5 border-amber-500/45 bg-amber-500/10 p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 font-semibold text-amber-200">
+                    <IconAlert className="h-4 w-4 text-amber-300" />
+                    {t["studio.mismatchTitle"]} (+{step5Mismatch.excessPercent}%)
+                  </span>
+                  <span className="font-mono text-[11px] text-white/80">
+                    {t["studio.mismatchSourceLabel"]}: {Math.round(step5Mismatch.sourceDurationSec)}s ·{" "}
+                    {t["studio.mismatchNarrationLabel"]}: ~{Math.round(step5Mismatch.narrationDurationSec)}s
+                  </span>
+                </div>
+                <p className="text-amber-100/85">
+                  {translate(locale, "studio.mismatchDesc", { pct: step5Mismatch.excessPercent })}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLook((prev) => ({
+                        ...prev,
+                        speechRate: step5Mismatch.recommendedSpeechRate,
+                        durationFitMode: "speed_up",
+                      }))
+                    }
+                    className="studio-btn-secondary !border-amber-400/50 !px-2.5 !py-1 !text-[11px] !text-amber-100"
+                  >
+                    {translate(locale, "studio.mismatchSpeedUpBtn", {
+                      rate: step5Mismatch.recommendedSpeechRate,
+                    })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLook((prev) => ({
+                        ...prev,
+                        durationFitMode: "extend_video",
+                      }))
+                    }
+                    className="studio-btn-secondary !border-sky-400/40 !px-2.5 !py-1 !text-[11px] !text-sky-100"
+                  >
+                    {t["studio.mismatchExtendBtn"]}
+                  </button>
+                </div>
+              </div>
+            ) : look.durationFitMode === "extend_video" ? (
+              <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-200">
+                {t["studio.mismatchExtendedNote"]}
+              </div>
+            ) : null}
             <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-5">
               <div>
                 <span className="text-white/50">{t["studio.modeLabel"]}</span>
@@ -2350,6 +2801,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   <span className="text-white/50">{t["studio.reviewEstDuration"]}</span>
                   <div className="mt-0.5 text-base font-semibold tabular-nums text-white">
                     ~{Math.floor(reviewEstSeconds / 60)}m {Math.round(reviewEstSeconds % 60)}s
+                    {reviewJob.sourceSeconds ? (
+                      <span className="ml-1.5 text-xs font-normal text-white/55">
+                        / {Math.round(reviewJob.sourceSeconds)}s ({reviewProsody.effectiveRate.toFixed(2)}x)
+                      </span>
+                    ) : null}
                   </div>
                 </div>
                 <div>
@@ -2367,6 +2823,70 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   </select>
                 </div>
               </div>
+
+              {/* Duration Mismatch Advisor inside Script Review */}
+              {reviewMismatch?.exceedsThreshold && reviewDurationFitMode !== "extend_video" ? (
+                <div className="studio-subcard space-y-2.5 border-amber-500/45 bg-amber-500/10 p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 font-semibold text-amber-200">
+                      <IconAlert className="h-4 w-4 text-amber-300" />
+                      {t["studio.mismatchTitle"]} (+{reviewMismatch.excessPercent}%)
+                    </span>
+                    <span className="font-mono text-[11px] text-white/80">
+                      {t["studio.mismatchSourceLabel"]}: {Math.round(reviewMismatch.sourceDurationSec)}s ·{" "}
+                      {t["studio.mismatchNarrationLabel"]}: ~{Math.round(reviewMismatch.narrationDurationSec)}s
+                    </span>
+                  </div>
+                  <p className="text-amber-100/85">
+                    {translate(locale, "studio.mismatchDesc", {
+                      pct: reviewMismatch.excessPercent,
+                    })}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={reviewBusy || condenseBusy}
+                      onClick={() => {
+                        setReviewSpeechRate(reviewMismatch.recommendedSpeechRate);
+                        setReviewDurationFitMode("speed_up");
+                        void handleSubmitReview("save", {
+                          speechRate: reviewMismatch.recommendedSpeechRate,
+                          durationFitMode: "speed_up",
+                        });
+                      }}
+                      className="studio-btn-secondary !border-amber-400/50 !px-2.5 !py-1 !text-[11px] !text-amber-100"
+                    >
+                      {translate(locale, "studio.mismatchSpeedUpBtn", {
+                        rate: reviewMismatch.recommendedSpeechRate,
+                      })}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewBusy || condenseBusy}
+                      onClick={() => void handleCondenseReviewScript()}
+                      className="studio-btn-secondary !border-fuchsia-400/50 !px-2.5 !py-1 !text-[11px] !text-fuchsia-100"
+                    >
+                      <IconSparkles className="h-3 w-3 text-fuchsia-300" />
+                      {condenseBusy ? t["studio.mismatchCondensing"] : t["studio.mismatchCondenseBtn"]}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewBusy || condenseBusy}
+                      onClick={() => {
+                        setReviewDurationFitMode("extend_video");
+                        void handleSubmitReview("save", { durationFitMode: "extend_video" });
+                      }}
+                      className="studio-btn-secondary !border-sky-400/40 !px-2.5 !py-1 !text-[11px] !text-sky-100"
+                    >
+                      {t["studio.mismatchExtendBtn"]}
+                    </button>
+                  </div>
+                </div>
+              ) : reviewDurationFitMode === "extend_video" ? (
+                <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-200">
+                  {t["studio.mismatchExtendedNote"]}
+                </div>
+              ) : null}
 
               {/* Title & Hook */}
               <div className="grid gap-3 sm:grid-cols-2">

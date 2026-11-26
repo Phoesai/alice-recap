@@ -20,7 +20,11 @@ export function createGroqTranslateAdapter(opts: {
         throw new ApiError("TRANSLATE_UNREACHABLE", "Groq API key missing for translate fallback");
       }
 
-      const systemPrompt = buildTranslationSystemPrompt(input.to, input.style ?? "literal");
+      const systemPrompt = buildTranslationSystemPrompt(
+        input.to,
+        input.style ?? "literal",
+        input.movieContext,
+      );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
         const res = await fetchFn("https://api.groq.com/openai/v1/chat/completions", {

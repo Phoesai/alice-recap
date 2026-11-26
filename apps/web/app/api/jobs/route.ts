@@ -6,6 +6,7 @@ import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
+import { movieContextSchema, sanitizeMovieTitle } from "@alice/core/pipeline";
 import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -39,6 +40,8 @@ const createJobSchema = z.object({
   voiceId: z.string().trim().max(64).optional(),
   fontId: z.string().trim().max(64).optional(),
   look: lookSchema.optional(),
+  movieTitle: z.string().trim().max(255).optional(),
+  movieContext: movieContextSchema.optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -206,6 +209,17 @@ export async function POST(request: NextRequest) {
             : `${(prepared?.platform ?? "video").toLowerCase()}-video.${defaultPreparedExt}`)
         : body.sourceName ?? null;
 
+      const cleanMovieTitle = body.movieTitle
+        ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
+        : undefined;
+      const initialScriptData =
+        cleanMovieTitle || body.movieContext
+          ? {
+              ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
+              ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+            }
+          : undefined;
+
       const created = await tx.job.create({
         data: {
           id: jobId,
@@ -230,6 +244,7 @@ export async function POST(request: NextRequest) {
           voiceId: body.voiceId ?? null,
           fontId: body.fontId ?? null,
           look: (body.look ?? DEFAULT_LOOK) as object,
+          ...(initialScriptData ? { script: initialScriptData as object } : {}),
           creditsHeld: cost,
           creditsCharged: 0,
         },
@@ -285,12 +300,22 @@ export async function POST(request: NextRequest) {
         mode: job.mode,
         lang: job.lang,
       }).catch(() => null);
-      if (copied?.srtPath) {
+      if (copied?.srtPath || copied?.script) {
+        const cleanMovieTitle = body.movieTitle
+          ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
+          : undefined;
+        const mergedScript = copied.script
+          ? {
+              ...copied.script,
+              ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
+              ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+            }
+          : undefined;
         await prisma.job.update({
           where: { id: job.id },
           data: {
-            srtPath: copied.srtPath,
-            ...(copied.script ? { script: copied.script as object } : {}),
+            ...(copied.srtPath ? { srtPath: copied.srtPath } : {}),
+            ...(mergedScript ? { script: mergedScript as object } : {}),
           },
         }).catch(() => {});
       }

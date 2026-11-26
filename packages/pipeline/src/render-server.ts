@@ -3,13 +3,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
-import type { Look } from "@alice/core/look";
+import { normalizeBgmPreset, type Look } from "@alice/core/look";
 import type { RecapKeepRange, RecapSplitPart, TranscriptSegment } from "@alice/core/pipeline";
 import {
-  ASS_FONTS_DIR,
-  buildAssFilter,
   buildBgmLavfiSpec,
   buildClipExtractFfmpegArgs,
   buildFinalConcatFfmpegArgs,
@@ -171,22 +170,6 @@ function escapeFilterPath(p: string): string {
   return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
 }
 
-async function resolveAssFontsDir(): Promise<string> {
-  const cwd = process.cwd();
-  const candidates = [
-    path.resolve(cwd, ASS_FONTS_DIR),
-    path.resolve(cwd, "../../packages/core/assets/fonts"),
-    path.resolve(cwd, "../core/assets/fonts"),
-    "/usr/local/share/fonts",
-  ];
-
-  for (const candidate of candidates) {
-    const st = await fs.stat(candidate).catch(() => null);
-    if (st?.isDirectory()) return candidate;
-  }
-  return ASS_FONTS_DIR;
-}
-
 function escapeConcatFilePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/'/g, "'\\''");
 }
@@ -240,13 +223,32 @@ export async function resolveBgmInputSpec(
   durationSeconds: number,
 ): Promise<BgmInputSpec | null> {
   if (preset === "none" || volume <= 0) return null;
+  const normalized = normalizeBgmPreset(preset);
+  const candidateNames = preset === normalized ? [preset] : [preset, normalized];
+
+  const searchDirs: string[] = [];
   const bgmDir = process.env.BGM_DIR?.trim();
-  if (bgmDir) {
-    for (const ext of [".mp3", ".wav", ".m4a", ".ogg"]) {
-      const candidate = path.resolve(bgmDir, `${preset}${ext}`);
-      const exists = await fs.stat(candidate).catch(() => null);
-      if (exists?.isFile()) {
-        return { type: "file", path: candidate };
+  if (bgmDir) searchDirs.push(bgmDir);
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    searchDirs.push(path.resolve(here, "../assets/bgm"));
+  } catch {
+    // ignore
+  }
+  searchDirs.push(
+    path.resolve(process.cwd(), "packages/pipeline/assets/bgm"),
+    path.resolve(process.cwd(), "../../packages/pipeline/assets/bgm"),
+  );
+
+  for (const dir of searchDirs) {
+    for (const name of candidateNames) {
+      if (name === "none") continue;
+      for (const ext of [".mp3", ".wav", ".m4a", ".ogg"]) {
+        const candidate = path.resolve(dir, `${name}${ext}`);
+        const exists = await fs.stat(candidate).catch(() => null);
+        if (exists?.isFile() && exists.size > 0) {
+          return { type: "file", path: candidate };
+        }
       }
     }
   }
@@ -276,6 +278,8 @@ export async function renderServerVideo(opts: {
   look: Look;
   dims: { width: number; height: number };
   durationSeconds: number;
+  sourceVideoSeconds?: number;
+  narrationSeconds?: number;
   recapClips?: RecapKeepRange[] | null;
   posterBgAbsPath?: string | null;
   renderPreset?: string;
@@ -319,7 +323,6 @@ export async function renderServerVideo(opts: {
     return { sha256, bytes, seconds: computedClipDuration };
   }
 
-  const fontsDirEscaped = escapeFilterPath(await resolveAssFontsDir());
   return withServerRenderLock(async () => {
     if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const isLowMem = Boolean(process.env.RENDER) || os.totalmem() <= 1.5 * 1024 * 1024 * 1024;
@@ -404,7 +407,6 @@ export async function renderServerVideo(opts: {
               concatListAbsPath: concatListPath,
               narrationAbsPath: opts.narrationAbsPath,
               assPathEscaped: escapeFilterPath(pass.assAbsPath),
-              fontsDirEscaped,
               outVideoAbsPath: opts.outVideoAbsPath,
               look: pass.look,
               dims: pass.dims,
@@ -432,15 +434,37 @@ export async function renderServerVideo(opts: {
       if (opts.narrationAbsPath) nextSingleIdx += 1;
       const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
       const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
+
+      let extendSlowFactor: number | undefined;
+      let extendPadSec: number | undefined;
+      if (
+        hasVideo &&
+        hasNarration &&
+        pass.look.durationFitMode === "extend_video" &&
+        opts.sourceVideoSeconds &&
+        opts.narrationSeconds
+      ) {
+        const basePlayDur = opts.sourceVideoSeconds / Math.max(0.5, pass.look.speed);
+        if (opts.narrationSeconds > basePlayDur + 0.1) {
+          extendSlowFactor = Math.min(1.25, opts.narrationSeconds / basePlayDur);
+          const slowedDur = basePlayDur * extendSlowFactor;
+          const remaining = opts.narrationSeconds - slowedDur;
+          if (remaining > 0.05) {
+            extendPadSec = remaining;
+          }
+        }
+      }
+
       const { videoFilter, audioFilter } = buildServerFfmpegFilter({
         look: pass.look,
         dims: pass.dims,
         assPathEscaped: escapeFilterPath(pass.assAbsPath),
-        fontsDirEscaped,
         hasNarration,
         hasSourceAudio: hasVideo && hasAudio,
         bgmInputIndex,
         posterInputIndex,
+        extendSlowFactor,
+        extendPadSec,
       });
 
       const args: string[] = ["-y"];
@@ -474,7 +498,7 @@ export async function renderServerVideo(opts: {
 
       const resolvedVideoFilter = hasVideo
         ? videoFilter
-        : `[0:v]${buildAssFilter(escapeFilterPath(pass.assAbsPath), fontsDirEscaped)},fps=30[vo]`;
+        : `[0:v]ass='${escapeFilterPath(pass.assAbsPath)}',fps=30[vo]`;
       const resolvedAudioFilter =
         !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
       const filterComplex = resolvedAudioFilter
@@ -508,7 +532,9 @@ export async function renderServerVideo(opts: {
         "128k",
         "-movflags",
         "+faststart",
-        "-shortest",
+        ...(extendSlowFactor || extendPadSec
+          ? ["-t", Math.max(opts.durationSeconds, opts.narrationSeconds ?? 0).toFixed(2)]
+          : ["-shortest"]),
         opts.outVideoAbsPath,
       );
 
@@ -517,7 +543,11 @@ export async function renderServerVideo(opts: {
         signal: opts.signal,
       });
       const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-      return { sha256, bytes, seconds: opts.durationSeconds };
+      const renderedSec =
+        extendSlowFactor || extendPadSec
+          ? Math.max(opts.durationSeconds, opts.narrationSeconds ?? 0)
+          : opts.durationSeconds;
+      return { sha256, bytes, seconds: renderedSec };
     };
 
     try {

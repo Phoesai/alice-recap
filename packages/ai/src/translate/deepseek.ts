@@ -19,7 +19,11 @@ export function createDeepSeekTranslateAdapter(opts: {
         throw new ApiError("TRANSLATE_UNREACHABLE", "DeepSeek API key missing for translate");
       }
 
-      const systemPrompt = buildTranslationSystemPrompt(input.to, input.style ?? "literal");
+      const systemPrompt = buildTranslationSystemPrompt(
+        input.to,
+        input.style ?? "literal",
+        input.movieContext,
+      );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
         const res = await fetchFn("https://api.deepseek.com/chat/completions", {

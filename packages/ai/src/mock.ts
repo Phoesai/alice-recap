@@ -1,4 +1,8 @@
-import { buildFallbackRecapPlan, type RecapPlan } from "@alice/core/pipeline";
+import {
+  buildFallbackRecapPlan,
+  sanitizeMovieTitle,
+  type RecapPlan,
+} from "@alice/core/pipeline";
 import type { RecapScriptAdapter, Segment, SttAdapter, TranslateAdapter, TtsAdapter } from "./types";
 
 const MOCK_LINES_EN = [
@@ -104,21 +108,46 @@ export const mockRecapScriptAdapter: RecapScriptAdapter = {
   id: "mock",
   async plan(input, opts): Promise<RecapPlan> {
     if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const base = buildFallbackRecapPlan(
-      input.durationSeconds,
-      input.titleHint ?? (input.mode === "PRO" ? "Visual Story Recap" : "Mock Recap Highlights"),
-    );
+    const cleanHint =
+      sanitizeMovieTitle(input.movieContext?.title || input.titleHint) ||
+      (input.mode === "PRO"
+        ? input.lang === "my"
+          ? "ဇာတ်လမ်းအကျဉ်း (Visual Recap)"
+          : "Visual Story Recap"
+        : "Mock Recap Highlights");
+    const base = buildFallbackRecapPlan(input.durationSeconds, cleanHint);
     if (input.mode !== "PRO") return base;
 
     const story = MOCK_PRO_STORY_BEATS[input.lang] ?? MOCK_PRO_STORY_BEATS.en!;
+    const leadChar = input.movieContext?.characters?.[0]?.trim();
+    const localizedTitle =
+      input.lang === "my"
+        ? cleanHint === "ဇာတ်လမ်းအကျဉ်း (Visual Recap)"
+          ? cleanHint
+          : `${cleanHint} — ဇာတ်လမ်းအကျဉ်း`
+        : cleanHint;
+    const localizedHook =
+      input.lang === "my" && cleanHint && !cleanHint.includes("ဇာတ်လမ်း")
+        ? `${cleanHint} — ${story.hook}`
+        : story.hook;
     return {
       ...base,
-      hook: story.hook,
+      title: localizedTitle,
+      hook: localizedHook,
       visualAnalyzed: true,
-      keep: base.keep.map((range, idx) => ({
-        ...range,
-        narration: story.beats[idx % story.beats.length]!,
-      })),
+      keep: base.keep.map((range, idx) => {
+        const beat = story.beats[idx % story.beats.length]!;
+        if (idx === 0 && leadChar && input.lang === "my") {
+          return {
+            ...range,
+            narration: `${leadChar} ပါဝင်တဲ့ ${beat}`,
+          };
+        }
+        return {
+          ...range,
+          narration: beat,
+        };
+      }),
     };
   },
 };
@@ -127,9 +156,10 @@ export const mockTtsAdapter: TtsAdapter = {
   id: "mock",
   async synthesize(input, opts) {
     if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const estSec = Math.max(2, Math.min(60, Math.ceil(input.text.length / 15)));
+    const rate = Math.max(0.5, Math.min(2, input.rate ?? 1));
+    const estSec = Math.max(1, Math.min(60, Math.ceil(input.text.length / (15 * rate))));
     const sampleRate = 16_000;
-    const numSamples = Math.min(sampleRate * 4, estSec * 1600);
+    const numSamples = Math.min(sampleRate * 4, Math.max(1600, estSec * 1600));
     const dataBytes = numSamples * 2;
     const buf = Buffer.alloc(44 + dataBytes);
     buf.write("RIFF", 0, "ascii");
@@ -145,6 +175,14 @@ export const mockTtsAdapter: TtsAdapter = {
     buf.writeUInt16LE(16, 34);
     buf.write("data", 36, "ascii");
     buf.writeUInt32LE(dataBytes, 40);
+    // Gentle soft audible tone shifted by pitch so browser voice preview has real sound
+    const pitchOffset = Number.isFinite(input.pitch) ? Number(input.pitch) : 0;
+    const freq = Math.max(180, Math.min(680, 330 + pitchOffset * 12));
+    for (let i = 0; i < numSamples; i += 1) {
+      const env = Math.min(1, i / 400) * Math.min(1, (numSamples - i) / 400);
+      const sample = Math.round(Math.sin((2 * Math.PI * freq * i) / sampleRate) * 2400 * env);
+      buf.writeInt16LE(sample, 44 + i * 2);
+    }
     return { audio: buf, seconds: estSec };
   },
 };

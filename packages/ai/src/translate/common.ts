@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { maxCharsPerLine } from "@alice/core/pipeline";
+import { maxCharsPerLine, type MovieContext } from "@alice/core/pipeline";
 import { ApiError } from "@alice/core/errors";
 import type { Segment } from "../types";
 
@@ -14,7 +14,11 @@ const translatedBatchSchema = z.object({
   ),
 });
 
-export function buildTranslationSystemPrompt(to: string, style: "recap" | "literal"): string {
+export function buildTranslationSystemPrompt(
+  to: string,
+  style: "recap" | "literal",
+  movieContext?: MovieContext,
+): string {
   const limit = maxCharsPerLine(to);
   const styleHint =
     style === "recap"
@@ -24,10 +28,25 @@ export function buildTranslationSystemPrompt(to: string, style: "recap" | "liter
     to === "my"
       ? "CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER transliterate or translate names into Burmese script. Use accurate standard Myanmar Unicode spelling, proper syllable joining, and natural spoken Burmese phrasing (no Zawgyi)."
       : "Preserve all character names and proper nouns accurately.";
+  const contextParts: string[] = [];
+  if (movieContext) {
+    contextParts.push(
+      `Movie/Series Context: Title="${movieContext.title}", Genre="${movieContext.genre}", Vibe="${movieContext.vibeSummary}".`,
+    );
+    if (movieContext.characters.length > 0) {
+      contextParts.push(
+        `Known characters (preserve these exact names): ${movieContext.characters.join(", ")}.`,
+      );
+    }
+    if (movieContext.plotContext) {
+      contextParts.push(`Plot context: ${movieContext.plotContext}.`);
+    }
+  }
   return [
     `You are a professional subtitle translator. Translate into ${to}.`,
     styleHint,
     burmeseRules,
+    ...contextParts,
     "Keep segment count and timings identical. Do not merge or split segments.",
     `Keep lines <= ${limit} characters. Output JSON only: { "segments": [ { "i": 0, "text": "..." } ] }. No explanations.`,
   ].join(" ");

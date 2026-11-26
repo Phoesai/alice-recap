@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { ApiError, type ErrorCode } from "@alice/core/errors";
-import { buildFallbackRecapPlan, type RecapPlan } from "@alice/core/pipeline";
+import type { VoiceGenre } from "@alice/core/look";
+import {
+  buildFallbackRecapPlan,
+  sanitizeMovieTitle,
+  type MovieContext,
+  type RecapPlan,
+} from "@alice/core/pipeline";
 import { CircuitBreaker, providerBreaker } from "./circuit-breaker";
 import { KeyPool, redactSecrets, resolveKeysFromEnv } from "./key-pool";
 import {
@@ -9,6 +15,8 @@ import {
   mockTranslateAdapter,
   mockTtsAdapter,
 } from "./mock";
+import { condenseRecapScript, type CondenseScriptInput } from "./recap/condense";
+import { lookupMovieContext as runMovieContextLookup } from "./recap/movie-context";
 import { createGeminiRecapAdapter } from "./recap/script";
 import { createAssemblyAiSttAdapter } from "./stt/assemblyai";
 import { createGeminiSttAdapter } from "./stt/gemini";
@@ -587,6 +595,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       from: string;
       to: string;
       style?: "recap" | "literal";
+      movieContext?: MovieContext;
     },
     opts?: {
       mode?: string;
@@ -600,6 +609,9 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     fallback?: FallbackNotice;
   }> {
     const style = input.style ?? "literal";
+    const cacheMode = input.movieContext
+      ? `${opts?.mode ?? ""}:ctx:${input.movieContext.title.toLowerCase()}`
+      : opts?.mode;
     if (input.segments.length === 0) {
       return { segments: [], provider: "cache", cacheHits: 0 };
     }
@@ -616,7 +628,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         from: input.from,
         to: input.to,
         style,
-        mode: opts?.mode,
+        mode: cacheMode,
       });
       const hit = await cache.get(key);
       if (hit !== null) {
@@ -648,7 +660,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
       try {
         const res = await adapter.translate(
-          { segments: missingSegments, from: input.from, to: input.to, style },
+          {
+            segments: missingSegments,
+            from: input.from,
+            to: input.to,
+            style,
+            movieContext: input.movieContext,
+          },
           { signal: opts?.signal },
         );
         breaker.recordSuccess(adapter.id);
@@ -663,7 +681,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             from: input.from,
             to: input.to,
             style,
-            mode: opts?.mode,
+            mode: cacheMode,
           });
           await cache.set(key, translatedText, TRANSLATION_TTL_SECONDS);
         }
@@ -715,8 +733,10 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     if (aiMock && !config?.fetchImpl) {
       return mockRecapScriptAdapter.plan(input, opts);
     }
+    const cleanFallbackTitle =
+      sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
     if (geminiPool.size === 0) {
-      return buildFallbackRecapPlan(input.durationSeconds, input.titleHint);
+      return buildFallbackRecapPlan(input.durationSeconds, cleanFallbackTitle);
     }
     const isPro = input.mode === "PRO";
     const hasVisualFrames = isPro && Boolean(input.keyframes && input.keyframes.length > 0);
@@ -737,16 +757,57 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      return buildFallbackRecapPlan(input.durationSeconds, input.titleHint);
+      return buildFallbackRecapPlan(input.durationSeconds, cleanFallbackTitle);
     }
   }
 
+  async function lookupMovieContext(
+    input: { title: string },
+    opts?: { signal?: AbortSignal },
+  ): Promise<MovieContext> {
+    return runMovieContextLookup({
+      title: input.title,
+      aiMock,
+      geminiPool,
+      groqPool,
+      openaiKey: config?.openaiApiKey ?? process.env.OPENAI_API_KEY?.trim(),
+      deepseekKey: config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim(),
+      openrouterKey: config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY?.trim(),
+      cache,
+      fetchImpl: config?.fetchImpl,
+      signal: opts?.signal,
+    });
+  }
+
+  async function condenseScript(
+    input: CondenseScriptInput,
+    opts?: { signal?: AbortSignal },
+  ) {
+    return condenseRecapScript(input, {
+      aiMock,
+      geminiPool,
+      groqPool,
+      openaiKey: config?.openaiApiKey ?? process.env.OPENAI_API_KEY?.trim(),
+      deepseekKey: config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim(),
+      openrouterKey: config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY?.trim(),
+      fetchImpl: config?.fetchImpl,
+      signal: opts?.signal,
+    });
+  }
+
   async function synthesizeTts(
-    input: { text: string; voiceId: string; rate?: number; pitch?: number },
+    input: {
+      text: string;
+      voiceId: string;
+      rate?: number;
+      pitch?: number;
+      genre?: Exclude<VoiceGenre, "auto">;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<{ audio: Buffer; seconds: number; provider: string; cacheHit: boolean; fallback?: FallbackNotice }> {
+    const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
     const cacheKeyHash = createHash("sha256")
-      .update(`${input.voiceId}|${input.rate ?? 1}|${input.pitch ?? 1}|${input.text}`)
+      .update(`${input.voiceId}|${safeRate}|${input.pitch ?? 0}|${input.genre ?? ""}|${input.text}`)
       .digest("hex");
     const cacheKey = `alice:tts:${cacheKeyHash}`;
     const cachedB64 = await cache.get(cacheKey);
@@ -754,7 +815,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       const audio = Buffer.from(cachedB64, "base64");
       return {
         audio,
-        seconds: Math.max(1, Math.ceil(input.text.length / 13)),
+        seconds: Math.max(1, Math.ceil(input.text.length / (13 * safeRate))),
         provider: "cache",
         cacheHit: true,
       };
@@ -812,6 +873,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     transcribe,
     translate,
     planRecap,
+    lookupMovieContext,
+    condenseScript,
     synthesizeTts,
     breaker,
     cache,

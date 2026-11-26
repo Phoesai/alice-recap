@@ -1,7 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
-import { resolveVoiceConfig } from "@alice/core/render";
+import {
+  resolveVoiceConfig,
+  resolveVoiceProsody,
+  VOICE_GENRE_PROFILES,
+} from "@alice/core/render";
 import { createAiRegistry } from "@alice/ai";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -15,6 +19,9 @@ const previewSchema = z.object({
   lang: z.enum(["my", "en"]).optional(),
   text: z.string().trim().min(1).max(300).optional(),
   rate: z.number().min(0.5).max(2).optional(),
+  speechRate: z.number().min(0.75).max(1.75).optional(),
+  voiceGenre: z.enum(["auto", "horror", "romance", "action", "mystery"]).optional(),
+  movieTone: z.enum(["horror", "romance", "action", "mystery"]).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -24,13 +31,24 @@ export async function POST(request: NextRequest) {
     const body = await parseJson(request, previewSchema);
 
     const voice = resolveVoiceConfig(body.voiceId, body.lang ?? "my");
-    const sampleText = body.text || voice.previewText;
+    const prosody = resolveVoiceProsody({
+      voiceGenre: body.voiceGenre,
+      speechRate: body.speechRate ?? body.rate,
+      movieTone: body.movieTone,
+    });
+    const genreScript =
+      body.voiceGenre && body.voiceGenre !== "auto"
+        ? VOICE_GENRE_PROFILES[prosody.resolvedGenre].previewText[voice.lang]
+        : undefined;
+    const sampleText = body.text || genreScript || voice.previewText;
     const ai = createAiRegistry({ aiMock: env().AI_MOCK });
 
     const tts = await ai.synthesizeTts({
       text: sampleText,
       voiceId: voice.id,
-      rate: body.rate ?? 1,
+      rate: prosody.effectiveRate,
+      pitch: prosody.pitchHz,
+      genre: prosody.resolvedGenre,
     });
 
     if (!tts.audio || tts.audio.byteLength === 0) {
@@ -43,6 +61,9 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": isWav ? "audio/wav" : "audio/mpeg",
         "Cache-Control": "private, max-age=300",
+        "X-Voice-Genre": prosody.resolvedGenre,
+        "X-Voice-Pitch": String(prosody.pitchHz),
+        "X-Voice-Rate": String(prosody.effectiveRate),
       },
     });
   } catch (err) {

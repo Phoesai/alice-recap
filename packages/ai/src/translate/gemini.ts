@@ -24,7 +24,11 @@ export function createGeminiTranslateAdapter(opts: {
         );
       }
 
-      const systemPrompt = buildTranslationSystemPrompt(input.to, input.style ?? "literal");
+      const systemPrompt = buildTranslationSystemPrompt(
+        input.to,
+        input.style ?? "literal",
+        input.movieContext,
+      );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
         const { res } = await callGeminiGenerateContent({

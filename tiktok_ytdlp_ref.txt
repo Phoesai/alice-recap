@@ -1,0 +1,71 @@
+﻿
+  final_recap.py:7:import asyncio
+  final_recap.py:8:import subprocess
+  final_recap.py:9:import yt_dlp
+> final_recap.py:10:from yt_dlp.networking.impersonate import 
+ImpersonateTarget
+  final_recap.py:11:
+  final_recap.py:12:# NVIDIA GPU (CUDA) DLL ဖိုင်များ ရှိပါက 
+အလိုအလျောက် ချိတ်ဆက်ခြင်း
+  final_recap.py:13:venv_base = 
+os.path.dirname(os.path.dirname(sys.executable))
+  final_recap.py:14:for pkg in ["cublas", "cudnn"]:
+  final_recap.py:15:    bin_path = os.path.join(venv_base, "Lib", 
+"site-packages", "nvidia", pkg, "bin")
+  final_recap.py:91:        'no_warnings': True,
+  final_recap.py:92:    }
+  final_recap.py:93:
+> final_recap.py:94:    if "tiktok.com" in url.lower():
+  final_recap.py:95:        base_opts = {
+  final_recap.py:96:            **common_net_opts,
+  final_recap.py:97:            'outtmpl': output_path,
+  final_recap.py:98:            'format': 'best[ext=mp4]/best',
+> final_recap.py:99:            'impersonate': 
+ImpersonateTarget('chrome'),
+  final_recap.py:100:            'extractor_args': {
+> final_recap.py:101:                'tiktok': {
+> final_recap.py:102:                    'api_hostname': 
+['api22-normal-c-useast2a.tiktokv.com', 
+'api16-normal-c-useast1a.tiktokv.com'],
+  final_recap.py:103:                }
+  final_recap.py:104:            },
+  final_recap.py:105:            'http_headers': {
+> final_recap.py:106:                'Referer': 
+'https://www.tiktok.com/',
+  final_recap.py:107:                'Accept-Language': 
+'en-US,en;q=0.9',
+  final_recap.py:108:            },
+  final_recap.py:109:        }
+  final_recap.py:110:        if os.path.exists("cookies.txt"):
+  final_recap.py:111:            try:
+  final_recap.py:163:
+  final_recap.py:164:    print("3. Gemini AI ဖြင့် မြန်မာ Recap 
+စကားပြေ ပြန်ဆိုနေပါသည်...")
+  final_recap.py:165:    prompt = f"""
+> final_recap.py:166:    အောက်ပါ English video စာသားကို TikTok Movie 
+Recap ပုံစံအတိုင်း မြန်မာစကားပြေ (အပြောစကား) ဖြင့် 
+သွက်လက်ဆွဲဆောင်မှုရှိရှိ ပြန်ဆိုပေးပါ။
+  final_recap.py:167:- မူရင်း Video ကြာချိန်နှင့် ကိုက်ညီအောင် 
+ဖောင်းပွမနေဘဲ ကျစ်ကျစ်လျစ်လျစ် တိုတိုတုတ်တုတ် (မူရင်းထက် ၁၅% ခန့် 
+ပိုကျစ်အောင်) ရေးပေးပါ။
+  final_recap.py:168:- စကားပြောအေးအေးကြီး မဟုတ်ဘဲ ဇာတ်ရှိန်မြင့်မြင့် 
+ဇာတ်ကြောင်းပြောပြတဲ့ဟန်ဖြင့် ရေးပေးပါ။
+  final_recap.py:169:- လူနာမည်များ (ဥပမာ- Jack -> ဂျက်) ကို 
+မြန်မာအသံထွက်ဖြင့် ရေးပြီး စာတန်းထိုးဖတ်ရလွယ်အောင် 
+စာကြောင်းတိုတိုလေးများ ခွဲရေးပေးပါ။
+  final_recap.py:170:- မြန်မာစာသား သီးသန့်ကိုသာ ထုတ်ပေးပါ (အခြား 
+ရှင်းလင်းချက်များ မထည့်ပါနှင့်)။
+  final_recap.py:171:
+  final_recap.py:482:
+  final_recap.py:483:    while True:
+  final_recap.py:484:        
+print("--------------------------------------------------")
+> final_recap.py:485:        url = input("TikTok / YouTube Video Link 
+ထည့်ပြီး Enter နှိပ်ပါ (ထွက်ရန် 'q' ရိုက်ပါ): ").strip()
+  final_recap.py:486:        if url.lower() in ("q", "exit", "quit"):
+  final_recap.py:487:            print("Program ကို ပိတ်လိုက်ပါပြီ။")
+  final_recap.py:488:            break
+  final_recap.py:489:        if not url:
+  final_recap.py:490:            continue
+
+

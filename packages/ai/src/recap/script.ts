@@ -4,7 +4,9 @@ import {
   buildFallbackRecapPlan,
   computeTargetRecapDuration,
   normalizeRecapPlan,
+  sanitizeMovieTitle,
   validateRecapPlan,
+  type MovieContext,
   type RecapPlan,
 } from "@alice/core/pipeline";
 import { callGeminiGenerateContent } from "../gemini-models";
@@ -78,12 +80,30 @@ function buildSystemInstruction(input: {
   lang: string;
   durationSeconds: number;
   hasVisualFrames: boolean;
+  movieContext?: MovieContext;
 }): string {
+  const ctxLines: string[] = [];
+  if (input.movieContext) {
+    ctxLines.push(
+      `Movie/Series Context: Title="${input.movieContext.title}", Genre="${input.movieContext.genre}", Vibe="${input.movieContext.vibeSummary}".`,
+    );
+    if (input.movieContext.characters.length > 0) {
+      ctxLines.push(
+        `Main characters (ALWAYS preserve these exact names verbatim in original spelling): ${input.movieContext.characters.join(", ")}.`,
+      );
+    }
+    if (input.movieContext.plotContext) {
+      ctxLines.push(`Plot context: ${input.movieContext.plotContext}`);
+    }
+  }
+
   if (input.mode !== "PRO") {
     return [
       "Select the most engaging intervals for a short video recap.",
+      `Target language for title and hook: ${languageDisplayName(input.lang)}.`,
+      ...ctxLines,
       'Return strict JSON: { "keep": [{"start":0,"end":10}], "order":[0], "title":"...", "hook":"..." }.',
-      "Rules: total kept duration <= 60% of source, each segment >= 2s, no duplicates.",
+      "Rules: total kept duration <= 60% of source, each segment >= 2s, no duplicates. Never output raw filenames or .mp4 extensions in title or hook.",
     ].join(" ");
   }
 
@@ -97,6 +117,8 @@ function buildSystemInstruction(input: {
   return [
     "Select the most engaging intervals for a short video recap and write a true visual storytelling movie recap script.",
     `Target language: ${targetLang}.`,
+    `CRITICAL OUTPUT LANGUAGE REQUIREMENT: You MUST write "title", "hook", AND every "keep[i].narration" in ${targetLang}. Do NOT leave "title" or "hook" in English when the target language is Burmese, and NEVER use raw filenames or extensions like .mp4/.mkv as the title or hook.`,
+    ...ctxLines,
     input.hasVisualFrames
       ? "You are given timestamped video keyframes AND the spoken dialogue transcript. Look closely at the visual scenes (characters, actions, emotions, locations, twists) together with the dialogue."
       : "Use the timestamped dialogue transcript to reconstruct the complete story arc (setup, conflict, climax, resolution).",
@@ -118,6 +140,7 @@ function buildUserParts(
     lang: string;
     keyframes?: RecapKeyframe[];
     titleHint?: string;
+    movieContext?: MovieContext;
   },
   isPro: boolean,
 ): Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> {
@@ -141,9 +164,19 @@ function buildUserParts(
     }
   }
 
+  const cleanHint = sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || input.titleHint;
   parts.push({
     text: JSON.stringify({
-      titleHint: input.titleHint,
+      titleHint: cleanHint,
+      movieContext: input.movieContext
+        ? {
+            title: input.movieContext.title,
+            genre: input.movieContext.genre,
+            vibeSummary: input.movieContext.vibeSummary,
+            characters: input.movieContext.characters,
+            plotContext: input.movieContext.plotContext,
+          }
+        : undefined,
       duration: Number(input.durationSeconds.toFixed(2)),
       mode: input.mode,
       lang: input.lang,
@@ -165,8 +198,10 @@ export function createGeminiRecapAdapter(opts: {
   return {
     id: "gemini",
     async plan(input, callOpts): Promise<RecapPlan> {
+      const fallbackTitle =
+        sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
       if (!opts.apiKey) {
-        return buildFallbackRecapPlan(input.durationSeconds, input.titleHint ?? "Video Recap");
+        return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle);
       }
 
       const isPro = input.mode === "PRO";
@@ -178,6 +213,7 @@ export function createGeminiRecapAdapter(opts: {
         lang: input.lang,
         durationSeconds: input.durationSeconds,
         hasVisualFrames,
+        movieContext: input.movieContext,
       });
       const userParts = buildUserParts(input, isPro);
       const maxAttempts = isPro ? 2 : 1;
@@ -234,7 +270,7 @@ export function createGeminiRecapAdapter(opts: {
               });
             }
             if (res.status === 429 && attempt < maxAttempts) continue;
-            return buildFallbackRecapPlan(input.durationSeconds, input.titleHint ?? "Video Recap");
+            return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle);
           }
 
           const data = (await res.json()) as {
@@ -249,7 +285,7 @@ export function createGeminiRecapAdapter(opts: {
               parsedRaw.order && parsedRaw.order.length > 0
                 ? parsedRaw.order
                 : parsedRaw.keep.map((_, i) => i),
-            title: parsedRaw.title || input.titleHint || "Video Recap",
+            title: parsedRaw.title || fallbackTitle,
             hook: parsedRaw.hook || "",
             visualAnalyzed: hasVisualFrames,
           };
@@ -268,7 +304,7 @@ export function createGeminiRecapAdapter(opts: {
         }
       }
 
-      return buildFallbackRecapPlan(input.durationSeconds, input.titleHint ?? "Video Recap");
+      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle);
     },
   };
 }

@@ -16,6 +16,7 @@ export const dynamic = "force-dynamic";
 const prepareSchema = z.object({
   mode: z.enum(["MANUAL", "SUBTITLE", "AI", "PRO"]),
   lang: z.enum(["my", "en"]).default("my"),
+  movieTitle: z.string().trim().max(255).optional(),
   retry: z.boolean().optional(),
 });
 
@@ -73,6 +74,7 @@ export async function POST(
       sourceId,
       mode: parsed.data.mode,
       lang: parsed.data.lang,
+      movieTitle: parsed.data.movieTitle,
       forceRetry: parsed.data.retry,
     });
 
