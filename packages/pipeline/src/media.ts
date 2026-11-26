@@ -109,6 +109,122 @@ async function probeMediaDurationSeconds(
   }
 }
 
+export type YtDlpAttemptOptions = {
+  url: string;
+  outAbsPath: string;
+  includeVideo?: boolean;
+  extraAuthArgs?: readonly string[];
+};
+
+const TIKTOK_HOSTS = new Set(["tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"]);
+
+export function isTikTokUrl(rawUrl: string): boolean {
+  try {
+    return TIKTOK_HOSTS.has(new URL(rawUrl).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** Builds platform-specific yt-dlp invocations; the TikTok fallback omits --impersonate. */
+export function buildYtDlpAttempts(opts: YtDlpAttemptOptions): string[][] {
+  const extraAuthArgs = [...(opts.extraAuthArgs ?? [])];
+  const baseFormatArgs = opts.includeVideo
+    ? [
+        "-f",
+        "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
+        "--merge-output-format",
+        "mp4",
+      ]
+    : ["-f", "bestaudio/best"];
+  const commonTail = ["--max-filesize", "1G", "-o", opts.outAbsPath, "--", opts.url];
+
+  if (isTikTokUrl(opts.url)) {
+    const tiktokFormatArgs = opts.includeVideo
+      ? ["-f", "best[ext=mp4]/best"]
+      : baseFormatArgs;
+    const buildTikTokAttempt = (withImpersonation: boolean): string[] => [
+      "--force-ipv4",
+      "--no-playlist",
+      "--geo-bypass",
+      "--retries",
+      "20",
+      "--fragment-retries",
+      "20",
+      "--socket-timeout",
+      "30",
+      "--source-address",
+      "0.0.0.0",
+      "--no-warnings",
+      ...(withImpersonation ? ["--impersonate", "chrome"] : []),
+      "--extractor-args",
+      "tiktok:api_hostname=api22-normal-c-useast2a.tiktokv.com,api16-normal-c-useast1a.tiktokv.com",
+      "--add-headers",
+      "Referer:https://www.tiktok.com/",
+      "--add-headers",
+      "Accept-Language:en-US,en;q=0.9",
+      ...extraAuthArgs,
+      ...tiktokFormatArgs,
+      ...commonTail,
+    ];
+
+    // yt-dlp continues partial downloads and is verbose by default, matching the donor config's
+    // continuedl=true / quiet=false. Retry without impersonation for older installs or missing curl_cffi.
+    return [buildTikTokAttempt(true), buildTikTokAttempt(false)];
+  }
+
+  const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(opts.url);
+  return isYouTube
+    ? [
+        [
+          "--force-ipv4",
+          "--no-playlist",
+          "--geo-bypass",
+          "--js-runtimes",
+          "node",
+          "--extractor-args",
+          "youtube:player_client=android_vr,android,ios,mweb",
+          ...extraAuthArgs,
+          ...baseFormatArgs,
+          ...commonTail,
+        ],
+        [
+          "--force-ipv4",
+          "--no-playlist",
+          "--geo-bypass",
+          "--js-runtimes",
+          "node",
+          "--impersonate",
+          "chrome",
+          "--extractor-args",
+          "youtube:player_client=tv_embedded,web_safari,web",
+          ...extraAuthArgs,
+          ...baseFormatArgs,
+          ...commonTail,
+        ],
+      ]
+    : [
+        [
+          "--force-ipv4",
+          "--no-playlist",
+          "--geo-bypass",
+          "--impersonate",
+          "chrome",
+          ...extraAuthArgs,
+          ...baseFormatArgs,
+          ...commonTail,
+        ],
+        [
+          "--force-ipv4",
+          "--no-playlist",
+          "--geo-bypass",
+          ...extraAuthArgs,
+          ...baseFormatArgs,
+          ...commonTail,
+        ],
+      ];
+}
+
 export const defaultMediaTools: MediaTools = {
   async probe({ absPath, sourceKind, durationHintSec, maxLenMin, aiMock, signal }) {
     const head = Buffer.alloc(64);
@@ -236,15 +352,6 @@ export const defaultMediaTools: MediaTools = {
       return { durationSeconds: 60, hasAudio: true, hasVideo: Boolean(includeVideo), format: "wav" };
     }
 
-    const baseFormatArgs = includeVideo
-      ? [
-          "-f",
-          "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
-          "--merge-output-format",
-          "mp4",
-        ]
-      : ["-f", "bestaudio/best"];
-
     let tempCookieFile: string | null = null;
     const extraAuthArgs: string[] = [];
     const stderrParts: string[] = [];
@@ -263,58 +370,7 @@ export const defaultMediaTools: MediaTools = {
         extraAuthArgs.push("--proxy", proxy);
       }
 
-      const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(url);
-      const commonTail = ["--max-filesize", "1G", "-o", outAbsPath, "--", url];
-
-      const attempts: string[][] = isYouTube
-        ? [
-            [
-              "--force-ipv4",
-              "--no-playlist",
-              "--geo-bypass",
-              "--js-runtimes",
-              "node",
-              "--extractor-args",
-              "youtube:player_client=android_vr,android,ios,mweb",
-              ...extraAuthArgs,
-              ...baseFormatArgs,
-              ...commonTail,
-            ],
-            [
-              "--force-ipv4",
-              "--no-playlist",
-              "--geo-bypass",
-              "--js-runtimes",
-              "node",
-              "--impersonate",
-              "chrome",
-              "--extractor-args",
-              "youtube:player_client=tv_embedded,web_safari,web",
-              ...extraAuthArgs,
-              ...baseFormatArgs,
-              ...commonTail,
-            ],
-          ]
-        : [
-            [
-              "--force-ipv4",
-              "--no-playlist",
-              "--geo-bypass",
-              "--impersonate",
-              "chrome",
-              ...extraAuthArgs,
-              ...baseFormatArgs,
-              ...commonTail,
-            ],
-            [
-              "--force-ipv4",
-              "--no-playlist",
-              "--geo-bypass",
-              ...extraAuthArgs,
-              ...baseFormatArgs,
-              ...commonTail,
-            ],
-          ];
+      const attempts = buildYtDlpAttempts({ url, outAbsPath, includeVideo, extraAuthArgs });
 
       let lastErr: unknown = null;
       let downloaded = false;

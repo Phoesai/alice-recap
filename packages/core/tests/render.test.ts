@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LOOK } from "@alice/core/look";
 import {
+  ASS_FONTS_DIR,
+  BURMESE_ASS_FONT_FAMILY,
   FONTS_CATALOG,
   VOICES_CATALOG,
+  buildAssFilter,
   buildAudioMixFilter,
   buildBgmLavfiSpec,
   buildClipExtractFfmpegArgs,
@@ -58,8 +61,52 @@ describe("@alice/core/render", () => {
     );
     expect(ass).toContain("PlayResX: 720");
     expect(ass).toContain("PlayResY: 1280");
-    expect(ass).toContain("Style: Default,Noto Sans Myanmar,");
+    expect(ass).toContain(`Style: Default,${BURMESE_ASS_FONT_FAMILY},`);
     expect(ass).toContain("Dialogue: 0,0:00:00.50,0:00:02.75,Default,,0,0,0,,မင်္ဂလာပါ Alice");
+  });
+
+  it("uses the bundled PT16 Burmese family and font directory in ASS filters", () => {
+    const dims = { width: 720, height: 1280 };
+    const myAss = segmentsToAss(
+      [{ start: 0, end: 2, text: "Hello", translated: "မင်္ဂလာပါ" }],
+      { ...DEFAULT_LOOK, fontId: "padauk-book" },
+      "my",
+      dims,
+    );
+    expect(myAss).toContain(`Style: Default,${BURMESE_ASS_FONT_FAMILY},`);
+
+    const enAss = segmentsToAss(
+      [{ start: 0, end: 2, text: "Hello" }],
+      { ...DEFAULT_LOOK, fontId: "inter" },
+      "en",
+      dims,
+    );
+    expect(enAss).toContain("Style: Default,Inter,");
+
+    const assPathEscaped = "/tmp/captions.ass";
+    const assFilter = buildAssFilter(assPathEscaped);
+    expect(assFilter).toBe(`ass='${assPathEscaped}':fontsdir='${ASS_FONTS_DIR}'`);
+
+    const serverFilter = buildServerFfmpegFilter({
+      look: DEFAULT_LOOK,
+      dims,
+      assPathEscaped,
+      hasNarration: false,
+    });
+    expect(serverFilter.videoFilter).toContain(assFilter);
+
+    const concatArgs = buildFinalConcatFfmpegArgs({
+      concatListAbsPath: "/tmp/concat.txt",
+      narrationAbsPath: null,
+      assPathEscaped,
+      outVideoAbsPath: "/tmp/out.mp4",
+      look: DEFAULT_LOOK,
+      dims,
+      hasConcatAudio: false,
+      preset: "ultrafast",
+    });
+    const filterComplex = concatArgs[concatArgs.indexOf("-filter_complex") + 1]!;
+    expect(filterComplex).toContain(assFilter);
   });
 
   it("builds Facebook 9:16 Poster-Background Composite ASS layers and FFmpeg filtergraphs", () => {
@@ -305,7 +352,7 @@ describe("@alice/core/render", () => {
       { width: 720, height: 1280 },
       10,
     );
-    expect(ass).toContain("Style: Default,Padauk Book,");
+    expect(ass).toContain(`Style: Default,${BURMESE_ASS_FONT_FAMILY},`);
     expect(ass).toContain(",&H78000000,0,0,0,0,100,100,0,0,3,");
 
     const blurFilter = buildServerFfmpegFilter({
