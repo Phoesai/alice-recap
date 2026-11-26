@@ -1,8 +1,6 @@
 # ALICE Recap — Production multi-stage Dockerfile (M7 §14.3)
 FROM node:22-bookworm-slim AS base
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconfig ca-certificates curl && rm -rf /var/lib/apt/lists/*
-COPY packages/core/assets/fonts/PT16_Burmese-Bold.ttf /usr/local/share/fonts/PT16_Burmese-Bold.ttf
-RUN fc-cache -f -v
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN corepack enable && corepack prepare pnpm@12.21.0 --activate
 WORKDIR /app
 
@@ -33,7 +31,6 @@ WORKDIR /app
 COPY --from=builder /app/apps/web/.next/standalone ./
 COPY --from=builder /app/apps/web/.next/static ./apps/web/.next/static
 COPY --from=builder /app/apps/web/public ./apps/web/public
-COPY --from=builder /app/packages/core/assets/fonts ./packages/core/assets/fonts
 RUN mkdir -p /data/storage
 VOLUME ["/data/storage"]
 EXPOSE 3000
