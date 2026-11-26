@@ -8,8 +8,6 @@ import { ApiError } from "@alice/core/errors";
 import type { Look } from "@alice/core/look";
 import type { RecapKeepRange, RecapSplitPart, TranscriptSegment } from "@alice/core/pipeline";
 import {
-  ASS_FONTS_DIR,
-  buildAssFilter,
   buildBgmLavfiSpec,
   buildClipExtractFfmpegArgs,
   buildFinalConcatFfmpegArgs,
@@ -171,22 +169,6 @@ function escapeFilterPath(p: string): string {
   return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
 }
 
-async function resolveAssFontsDir(): Promise<string> {
-  const cwd = process.cwd();
-  const candidates = [
-    path.resolve(cwd, ASS_FONTS_DIR),
-    path.resolve(cwd, "../../packages/core/assets/fonts"),
-    path.resolve(cwd, "../core/assets/fonts"),
-    "/usr/local/share/fonts",
-  ];
-
-  for (const candidate of candidates) {
-    const st = await fs.stat(candidate).catch(() => null);
-    if (st?.isDirectory()) return candidate;
-  }
-  return ASS_FONTS_DIR;
-}
-
 function escapeConcatFilePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/'/g, "'\\''");
 }
@@ -319,7 +301,6 @@ export async function renderServerVideo(opts: {
     return { sha256, bytes, seconds: computedClipDuration };
   }
 
-  const fontsDirEscaped = escapeFilterPath(await resolveAssFontsDir());
   return withServerRenderLock(async () => {
     if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const isLowMem = Boolean(process.env.RENDER) || os.totalmem() <= 1.5 * 1024 * 1024 * 1024;
@@ -404,7 +385,6 @@ export async function renderServerVideo(opts: {
               concatListAbsPath: concatListPath,
               narrationAbsPath: opts.narrationAbsPath,
               assPathEscaped: escapeFilterPath(pass.assAbsPath),
-              fontsDirEscaped,
               outVideoAbsPath: opts.outVideoAbsPath,
               look: pass.look,
               dims: pass.dims,
@@ -436,7 +416,6 @@ export async function renderServerVideo(opts: {
         look: pass.look,
         dims: pass.dims,
         assPathEscaped: escapeFilterPath(pass.assAbsPath),
-        fontsDirEscaped,
         hasNarration,
         hasSourceAudio: hasVideo && hasAudio,
         bgmInputIndex,
@@ -474,7 +453,7 @@ export async function renderServerVideo(opts: {
 
       const resolvedVideoFilter = hasVideo
         ? videoFilter
-        : `[0:v]${buildAssFilter(escapeFilterPath(pass.assAbsPath), fontsDirEscaped)},fps=30[vo]`;
+        : `[0:v]ass='${escapeFilterPath(pass.assAbsPath)}',fps=30[vo]`;
       const resolvedAudioFilter =
         !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
       const filterComplex = resolvedAudioFilter
