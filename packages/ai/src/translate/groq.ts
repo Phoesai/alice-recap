@@ -1,4 +1,5 @@
 import { ApiError } from "@alice/core/errors";
+import { redactSecrets } from "../key-pool";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
 
@@ -40,16 +41,36 @@ export function createGroqTranslateAdapter(opts: {
           signal: callOpts?.signal,
         });
 
+        if (res.status === 401 || res.status === 403) {
+          const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+          throw new ApiError("TRANSLATE_UNREACHABLE", "Groq translate key rejected", {
+            provider: "groq",
+            httpStatus: res.status,
+            detail,
+          });
+        }
+
         if (res.status === 429) {
-          const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "15", 10);
+          const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+          const retryHeaderRaw = res.headers.get("retry-after");
+          const parsedRetry = retryHeaderRaw ? Number.parseInt(retryHeaderRaw, 10) : Number.NaN;
+          const retryAfterHeaderSec = Number.isFinite(parsedRetry) ? parsedRetry : undefined;
           throw new ApiError("RATE_LIMITED_PROVIDER", "Groq translate rate limit", {
             provider: "groq",
-            retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 15,
+            httpStatus: 429,
+            retryAfterSec: retryAfterHeaderSec ?? 15,
+            ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}),
+            detail,
           });
         }
 
         if (!res.ok) {
-          throw new ApiError("TRANSLATE_UNREACHABLE", `Groq translate HTTP ${res.status}`);
+          const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+          throw new ApiError("TRANSLATE_UNREACHABLE", `Groq translate HTTP ${res.status}`, {
+            provider: "groq",
+            httpStatus: res.status,
+            detail,
+          });
         }
 
         const data = (await res.json()) as {

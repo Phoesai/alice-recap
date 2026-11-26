@@ -58,16 +58,313 @@ export type RetentionSweepResult = {
   dryRun: boolean;
   expiredJobs: number;
   purgedSources: number;
+  orphanedSourceFiles: number;
+  orphanedSourceBytes: number;
+  prunedQuotaRows: number;
   expiredOrders: number;
   freedBytes: number;
   disk: DiskUsageSummary;
 };
 
+const SOURCE_GROUP_RE = /^(src_[A-Za-z0-9_-]{8,64})\./;
+const PREP_QUOTA_KEY_RE = /^prep_quota:.+:(\d{4}-\d{2}-\d{2})$/;
+const ACTIVE_JOB_STATUSES = ["AWAITING_VIDEO", "QUEUED", "RUNNING"] as const;
+
+function assertContainedUnder(rootAbs: string, targetAbs: string): string {
+  const normRoot = path.resolve(rootAbs);
+  const normTarget = path.resolve(targetAbs);
+  const rel = path.relative(normRoot, normTarget);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error("Path escapes allowed sources directory");
+  }
+  return normTarget;
+}
+
+async function readJsonFileSafe<T>(absPath: string): Promise<T | null> {
+  try {
+    const raw = await fs.readFile(absPath, "utf8");
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function sweepOrphanedSources(opts: {
+  db: typeof defaultPrisma;
+  cutoffMs: number;
+  dryRun: boolean;
+}): Promise<{ filesDeleted: number; bytesReclaimed: number }> {
+  let sourcesRootAbs: string;
+  try {
+    sourcesRootAbs = resolveSafeStoragePath("sources");
+  } catch {
+    return { filesDeleted: 0, bytesReclaimed: 0 };
+  }
+
+  const rootStat = await fs.lstat(sourcesRootAbs).catch(() => null);
+  if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return { filesDeleted: 0, bytesReclaimed: 0 };
+  }
+  const sourcesRootReal = await fs.realpath(sourcesRootAbs).catch(() => null);
+  if (!sourcesRootReal) {
+    return { filesDeleted: 0, bytesReclaimed: 0 };
+  }
+
+  // Protect any source files/prefixes referenced by active jobs
+  const protectedAbsPaths = new Set<string>();
+  const protectedSourceKeys = new Set<string>();
+  const activeJobs = await opts.db.job
+    .findMany({
+      where: { status: { in: [...ACTIVE_JOB_STATUSES] } },
+      take: 5000,
+    })
+    .catch(() => []);
+
+  for (const job of activeJobs) {
+    if (!job.sourcePath) continue;
+    try {
+      const candidateAbs = resolveSafeStoragePath(job.sourcePath);
+      const rel = path.relative(sourcesRootAbs, candidateAbs);
+      if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+        protectedAbsPaths.add(candidateAbs);
+        const parts = rel.split(path.sep);
+        const maybeUser = parts[0];
+        const maybeFile = parts[1];
+        const m = maybeFile?.match(SOURCE_GROUP_RE);
+        if (maybeUser && m?.[1]) {
+          protectedSourceKeys.add(`${maybeUser}:${m[1]}`);
+        }
+      }
+    } catch {
+      // ignore invalid sourcePath
+    }
+  }
+
+  let filesDeleted = 0;
+  let bytesReclaimed = 0;
+
+  const topEntries = await fs.readdir(sourcesRootAbs, { withFileTypes: true }).catch(() => []);
+  for (const topEntry of topEntries) {
+    if (topEntry.isSymbolicLink()) continue;
+    if (!topEntry.name || topEntry.name === "." || topEntry.name === "..") continue;
+    if (topEntry.name.includes("/") || topEntry.name.includes("\\")) continue;
+
+    let topAbs: string;
+    try {
+      topAbs = assertContainedUnder(
+        sourcesRootAbs,
+        resolveSafeStoragePath(path.posix.join("sources", topEntry.name)),
+      );
+    } catch {
+      continue;
+    }
+
+    // Stray file sitting directly inside sources/
+    if (topEntry.isFile()) {
+      if (protectedAbsPaths.has(topAbs)) continue;
+      const st = await fs.lstat(topAbs).catch(() => null);
+      if (!st || !st.isFile() || st.isSymbolicLink()) continue;
+      if (st.mtimeMs <= opts.cutoffMs) {
+        filesDeleted += 1;
+        bytesReclaimed += st.size;
+        if (!opts.dryRun) {
+          await fs.rm(topAbs, { force: true }).catch(() => {});
+        }
+      }
+      continue;
+    }
+
+    if (!topEntry.isDirectory()) continue;
+
+    const userDirReal = await fs.realpath(topAbs).catch(() => null);
+    if (!userDirReal) continue;
+    try {
+      assertContainedUnder(sourcesRootReal, userDirReal);
+    } catch {
+      continue;
+    }
+
+    const userId = topEntry.name;
+    const childEntries = await fs.readdir(topAbs, { withFileTypes: true }).catch(() => []);
+    const groups = new Map<string, string[]>();
+    const strayFiles: string[] = [];
+
+    for (const child of childEntries) {
+      if (child.isSymbolicLink() || !child.isFile()) continue;
+      if (!child.name || child.name.includes("/") || child.name.includes("\\")) continue;
+      const match = child.name.match(SOURCE_GROUP_RE);
+      if (match?.[1]) {
+        const list = groups.get(match[1]) ?? [];
+        list.push(child.name);
+        groups.set(match[1], list);
+      } else {
+        strayFiles.push(child.name);
+      }
+    }
+
+    let deletedAnyInUserDir = false;
+
+    for (const [sourceId, fileNames] of groups) {
+      if (protectedSourceKeys.has(`${userId}:${sourceId}`)) continue;
+
+      const resolvedFiles: Array<{ abs: string; size: number; mtimeMs: number; name: string }> = [];
+      let isProtected = false;
+      let hasFreshFile = false;
+
+      for (const fileName of fileNames) {
+        let fileAbs: string;
+        try {
+          fileAbs = assertContainedUnder(
+            topAbs,
+            resolveSafeStoragePath(path.posix.join("sources", userId, fileName)),
+          );
+        } catch {
+          isProtected = true;
+          break;
+        }
+        if (protectedAbsPaths.has(fileAbs)) {
+          isProtected = true;
+          break;
+        }
+        const st = await fs.lstat(fileAbs).catch(() => null);
+        if (!st || !st.isFile() || st.isSymbolicLink()) continue;
+        if (st.mtimeMs > opts.cutoffMs) {
+          hasFreshFile = true;
+        }
+        resolvedFiles.push({ abs: fileAbs, size: st.size, mtimeMs: st.mtimeMs, name: fileName });
+      }
+
+      if (isProtected || hasFreshFile || resolvedFiles.length === 0) continue;
+
+      // Never delete active/in-progress uploads, downloads, or running source-preps
+      const metaEntry = resolvedFiles.find((f) => f.name === `${sourceId}.json`);
+      if (metaEntry) {
+        const rec = await readJsonFileSafe<{ status?: string }>(metaEntry.abs);
+        if (rec?.status === "UPLOADING" || rec?.status === "DOWNLOADING") {
+          continue;
+        }
+      }
+
+      const prepEntry = resolvedFiles.find((f) => f.name === `${sourceId}.prep.json`);
+      if (prepEntry) {
+        const prepRec = await readJsonFileSafe<{ status?: string }>(prepEntry.abs);
+        if (prepRec?.status === "RUNNING") {
+          continue;
+        }
+      }
+
+      for (const f of resolvedFiles) {
+        filesDeleted += 1;
+        bytesReclaimed += f.size;
+        if (!opts.dryRun) {
+          await fs.rm(f.abs, { force: true }).catch(() => {});
+          deletedAnyInUserDir = true;
+        }
+      }
+    }
+
+    for (const fileName of strayFiles) {
+      let fileAbs: string;
+      try {
+        fileAbs = assertContainedUnder(
+          topAbs,
+          resolveSafeStoragePath(path.posix.join("sources", userId, fileName)),
+        );
+      } catch {
+        continue;
+      }
+      if (protectedAbsPaths.has(fileAbs)) continue;
+      const st = await fs.lstat(fileAbs).catch(() => null);
+      if (!st || !st.isFile() || st.isSymbolicLink()) continue;
+      if (st.mtimeMs <= opts.cutoffMs) {
+        filesDeleted += 1;
+        bytesReclaimed += st.size;
+        if (!opts.dryRun) {
+          await fs.rm(fileAbs, { force: true }).catch(() => {});
+          deletedAnyInUserDir = true;
+        }
+      }
+    }
+
+    if (!opts.dryRun && deletedAnyInUserDir) {
+      const remaining = await fs.readdir(topAbs).catch(() => ["keep"]);
+      if (remaining.length === 0) {
+        await fs.rmdir(topAbs).catch(() => {});
+      }
+    }
+  }
+
+  return { filesDeleted, bytesReclaimed };
+}
+
+async function pruneStalePrepQuotaRows(opts: {
+  db: typeof defaultPrisma;
+  now: Date;
+  retentionDays: number;
+  dryRun: boolean;
+}): Promise<number> {
+  const settingModel = (
+    opts.db as unknown as {
+      setting?: {
+        findMany?: (args: {
+          where: { key: { startsWith: string } };
+          take: number;
+        }) => Promise<Array<{ key: string; updatedAt: Date }>>;
+        deleteMany?: (args: {
+          where: { key: { in: string[] } };
+        }) => Promise<{ count: number }>;
+      };
+    }
+  ).setting;
+
+  if (!settingModel?.findMany || !settingModel?.deleteMany) {
+    return 0;
+  }
+
+  const rows = await settingModel.findMany({
+    where: { key: { startsWith: "prep_quota:" } },
+    take: 5000,
+  });
+
+  const cutoffMs = opts.now.getTime() - opts.retentionDays * 24 * 60 * 60 * 1000;
+  const staleKeys: string[] = [];
+
+  for (const row of rows) {
+    const m = row.key.match(PREP_QUOTA_KEY_RE);
+    if (m?.[1]) {
+      const [y, mo, d] = m[1].split("-").map(Number);
+      if (y && mo && d) {
+        const dayEndMs = Date.UTC(y, mo - 1, d, 23, 59, 59, 999);
+        if (dayEndMs < cutoffMs) {
+          staleKeys.push(row.key);
+        }
+        continue;
+      }
+    }
+    if (row.updatedAt instanceof Date && row.updatedAt.getTime() < cutoffMs) {
+      staleKeys.push(row.key);
+    }
+  }
+
+  if (!opts.dryRun && staleKeys.length > 0) {
+    for (let i = 0; i < staleKeys.length; i += 500) {
+      const chunk = staleKeys.slice(i, i + 500);
+      await settingModel.deleteMany({
+        where: { key: { in: chunk } },
+      });
+    }
+  }
+
+  return staleKeys.length;
+}
+
 /**
  * Retention & disk sweep (plan §13.1 & §14.3):
  * 1. Expired DONE jobs -> delete output/srt/thumb/postkit/work artifacts -> status=EXPIRED
  * 2. Terminal jobs older than sourceDeleteAfterHours (default 24h) -> delete sourcePath
- * 3. Stale PENDING orders older than 48h -> status=EXPIRED
+ * 3. Global Step 1/2 orphaned temp sources (`sources/<userId>/`) older than TTL -> delete
+ * 4. Stale `prep_quota:<userId>:<YYYY-MM-DD>` setting rows older than 7 days -> prune
+ * 5. Stale PENDING orders older than 48h -> status=EXPIRED
  */
 export async function runRetentionSweep(opts?: {
   db?: typeof defaultPrisma;
@@ -75,6 +372,8 @@ export async function runRetentionSweep(opts?: {
   dryRun?: boolean;
   now?: Date;
   sourceDeleteAfterHours?: number;
+  orphanSourceTtlHours?: number;
+  prepQuotaRetentionDays?: number;
   orderExpireAfterHours?: number;
 }): Promise<RetentionSweepResult> {
   const db = opts?.db ?? defaultPrisma;
@@ -82,9 +381,16 @@ export async function runRetentionSweep(opts?: {
   const dryRun = opts?.dryRun ?? false;
   const now = opts?.now ?? new Date();
   const sourceAfterHours = opts?.sourceDeleteAfterHours ?? 24;
+  const envOrphanTtl = Number(process.env.SOURCE_TEMP_TTL_HOURS);
+  const orphanAfterHours =
+    opts?.orphanSourceTtlHours ??
+    opts?.sourceDeleteAfterHours ??
+    (Number.isFinite(envOrphanTtl) && envOrphanTtl > 0 ? envOrphanTtl : 24);
+  const quotaRetentionDays = opts?.prepQuotaRetentionDays ?? 7;
   const orderAfterHours = opts?.orderExpireAfterHours ?? 48;
 
   const sourceCutoff = new Date(now.getTime() - sourceAfterHours * 3600 * 1000);
+  const orphanCutoffMs = now.getTime() - orphanAfterHours * 3600 * 1000;
   const orderCutoff = new Date(now.getTime() - orderAfterHours * 3600 * 1000);
 
   let expiredJobs = 0;
@@ -194,6 +500,20 @@ export async function runRetentionSweep(opts?: {
     }
   }
 
+  const orphanSweep = await sweepOrphanedSources({
+    db,
+    cutoffMs: orphanCutoffMs,
+    dryRun,
+  });
+  freedBytes += orphanSweep.bytesReclaimed;
+
+  const prunedQuotaRows = await pruneStalePrepQuotaRows({
+    db,
+    now,
+    retentionDays: quotaRetentionDays,
+    dryRun,
+  });
+
   const disk = await getStorageDiskStats();
 
   // If disk > 80% in live mode, sweep any remaining job directories belonging to EXPIRED jobs
@@ -217,6 +537,9 @@ export async function runRetentionSweep(opts?: {
     dryRun,
     expiredJobs,
     purgedSources,
+    orphanedSourceFiles: orphanSweep.filesDeleted,
+    orphanedSourceBytes: orphanSweep.bytesReclaimed,
+    prunedQuotaRows,
     expiredOrders,
     freedBytes,
     disk,

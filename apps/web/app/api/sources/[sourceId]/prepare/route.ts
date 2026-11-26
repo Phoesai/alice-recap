@@ -81,6 +81,17 @@ export async function POST(
       { status: prep.status === "READY" ? 200 : 202, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
+    if (err instanceof ApiError && err.status === 429) {
+      const res = jsonError(err);
+      const retryAfter =
+        typeof err.details?.retryAfterSeconds === "number"
+          ? String(err.details.retryAfterSeconds)
+          : undefined;
+      if (retryAfter) {
+        res.headers.set("Retry-After", retryAfter);
+      }
+      return res;
+    }
     return jsonError(err);
   }
 }

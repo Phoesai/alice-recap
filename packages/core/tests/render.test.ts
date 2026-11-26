@@ -334,4 +334,26 @@ describe("@alice/core/render", () => {
     expect(blurClipArgs).toContain("-threads");
     expect(blurClipArgs).toContain("0:a?");
   });
+
+  it("splits long Burmese dialogue in segmentsToAss into timed cues without dropping text", () => {
+    const longBurmese =
+      "ကျွန်တော်တို့ရဲ့ စနစ်တစ်ခုလုံးဟာ နှစ်ပေါင်းများစွာ ကြာအောင် ပျက်စီးနေခဲ့တာကို စုံစမ်းတွေ့ရှိခဲ့ပါတယ်။ " +
+      "အဲဒီနောက်မှာတော့ မြို့ဟောင်းထဲက ထူးဆန်းတဲ့ တံခါးတစ်ချပ်ကို ဖွင့်ကြည့်ဖို့ ဆုံးဖြတ်ခဲ့ကြပါတယ်။";
+    const ass = segmentsToAss(
+      [{ start: 1, end: 7, text: "Long line", translated: longBurmese }],
+      DEFAULT_LOOK,
+      "my",
+      { width: 720, height: 1280 },
+    );
+
+    const dialogueLines = ass
+      .split("\n")
+      .filter((line) => line.startsWith("Dialogue: 0,"));
+    expect(dialogueLines.length).toBeGreaterThanOrEqual(2);
+    const renderedBody = dialogueLines
+      .map((l) => l.slice(l.lastIndexOf(",,") + 2).replace(/\\N/g, ""))
+      .join("")
+      .replace(/\s+/g, "");
+    expect(renderedBody).toBe(longBurmese.replace(/\s+/g, ""));
+  });
 });

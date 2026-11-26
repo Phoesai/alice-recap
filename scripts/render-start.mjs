@@ -1,6 +1,47 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+
+const DEV_SESSION_SECRET = "dev-only-session-secret-change-me";
+const INSECURE_DEFAULT_SECRETS = new Set([
+  DEV_SESSION_SECRET,
+  "dev-only-encryption-key-change-me",
+  "change-me-32chars-minimum-length",
+  "change-me-32-bytes-base64-0123456789ab",
+]);
+
+function assertProductionSecrets(rawEnv = process.env) {
+  if (rawEnv.NODE_ENV !== "production") return;
+
+  const issues = [];
+  const sessionSecret = rawEnv.SESSION_SECRET?.trim() ?? "";
+  const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() ?? "";
+
+  if (!sessionSecret) {
+    issues.push("SESSION_SECRET is missing or empty.");
+  } else if (sessionSecret === DEV_SESSION_SECRET || INSECURE_DEFAULT_SECRETS.has(sessionSecret)) {
+    issues.push("SESSION_SECRET cannot use a hardcoded default placeholder.");
+  } else if (sessionSecret.length < 32) {
+    issues.push("SESSION_SECRET must be at least 32 characters.");
+  }
+
+  if (!encryptionKey) {
+    issues.push("ENCRYPTION_KEY is missing or empty.");
+  } else if (INSECURE_DEFAULT_SECRETS.has(encryptionKey)) {
+    issues.push("ENCRYPTION_KEY cannot use a hardcoded default placeholder.");
+  } else if (sessionSecret && encryptionKey === sessionSecret) {
+    issues.push("ENCRYPTION_KEY must not match or fall back to SESSION_SECRET.");
+  }
+
+  if (issues.length > 0) {
+    throw new Error(
+      `Fatal startup configuration error (NODE_ENV=production): ${issues.join(" ")}`,
+    );
+  }
+}
+
+assertProductionSecrets(process.env);
 
 const repoRoot = process.cwd();
 const port = process.env.PORT?.trim() || "3000";
@@ -45,9 +86,33 @@ function shutdown(signal) {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
+const hasAtLeast2GbRam = os.totalmem() >= 1.5 * 1024 * 1024 * 1024;
+const parseHeapMb = (raw, fallback) => {
+  const n = Number.parseInt(String(raw ?? ""), 10);
+  return Number.isFinite(n) && n >= 128 ? n : fallback;
+};
+// Sized for >= 2 GB Render standard tier (768 MB web + 512 MB worker, leaving headroom for FFmpeg);
+// falls back to 256/160 on <= 1.5 GB hosts.
+const webMaxOldSpaceMb = parseHeapMb(
+  process.env.NODE_WEB_MAX_OLD_SPACE_MB,
+  hasAtLeast2GbRam ? 768 : 256,
+);
+const workerMaxOldSpaceMb = parseHeapMb(
+  process.env.NODE_WORKER_MAX_OLD_SPACE_MB,
+  hasAtLeast2GbRam ? 512 : 160,
+);
+
 const webProc = spawn(
   process.execPath,
-  ["--max-old-space-size=256", "node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", port],
+  [
+    `--max-old-space-size=${webMaxOldSpaceMb}`,
+    "node_modules/next/dist/bin/next",
+    "start",
+    "-H",
+    "0.0.0.0",
+    "-p",
+    port,
+  ],
   {
     cwd: path.join(repoRoot, "apps/web"),
     stdio: "inherit",
@@ -73,7 +138,7 @@ if (process.env.REDIS_URL?.trim()) {
   console.log("[render-start] REDIS_URL detected — starting @alice/worker in same container");
   const workerProc = spawn(
     process.execPath,
-    ["--max-old-space-size=160", "--import", "tsx", "src/index.ts"],
+    [`--max-old-space-size=${workerMaxOldSpaceMb}`, "--import", "tsx", "src/index.ts"],
     {
       cwd: path.join(repoRoot, "apps/worker"),
       stdio: "inherit",

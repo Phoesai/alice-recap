@@ -26,8 +26,17 @@ import { POST as renderFallbackPOST } from "@/app/api/jobs/[id]/render/fallback/
 import { GET as downloadUrlGET } from "@/app/api/jobs/[id]/download-url/route";
 import { GET as downloadGET } from "@/app/api/jobs/[id]/download/route";
 import { POST as jobReviewPOST } from "@/app/api/jobs/[id]/review/route";
+import { DEFAULT_LOOK } from "@alice/core/look";
 import { muxMp4 } from "@/lib/render/mp4-muxer-lite";
-import { runRenderLadder } from "@/lib/render/ladder";
+import {
+  isWebCodecsSupported,
+  renderWithBrowserWebCodecs,
+} from "@/lib/render/browser-hw";
+import { renderWithBrowserWasm } from "@/lib/render/browser-wasm";
+import {
+  isExperimentalBrowserRenderEnabled,
+  runRenderLadder,
+} from "@/lib/render/ladder";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
 
 const CSRF = "abcdef0123456789abcdef0123456789";
@@ -137,12 +146,19 @@ async function createAiJobReadyForRender(email: string) {
 
 describe("M4 3-path render ladder, catalogs, signed range source, & server verification", () => {
   const jobIds: string[] = [];
+  const origExpFlag = process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER;
 
   beforeEach(() => {
     mockPrisma.__reset();
+    delete process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER;
   });
 
   afterEach(async () => {
+    if (origExpFlag === undefined) {
+      delete process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER;
+    } else {
+      process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = origExpFlag;
+    }
     for (const id of jobIds.splice(0)) {
       await storage.removeJobDir(id);
     }
@@ -189,7 +205,125 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     expect(rangeRes.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
   });
 
-  it("walks ladder Path 1 -> Path 2 -> verifies muxed MP4 and settles DONE", async () => {
+  it("routes straight to Server FFmpeg by default (flag unset or false) without calling browser-hw or browser-wasm", async () => {
+    expect(isExperimentalBrowserRenderEnabled()).toBe(false);
+    expect(await isWebCodecsSupported(720, 1280)).toBe(false);
+
+    const dummyInput = {
+      videoUrl: "/api/jobs/x/source-media",
+      audioUrl: null,
+      segments: [],
+      look: DEFAULT_LOOK,
+      width: 720,
+      height: 1280,
+      durationSeconds: 10,
+    };
+    await expect(renderWithBrowserWebCodecs(dummyInput)).rejects.toMatchObject({
+      code: "RENDER_UNSUPPORTED_BROWSER",
+    });
+    await expect(renderWithBrowserWasm(dummyInput)).rejects.toMatchObject({
+      code: "RENDER_UNSUPPORTED_BROWSER",
+    });
+
+    const { headers, jobId } = await createAiJobReadyForRender("v1-server@example.com");
+    jobIds.push(jobId);
+
+    const fetchSourceBundle = vi.fn(async () => {
+      throw new Error("Should not fetch source bundle when browser render is disabled");
+    });
+    const tryBrowserHw = vi.fn(async () => {
+      throw new Error("Should not invoke browser-hw when browser render is disabled");
+    });
+    const tryBrowserWasm = vi.fn(async () => {
+      throw new Error("Should not invoke browser-wasm when browser render is disabled");
+    });
+    const uploadBrowserOutput = vi.fn(async () => {
+      throw new Error("Should not upload browser output when browser render is disabled");
+    });
+    const completeBrowserRender = vi.fn(async () => {
+      throw new Error("Should not complete browser render when browser render is disabled");
+    });
+    const statusUpdates: string[] = [];
+
+    const outcome = await runRenderLadder({
+      jobId,
+      csrfToken: CSRF,
+      onStatus: (msg) => statusUpdates.push(msg),
+      transport: {
+        fetchSourceBundle,
+        tryBrowserHw,
+        tryBrowserWasm,
+        uploadBrowserOutput,
+        completeBrowserRender,
+        async triggerServerFallback(id, reason, failedPath) {
+          const r = await renderFallbackPOST(
+            new NextRequest(`http://localhost:3000/api/jobs/${id}/render/fallback`, {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify({ reason, failedPath }),
+            }),
+            { params: Promise.resolve({ id }) },
+          );
+          expect(r.status).toBe(202);
+          return r.json();
+        },
+      },
+    });
+
+    expect(outcome.path).toBe("server");
+    expect(outcome.status).toBe("QUEUED_SERVER_RENDER");
+    expect(outcome.attempts).toEqual([{ path: "server", ok: true }]);
+    expect(fetchSourceBundle).not.toHaveBeenCalled();
+    expect(tryBrowserHw).not.toHaveBeenCalled();
+    expect(tryBrowserWasm).not.toHaveBeenCalled();
+    expect(uploadBrowserOutput).not.toHaveBeenCalled();
+    expect(completeBrowserRender).not.toHaveBeenCalled();
+    expect(statusUpdates).toEqual(["Rendering on server (FFmpeg)..."]);
+
+    const srvOutcome = await runStage("render", jobId, {
+      deps: { db: prisma, aiMock: true },
+    });
+    expect(srvOutcome.status).toBe("DONE");
+
+    const dbDone = await mockPrisma.job.findUnique({ where: { id: jobId } });
+    expect(dbDone?.status).toBe("DONE");
+    expect(dbDone?.renderPath).toBe("server");
+
+    // Explicit "false" also routes directly to Server FFmpeg without touching client renderers
+    process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = "false";
+    expect(isExperimentalBrowserRenderEnabled()).toBe(false);
+    const triggerServerFallback = vi.fn(async () => ({ ok: true }));
+    const falseFlagOutcome = await runRenderLadder({
+      jobId: "job_flag_false",
+      csrfToken: CSRF,
+      transport: {
+        fetchSourceBundle,
+        tryBrowserHw,
+        tryBrowserWasm,
+        uploadBrowserOutput,
+        completeBrowserRender,
+        triggerServerFallback,
+      },
+    });
+    expect(falseFlagOutcome).toEqual({
+      path: "server",
+      status: "QUEUED_SERVER_RENDER",
+      attempts: [{ path: "server", ok: true }],
+    });
+    expect(triggerServerFallback).toHaveBeenCalledWith(
+      "job_flag_false",
+      "SERVER_FFMPEG_DEFAULT_V1",
+      "unknown",
+      CSRF,
+      undefined,
+    );
+    expect(tryBrowserHw).not.toHaveBeenCalled();
+    expect(tryBrowserWasm).not.toHaveBeenCalled();
+  });
+
+  it("walks ladder Path 1 -> Path 2 -> verifies muxed MP4 and settles DONE when experimental flag is enabled", async () => {
+    process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = "true";
+    expect(isExperimentalBrowserRenderEnabled()).toBe(true);
     const { user, headers, jobId } = await createAiJobReadyForRender("ladder@example.com");
     jobIds.push(jobId);
 
@@ -352,7 +486,8 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     expect(dbDone?.postKitPath).toBe(`jobs/${jobId}/postkit.txt`);
   });
 
-  it("completes directly on Path 1 (browser-hw) when WebCodecs succeeds", async () => {
+  it("completes directly on Path 1 (browser-hw) when experimental flag is enabled and WebCodecs succeeds", async () => {
+    process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = "true";
     const { headers, jobId } = await createAiJobReadyForRender("hw@example.com");
     jobIds.push(jobId);
 

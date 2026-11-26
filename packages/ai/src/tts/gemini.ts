@@ -1,5 +1,6 @@
 import { ApiError } from "@alice/core/errors";
 import { callGeminiGenerateContent } from "../gemini-models";
+import { redactSecrets } from "../key-pool";
 import type { TtsAdapter } from "../types";
 
 const DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts";
@@ -58,16 +59,36 @@ export function createGeminiTtsAdapter(opts: {
         signal: callOpts?.signal,
       });
 
+      if (res.status === 401 || res.status === 403) {
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        throw new ApiError("TTS_FAILED", "Gemini TTS authentication failed", {
+          provider: "gemini",
+          httpStatus: res.status,
+          detail,
+        });
+      }
+
       if (res.status === 429) {
-        const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "20", 10);
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        const retryHeaderRaw = res.headers.get("retry-after");
+        const parsedRetry = retryHeaderRaw ? Number.parseInt(retryHeaderRaw, 10) : Number.NaN;
+        const retryAfterHeaderSec = Number.isFinite(parsedRetry) ? parsedRetry : undefined;
         throw new ApiError("RATE_LIMITED_PROVIDER", "Gemini TTS rate limited", {
           provider: "gemini",
-          retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 20,
+          httpStatus: 429,
+          retryAfterSec: retryAfterHeaderSec ?? 20,
+          ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}),
+          detail,
         });
       }
 
       if (!res.ok) {
-        throw new ApiError("TTS_FAILED", `Gemini TTS HTTP ${res.status}`);
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        throw new ApiError("TTS_FAILED", `Gemini TTS HTTP ${res.status}`, {
+          provider: "gemini",
+          httpStatus: res.status,
+          detail,
+        });
       }
 
       const data = (await res.json()) as {

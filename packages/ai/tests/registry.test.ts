@@ -649,4 +649,193 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
     expect(hitUrls.some((u) => u.includes("/v1beta/models?"))).toBe(true);
     expect(hitUrls.some((u) => u.includes("gemini-3.8-flash-live:generateContent"))).toBe(true);
   });
+
+  it("rotates platform Gemini keys on 429/retryDelay without leaking into MANUAL BYOK mode", async () => {
+    __resetGeminiModelCache();
+    let now = Date.parse("2026-06-01T12:00:00.000Z");
+    const usedKeys: string[] = [];
+
+    const fakeFetch = (async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      const parsed = new URL(target);
+      const key = parsed.searchParams.get("key") ?? "";
+      usedKeys.push(key);
+
+      if (key === "pool-gemini-alpha-001") {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 429,
+              message: "Resource exhausted for key pool-gemini-alpha-001",
+              details: [{ retryDelay: "90s" }],
+            },
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (key === "byok-user-gemini-key-999") {
+        return new Response(
+          JSON.stringify({ error: { code: 429, message: "BYOK quota exhausted" } }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const sysText = String(body?.systemInstruction?.parts?.[0]?.text ?? "");
+      if (sysText.includes("Select the most engaging intervals")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        keep: [{ start: 0, end: 5 }],
+                        order: [0],
+                        title: "Rotated Recap",
+                        hook: "Rotated hook",
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      segments: [{ i: 0, text: "ပထမစာကြောင်း" }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const registry = createAiRegistry({
+      aiMock: false,
+      geminiApiKey: "pool-gemini-alpha-001,pool-gemini-bravo-002",
+      keyPoolNow: () => now,
+      fetchImpl: fakeFetch,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker({ nowFn: () => now }),
+    });
+
+    // 1. Platform translate rotates from throttled alpha -> bravo seamlessly
+    const tr = await registry.translate({
+      segments: [{ start: 0, end: 2, text: "First line" }],
+      from: "en",
+      to: "my",
+    });
+    expect(tr.provider).toBe("gemini");
+    expect(tr.segments[0]?.translated).toBe("ပထမစာကြောင်း");
+    expect(usedKeys.slice(0, 2)).toEqual(["pool-gemini-alpha-001", "pool-gemini-bravo-002"]);
+
+    // Key 1 should now be cooling down for 90s on gemini-2.5-flash-lite
+    const snap = registry.geminiKeyPool.getSnapshot();
+    const alphaUsage = snap.keys.find((k) => k.id === "key_1")?.models["gemini-2.5-flash-lite"];
+    expect(alphaUsage?.state).toBe("cooldown");
+    expect(Date.parse(alphaUsage?.cooldown_until ?? "")).toBe(now + 90_000);
+
+    // Next translate call on the same model skips cooling alpha directly
+    const tr2 = await registry.translate({
+      segments: [{ start: 0, end: 2, text: "Second line" }],
+      from: "en",
+      to: "my",
+    });
+    expect(tr2.provider).toBe("gemini");
+    expect(usedKeys[2]).toBe("pool-gemini-bravo-002");
+
+    // Per-model cooldown isolation: recap uses gemini-2.5-flash-lite (AI mode), whereas PRO uses gemini-2.5-flash
+    const recap = await registry.planRecap({
+      segments: [{ start: 0, end: 5, text: "Opening line" }],
+      durationSeconds: 30,
+      mode: "PRO",
+      lang: "my",
+    });
+    expect(recap.title).toBe("Rotated Recap");
+
+    // 2. MANUAL BYOK mode NEVER rotates onto platform keys on 429 or touches platform pool state
+    const beforeManualRequests = registry.geminiKeyPool
+      .getSnapshot()
+      .keys.reduce((sum, k) => sum + k.total_requests_today, 0);
+
+    await expect(
+      registry.translate(
+        { segments: [{ start: 0, end: 2, text: "BYOK line" }], from: "en", to: "my" },
+        { mode: "MANUAL", userKeys: { gemini: "byok-user-gemini-key-999" } },
+      ),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED_PROVIDER" });
+
+    const afterManualRequests = registry.geminiKeyPool
+      .getSnapshot()
+      .keys.reduce((sum, k) => sum + k.total_requests_today, 0);
+    expect(afterManualRequests).toBe(beforeManualRequests);
+    expect(usedKeys[usedKeys.length - 1]).toBe("byok-user-gemini-key-999");
+  });
+
+  it("supports GEMINI_API_KEYS / GROQ_API_KEY_1..5 env resolution and redacts secrets on pool exhaustion", async () => {
+    __resetGeminiModelCache();
+    const prevGeminiKeys = process.env.GEMINI_API_KEYS;
+    const prevGeminiSingle = process.env.GEMINI_API_KEY;
+    const prevGroq1 = process.env.GROQ_API_KEY_1;
+    const prevGroq2 = process.env.GROQ_API_KEY_2;
+
+    process.env.GEMINI_API_KEYS = "env-gem-secret-001,env-gem-secret-002";
+    delete process.env.GEMINI_API_KEY;
+    process.env.GROQ_API_KEY_1 = "env-groq-secret-001";
+    process.env.GROQ_API_KEY_2 = "env-groq-secret-002";
+
+    try {
+      const fakeFetch = (async (url: unknown) => {
+        const target = String(url);
+        return new Response(`invalid request for ${target}`, { status: 401 });
+      }) as unknown as typeof fetch;
+
+      const registry = createAiRegistry({
+        aiMock: false,
+        fetchImpl: fakeFetch,
+        cache: new MemoryTranslationCache(),
+        breaker: new CircuitBreaker(),
+      });
+
+      expect(registry.geminiKeyPool.size).toBe(2);
+      expect(registry.groqKeyPool.size).toBe(2);
+
+      let caught: unknown = null;
+      try {
+        await registry.transcribe({ audio: Buffer.from("RIFF0000WAVEfmt ") });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      const msg = caught instanceof Error ? caught.message : String(caught);
+      expect(msg).not.toContain("env-gem-secret-001");
+      expect(msg).not.toContain("env-groq-secret-001");
+    } finally {
+      if (prevGeminiKeys === undefined) delete process.env.GEMINI_API_KEYS;
+      else process.env.GEMINI_API_KEYS = prevGeminiKeys;
+      if (prevGeminiSingle === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGeminiSingle;
+      if (prevGroq1 === undefined) delete process.env.GROQ_API_KEY_1;
+      else process.env.GROQ_API_KEY_1 = prevGroq1;
+      if (prevGroq2 === undefined) delete process.env.GROQ_API_KEY_2;
+      else process.env.GROQ_API_KEY_2 = prevGroq2;
+    }
+  });
 });

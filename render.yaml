@@ -3,7 +3,8 @@ services:
     name: alice-recap
     runtime: docker
     dockerfilePath: ./Dockerfile.render
-    plan: starter
+    # Standard tier (2 GB RAM / 1 CPU) required for Next.js + BullMQ worker + FFmpeg 1080p
+    plan: standard
     region: singapore
     healthCheckPath: /api/health
     disk:
@@ -21,9 +22,9 @@ services:
         value: "false"
       - key: PAYMENTS_MOCK
         value: "false"
+      - key: NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER
+        value: "false"
       - key: APP_URL
-        sync: false
-      - key: API_URL
         sync: false
       - key: DATABASE_URL
         sync: false
@@ -35,7 +36,11 @@ services:
         generateValue: true
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_API_KEYS
+        sync: false
       - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_API_KEYS
         sync: false
       - key: OPENAI_API_KEY
         sync: false

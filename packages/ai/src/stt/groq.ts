@@ -1,5 +1,6 @@
 import type { Readable } from "node:stream";
 import { ApiError } from "@alice/core/errors";
+import { redactSecrets } from "../key-pool";
 import type { Segment, SttAdapter } from "../types";
 
 async function toBuffer(input: Buffer | Readable): Promise<Buffer> {
@@ -62,22 +63,35 @@ export function createGroqSttAdapter(opts: {
       });
 
       if (res.status === 401 || res.status === 403) {
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
         throw new ApiError(
           opts.id === "user-groq" ? "KEY_INVALID_GROQ" : "STT_FAILED",
           "Groq authentication failed",
+          { provider: "groq", httpStatus: res.status, detail },
         );
       }
 
       if (res.status === 429) {
-        const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "15", 10);
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        const retryHeaderRaw = res.headers.get("retry-after");
+        const parsedRetry = retryHeaderRaw ? Number.parseInt(retryHeaderRaw, 10) : Number.NaN;
+        const retryAfterHeaderSec = Number.isFinite(parsedRetry) ? parsedRetry : undefined;
         throw new ApiError("RATE_LIMITED_PROVIDER", "Groq rate limit reached", {
           provider: "groq",
-          retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 15,
+          httpStatus: 429,
+          retryAfterSec: retryAfterHeaderSec ?? 15,
+          ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}),
+          detail,
         });
       }
 
       if (!res.ok) {
-        throw new ApiError("STT_FAILED", `Groq STT HTTP ${res.status}`);
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        throw new ApiError("STT_FAILED", `Groq STT HTTP ${res.status}`, {
+          provider: "groq",
+          httpStatus: res.status,
+          detail,
+        });
       }
 
       const data = (await res.json()) as {

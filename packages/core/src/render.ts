@@ -1,5 +1,42 @@
 import type { Look } from "./look";
 import { maxCharsPerLine, type TranscriptSegment, wrapSubtitleLines } from "./pipeline";
+import { splitSubtitleCue, splitSubtitleCues, type SubtitleLang } from "./subtitle-split";
+
+function toSubtitleSplitLang(lang: string): SubtitleLang {
+  if (lang === "my") return "my-MM";
+  if (lang === "en") return "en-US";
+  return "auto";
+}
+
+/**
+ * Wraps a caption or poster hook into <= `maxLines` lines, using Myanmar-aware
+ * word/syllable segmentation from `subtitle-split` for 1-2 line captions.
+ */
+export function wrapAssCaptionLines(
+  text: string,
+  maxChars: number,
+  maxLines: number,
+  lang: string,
+): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  if (maxLines <= 1) {
+    return wrapSubtitleLines(clean, maxChars, 1);
+  }
+  if (maxLines === 2) {
+    const [cue] = splitSubtitleCue(
+      { startMs: 0, endMs: 10_000, text: clean },
+      {
+        lang: toSubtitleSplitLang(lang),
+        maxLineChars: maxChars,
+        maxCueChars: 100_000,
+        maxWordsPerCue: 10_000,
+      },
+    );
+    return (cue?.text ?? clean).split("\n").filter(Boolean);
+  }
+  return wrapSubtitleLines(clean, maxChars, maxLines);
+}
 
 export type FontItem = {
   id: string;
@@ -290,7 +327,7 @@ export function segmentsToAss(
     const line2 = look.fbPoster.hookLine2.trim();
     const titleTag = look.fbPoster.titleTag.trim();
     if (line1) {
-      const wrapped1 = wrapSubtitleLines(line1, lang === "my" ? 26 : 30, 2)
+      const wrapped1 = wrapAssCaptionLines(line1, lang === "my" ? 26 : 30, 2, lang)
         .map(escapeAssText)
         .join("\\N");
       const y1 = Math.round(dims.height * 0.10);
@@ -299,7 +336,7 @@ export function segmentsToAss(
       );
     }
     if (line2) {
-      const wrapped2 = wrapSubtitleLines(line2, lang === "my" ? 26 : 30, 2)
+      const wrapped2 = wrapAssCaptionLines(line2, lang === "my" ? 26 : 30, 2, lang)
         .map(escapeAssText)
         .join("\\N");
       const y2 = Math.round(dims.height * 0.21);
@@ -321,18 +358,68 @@ export function segmentsToAss(
     );
   }
 
+  const splitLang = toSubtitleSplitLang(lang);
+  const rawCues: Array<{ startMs: number; endMs: number; text: string }> = [];
   for (const seg of segments) {
     const start = Math.max(0, seg.start);
     const end = Math.max(start + 0.1, seg.end);
     let text = (seg.translated ?? seg.text ?? "").trim();
     if (!text) continue;
     if (look.captionStyle.uppercase) text = text.toUpperCase();
-    const wrapped = wrapSubtitleLines(text, maxChars, maxLines)
-      .map(escapeAssText)
-      .join("\\N");
-    lines.push(
-      `Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},Default,,0,0,0,,${wrapped}`,
-    );
+    rawCues.push({
+      startMs: Math.round(start * 1000),
+      endMs: Math.round(end * 1000),
+      text,
+    });
+  }
+
+  const maxCueChars = maxLines === 1 ? maxChars : maxChars * 2;
+  const maxWordsPerCue = lang === "my" ? 28 : 16;
+
+  if (maxLines > 2) {
+    for (const cue of rawCues) {
+      if ([...cue.text].length <= maxChars * maxLines) {
+        const wrapped = wrapSubtitleLines(cue.text, maxChars, maxLines)
+          .map(escapeAssText)
+          .join("\\N");
+        lines.push(
+          `Dialogue: 0,${formatAssTimestamp(cue.startMs / 1000)},${formatAssTimestamp(cue.endMs / 1000)},Default,,0,0,0,,${wrapped}`,
+        );
+      } else {
+        const splitCues = splitSubtitleCue(cue, {
+          lang: splitLang,
+          maxLineChars: maxChars,
+          maxCueChars,
+          maxWordsPerCue,
+          minCueDurationMs: 800,
+        });
+        for (const sc of splitCues) {
+          const wrapped = sc.text.split("\n").map(escapeAssText).join("\\N");
+          lines.push(
+            `Dialogue: 0,${formatAssTimestamp(sc.startMs / 1000)},${formatAssTimestamp(sc.endMs / 1000)},Default,,0,0,0,,${wrapped}`,
+          );
+        }
+      }
+    }
+  } else {
+    const splitCues = splitSubtitleCues(rawCues, {
+      lang: splitLang,
+      maxLineChars: maxChars,
+      maxCueChars,
+      maxWordsPerCue,
+      minCueDurationMs: 800,
+      preventOverlap: true,
+    });
+    for (const sc of splitCues) {
+      const cueLines =
+        maxLines === 1
+          ? wrapSubtitleLines(sc.text.replace(/\n+/g, " "), maxChars, 1)
+          : sc.text.split("\n");
+      const wrapped = cueLines.map(escapeAssText).join("\\N");
+      lines.push(
+        `Dialogue: 0,${formatAssTimestamp(sc.startMs / 1000)},${formatAssTimestamp(sc.endMs / 1000)},Default,,0,0,0,,${wrapped}`,
+      );
+    }
   }
 
   if (look.outroText.trim()) {

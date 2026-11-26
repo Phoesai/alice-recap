@@ -7,6 +7,11 @@
 import { UnrecoverableError, Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
 import {
+  defaultTranslationCache,
+  RedisTranslationCache,
+  setDefaultTranslationCache,
+} from "@alice/ai";
+import {
   clearJobAbort,
   cumulativeProgress,
   isNonRetryableError,
@@ -27,13 +32,56 @@ const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 2);
 const RETENTION_CRON_MS = 15 * 60 * 1000;
 const LEDGER_CRON_MS = 60 * 60 * 1000;
 
+const INSECURE_DEFAULT_SECRETS = new Set([
+  "dev-only-session-secret-change-me",
+  "dev-only-encryption-key-change-me",
+  "change-me-32chars-minimum-length",
+  "change-me-32-bytes-base64-0123456789ab",
+]);
+
+function assertWorkerProductionSecrets(rawEnv: NodeJS.ProcessEnv = process.env): void {
+  if (rawEnv.NODE_ENV !== "production") return;
+  const issues: string[] = [];
+  const sessionSecret = rawEnv.SESSION_SECRET?.trim() ?? "";
+  const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() ?? "";
+
+  if (!sessionSecret) {
+    issues.push("SESSION_SECRET is missing or empty.");
+  } else if (INSECURE_DEFAULT_SECRETS.has(sessionSecret)) {
+    issues.push("SESSION_SECRET cannot use a hardcoded default placeholder.");
+  } else if (sessionSecret.length < 32) {
+    issues.push("SESSION_SECRET must be at least 32 characters.");
+  }
+
+  if (!encryptionKey) {
+    issues.push("ENCRYPTION_KEY is missing or empty.");
+  } else if (INSECURE_DEFAULT_SECRETS.has(encryptionKey)) {
+    issues.push("ENCRYPTION_KEY cannot use a hardcoded default placeholder.");
+  } else if (sessionSecret && encryptionKey === sessionSecret) {
+    issues.push("ENCRYPTION_KEY must not match or fall back to SESSION_SECRET.");
+  }
+
+  if (issues.length > 0) {
+    throw new Error(
+      `Fatal worker configuration error (NODE_ENV=production): ${issues.join(" ")}`,
+    );
+  }
+}
+
 type Payload = { jobId: string };
 
 async function main() {
+  assertWorkerProductionSecrets(process.env);
   const connection = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
   const queue = createQueue(REDIS_URL);
 
   connection.on("error", (err) => console.error("[redis]", err.message));
+  setDefaultTranslationCache(
+    new RedisTranslationCache({
+      client: connection,
+      fallback: defaultTranslationCache,
+    }),
+  );
 
   const worker = new Worker<Payload>(
     QUEUE_NAME,

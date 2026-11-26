@@ -1,30 +1,78 @@
 /**
  * Sliding-window rate limiter (plan §7.1 / ADR 0002).
  * Uses Upstash Redis REST sliding window when UPSTASH_REDIS_REST_URL + TOKEN are set
- * (works in both Edge middleware and Node routes on free tier), and falls back cleanly
- * to the in-process sliding window when Redis is absent or unreachable.
+ * (compatible with both Edge middleware and Node routes — never import Node-only clients like ioredis here),
+ * and falls back to a bounded, TTL-pruned in-process sliding window when Redis is absent or unreachable.
  */
 export type RateLimitRule = { limit: number; windowMs: number };
 
 export const RATE_LIMITS: Record<string, RateLimitRule> = {
   auth: { limit: 10, windowMs: 60_000 },
   job_create: { limit: 24, windowMs: 60_000 },
+  source_prepare: { limit: 20, windowMs: 60_000 },
   poll: { limit: 1200, windowMs: 60_000 },
   upload_chunk: { limit: 600, windowMs: 60_000 },
   default: { limit: 360, windowMs: 60_000 },
 };
 
-type Bucket = { hits: number[] };
+export const DEFAULT_MAX_IN_MEMORY_BUCKETS = 10_000;
+const DEFAULT_SWEEP_INTERVAL_MS = 60_000;
+const DEFAULT_FALLBACK_LOG_THROTTLE_MS = 60_000;
+
+type Bucket = { hits: number[]; windowMs: number; expiresAt: number };
+type FallbackReason =
+  | "upstash_unconfigured"
+  | "upstash_http_error"
+  | "upstash_pipeline_error"
+  | "upstash_request_failed";
 
 const buckets = new Map<string, Bucket>();
 let lastSweep = 0;
+let maxBucketsLimit = DEFAULT_MAX_IN_MEMORY_BUCKETS;
+let fallbackLogThrottleMs = DEFAULT_FALLBACK_LOG_THROTTLE_MS;
+const lastFallbackLogAt = new Map<string, number>();
 
-function sweep(now: number, windowMs: number) {
-  if (now - lastSweep < windowMs) return;
+function pruneExpiredBuckets(now: number, force = false) {
+  if (!force && now - lastSweep < DEFAULT_SWEEP_INTERVAL_MS) return;
   lastSweep = now;
   for (const [key, bucket] of buckets) {
-    bucket.hits = bucket.hits.filter((t) => now - t < windowMs);
-    if (bucket.hits.length === 0) buckets.delete(key);
+    bucket.hits = bucket.hits.filter((t) => now - t < bucket.windowMs);
+    if (bucket.hits.length === 0 || now >= bucket.expiresAt) {
+      buckets.delete(key);
+    }
+  }
+}
+
+function logProductionFallback(
+  reason: FallbackReason,
+  meta: Record<string, unknown>,
+  now = Date.now(),
+) {
+  if (process.env.NODE_ENV !== "production") return;
+  const throttleKey = reason === "upstash_unconfigured" ? "unconfigured" : "upstash_error";
+  const lastAt = lastFallbackLogAt.get(throttleKey);
+  if (lastAt !== undefined && now - lastAt < fallbackLogThrottleMs) return;
+  lastFallbackLogAt.set(throttleKey, now);
+
+  const payload = {
+    event: "rate_limit_fallback",
+    reason,
+    fallback: "bounded_in_memory",
+    inMemoryBuckets: buckets.size,
+    maxBuckets: maxBucketsLimit,
+    ...meta,
+  };
+
+  if (reason === "upstash_unconfigured") {
+    console.warn(
+      "[rate-limit:fallback] Upstash Redis REST env vars missing in production; falling back to per-process bounded in-memory limiter.",
+      payload,
+    );
+  } else {
+    console.error(
+      "[rate-limit:fallback] Upstash Redis request failed in production; falling back to per-process bounded in-memory limiter.",
+      payload,
+    );
   }
 }
 
@@ -33,11 +81,33 @@ export type RateLimitResult = { ok: boolean; remaining: number; retryAfterSecond
 export function rateLimit(ruleId: keyof typeof RATE_LIMITS | string, identity: string): RateLimitResult {
   const rule = RATE_LIMITS[ruleId] ?? RATE_LIMITS.default!;
   const now = Date.now();
-  sweep(now, rule.windowMs);
+  pruneExpiredBuckets(now);
 
   const key = `${ruleId}:${identity}`;
-  const bucket = buckets.get(key) ?? { hits: [] };
-  bucket.hits = bucket.hits.filter((t) => now - t < rule.windowMs);
+  const existing = buckets.get(key);
+  const bucket: Bucket = existing
+    ? {
+        hits: existing.hits.filter((t) => now - t < rule.windowMs),
+        windowMs: rule.windowMs,
+        expiresAt: now + rule.windowMs,
+      }
+    : {
+        hits: [],
+        windowMs: rule.windowMs,
+        expiresAt: now + rule.windowMs,
+      };
+
+  // Refresh insertion order for active keys; prune + evict oldest when at capacity for new keys
+  if (existing) {
+    buckets.delete(key);
+  } else if (buckets.size >= maxBucketsLimit) {
+    pruneExpiredBuckets(now, true);
+    while (buckets.size >= maxBucketsLimit) {
+      const oldestKey = buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      buckets.delete(oldestKey);
+    }
+  }
 
   if (bucket.hits.length >= rule.limit) {
     const oldest = bucket.hits[0] ?? now;
@@ -62,6 +132,11 @@ export async function rateLimitAsync(
   const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
   const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
   if (!url || !token) {
+    logProductionFallback("upstash_unconfigured", {
+      ruleId,
+      hasUrl: Boolean(url),
+      hasToken: Boolean(token),
+    });
     return rateLimit(ruleId, identity);
   }
 
@@ -87,8 +162,17 @@ export async function rateLimitAsync(
       signal: AbortSignal.timeout(1500),
     });
 
-    if (!res.ok) return rateLimit(ruleId, identity);
-    const data = (await res.json()) as Array<{ result?: number }>;
+    if (!res.ok) {
+      logProductionFallback("upstash_http_error", { ruleId, status: res.status }, now);
+      return rateLimit(ruleId, identity);
+    }
+
+    const data = (await res.json()) as Array<{ result?: number; error?: string }>;
+    if (!Array.isArray(data) || data.some((item) => item && typeof item.error === "string" && item.error)) {
+      logProductionFallback("upstash_pipeline_error", { ruleId }, now);
+      return rateLimit(ruleId, identity);
+    }
+
     const countBefore = Number(data?.[1]?.result ?? 0);
     if (countBefore >= rule.limit) {
       // Remove the speculatively added entry so repeated blocked calls don't inflate cardinality
@@ -112,7 +196,12 @@ export async function rateLimitAsync(
       remaining: Math.max(0, rule.limit - countBefore - 1),
       retryAfterSeconds: 0,
     };
-  } catch {
+  } catch (err) {
+    logProductionFallback(
+      "upstash_request_failed",
+      { ruleId, error: err instanceof Error ? err.message : String(err) },
+      now,
+    );
     return rateLimit(ruleId, identity);
   }
 }
@@ -124,7 +213,9 @@ export function ruleIdForPath(pathname: string, method = "GET"): string {
   if (pathname === "/api/jobs" && m === "POST") return "job_create";
   if (/^\/api\/jobs(\/[^/]+(\/events)?)?$/.test(pathname) && m === "GET") return "poll";
   if (/^\/api\/sources\/(link|upload)(\/[^/]+)?$/.test(pathname) && m === "GET") return "poll";
-  if (/^\/api\/sources\/[^/]+\/prepare$/.test(pathname) && m === "GET") return "poll";
+  if (/^\/api\/sources\/[^/]+\/prepare$/.test(pathname)) {
+    return m === "GET" ? "poll" : "source_prepare";
+  }
   if (/^\/api\/jobs\/[^/]+\/source/.test(pathname)) return "upload_chunk";
   if (/^\/api\/sources\/upload\/[^/]+$/.test(pathname) && m === "PUT") return "upload_chunk";
   return "default";
@@ -139,8 +230,27 @@ export function clientIpFromHeaders(headers: Headers): string {
   );
 }
 
-/** Test helper. */
+export function getInMemoryRateLimitBucketCount(): number {
+  return buckets.size;
+}
+
+/** Test helpers. */
+export function __configureRateLimitForTests(opts: {
+  maxBuckets?: number;
+  fallbackLogThrottleMs?: number;
+}) {
+  if (typeof opts.maxBuckets === "number") {
+    maxBucketsLimit = Math.max(1, Math.floor(opts.maxBuckets));
+  }
+  if (typeof opts.fallbackLogThrottleMs === "number") {
+    fallbackLogThrottleMs = Math.max(0, Math.floor(opts.fallbackLogThrottleMs));
+  }
+}
+
 export function __resetRateLimits() {
   buckets.clear();
   lastSweep = 0;
+  lastFallbackLogAt.clear();
+  maxBucketsLimit = DEFAULT_MAX_IN_MEMORY_BUCKETS;
+  fallbackLogThrottleMs = DEFAULT_FALLBACK_LOG_THROTTLE_MS;
 }

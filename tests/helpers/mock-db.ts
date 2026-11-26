@@ -597,6 +597,30 @@ export function createMockPrisma() {
       async findUnique({ where }: { where: { key: string } }) {
         return settings.get(where.key) ?? null;
       },
+      async findMany({
+        where,
+        take,
+      }: {
+        where?: { key?: string | { startsWith?: string; in?: string[] } };
+        take?: number;
+      } = {}) {
+        let items = [...settings.values()];
+        if (where?.key !== undefined) {
+          if (typeof where.key === "string") {
+            items = items.filter((s) => s.key === where.key);
+          } else {
+            if (where.key.startsWith !== undefined) {
+              const prefix = where.key.startsWith;
+              items = items.filter((s) => s.key.startsWith(prefix));
+            }
+            if (where.key.in !== undefined) {
+              const set = new Set(where.key.in);
+              items = items.filter((s) => set.has(s.key));
+            }
+          }
+        }
+        return take !== undefined ? items.slice(0, take) : items;
+      },
       async upsert({
         where,
         create,
@@ -619,13 +643,30 @@ export function createMockPrisma() {
         settings.delete(where.key);
         return cur;
       },
-      async deleteMany({ where }: { where?: { key?: string } } = {}) {
+      async deleteMany({
+        where,
+      }: {
+        where?: { key?: string | { startsWith?: string; in?: string[] } };
+      } = {}) {
         if (!where?.key) {
           const n = settings.size;
           settings.clear();
           return { count: n };
         }
-        return { count: settings.delete(where.key) ? 1 : 0 };
+        if (typeof where.key === "string") {
+          return { count: settings.delete(where.key) ? 1 : 0 };
+        }
+        let count = 0;
+        for (const key of [...settings.keys()]) {
+          if (where.key.startsWith !== undefined && !key.startsWith(where.key.startsWith)) {
+            continue;
+          }
+          if (where.key.in !== undefined && !where.key.in.includes(key)) {
+            continue;
+          }
+          if (settings.delete(key)) count += 1;
+        }
+        return { count };
       },
     },
     job: {

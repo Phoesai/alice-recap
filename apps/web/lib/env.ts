@@ -3,7 +3,47 @@
  */
 import { z } from "zod";
 
+export const DEV_SESSION_SECRET = "dev-only-session-secret-change-me";
+export const INSECURE_DEFAULT_SECRETS = new Set([
+  DEV_SESSION_SECRET,
+  "dev-only-encryption-key-change-me",
+  "change-me-32chars-minimum-length",
+  "change-me-32-bytes-base64-0123456789ab",
+]);
+
 const emptyToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
+
+export function validateProductionSecrets(
+  rawEnv: Record<string, string | undefined> = process.env,
+): void {
+  if (rawEnv.NODE_ENV !== "production") return;
+
+  const issues: string[] = [];
+  const sessionSecret = rawEnv.SESSION_SECRET?.trim() ?? "";
+  const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() ?? "";
+
+  if (!sessionSecret) {
+    issues.push("SESSION_SECRET is missing or empty.");
+  } else if (sessionSecret === DEV_SESSION_SECRET || INSECURE_DEFAULT_SECRETS.has(sessionSecret)) {
+    issues.push("SESSION_SECRET cannot use a hardcoded default placeholder.");
+  } else if (sessionSecret.length < 32) {
+    issues.push("SESSION_SECRET must be at least 32 characters.");
+  }
+
+  if (!encryptionKey) {
+    issues.push("ENCRYPTION_KEY is missing or empty.");
+  } else if (INSECURE_DEFAULT_SECRETS.has(encryptionKey)) {
+    issues.push("ENCRYPTION_KEY cannot use a hardcoded default placeholder.");
+  } else if (sessionSecret && encryptionKey === sessionSecret) {
+    issues.push("ENCRYPTION_KEY must not match or fall back to SESSION_SECRET.");
+  }
+
+  if (issues.length > 0) {
+    throw new Error(
+      `Fatal startup configuration error (NODE_ENV=production): ${issues.join(" ")}`,
+    );
+  }
+}
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -12,7 +52,10 @@ const envSchema = z.object({
   REDIS_URL: z.preprocess(emptyToUndefined, z.string().optional()),
   UPSTASH_REDIS_REST_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   UPSTASH_REDIS_REST_TOKEN: z.preprocess(emptyToUndefined, z.string().optional()),
-  SESSION_SECRET: z.string().min(16).default("dev-only-session-secret-change-me"),
+  SESSION_SECRET: z.preprocess(
+    emptyToUndefined,
+    z.string().min(16).default(DEV_SESSION_SECRET),
+  ),
   ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
@@ -33,6 +76,14 @@ const envSchema = z.object({
   CREDITS_PER_MINUTE: z.coerce.number().int().positive().default(1),
   FREE_JOBS_PER_DAY: z.coerce.number().int().positive().default(3),
   CONCURRENT_JOBS_PER_USER: z.coerce.number().int().positive().default(2),
+  SOURCE_PREP_DAILY_LIMIT: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().positive().default(15),
+  ),
+  SOURCE_PREP_COOLDOWN_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().nonnegative().default(1500),
+  ),
   MAX_UPLOAD_MB: z.coerce.number().int().positive().default(1024),
   MAX_VIDEO_MINUTES: z.coerce.number().int().positive().default(15),
   FREE_MAX_VIDEO_MINUTES: z.coerce.number().int().positive().default(10),
@@ -41,6 +92,7 @@ const envSchema = z.object({
 export type Env = z.infer<typeof envSchema>;
 
 export function env(): Env {
+  validateProductionSecrets(process.env);
   const parsed = envSchema.safeParse(process.env);
   if (!parsed.success) {
     console.error("Invalid environment:", parsed.error.flatten().fieldErrors);

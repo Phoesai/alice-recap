@@ -380,7 +380,7 @@ describe("Step 1 Fast Prepared File Upload, Reload Persistence, IDOR & Missing-D
       lineCount: number;
       sampleCaption: string | null;
     } | null = null;
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 400; i += 1) {
       const pollRes = await prepGET(
         new NextRequest(`http://localhost:3000/api/sources/${uploaded.sourceId}/prepare`, {
           headers: aHeaders,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ApiError } from "@alice/core/errors";
 import {
   buildFallbackRecapPlan,
   computeTargetRecapDuration,
@@ -7,6 +8,7 @@ import {
   type RecapPlan,
 } from "@alice/core/pipeline";
 import { callGeminiGenerateContent } from "../gemini-models";
+import { redactSecrets } from "../key-pool";
 import type { RecapKeyframe, RecapScriptAdapter, Segment } from "../types";
 import { extractJsonObject } from "../translate/common";
 
@@ -156,6 +158,7 @@ export function createGeminiRecapAdapter(opts: {
   apiKey: string;
   model?: string;
   fetchImpl?: typeof fetch;
+  throwOnHttpError?: boolean;
 }): RecapScriptAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
 
@@ -203,6 +206,33 @@ export function createGeminiRecapAdapter(opts: {
           });
 
           if (!res.ok) {
+            if (opts.throwOnHttpError) {
+              const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+              if (res.status === 401 || res.status === 403) {
+                throw new ApiError("TRANSLATE_UNREACHABLE", "Gemini key rejected", {
+                  provider: "gemini",
+                  httpStatus: res.status,
+                  detail,
+                });
+              }
+              if (res.status === 429) {
+                const retryHeaderRaw = res.headers.get("retry-after");
+                const parsedRetry = retryHeaderRaw ? Number.parseInt(retryHeaderRaw, 10) : Number.NaN;
+                const retryAfterHeaderSec = Number.isFinite(parsedRetry) ? parsedRetry : undefined;
+                throw new ApiError("RATE_LIMITED_PROVIDER", "Gemini recap rate limited", {
+                  provider: "gemini",
+                  httpStatus: 429,
+                  retryAfterSec: retryAfterHeaderSec ?? 20,
+                  ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}),
+                  detail,
+                });
+              }
+              throw new ApiError("TRANSLATE_UNREACHABLE", `Gemini recap HTTP ${res.status}`, {
+                provider: "gemini",
+                httpStatus: res.status,
+                detail,
+              });
+            }
             if (res.status === 429 && attempt < maxAttempts) continue;
             return buildFallbackRecapPlan(input.durationSeconds, input.titleHint ?? "Video Recap");
           }
@@ -233,6 +263,7 @@ export function createGeminiRecapAdapter(opts: {
           }
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
+          if (err instanceof ApiError && opts.throwOnHttpError) throw err;
           // Retry once on PRO JSON/validation failure before falling back (§11.5)
         }
       }

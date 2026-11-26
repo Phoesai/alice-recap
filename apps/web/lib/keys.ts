@@ -7,7 +7,7 @@ import {
   type KeyProviderId,
 } from "@alice/core/manual";
 import { validateProviderApiKey } from "@alice/ai";
-import { env } from "@/lib/env";
+import { env, INSECURE_DEFAULT_SECRETS } from "@/lib/env";
 
 export type PublicKeySummary = {
   set: boolean;
@@ -24,6 +24,19 @@ export type PublicKeysMap = {
 
 export function getEncryptionSecret(): string {
   const cfg = env();
+  if (cfg.NODE_ENV === "production") {
+    const encKey = cfg.ENCRYPTION_KEY?.trim() ?? "";
+    if (
+      !encKey ||
+      encKey === cfg.SESSION_SECRET.trim() ||
+      INSECURE_DEFAULT_SECRETS.has(encKey)
+    ) {
+      throw new Error(
+        "Fatal configuration error (NODE_ENV=production): ENCRYPTION_KEY must be explicitly configured and must not match or fall back to SESSION_SECRET or a hardcoded default.",
+      );
+    }
+    return encKey;
+  }
   return cfg.ENCRYPTION_KEY ?? cfg.SESSION_SECRET;
 }
 

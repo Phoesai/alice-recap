@@ -444,6 +444,7 @@
     "INSUFFICIENT_CREDITS": "Credit မလုံလောက်ပါ — {need} လိုပြီး သင့်မှာ {have} ရှိပါတယ်။",
     "PLAN_LIMIT_VIDEO_LENGTH": "ဒီဗီဒီယိုက သင့်အစီအစဉ် ကန့်သတ် ({max} မိနစ်) ထက် ရှည်ပါတယ်။",
     "DAILY_LIMIT_REACHED": "ဒီနေ့ ကန့်သတ် ({limit}) ပြည့်ပါပြီ။ မနက်ဖန် ပြန်လာပါ။",
+    "PREP_QUOTA_EXCEEDED": "ဒီနေ့အတွက် ကြိုတင်ပြင်ဆင်မှု အကန့်အသတ် ({limit}/ရက်) ပြည့်ပါပြီ။ အလုပ်တင်ပါ သို့မဟုတ် မနက်ဖြန် ပြန်စမ်းပါ။",
     "TOO_MANY_JOBS": "အလုပ် {limit} ခု run နေပါတယ်။ တစ်ခုပြီးမှ ထပ်လုပ်ပါ။",
     "PLAN_MANUAL_ONLY": "Free အစီအစဉ်မှာ Manual mode သာ ရပါတယ်။",
     "UPLOAD_SIZE_EXCEEDED": "ဖိုင်က ကန့်သတ်ထက် ကြီးနေပါတယ်။",

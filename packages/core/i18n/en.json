@@ -444,6 +444,7 @@
     "INSUFFICIENT_CREDITS": "Not enough credits — this needs {need} and you have {have}.",
     "PLAN_LIMIT_VIDEO_LENGTH": "This video is longer than your plan allows ({max} min).",
     "DAILY_LIMIT_REACHED": "You have used today's limit ({limit}). Come back tomorrow.",
+    "PREP_QUOTA_EXCEEDED": "Daily preparation limit ({limit}/day) reached. Submit a job or try again tomorrow.",
     "TOO_MANY_JOBS": "You have {limit} jobs running. Wait for one to finish.",
     "PLAN_MANUAL_ONLY": "Free plan supports Manual mode only.",
     "UPLOAD_SIZE_EXCEEDED": "The file is larger than the limit.",

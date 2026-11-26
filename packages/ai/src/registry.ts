@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { ApiError } from "@alice/core/errors";
+import { ApiError, type ErrorCode } from "@alice/core/errors";
 import { buildFallbackRecapPlan, type RecapPlan } from "@alice/core/pipeline";
 import { CircuitBreaker, providerBreaker } from "./circuit-breaker";
+import { KeyPool, redactSecrets, resolveKeysFromEnv } from "./key-pool";
 import {
   mockRecapScriptAdapter,
   mockSttAdapter,
@@ -15,7 +16,7 @@ import { createGroqSttAdapter } from "./stt/groq";
 import { createOpenAiSttAdapter } from "./stt/openai";
 import {
   buildTranslationCacheKey,
-  defaultTranslationCache,
+  resolveDefaultTranslationCache,
   TRANSLATION_TTL_SECONDS,
   type TranslationCacheStore,
 } from "./translate-cache";
@@ -37,11 +38,16 @@ import type {
 export type ProviderRegistryConfig = {
   aiMock?: boolean;
   groqApiKey?: string;
+  groqApiKeys?: readonly string[];
+  groqKeyPool?: KeyPool;
   assemblyAiApiKey?: string;
   openaiApiKey?: string;
   geminiApiKey?: string;
+  geminiApiKeys?: readonly string[];
+  geminiKeyPool?: KeyPool;
   deepseekApiKey?: string;
   openrouterApiKey?: string;
+  keyPoolNow?: () => number;
   fetchImpl?: typeof fetch;
   breaker?: CircuitBreaker;
   cache?: TranslationCacheStore;
@@ -57,16 +63,311 @@ export type FallbackNotice = {
   reason: string;
 };
 
+function parseKeyList(raw: string): string[] {
+  return raw
+    .split(/[,\n]/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+function resolveGroqKeysFromEnv(env: Record<string, string | undefined>): string[] {
+  const collected: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string | undefined) => {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    collected.push(trimmed);
+  };
+
+  const listVal = env.GROQ_API_KEYS?.trim();
+  if (listVal) {
+    for (const part of parseKeyList(listVal)) {
+      add(part);
+    }
+    return collected;
+  }
+
+  add(env.GROQ_API_KEY);
+  for (let idx = 1; idx <= 5; idx += 1) {
+    add(env[`GROQ_API_KEY_${idx}`]);
+  }
+  return collected;
+}
+
+function sanitizePoolError(err: unknown, pool: KeyPool): Error {
+  if (err instanceof ApiError) {
+    const cleanMessage = pool.redact(err.message);
+    const cleanDetails = err.details
+      ? Object.fromEntries(
+          Object.entries(err.details).map(([k, v]) => [
+            k,
+            typeof v === "string" ? pool.redact(v) : v,
+          ]),
+        )
+      : undefined;
+    return new ApiError(err.code, cleanMessage, cleanDetails);
+  }
+  if (err instanceof Error) {
+    const copy = new Error(pool.redact(err.message));
+    copy.name = err.name;
+    return copy;
+  }
+  return new Error(pool.redact(String(err)));
+}
+
+function buildPoolErrorInput(err: unknown, pool: KeyPool): unknown {
+  if (err instanceof ApiError) {
+    const details = err.details ?? {};
+    const httpStatus = typeof details.httpStatus === "number" ? details.httpStatus : undefined;
+    const retryAfterHeaderSec =
+      typeof details.retryAfterHeaderSec === "number" ? details.retryAfterHeaderSec : undefined;
+    const detail = typeof details.detail === "string" ? pool.redact(details.detail) : "";
+    const parts = [pool.redact(err.message)];
+    if (detail) parts.push(detail);
+    if (
+      retryAfterHeaderSec !== undefined &&
+      !detail.includes("retryDelay") &&
+      !/retry\s+after/i.test(detail)
+    ) {
+      parts.push(`retry after ${retryAfterHeaderSec}s`);
+    }
+    if (err.code === "RATE_LIMITED_PROVIDER" && httpStatus === undefined) {
+      parts.push("429");
+    }
+    return Object.assign(new Error(parts.join(" | ")), {
+      status: httpStatus ?? (err.code === "RATE_LIMITED_PROVIDER" ? 429 : undefined),
+      code: err.code,
+    });
+  }
+  if (err instanceof Error) {
+    return Object.assign(new Error(pool.redact(err.message)), {
+      name: err.name,
+      status: (err as { status?: unknown }).status,
+      code: (err as { code?: unknown }).code,
+    });
+  }
+  return pool.redact(String(err));
+}
+
 export function createAiRegistry(config?: ProviderRegistryConfig) {
   const aiMock = config?.aiMock ?? process.env.AI_MOCK !== "false";
-  const groqKey = config?.groqApiKey ?? process.env.GROQ_API_KEY ?? "";
+  const nowFn = config?.keyPoolNow ?? Date.now;
+
+  const groqRawKeys =
+    config?.groqApiKeys !== undefined
+      ? config.groqApiKeys.map((k) => k.trim()).filter(Boolean)
+      : config?.groqApiKey !== undefined
+        ? parseKeyList(config.groqApiKey)
+        : resolveGroqKeysFromEnv(process.env);
+  const groqPool =
+    config?.groqKeyPool ??
+    new KeyPool({
+      keys: groqRawKeys,
+      now: nowFn,
+    });
+
   const assemblyKey = config?.assemblyAiApiKey ?? process.env.ASSEMBLYAI_API_KEY ?? "";
   const openaiKey = config?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "";
-  const geminiKey = config?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "";
+
+  const geminiRawKeys =
+    config?.geminiApiKeys !== undefined
+      ? config.geminiApiKeys.map((k) => k.trim()).filter(Boolean)
+      : config?.geminiApiKey !== undefined
+        ? parseKeyList(config.geminiApiKey)
+        : resolveKeysFromEnv(process.env).map((k) => k.rawKey);
+  const geminiPool =
+    config?.geminiKeyPool ??
+    new KeyPool({
+      keys: geminiRawKeys,
+      now: nowFn,
+    });
+
   const deepseekKey = config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY ?? "";
   const openrouterKey = config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "";
   const breaker = config?.breaker ?? providerBreaker;
-  const cache = config?.cache ?? defaultTranslationCache;
+  const cache = config?.cache ?? resolveDefaultTranslationCache({ aiMock });
+
+  async function executeWithKeyPool<T>(params: {
+    pool: KeyPool;
+    modelId: string;
+    providerLabel: string;
+    providerId: string;
+    exhaustedCode: ErrorCode;
+    fn: (apiKey: string) => Promise<T>;
+  }): Promise<T> {
+    const { pool, modelId, providerLabel, providerId, exhaustedCode, fn } = params;
+    const maxAttempts = Math.max(1, pool.size);
+    let lastErr: unknown = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const picked = pool.pickKeyForModel(modelId);
+      if (!picked) break;
+
+      pool.recordKeyModelRequest(picked.id, modelId);
+      try {
+        return await fn(picked.rawKey);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        if (err instanceof ApiError && err.code === "SOURCE_NO_AUDIO") throw err;
+
+        const decision = pool.decide(buildPoolErrorInput(err, pool), {
+          keyId: picked.id,
+          modelId,
+        });
+        lastErr = sanitizePoolError(err, pool);
+
+        if (decision.action === "rotate_key") {
+          continue;
+        }
+        throw lastErr;
+      }
+    }
+
+    if (lastErr) {
+      throw lastErr;
+    }
+
+    if (pool.areAllKeysInvalid()) {
+      throw new ApiError(exhaustedCode, pool.redact(pool.describeAllKeysInvalid().message));
+    }
+
+    const wakeMs = pool.getEarliestWakeTimeMs([modelId]);
+    const retryAfterSec = Math.max(1, Math.ceil(Math.max(0, wakeMs - nowFn()) / 1000));
+    throw new ApiError(
+      "RATE_LIMITED_PROVIDER",
+      `${providerLabel} key pool cooling down or exhausted`,
+      { provider: providerId, retryAfterSec },
+    );
+  }
+
+  function createPoolBackedGroqSttAdapter(): SttAdapter {
+    return {
+      id: "groq",
+      transcribe(input, callOpts) {
+        return executeWithKeyPool({
+          pool: groqPool,
+          modelId: "whisper-large-v3-turbo",
+          providerLabel: "Groq",
+          providerId: "groq",
+          exhaustedCode: "STT_FAILED",
+          fn: (apiKey) =>
+            createGroqSttAdapter({
+              apiKey,
+              fetchImpl: config?.fetchImpl,
+            }).transcribe(input, callOpts),
+        });
+      },
+      healthCheck(keyOverride?: string) {
+        const key = keyOverride ?? groqPool.pickFirstValidKey()?.rawKey ?? "";
+        return createGroqSttAdapter({
+          apiKey: key,
+          fetchImpl: config?.fetchImpl,
+        }).healthCheck(keyOverride);
+      },
+    };
+  }
+
+  function createPoolBackedGeminiSttAdapter(): SttAdapter {
+    return {
+      id: "gemini",
+      transcribe(input, callOpts) {
+        return executeWithKeyPool({
+          pool: geminiPool,
+          modelId: "gemini-2.5-flash",
+          providerLabel: "Gemini",
+          providerId: "gemini",
+          exhaustedCode: "STT_FAILED",
+          fn: (apiKey) =>
+            createGeminiSttAdapter({
+              apiKey,
+              fetchImpl: config?.fetchImpl,
+            }).transcribe(input, callOpts),
+        });
+      },
+      healthCheck(keyOverride?: string) {
+        const key = keyOverride ?? geminiPool.pickFirstValidKey()?.rawKey ?? "";
+        return createGeminiSttAdapter({
+          apiKey: key,
+          fetchImpl: config?.fetchImpl,
+        }).healthCheck(keyOverride);
+      },
+    };
+  }
+
+  function createPoolBackedGeminiTranslateAdapter(): TranslateAdapter {
+    return {
+      id: "gemini",
+      translate(input, callOpts) {
+        return executeWithKeyPool({
+          pool: geminiPool,
+          modelId: "gemini-2.5-flash-lite",
+          providerLabel: "Gemini",
+          providerId: "gemini",
+          exhaustedCode: "TRANSLATE_UNREACHABLE",
+          fn: (apiKey) =>
+            createGeminiTranslateAdapter({
+              apiKey,
+              fetchImpl: config?.fetchImpl,
+            }).translate(input, callOpts),
+        });
+      },
+      healthCheck(keyOverride?: string) {
+        const key = keyOverride ?? geminiPool.pickFirstValidKey()?.rawKey ?? "";
+        return createGeminiTranslateAdapter({
+          apiKey: key,
+          fetchImpl: config?.fetchImpl,
+        }).healthCheck(keyOverride);
+      },
+    };
+  }
+
+  function createPoolBackedGroqTranslateAdapter(): TranslateAdapter {
+    return {
+      id: "groq",
+      translate(input, callOpts) {
+        return executeWithKeyPool({
+          pool: groqPool,
+          modelId: "llama-3.3-70b-versatile",
+          providerLabel: "Groq",
+          providerId: "groq",
+          exhaustedCode: "TRANSLATE_UNREACHABLE",
+          fn: (apiKey) =>
+            createGroqTranslateAdapter({
+              apiKey,
+              fetchImpl: config?.fetchImpl,
+            }).translate(input, callOpts),
+        });
+      },
+      healthCheck(keyOverride?: string) {
+        const key = keyOverride ?? groqPool.pickFirstValidKey()?.rawKey ?? "";
+        return createGroqTranslateAdapter({
+          apiKey: key,
+          fetchImpl: config?.fetchImpl,
+        }).healthCheck(keyOverride);
+      },
+    };
+  }
+
+  function createPoolBackedGeminiTtsAdapter(): TtsAdapter {
+    return {
+      id: "gemini",
+      synthesize(input, callOpts) {
+        return executeWithKeyPool({
+          pool: geminiPool,
+          modelId: "gemini-2.5-flash-preview-tts",
+          providerLabel: "Gemini",
+          providerId: "gemini",
+          exhaustedCode: "TTS_FAILED",
+          fn: (apiKey) =>
+            createGeminiTtsAdapter({
+              apiKey,
+              fetchImpl: config?.fetchImpl,
+            }).synthesize(input, callOpts),
+        });
+      },
+    };
+  }
 
   function resolveSttChain(opts?: {
     mode?: string;
@@ -123,8 +424,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     }
 
     const chain: SttAdapter[] = [];
-    if (groqKey) {
-      chain.push(createGroqSttAdapter({ apiKey: groqKey, fetchImpl: config?.fetchImpl }));
+    if (groqPool.size > 0) {
+      chain.push(createPoolBackedGroqSttAdapter());
     }
     if (assemblyKey) {
       chain.push(
@@ -134,8 +435,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     if (openaiKey) {
       chain.push(createOpenAiSttAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }));
     }
-    if (geminiKey) {
-      chain.push(createGeminiSttAdapter({ apiKey: geminiKey, fetchImpl: config?.fetchImpl }));
+    if (geminiPool.size > 0) {
+      chain.push(createPoolBackedGeminiSttAdapter());
     }
     if (chain.length === 0) {
       throw new ApiError("STT_FAILED", "No STT provider key configured.");
@@ -186,11 +487,11 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     }
 
     const chain: TranslateAdapter[] = [];
-    if (geminiKey) {
-      chain.push(createGeminiTranslateAdapter({ apiKey: geminiKey, fetchImpl: config?.fetchImpl }));
+    if (geminiPool.size > 0) {
+      chain.push(createPoolBackedGeminiTranslateAdapter());
     }
-    if (groqKey) {
-      chain.push(createGroqTranslateAdapter({ apiKey: groqKey, fetchImpl: config?.fetchImpl }));
+    if (groqPool.size > 0) {
+      chain.push(createPoolBackedGroqTranslateAdapter());
     }
     if (openaiKey) {
       chain.push(createOpenAiTranslateAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }));
@@ -310,7 +611,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
     for (let i = 0; i < input.segments.length; i += 1) {
       const seg = input.segments[i]!;
-      const key = buildTranslationCacheKey({ text: seg.text, from: input.from, to: input.to, style });
+      const key = buildTranslationCacheKey({
+        text: seg.text,
+        from: input.from,
+        to: input.to,
+        style,
+        mode: opts?.mode,
+      });
       const hit = await cache.get(key);
       if (hit !== null) {
         cachedResults[i] = hit;
@@ -356,6 +663,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             from: input.from,
             to: input.to,
             style,
+            mode: opts?.mode,
           });
           await cache.set(key, translatedText, TRANSLATION_TTL_SECONDS);
         }
@@ -407,13 +715,30 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     if (aiMock && !config?.fetchImpl) {
       return mockRecapScriptAdapter.plan(input, opts);
     }
-    if (!geminiKey) {
+    if (geminiPool.size === 0) {
       return buildFallbackRecapPlan(input.durationSeconds, input.titleHint);
     }
-    return createGeminiRecapAdapter({
-      apiKey: geminiKey,
-      fetchImpl: config?.fetchImpl,
-    }).plan(input, opts);
+    const isPro = input.mode === "PRO";
+    const hasVisualFrames = isPro && Boolean(input.keyframes && input.keyframes.length > 0);
+    const modelId = isPro || hasVisualFrames ? "gemini-2.5-flash" : "gemini-2.5-flash-lite";
+    try {
+      return await executeWithKeyPool({
+        pool: geminiPool,
+        modelId,
+        providerLabel: "Gemini",
+        providerId: "gemini",
+        exhaustedCode: "TRANSLATE_UNREACHABLE",
+        fn: (apiKey) =>
+          createGeminiRecapAdapter({
+            apiKey,
+            fetchImpl: config?.fetchImpl,
+            throwOnHttpError: true,
+          }).plan(input, opts),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      return buildFallbackRecapPlan(input.durationSeconds, input.titleHint);
+    }
   }
 
   async function synthesizeTts(
@@ -441,9 +766,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         ? [mockTtsAdapter]
         : [
             createEdgeTtsAdapter(),
-            ...(geminiKey
-              ? [createGeminiTtsAdapter({ apiKey: geminiKey, fetchImpl: config?.fetchImpl })]
-              : []),
+            ...(geminiPool.size > 0 ? [createPoolBackedGeminiTtsAdapter()] : []),
           ];
 
     let firstFailure: { id: string; err: unknown } | null = null;
@@ -492,6 +815,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     synthesizeTts,
     breaker,
     cache,
+    geminiKeyPool: geminiPool,
+    groqKeyPool: groqPool,
   };
 }
 
@@ -520,34 +845,43 @@ export async function validateProviderApiKey(opts: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
+    let res: { ok: boolean; message?: string };
     switch (opts.provider) {
       case "GROQ":
-        return await createGroqSttAdapter({
+        res = await createGroqSttAdapter({
           apiKey: clean,
           id: "user-groq",
           fetchImpl: opts.fetchImpl,
         }).healthCheck(clean);
+        break;
       case "ASSEMBLYAI":
-        return await createAssemblyAiSttAdapter({
+        res = await createAssemblyAiSttAdapter({
           apiKey: clean,
           id: "user-assemblyai",
           fetchImpl: opts.fetchImpl,
         }).healthCheck(clean);
+        break;
       case "GEMINI":
-        return await createGeminiTranslateAdapter({
+        res = await createGeminiTranslateAdapter({
           apiKey: clean,
           id: "user-gemini",
           fetchImpl: opts.fetchImpl,
         }).healthCheck(clean);
+        break;
       case "OPENROUTER":
-        return await createOpenRouterTranslateAdapter({
+        res = await createOpenRouterTranslateAdapter({
           apiKey: clean,
           id: "user-openrouter",
           fetchImpl: opts.fetchImpl,
         }).healthCheck(clean);
+        break;
     }
+    return res.message ? { ok: res.ok, message: redactSecrets(res.message) } : res;
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : "Validation timed out" };
+    return {
+      ok: false,
+      message: err instanceof Error ? redactSecrets(err.message) : "Validation timed out",
+    };
   } finally {
     clearTimeout(timer);
   }

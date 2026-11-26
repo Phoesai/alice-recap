@@ -5,8 +5,9 @@ import { isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { remapSegmentsToRecapTimeline, segmentsToSrt } from "@alice/core/pipeline";
 import { prisma } from "@alice/db";
-import { defaultMediaTools, resolveUserKeysFromDb, type JobScriptData } from "@alice/pipeline";
+import { defaultMediaTools, type JobScriptData } from "@alice/pipeline";
 import { env } from "@/lib/env";
+import { getDecryptedUserKeys } from "@/lib/keys";
 import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
 import { randomToken } from "@/lib/session";
 import { resolveSafeStoragePath } from "@/lib/storage";
@@ -42,6 +43,38 @@ type CachedSttData = {
 
 const activePrepControllers = new Map<string, AbortController>();
 const activePrepKeys = new Map<string, string>();
+const inflightStartByTarget = new Map<string, Promise<SourcePrepManifest>>();
+const lastPrepSwitchBySource = new Map<string, { at: number; targetKey: string }>();
+const userQuotaLockTail = new Map<string, Promise<unknown>>();
+
+function withUserQuotaLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = userQuotaLockTail.get(userId) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tracked = next.catch(() => {});
+  userQuotaLockTail.set(userId, tracked);
+  void tracked.finally(() => {
+    if (userQuotaLockTail.get(userId) === tracked) {
+      userQuotaLockTail.delete(userId);
+    }
+  });
+  return next;
+}
+
+function utcDayKey(now = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/** Test helper to clear in-process source-prep coalescing & cooldown state. */
+export function __resetSourcePrepGuardsForTests(): void {
+  for (const controller of activePrepControllers.values()) {
+    controller.abort();
+  }
+  activePrepControllers.clear();
+  activePrepKeys.clear();
+  inflightStartByTarget.clear();
+  lastPrepSwitchBySource.clear();
+  userQuotaLockTail.clear();
+}
 
 function prepPaths(userId: string, sourceId: string, mode?: SourcePrepMode, lang?: "my" | "en") {
   const baseDir = path.posix.join("sources", userId);
@@ -66,7 +99,20 @@ async function writeJsonAtomic(absPath: string, data: unknown): Promise<void> {
   await fs.mkdir(path.dirname(absPath), { recursive: true });
   const tmp = `${absPath}.${randomToken(4)}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(data), "utf8");
-  await fs.rename(tmp, absPath);
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      await fs.rename(tmp, absPath);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 5) {
+        await new Promise((r) => setTimeout(r, 10 * (attempt + 1)));
+        continue;
+      }
+      await fs.unlink(tmp).catch(() => {});
+      throw err;
+    }
+  }
 }
 
 async function readJsonSafe<T>(absPath: string | null): Promise<T | null> {
@@ -154,6 +200,34 @@ export async function startSourcePrep(opts: {
   lang: "my" | "en";
   forceRetry?: boolean;
 }): Promise<SourcePrepManifest> {
+  const dedupeKey = `${opts.userId}:${opts.sourceId}:${opts.mode}:${opts.lang}`;
+  if (!opts.forceRetry) {
+    const existingStart = inflightStartByTarget.get(dedupeKey);
+    if (existingStart) {
+      return existingStart;
+    }
+  }
+
+  const startPromise = startSourcePrepInner(opts);
+  if (!opts.forceRetry) {
+    inflightStartByTarget.set(dedupeKey, startPromise);
+  }
+  try {
+    return await startPromise;
+  } finally {
+    if (inflightStartByTarget.get(dedupeKey) === startPromise) {
+      inflightStartByTarget.delete(dedupeKey);
+    }
+  }
+}
+
+async function startSourcePrepInner(opts: {
+  userId: string;
+  sourceId: string;
+  mode: SourcePrepMode;
+  lang: "my" | "en";
+  forceRetry?: boolean;
+}): Promise<SourcePrepManifest> {
   const source = await readLinkSource(opts.userId, opts.sourceId);
   if (source.status !== "READY") {
     throw new ApiError("JOB_NOT_READY", "Source media is still preparing.");
@@ -162,14 +236,14 @@ export async function startSourcePrep(opts: {
   const paths = prepPaths(opts.userId, opts.sourceId, opts.mode, opts.lang);
   const targetKey = `${opts.sourceId}:${opts.mode}:${opts.lang}`;
 
-  // If this exact mode+lang prep is already running, return current manifest
+  // If this exact mode+lang prep is already running, return current manifest without charging quota
   const currentRunning = activePrepKeys.get(opts.sourceId);
   if (currentRunning === targetKey && !opts.forceRetry) {
     const cur = await readJsonSafe<SourcePrepManifest>(paths.manifestAbs);
     if (cur && cur.status === "RUNNING") return cur;
   }
 
-  // Return immediately if exact mode+lang checkpoint already succeeded
+  // Return immediately if exact mode+lang checkpoint already succeeded (0 AI cost)
   if (!opts.forceRetry && paths.modeLangAbs) {
     const cached = await readJsonSafe<SourcePrepManifest>(paths.modeLangAbs);
     if (cached && cached.status === "READY") {
@@ -177,6 +251,98 @@ export async function startSourcePrep(opts: {
       return cached;
     }
   }
+
+  const cfg = env();
+  const userKeys = opts.mode === "MANUAL" ? await getDecryptedUserKeys(opts.userId) : undefined;
+  const hasByokKeys = Boolean(
+    userKeys?.groq || userKeys?.assemblyai || userKeys?.gemini || userKeys?.openrouter,
+  );
+  const isByokManual = opts.mode === "MANUAL" && hasByokKeys;
+  const sourceCooldownKey = `${opts.userId}:${opts.sourceId}`;
+
+  // Enforce per-source rapid toggle cooldown & per-user daily platform AI quota
+  await withUserQuotaLock(opts.userId, async () => {
+    const nowMs = Date.now();
+    const cooldownMs = cfg.SOURCE_PREP_COOLDOWN_MS;
+    const prevSwitch = lastPrepSwitchBySource.get(sourceCooldownKey);
+
+    if (
+      !isByokManual &&
+      cooldownMs > 0 &&
+      prevSwitch &&
+      nowMs - prevSwitch.at < cooldownMs &&
+      (prevSwitch.targetKey !== targetKey || opts.forceRetry)
+    ) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((cooldownMs - (nowMs - prevSwitch.at)) / 1000));
+      throw new ApiError(
+        "RATE_LIMITED",
+        "Please wait a moment before switching preparation mode or language again.",
+        { retryAfterSeconds, cooldownMs },
+      );
+    }
+
+    const day = utcDayKey(new Date(nowMs));
+    const quotaKey = `prep_quota:${opts.userId}:${day}`;
+    const existingQuota = await prisma.setting.findUnique({ where: { key: quotaKey } });
+    const rawVal = (existingQuota?.value ?? {}) as {
+      count?: number;
+      byokCount?: number;
+    };
+    const currentCount = Number(rawVal.count ?? 0) || 0;
+    const currentByokCount = Number(rawVal.byokCount ?? 0) || 0;
+
+    if (isByokManual) {
+      // BYOK MANUAL uses user-supplied API keys — exempt from platform cap and tracked separately
+      await prisma.setting.upsert({
+        where: { key: quotaKey },
+        create: {
+          key: quotaKey,
+          value: {
+            count: currentCount,
+            byokCount: currentByokCount + 1,
+            updatedAt: new Date(nowMs).toISOString(),
+          },
+        },
+        update: {
+          value: {
+            count: currentCount,
+            byokCount: currentByokCount + 1,
+            updatedAt: new Date(nowMs).toISOString(),
+          },
+        },
+      });
+      return;
+    }
+
+    const dailyLimit = cfg.SOURCE_PREP_DAILY_LIMIT;
+    if (currentCount >= dailyLimit) {
+      throw new ApiError(
+        "PREP_QUOTA_EXCEEDED",
+        `Daily preparation limit (${dailyLimit}/day) reached. Submit a job or try again tomorrow.`,
+        { limit: dailyLimit, used: currentCount },
+      );
+    }
+
+    await prisma.setting.upsert({
+      where: { key: quotaKey },
+      create: {
+        key: quotaKey,
+        value: {
+          count: currentCount + 1,
+          byokCount: currentByokCount,
+          updatedAt: new Date(nowMs).toISOString(),
+        },
+      },
+      update: {
+        value: {
+          count: currentCount + 1,
+          byokCount: currentByokCount,
+          updatedAt: new Date(nowMs).toISOString(),
+        },
+      },
+    });
+    lastPrepSwitchBySource.set(sourceCooldownKey, { at: nowMs, targetKey });
+  });
 
   // Abort any superseded prep on the same sourceId
   activePrepControllers.get(opts.sourceId)?.abort();
@@ -204,7 +370,6 @@ export async function startSourcePrep(opts: {
   await writeJsonAtomic(paths.manifestAbs, initial);
 
   const runAsync = async () => {
-    const cfg = env();
     const aiMock = cfg.AI_MOCK;
     const ai = createAiRegistry({ aiMock });
     const signal = controller.signal;
@@ -255,8 +420,6 @@ export async function startSourcePrep(opts: {
 
       const plan = await prisma.plan.findUnique({ where: { id: user.planId } });
       const admin = isUnlimitedAdmin(user);
-      const userKeys =
-        opts.mode === "MANUAL" ? await resolveUserKeysFromDb(prisma, opts.userId) : undefined;
 
       if (opts.mode === "MANUAL") {
         const hasSttKey = Boolean(userKeys?.groq || userKeys?.assemblyai);
@@ -471,6 +634,7 @@ export async function copySourcePrepToJob(opts: {
   activePrepControllers.get(opts.sourceId)?.abort();
   activePrepControllers.delete(opts.sourceId);
   activePrepKeys.delete(opts.sourceId);
+  lastPrepSwitchBySource.delete(`${opts.userId}:${opts.sourceId}`);
 
   const paths = prepPaths(opts.userId, opts.sourceId, mode, lang);
   const jobDirAbs = resolveSafeStoragePath(path.posix.join("jobs", opts.jobId));

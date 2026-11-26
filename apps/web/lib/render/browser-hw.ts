@@ -23,7 +23,18 @@ export type BrowserRenderResult = {
   engine: "browser-hw" | "browser-wasm";
 };
 
+/**
+ * v1.0 Gate: Client-side WebCodecs rendering is disabled by default because
+ * `renderWithBrowserWebCodecs` only encodes video frames (mp4-muxer-lite has no
+ * audio track muxed from `input.audioUrl`, dropping narration/original audio).
+ * Preserved intact for v1.2+ behind `NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true"`.
+ */
+function isExperimentalBrowserRenderEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true";
+}
+
 export async function isWebCodecsSupported(width: number, height: number): Promise<boolean> {
+  if (!isExperimentalBrowserRenderEnabled()) return false;
   if (typeof window === "undefined") return false;
   if (typeof VideoEncoder !== "function" || typeof VideoFrame !== "function") return false;
 
@@ -122,6 +133,12 @@ function drawCaptionFrame(
 export async function renderWithBrowserWebCodecs(
   input: BrowserRenderInput,
 ): Promise<BrowserRenderResult> {
+  if (!isExperimentalBrowserRenderEnabled()) {
+    throw new ApiError(
+      "RENDER_UNSUPPORTED_BROWSER",
+      "Experimental browser WebCodecs rendering is disabled for v1.0",
+    );
+  }
   const supported = await isWebCodecsSupported(input.width, input.height);
   if (!supported) {
     throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "WebCodecs H.264 encoder unavailable");

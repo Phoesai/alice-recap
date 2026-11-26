@@ -31,6 +31,9 @@ export async function POST(request: NextRequest) {
           meta: {
             expiredJobs: result.expiredJobs,
             purgedSources: result.purgedSources,
+            orphanedSourceFiles: result.orphanedSourceFiles,
+            orphanedSourceBytes: result.orphanedSourceBytes,
+            prunedQuotaRows: result.prunedQuotaRows,
             expiredOrders: result.expiredOrders,
             freedBytes: result.freedBytes,
           },

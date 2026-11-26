@@ -38,13 +38,18 @@ export async function POST(
       throw new ApiError("JOB_NOT_READY", "Job is not ready for server render fallback.");
     }
 
+    const isDirectServerRoute =
+      body.reason === "SERVER_FFMPEG_DEFAULT_V1" || body.reason === "USER_SELECTED_SERVER";
+
     await prisma.jobEvent.create({
       data: {
         jobId: job.id,
         stage: "render",
         status: "RUNNING",
-        level: "warn",
-        message: `Client render fallback (${body.reason}) — queued server render`,
+        level: isDirectServerRoute ? "info" : "warn",
+        message: isDirectServerRoute
+          ? "Queued server FFmpeg render"
+          : `Client render fallback (${body.reason}) — queued server render`,
         meta: { reason: body.reason, failedPath: body.failedPath ?? "unknown" },
       },
     });

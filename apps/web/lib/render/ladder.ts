@@ -121,10 +121,21 @@ export function createBrowserLadderTransport(fetchImpl: typeof fetch = fetch): L
 }
 
 /**
- * 3-path render ladder:
- *   1) browser-hw (WebCodecs + Canvas)
- *   2) browser-wasm (self-hosted single-thread ffmpeg.wasm)
- *   3) server (FFmpeg render queue via /render/fallback)
+ * Explicit opt-in flag for experimental client-side rendering paths (`browser-hw` / `browser-wasm`).
+ * Disabled by default in v1.0 because `browser-wasm` is an unimplemented stub and `browser-hw`
+ * drops audio during WebCodecs muxing. Server FFmpeg handles rendering directly unless set to `"true"`.
+ */
+export function isExperimentalBrowserRenderEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true";
+}
+
+/**
+ * Render ladder:
+ *   - Default (v1.0): routes directly to Server FFmpeg via `/render/fallback`.
+ *   - When `NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true"` (and !preferServer):
+ *     1) browser-hw (WebCodecs + Canvas)
+ *     2) browser-wasm (self-hosted single-thread ffmpeg.wasm)
+ *     3) server (FFmpeg render queue via /render/fallback)
  */
 export async function runRenderLadder(opts: {
   jobId: string;
@@ -135,16 +146,23 @@ export async function runRenderLadder(opts: {
   transport?: LadderTransport;
 }): Promise<RenderLadderOutcome> {
   const transport = opts.transport ?? createBrowserLadderTransport();
-  const tryHw = transport.tryBrowserHw ?? renderWithBrowserWebCodecs;
-  const tryWasm = transport.tryBrowserWasm ?? renderWithBrowserWasm;
   const attempts: RenderLadderOutcome["attempts"] = [];
 
-  if (opts.preferServer) {
-    opts.onStatus?.("Switching directly to server render...", 90);
-    await transport.triggerServerFallback(opts.jobId, "USER_SELECTED_SERVER", "unknown", opts.csrfToken, opts.signal);
+  if (opts.preferServer || !isExperimentalBrowserRenderEnabled()) {
+    const reason = opts.preferServer ? "USER_SELECTED_SERVER" : "SERVER_FFMPEG_DEFAULT_V1";
+    opts.onStatus?.(
+      opts.preferServer
+        ? "Switching directly to server render..."
+        : "Rendering on server (FFmpeg)...",
+      90,
+    );
+    await transport.triggerServerFallback(opts.jobId, reason, "unknown", opts.csrfToken, opts.signal);
     attempts.push({ path: "server", ok: true });
     return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
   }
+
+  const tryHw = transport.tryBrowserHw ?? renderWithBrowserWebCodecs;
+  const tryWasm = transport.tryBrowserWasm ?? renderWithBrowserWasm;
 
   const bundle = await transport.fetchSourceBundle(opts.jobId, opts.signal);
   const renderInput: BrowserRenderInput = {

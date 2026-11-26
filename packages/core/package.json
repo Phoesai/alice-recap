@@ -19,6 +19,7 @@
     "./crypto": "./src/crypto.ts",
     "./manual": "./src/manual.ts",
     "./ops": "./src/ops.ts",
+    "./subtitle-split": "./src/subtitle-split.ts",
     "./i18n/my.json": "./i18n/my.json",
     "./i18n/en.json": "./i18n/en.json",
     "./i18n/th.json": "./i18n/th.json"

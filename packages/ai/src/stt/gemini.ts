@@ -2,6 +2,7 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import { callGeminiGenerateContent } from "../gemini-models";
+import { redactSecrets } from "../key-pool";
 import { extractJsonObject } from "../translate/common";
 import type { Segment, SttAdapter } from "../types";
 
@@ -75,10 +76,31 @@ async function uploadAudioToGeminiFiles(opts: {
   );
 
   if (startRes.status === 401 || startRes.status === 403) {
-    throw new ApiError("STT_FAILED", "Gemini audio upload authentication failed");
+    const detail = redactSecrets((await startRes.text().catch(() => "")).slice(0, 400));
+    throw new ApiError("STT_FAILED", "Gemini audio upload authentication failed", {
+      provider: "gemini",
+      httpStatus: startRes.status,
+      detail,
+    });
+  }
+  if (startRes.status === 429) {
+    const detail = redactSecrets((await startRes.text().catch(() => "")).slice(0, 400));
+    const retryHeaderRaw = startRes.headers.get("retry-after");
+    const parsedRetry = retryHeaderRaw ? Number.parseInt(retryHeaderRaw, 10) : Number.NaN;
+    const retryAfterHeaderSec = Number.isFinite(parsedRetry) ? parsedRetry : undefined;
+    throw new ApiError("RATE_LIMITED_PROVIDER", "Gemini STT rate limit reached", {
+      provider: "gemini",
+      httpStatus: 429,
+      retryAfterSec: retryAfterHeaderSec ?? 20,
+      ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}),
+      detail,
+    });
   }
   if (!startRes.ok) {
-    throw new ApiError("STT_FAILED", `Gemini file upload init HTTP ${startRes.status}`);
+    throw new ApiError("STT_FAILED", `Gemini file upload init HTTP ${startRes.status}`, {
+      provider: "gemini",
+      httpStatus: startRes.status,
+    });
   }
 
   const uploadUrl = startRes.headers.get("x-goog-upload-url");
@@ -188,22 +210,35 @@ export function createGeminiSttAdapter(opts: {
       });
 
       if (res.status === 401 || res.status === 403) {
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
         throw new ApiError(
           opts.id === "user-gemini" ? "GEMINI_KEY_NEEDED" : "STT_FAILED",
           "Gemini authentication failed",
+          { provider: "gemini", httpStatus: res.status, detail },
         );
       }
 
       if (res.status === 429) {
-        const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "20", 10);
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        const retryHeaderRaw = res.headers.get("retry-after");
+        const parsedRetry = retryHeaderRaw ? Number.parseInt(retryHeaderRaw, 10) : Number.NaN;
+        const retryAfterHeaderSec = Number.isFinite(parsedRetry) ? parsedRetry : undefined;
         throw new ApiError("RATE_LIMITED_PROVIDER", "Gemini STT rate limit reached", {
           provider: "gemini",
-          retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 20,
+          httpStatus: 429,
+          retryAfterSec: retryAfterHeaderSec ?? 20,
+          ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}),
+          detail,
         });
       }
 
       if (!res.ok) {
-        throw new ApiError("STT_FAILED", `Gemini STT HTTP ${res.status}`);
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        throw new ApiError("STT_FAILED", `Gemini STT HTTP ${res.status}`, {
+          provider: "gemini",
+          httpStatus: res.status,
+          detail,
+        });
       }
 
       const data = (await res.json()) as {
