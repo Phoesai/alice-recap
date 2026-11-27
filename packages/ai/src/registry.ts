@@ -43,6 +43,14 @@ import { createOpenAiTranslateAdapter } from "./translate/openai";
 import { createOpenRouterTranslateAdapter } from "./translate/openrouter";
 import { createEdgeTtsAdapter } from "./tts/edge";
 import { createGeminiTtsAdapter } from "./tts/gemini";
+import {
+  createTtsProviderRegistry,
+  resolveVoiceProfileTarget,
+  type TtsProviderId,
+  type TtsSynthesisProvider,
+  type UserVoiceProfileRef,
+} from "./tts/provider";
+import { generateDubbingScript as runGenerateDubbingScript } from "./dubbing/script";
 import type {
   RecapScriptAdapter,
   Segment,
@@ -70,6 +78,7 @@ export type ProviderRegistryConfig = {
   sttAdapters?: SttAdapter[];
   translateAdapters?: TranslateAdapter[];
   ttsAdapters?: TtsAdapter[];
+  ttsProviders?: TtsSynthesisProvider[];
   recapAdapter?: RecapScriptAdapter;
 };
 
@@ -833,19 +842,61 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     });
   }
 
+  const ttsProviderRegistry = createTtsProviderRegistry({
+    providers: config?.ttsProviders,
+    fetchImpl: config?.fetchImpl,
+  });
+
+  async function generateDubbingScript(
+    input: {
+      segments: readonly Segment[];
+      targetLang: string;
+      movieContext?: MovieContext;
+    },
+    opts?: { signal?: AbortSignal },
+  ) {
+    return runGenerateDubbingScript(input.segments, input.targetLang, input.movieContext, {
+      aiMock,
+      geminiPool,
+      groqPool,
+      openrouterKey,
+      fetchImpl: config?.fetchImpl,
+      signal: opts?.signal,
+    });
+  }
+
   async function synthesizeTts(
     input: {
       text: string;
       voiceId: string;
+      externalVoiceId?: string;
+      provider?: TtsProviderId;
+      sampleAudioUrl?: string | null;
+      lang?: string;
+      userVoiceProfiles?: readonly UserVoiceProfileRef[];
       rate?: number;
       pitch?: number;
       genre?: Exclude<VoiceGenre, "auto">;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<{ audio: Buffer; seconds: number; provider: string; cacheHit: boolean; fallback?: FallbackNotice }> {
+    const resolvedVoice = input.provider
+      ? {
+          provider: input.provider,
+          voiceId: input.voiceId,
+          externalVoiceId: input.externalVoiceId,
+          sampleAudioUrl: input.sampleAudioUrl,
+        }
+      : resolveVoiceProfileTarget({
+          voiceId: input.voiceId,
+          userVoiceProfiles: input.userVoiceProfiles,
+        });
+
     const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
     const cacheKeyHash = createHash("sha256")
-      .update(`${input.voiceId}|${safeRate}|${input.pitch ?? 0}|${input.genre ?? ""}|${input.text}`)
+      .update(
+        `${resolvedVoice.provider}|${resolvedVoice.voiceId}|${resolvedVoice.externalVoiceId ?? ""}|${safeRate}|${input.pitch ?? 0}|${input.genre ?? ""}|${input.text}`,
+      )
       .digest("hex");
     const cacheKey = `alice:tts:${cacheKeyHash}`;
     const cachedB64 = await cache.get(cacheKey);
@@ -857,6 +908,41 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         provider: "cache",
         cacheHit: true,
       };
+    }
+
+    const usePluggableProvider =
+      Boolean(config?.ttsProviders?.length) || resolvedVoice.provider !== "edge";
+    if (usePluggableProvider) {
+      if (
+        aiMock &&
+        !config?.ttsProviders?.length &&
+        !config?.fetchImpl &&
+        resolvedVoice.provider !== "edge" &&
+        !process.env.ELEVENLABS_API_KEY &&
+        !process.env.FISH_AUDIO_API_KEY &&
+        !process.env.CUSTOM_VOICE_CLONE_URL
+      ) {
+        const res = await mockTtsAdapter.synthesize(
+          { ...input, voiceId: resolvedVoice.voiceId },
+          { signal: opts?.signal },
+        );
+        return { ...res, provider: resolvedVoice.provider, cacheHit: false };
+      }
+
+      const res = await ttsProviderRegistry.synthesize(
+        {
+          ...input,
+          provider: resolvedVoice.provider,
+          voiceId: resolvedVoice.voiceId,
+          externalVoiceId: resolvedVoice.externalVoiceId,
+          sampleAudioUrl: resolvedVoice.sampleAudioUrl,
+        },
+        { signal: opts?.signal },
+      );
+      if (res.audio.byteLength <= 1024 * 1024) {
+        await cache.set(cacheKey, res.audio.toString("base64"), TRANSLATION_TTL_SECONDS);
+      }
+      return { ...res, cacheHit: false };
     }
 
     const chain: TtsAdapter[] = config?.ttsAdapters?.length
@@ -878,7 +964,10 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       }
 
       try {
-        const res = await adapter.synthesize(input, { signal: opts?.signal });
+        const res = await adapter.synthesize(
+          { ...input, voiceId: resolvedVoice.voiceId },
+          { signal: opts?.signal },
+        );
         breaker.recordSuccess(`tts:${adapter.id}`);
         if (res.audio.byteLength <= 1024 * 1024) {
           await cache.set(cacheKey, res.audio.toString("base64"), TRANSLATION_TTL_SECONDS);
@@ -911,11 +1000,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     transcribe,
     translate,
     planRecap,
+    generateDubbingScript,
     lookupMovieContext,
     condenseScript,
     generateHooks,
     generateCover,
     synthesizeTts,
+    ttsProviderRegistry,
     breaker,
     cache,
     geminiKeyPool: geminiPool,

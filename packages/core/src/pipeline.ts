@@ -59,6 +59,30 @@ export type TranscriptSegment = {
   subtitleText?: string;
 };
 
+export const DUBBING_SPEAKERS = ["MALE", "FEMALE", "NARRATOR"] as const;
+export type DubbingSpeaker = (typeof DUBBING_SPEAKERS)[number];
+
+export const dubbingCueSchema = z.object({
+  index: z.number().int().min(0),
+  start: z.number().min(0),
+  end: z.number().min(0),
+  speaker: z.enum(DUBBING_SPEAKERS),
+  speakerLabel: z.string().trim().max(60).optional(),
+  originalText: z.string(),
+  translatedText: z.string(),
+});
+
+export type DubbingCue = z.infer<typeof dubbingCueSchema>;
+
+export function dubbingCuesToSegments(cues: readonly DubbingCue[]): TranscriptSegment[] {
+  return cues.map((cue) => ({
+    start: Number(Math.max(0, cue.start).toFixed(3)),
+    end: Number(Math.max(cue.start + 0.2, cue.end).toFixed(3)),
+    text: cue.originalText,
+    translated: cue.translatedText,
+  }));
+}
+
 export const MOVIE_GENRES = [
   "horror",
   "romance",

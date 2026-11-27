@@ -76,6 +76,95 @@ export interface MediaTools {
     aiMock: boolean;
     signal?: AbortSignal;
   }): Promise<{ beatDurationsSec: number[]; totalSeconds: number }>;
+  alignDubbingAudioClips?(opts: {
+    cues: Array<{
+      index: number;
+      start: number;
+      end: number;
+      audio: Buffer;
+      estimatedSec: number;
+    }>;
+    totalDurationSec?: number;
+    outWavAbsPath: string;
+    aiMock: boolean;
+    signal?: AbortSignal;
+  }): Promise<{ placedCues: AlignedDubbingCuePlan[]; totalSeconds: number }>;
+}
+
+export type AlignedDubbingCuePlan = {
+  index: number;
+  start: number;
+  end: number;
+  rawDurationSec: number;
+  placedStart: number;
+  placedEnd: number;
+  atempo: number;
+  playDurationSec: number;
+  trimmed: boolean;
+};
+
+export function computeDubbingCueAlignment(
+  cues: ReadonlyArray<{
+    index?: number;
+    start: number;
+    end: number;
+    rawDurationSec: number;
+  }>,
+  totalDurationSec?: number,
+): { placedCues: AlignedDubbingCuePlan[]; totalSeconds: number } {
+  const indexed = cues
+    .map((c, pos) => ({
+      index: typeof c.index === "number" ? c.index : pos,
+      start: Math.max(0, c.start),
+      end: Math.max(Math.max(0, c.start) + 0.35, c.end),
+      rawDurationSec: Math.max(0.25, c.rawDurationSec),
+    }))
+    .sort((a, b) => a.start - b.start || a.index - b.index);
+
+  const placedCues: AlignedDubbingCuePlan[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i < indexed.length; i += 1) {
+    const cue = indexed[i]!;
+    const placedStart = Number(Math.max(cursor, cue.start).toFixed(3));
+    const cueWindow = Math.max(0.4, cue.end - placedStart);
+    const nextStart =
+      i + 1 < indexed.length
+        ? Math.max(placedStart + 0.3, indexed[i + 1]!.start)
+        : Number.POSITIVE_INFINITY;
+
+    const needsSpeedUp = cue.rawDurationSec > cueWindow + 0.02;
+    const atempo = needsSpeedUp
+      ? Number(Math.min(1.2, Math.max(1.0, cue.rawDurationSec / cueWindow)).toFixed(3))
+      : 1;
+    const spedDuration = cue.rawDurationSec / atempo;
+    const maxNonOverlapWindow = Number.isFinite(nextStart)
+      ? Math.max(0.25, nextStart - placedStart - 0.02)
+      : spedDuration;
+
+    const playDurationSec = Number(Math.min(spedDuration, maxNonOverlapWindow).toFixed(3));
+    const trimmed = playDurationSec + 0.015 < spedDuration;
+    const placedEnd = Number((placedStart + playDurationSec).toFixed(3));
+    cursor = placedEnd;
+
+    placedCues.push({
+      index: cue.index,
+      start: Number(cue.start.toFixed(3)),
+      end: Number(cue.end.toFixed(3)),
+      rawDurationSec: Number(cue.rawDurationSec.toFixed(3)),
+      placedStart,
+      placedEnd,
+      atempo,
+      playDurationSec,
+      trimmed,
+    });
+  }
+
+  const maxCueEnd = placedCues.length > 0 ? placedCues[placedCues.length - 1]!.placedEnd : 0;
+  const totalSeconds = Number(
+    Math.max(maxCueEnd, typeof totalDurationSec === "number" ? totalDurationSec : 0).toFixed(2),
+  );
+  return { placedCues, totalSeconds };
 }
 
 function isEnoent(err: unknown): boolean {
@@ -1908,6 +1997,122 @@ export const defaultMediaTools: MediaTools = {
         beatDurationsSec: targetDurations,
         totalSeconds: Number(targetDurations.reduce((a, b) => a + b, 0).toFixed(2)),
       };
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  async alignDubbingAudioClips({ cues, totalDurationSec, outWavAbsPath, aiMock, signal }) {
+    await fs.mkdir(path.dirname(outWavAbsPath), { recursive: true });
+    if (cues.length === 0) {
+      await fs.writeFile(outWavAbsPath, buildSilentWavStub(totalDurationSec ?? 5));
+      return { placedCues: [], totalSeconds: Number((totalDurationSec ?? 0).toFixed(2)) };
+    }
+
+    if (aiMock) {
+      const plan = computeDubbingCueAlignment(
+        cues.map((c) => ({
+          index: c.index,
+          start: c.start,
+          end: c.end,
+          rawDurationSec: Math.max(0.3, c.estimatedSec),
+        })),
+        totalDurationSec,
+      );
+      await fs.writeFile(outWavAbsPath, cues[0]!.audio);
+      return plan;
+    }
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-dubbing-"));
+    try {
+      const sortedInput = [...cues].sort((a, b) => a.start - b.start || a.index - b.index);
+      const filePaths: string[] = [];
+      const probed: Array<{ index: number; start: number; end: number; rawDurationSec: number }> = [];
+
+      for (let i = 0; i < sortedInput.length; i += 1) {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        const cue = sortedInput[i]!;
+        const p = path.join(tmpDir, `cue_${String(i).padStart(4, "0")}.bin`);
+        await fs.writeFile(p, cue.audio);
+        filePaths.push(p);
+        const dur = await probeMediaDurationSeconds(p, cue.estimatedSec, signal);
+        probed.push({
+          index: cue.index,
+          start: cue.start,
+          end: cue.end,
+          rawDurationSec: dur,
+        });
+      }
+
+      const plan = computeDubbingCueAlignment(probed, totalDurationSec);
+      const inputs: string[] = ["-y"];
+      const filterParts: string[] = [];
+      const concatRefs: string[] = [];
+      let cursor = 0;
+      let segCount = 0;
+
+      for (let i = 0; i < plan.placedCues.length; i += 1) {
+        const cuePlan = plan.placedCues[i]!;
+        inputs.push("-i", filePaths[i]!);
+
+        const gap = Number((cuePlan.placedStart - cursor).toFixed(3));
+        if (gap >= 0.015) {
+          const gapLabel = `g${segCount++}`;
+          filterParts.push(
+            `aevalsrc=0:channel_layout=mono:sample_rate=44100:d=${gap.toFixed(3)},aformat=sample_fmts=s16:channel_layouts=mono[${gapLabel}]`,
+          );
+          concatRefs.push(`[${gapLabel}]`);
+        }
+
+        const chain: string[] = [
+          "aresample=44100",
+          "aformat=sample_fmts=s16:channel_layouts=mono",
+        ];
+        if (cuePlan.atempo > 1.01) {
+          chain.push(`atempo=${cuePlan.atempo.toFixed(3)}`);
+        }
+        chain.push(`atrim=0:${cuePlan.playDurationSec.toFixed(3)}`);
+        if (cuePlan.trimmed && cuePlan.playDurationSec > 0.12) {
+          const fadeStart = Math.max(0.05, cuePlan.playDurationSec - 0.03);
+          chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=0.03`);
+        }
+
+        const cueLabel = `c${segCount++}`;
+        filterParts.push(`[${i}:a]${chain.join(",")}[${cueLabel}]`);
+        concatRefs.push(`[${cueLabel}]`);
+        cursor = cuePlan.placedEnd;
+      }
+
+      const tailGap = Number((plan.totalSeconds - cursor).toFixed(3));
+      if (tailGap >= 0.02) {
+        const tailLabel = `t${segCount++}`;
+        filterParts.push(
+          `aevalsrc=0:channel_layout=mono:sample_rate=44100:d=${tailGap.toFixed(3)},aformat=sample_fmts=s16:channel_layouts=mono[${tailLabel}]`,
+        );
+        concatRefs.push(`[${tailLabel}]`);
+      }
+
+      const filterComplex = `${filterParts.join(";")};${concatRefs.join("")}concat=n=${concatRefs.length}:v=0:a=1[ao]`;
+      await execFileAsync(
+        "ffmpeg",
+        [
+          ...inputs,
+          "-filter_complex",
+          filterComplex,
+          "-map",
+          "[ao]",
+          "-c:a",
+          "pcm_s16le",
+          "-ar",
+          "44100",
+          "-ac",
+          "1",
+          outWavAbsPath,
+        ],
+        { timeout: 300_000, signal },
+      );
+
+      return plan;
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }

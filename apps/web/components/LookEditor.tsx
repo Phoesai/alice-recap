@@ -18,7 +18,7 @@ import {
 import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
 import { FONTS_CATALOG, resolveFontFamily } from "@alice/core/render";
 import { ensureCsrfToken } from "@/lib/client-api";
-import { dictionary } from "@/lib/i18n";
+import { dictionary, translate } from "@/lib/i18n";
 import { CSRF_HEADER } from "@/lib/session";
 
 type FontOption = { id: string; label: string; family: string };
@@ -56,6 +56,7 @@ export function LookEditor({
   suggestedBgm,
   movieTitle,
   movieContext,
+  proClipCount,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -63,13 +64,14 @@ export function LookEditor({
   onChange: (next: Look) => void;
   fonts?: FontOption[];
   compact?: boolean;
-  mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
+  mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
   previewThumbUrl?: string | null;
   previewVideoUrl?: string | null;
   sampleCaptionText?: string | null;
   suggestedBgm?: Look["bgm"]["preset"] | null;
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
+  proClipCount?: number | null;
 }) {
   const t = dictionary(locale);
   const [posterUploading, setPosterUploading] = useState(false);
@@ -468,7 +470,14 @@ export function LookEditor({
         {/* Layout Switcher: Standard Frame vs Blur-Fill vs Facebook 9:16 Poster-Background Composite */}
         <div className="studio-subcard space-y-3 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-white/80">{t["look.layoutLabel"]}</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-white/80">{t["look.layoutLabel"]}</span>
+              {mode === "PRO" && typeof proClipCount === "number" && proClipCount > 0 ? (
+                <span className="rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                  {translate(locale, "studio.proClipCount", { count: proClipCount })}
+                </span>
+              ) : null}
+            </div>
             <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1 text-xs">
               <button
                 type="button"

@@ -292,6 +292,94 @@ function withServerRenderLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+export async function cutAndConcatClips(params: {
+  clips: readonly RecapKeepRange[];
+  sourceAbsPath: string;
+  narrationAbsPath: string | null;
+  assAbsPath: string;
+  fontsDirEscaped?: string | null;
+  outVideoAbsPath: string;
+  look: Look;
+  dims: { width: number; height: number };
+  posterBgAbsPath?: string | null;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  preset: string;
+  bgmInputSpec: BgmInputSpec | null;
+  computedClipDuration: number;
+  forceLowMem?: boolean;
+  applyLowMemArgs?: (rawArgs: string[], forceLowMem: boolean) => string[];
+  signal?: AbortSignal;
+  execFn?: ExecFfmpegFn;
+}): Promise<{ bytes: number; sha256: string; seconds: number; clipCount: number }> {
+  const execFn = params.execFn ?? defaultExec;
+  const applyArgs = params.applyLowMemArgs ?? ((raw: string[]) => raw);
+  const forceLowMem = Boolean(params.forceLowMem);
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
+
+  try {
+    const includeSourceAudio = params.hasAudio && params.look.originalAudio !== "mute";
+    const clipFiles: string[] = [];
+
+    for (let i = 0; i < params.clips.length; i += 1) {
+      if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      const clip = params.clips[i]!;
+      const clipPath = path.join(tmpDir, `clip_${String(i).padStart(3, "0")}.mp4`);
+      const clipArgs = applyArgs(
+        buildClipExtractFfmpegArgs({
+          sourceAbsPath: params.sourceAbsPath,
+          outClipAbsPath: clipPath,
+          startSec: clip.start,
+          endSec: clip.end,
+          targetSeconds: clip.targetSeconds,
+          look: params.look,
+          dims: params.dims,
+          includeSourceAudio,
+          hasSourceVideo: params.hasVideo,
+        }),
+        forceLowMem,
+      );
+      await execFn("ffmpeg", clipArgs, { timeout: 300_000, signal: params.signal });
+      clipFiles.push(clipPath);
+    }
+
+    const concatListPath = path.join(tmpDir, "concat.txt");
+    const concatContent = clipFiles.map((f) => `file '${escapeConcatFilePath(f)}'`).join("\n");
+    await fs.writeFile(concatListPath, concatContent, "utf8");
+
+    const finalArgs = applyArgs(
+      buildFinalConcatFfmpegArgs({
+        concatListAbsPath: concatListPath,
+        narrationAbsPath: params.narrationAbsPath,
+        assPathEscaped: escapeFilterPath(params.assAbsPath),
+        fontsDirEscaped: params.fontsDirEscaped ?? null,
+        outVideoAbsPath: params.outVideoAbsPath,
+        look: params.look,
+        dims: params.dims,
+        posterBgAbsPath: params.posterBgAbsPath ?? null,
+        hasConcatAudio: includeSourceAudio,
+        preset: params.preset,
+        skipSpeedScale: true,
+        bgmInputSpec: params.bgmInputSpec,
+        enableKeyframeSplit: true,
+        targetDurationSec: params.computedClipDuration,
+      }),
+      forceLowMem,
+    );
+
+    await execFn("ffmpeg", finalArgs, { timeout: 1_800_000, signal: params.signal });
+    const { sha256, bytes } = await sha256File(params.outVideoAbsPath);
+    return {
+      sha256,
+      bytes,
+      seconds: params.computedClipDuration,
+      clipCount: params.clips.length,
+    };
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function renderServerVideo(opts: {
   sourceAbsPath: string;
   narrationAbsPath: string | null;
@@ -306,11 +394,18 @@ export async function renderServerVideo(opts: {
   narrationSeconds?: number;
   recapClips?: RecapKeepRange[] | null;
   posterBgAbsPath?: string | null;
+  sourceDuckVolume?: string;
   renderPreset?: string;
   aiMock: boolean;
   signal?: AbortSignal;
   execFn?: ExecFfmpegFn;
-}): Promise<{ bytes: number; sha256: string; seconds: number }> {
+}): Promise<{
+  bytes: number;
+  sha256: string;
+  seconds: number;
+  clipCount?: number;
+  clipCutFallback?: boolean;
+}> {
   await fs.mkdir(path.dirname(opts.outVideoAbsPath), { recursive: true });
   const execFn = opts.execFn ?? defaultExec;
   const clips = opts.recapClips && opts.recapClips.length > 0 ? opts.recapClips : null;
@@ -344,7 +439,12 @@ export async function renderServerVideo(opts: {
     const mockBytes = buildMockMp4Bytes(mockTag);
     await fs.writeFile(opts.outVideoAbsPath, mockBytes);
     const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-    return { sha256, bytes, seconds: computedClipDuration };
+    return {
+      sha256,
+      bytes,
+      seconds: computedClipDuration,
+      ...(clips ? { clipCount: clips.length } : {}),
+    };
   }
 
   return withServerRenderLock(async () => {
@@ -390,74 +490,52 @@ export async function renderServerVideo(opts: {
       assAbsPath: string;
       preset: string;
       forceLowMem: boolean;
-    }): Promise<{ bytes: number; sha256: string; seconds: number }> => {
+    }): Promise<{
+      bytes: number;
+      sha256: string;
+      seconds: number;
+      clipCount?: number;
+      clipCutFallback?: boolean;
+    }> => {
       await fs.rm(opts.outVideoAbsPath, { force: true }).catch(() => {});
 
       const fontsDir = resolveBundledFontsDir();
       const fontsDirEscaped = fontsDir ? escapeFilterPath(fontsDir) : null;
+      let clipCutFallback = false;
 
       // Path A: True Recap Clip Cutting + Concatenation (PRO mode)
       if (clips) {
-        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
         try {
-          const includeSourceAudio = hasAudio && pass.look.originalAudio !== "mute";
-          const clipFiles: string[] = [];
-
-          for (let i = 0; i < clips.length; i += 1) {
-            if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-            const clip = clips[i]!;
-            const clipPath = path.join(tmpDir, `clip_${String(i).padStart(3, "0")}.mp4`);
-            const clipArgs = applyLowMemArgs(
-              buildClipExtractFfmpegArgs({
-                sourceAbsPath: opts.sourceAbsPath,
-                outClipAbsPath: clipPath,
-                startSec: clip.start,
-                endSec: clip.end,
-                targetSeconds: clip.targetSeconds,
-                look: pass.look,
-                dims: pass.dims,
-                includeSourceAudio,
-                hasSourceVideo: hasVideo,
-              }),
-              pass.forceLowMem,
-            );
-            await execFn("ffmpeg", clipArgs, { timeout: 300_000, signal: opts.signal });
-            clipFiles.push(clipPath);
-          }
-
-          const concatListPath = path.join(tmpDir, "concat.txt");
-          const concatContent = clipFiles.map((f) => `file '${escapeConcatFilePath(f)}'`).join("\n");
-          await fs.writeFile(concatListPath, concatContent, "utf8");
-
-          const finalArgs = applyLowMemArgs(
-            buildFinalConcatFfmpegArgs({
-              concatListAbsPath: concatListPath,
-              narrationAbsPath: opts.narrationAbsPath,
-              assPathEscaped: escapeFilterPath(pass.assAbsPath),
-              fontsDirEscaped,
-              outVideoAbsPath: opts.outVideoAbsPath,
-              look: pass.look,
-              dims: pass.dims,
-              posterBgAbsPath: validPosterPath,
-              hasConcatAudio: includeSourceAudio,
-              preset: pass.preset,
-              skipSpeedScale: true,
-              bgmInputSpec,
-              enableKeyframeSplit: true,
-              targetDurationSec: computedClipDuration,
-            }),
-            pass.forceLowMem,
-          );
-
-          await execFn("ffmpeg", finalArgs, { timeout: 1_800_000, signal: opts.signal });
-          const { sha256, bytes } = await sha256File(opts.outVideoAbsPath);
-          return { sha256, bytes, seconds: computedClipDuration };
-        } finally {
-          await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+          return await cutAndConcatClips({
+            clips,
+            sourceAbsPath: opts.sourceAbsPath,
+            narrationAbsPath: opts.narrationAbsPath,
+            assAbsPath: pass.assAbsPath,
+            fontsDirEscaped,
+            outVideoAbsPath: opts.outVideoAbsPath,
+            look: pass.look,
+            dims: pass.dims,
+            posterBgAbsPath: validPosterPath,
+            hasVideo,
+            hasAudio,
+            preset: pass.preset,
+            bgmInputSpec,
+            computedClipDuration,
+            forceLowMem: pass.forceLowMem,
+            applyLowMemArgs,
+            signal: opts.signal,
+            execFn,
+          });
+        } catch (clipErr) {
+          if (clipErr instanceof DOMException && clipErr.name === "AbortError") throw clipErr;
+          if (isEnoent(clipErr)) throw clipErr;
+          // Fall back to full timeline ONLY if clip extraction/concatenation fails
+          clipCutFallback = true;
+          await fs.rm(opts.outVideoAbsPath, { force: true }).catch(() => {});
         }
       }
 
-      // Path B: Single-pass full-video render (AI / SUBTITLE / MANUAL video mode)
+      // Path B: Single-pass full-video render (AI / SUBTITLE / DUBBING / MANUAL, or PRO clip fallback)
       let nextSingleIdx = 1;
       if (opts.narrationAbsPath) nextSingleIdx += 1;
       const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
@@ -494,6 +572,7 @@ export async function renderServerVideo(opts: {
         posterInputIndex,
         extendSlowFactor,
         extendPadSec,
+        sourceDuckVolume: opts.sourceDuckVolume,
       });
 
       const args: string[] = ["-y"];
@@ -579,7 +658,12 @@ export async function renderServerVideo(opts: {
         extendSlowFactor || extendPadSec
           ? Math.max(opts.durationSeconds, opts.narrationSeconds ?? 0)
           : opts.durationSeconds;
-      return { sha256, bytes, seconds: renderedSec };
+      return {
+        sha256,
+        bytes,
+        seconds: renderedSec,
+        ...(clipCutFallback ? { clipCutFallback: true } : {}),
+      };
     };
 
     try {

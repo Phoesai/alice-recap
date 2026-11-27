@@ -18,6 +18,8 @@ import {
   applyCharacterReplacements,
   estimateSpeechDurationSeconds,
   sanitizeMovieTitle,
+  type DubbingCue,
+  type DubbingSpeaker,
   type MovieContext,
 } from "@alice/core/pipeline";
 import { resolveVoiceProsody, SPEECH_SPEED_PRESETS } from "@alice/core/render";
@@ -58,7 +60,22 @@ import {
 import { LookEditor } from "./LookEditor";
 
 type FontOption = { id: string; label: string; family: string };
-type VoiceOption = { id: string; name: string; lang: string; gender: string; tier?: string };
+type VoiceOption = {
+  id: string;
+  name: string;
+  lang: string;
+  gender: string;
+  tier?: string;
+  edgeVoice?: string;
+};
+type VoiceProfileOption = {
+  id: string;
+  name: string;
+  gender: string;
+  provider: string;
+  externalVoiceId: string;
+  sampleAudioUrl?: string | null;
+};
 
 type SplitPartItem = { index: number; seconds: number; bytes: number };
 
@@ -75,6 +92,7 @@ type JobItem = {
   sourceUrl: string | null;
   sourceSeconds: number | null;
   outputSeconds?: number | null;
+  clipCount?: number;
   splitParts?: SplitPartItem[];
   creditsHeld?: number;
   creditsCharged?: number;
@@ -129,13 +147,15 @@ type PreparedSource = {
 
 type SourcePrepState = {
   sourceId: string;
-  mode: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
+  mode: "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
   lang: "my" | "en";
   status: "IDLE" | "RUNNING" | "READY" | "FAILED";
   stage: string;
   completedStages: string[];
   durationSeconds: number | null;
   estimatedNarrationSeconds?: number | null;
+  clipCount?: number;
+  dubbingCues?: DubbingCue[];
   sourceLanguage: string | null;
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
@@ -147,7 +167,7 @@ type SourcePrepState = {
 };
 
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
-const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO"] as const;
+const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"] as const;
 
 export function StudioWizard({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
@@ -186,11 +206,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [sourcePrep, setSourcePrep] = useState<SourcePrepState | null>(null);
   const lastPrepKeyRef = useRef<string | null>(null);
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
-  const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO">("MANUAL");
+  const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING">("MANUAL");
   const [lang, setLang] = useState<"my" | "en">("my");
   const [preferAudio, setPreferAudio] = useState(false);
   const [voiceId, setVoiceId] = useState("my-nilar");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
+  const [dubbingCues, setDubbingCues] = useState<DubbingCue[]>([]);
+  const dubbingCuesSourceRef = useRef<string | null>(null);
   const [movieTitle, setMovieTitle] = useState("");
   const [movieContext, setMovieContext] = useState<MovieContext | null>(null);
   const [movieLookupLoading, setMovieLookupLoading] = useState(false);
@@ -198,6 +220,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [fonts, setFonts] = useState<FontOption[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [voiceProfiles, setVoiceProfiles] = useState<VoiceProfileOption[]>([]);
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
 
@@ -249,6 +272,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [reviewSegments, setReviewSegments] = useState<
     Array<{ index: number; start: number; end: number; text: string }>
   >([]);
+  const [reviewDubbingCues, setReviewDubbingCues] = useState<DubbingCue[]>([]);
   const [charFrom, setCharFrom] = useState("");
   const [charTo, setCharTo] = useState("");
   const [reviewSpeechRate, setReviewSpeechRate] = useState<number>(1);
@@ -324,18 +348,30 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           hook?: string;
           keep?: Array<{ start: number; end: number; narration?: string }>;
         } | null;
+        dubbingCues?: DubbingCue[];
         movieContext?: MovieContext | null;
       }>(`/api/jobs/${encodeURIComponent(job.id)}`),
-      apiFetch<{ voices: VoiceOption[] }>(`/api/voices?lang=${encodeURIComponent(job.lang)}`),
+      apiFetch<{ voices: VoiceOption[]; voiceProfiles?: VoiceProfileOption[] }>(
+        `/api/voices?lang=${encodeURIComponent(job.lang)}`,
+      ),
     ]);
 
     setReviewLoading(false);
     if (voicesRes.ok) {
       setReviewVoices(voicesRes.data.voices);
+      if (Array.isArray(voicesRes.data.voiceProfiles)) {
+        setVoiceProfiles(voicesRes.data.voiceProfiles);
+      }
     }
     if (!detailRes.ok) return;
 
-    const { job: fresh, segments: segs, recap, movieContext: jobCtx } = detailRes.data;
+    const {
+      job: fresh,
+      segments: segs,
+      recap,
+      dubbingCues: jobDubbingCues,
+      movieContext: jobCtx,
+    } = detailRes.data;
     setReviewJob(fresh);
     setReviewMovieContext(jobCtx ?? null);
     const jobLookObj =
@@ -358,6 +394,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       }))
       .filter((b) => Boolean(b.narration.trim()));
     setReviewBeats(beats);
+    setReviewDubbingCues(Array.isArray(jobDubbingCues) ? jobDubbingCues : []);
 
     setReviewSegments(
       segs.map((s, idx) => ({
@@ -391,7 +428,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           sourceTab?: "file" | "link";
           linkUrl?: string;
           preparedSourceId?: string | null;
-          mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO";
+          mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
           lang?: "my" | "en";
           preferAudio?: boolean;
           voiceId?: string;
@@ -415,6 +452,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             ...DEFAULT_LOOK,
             ...parsed.look,
             fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(parsed.look.fbPoster ?? {}) },
+            dubbingVoices: {
+              ...DEFAULT_LOOK.dubbingVoices,
+              ...(parsed.look.dubbingVoices ?? {}),
+            },
           });
         }
         if (parsed.activeJobId && !urlJob) {
@@ -460,6 +501,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               }
               if (prepRes.data.prep) {
                 setSourcePrep(prepRes.data.prep);
+                if (Array.isArray(prepRes.data.prep.dubbingCues) && prepRes.data.prep.dubbingCues.length > 0) {
+                  setDubbingCues(prepRes.data.prep.dubbingCues);
+                  dubbingCuesSourceRef.current = `${picked.sourceId}:${prepRes.data.prep.lang}`;
+                }
                 lastPrepKeyRef.current = `${picked.sourceId}:${prepRes.data.prep.mode}:${prepRes.data.prep.lang}`;
               }
             });
@@ -505,6 +550,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             ...DEFAULT_LOOK,
             ...pRes.data.prefs.look,
             fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(pRes.data.prefs.look.fbPoster ?? {}) },
+            dubbingVoices: {
+              ...DEFAULT_LOOK.dubbingVoices,
+              ...(pRes.data.prefs.look.dubbingVoices ?? {}),
+            },
           });
         }
         if (pRes.data.prefs?.voice && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
@@ -612,7 +661,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const triggerSourcePrep = useCallback(
     async (
       srcId: string,
-      prepMode: "MANUAL" | "SUBTITLE" | "AI" | "PRO",
+      prepMode: "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING",
       prepLang: "my" | "en",
       retry = false,
       titleHint?: string,
@@ -634,6 +683,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       );
       if (res.ok && res.data.prep) {
         setSourcePrep(res.data.prep);
+        if (
+          Array.isArray(res.data.prep.dubbingCues) &&
+          res.data.prep.dubbingCues.length > 0 &&
+          (retry || dubbingCuesSourceRef.current !== `${srcId}:${prepLang}`)
+        ) {
+          setDubbingCues(res.data.prep.dubbingCues);
+          dubbingCuesSourceRef.current = `${srcId}:${prepLang}`;
+        }
         if (res.data.prep.movieContext) {
           setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
         }
@@ -671,6 +728,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         }
         if (res.data.prep) {
           setSourcePrep(res.data.prep);
+          if (
+            Array.isArray(res.data.prep.dubbingCues) &&
+            res.data.prep.dubbingCues.length > 0 &&
+            dubbingCuesSourceRef.current !== `${preparedSource.sourceId}:${res.data.prep.lang}`
+          ) {
+            setDubbingCues(res.data.prep.dubbingCues);
+            dubbingCuesSourceRef.current = `${preparedSource.sourceId}:${res.data.prep.lang}`;
+          }
           if (res.data.prep.movieContext) {
             setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
           }
@@ -682,12 +747,54 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     void (async () => {
-      const vRes = await apiFetch<{ voices: VoiceOption[] }>(`/api/voices?lang=${lang}`);
-      if (vRes.ok && vRes.data.voices.length > 0) {
-        setVoices(vRes.data.voices);
-        const firstVoice = vRes.data.voices[0];
-        if (firstVoice && voiceId !== "none" && !vRes.data.voices.some((v) => v.id === voiceId)) {
-          setVoiceId(firstVoice.id);
+      const vRes = await apiFetch<{ voices: VoiceOption[]; voiceProfiles?: VoiceProfileOption[] }>(
+        `/api/voices?lang=${lang}`,
+      );
+      if (vRes.ok) {
+        if (Array.isArray(vRes.data.voiceProfiles)) {
+          setVoiceProfiles(vRes.data.voiceProfiles);
+        }
+        if (vRes.data.voices.length > 0) {
+          setVoices(vRes.data.voices);
+          const firstVoice = vRes.data.voices[0];
+          const profileIds = new Set((vRes.data.voiceProfiles ?? []).map((p) => p.id));
+          if (
+            firstVoice &&
+            voiceId !== "none" &&
+            !vRes.data.voices.some((v) => v.id === voiceId) &&
+            !profileIds.has(voiceId)
+          ) {
+            setVoiceId(firstVoice.id);
+          }
+
+          // Keep Dubbing Male/Female default voices matched to language unless a custom profile is selected
+          const maleDefault =
+            vRes.data.voices.find((v) => v.gender.toLowerCase() === "male")?.id ??
+            (lang === "en" ? "en-US-GuyNeural" : "my-MM-ThihaNeural");
+          const femaleDefault =
+            vRes.data.voices.find((v) => v.gender.toLowerCase() === "female")?.id ??
+            (lang === "en" ? "en-US-JennyNeural" : "my-MM-NilarNeural");
+          const resolveForLang = (id: string | undefined, fallbackId: string): string => {
+            if (!id) return fallbackId;
+            if (profileIds.has(id)) return id;
+            const match = vRes.data.voices.find((v) => v.id === id || v.edgeVoice === id);
+            if (match) return match.id;
+            return fallbackId;
+          };
+          setLook((prev) => {
+            const cur = prev.dubbingVoices ?? DEFAULT_LOOK.dubbingVoices;
+            const nextMale = resolveForLang(cur.maleVoiceId, maleDefault);
+            const nextFemale = resolveForLang(cur.femaleVoiceId, femaleDefault);
+            if (nextMale === cur.maleVoiceId && nextFemale === cur.femaleVoiceId) return prev;
+            return {
+              ...prev,
+              dubbingVoices: {
+                ...cur,
+                maleVoiceId: nextMale,
+                femaleVoiceId: nextFemale,
+              },
+            };
+          });
         }
       }
     })();
@@ -730,7 +837,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             await runRenderLadder({
               jobId: job.id,
               csrfToken: csrf,
-              preferServer: job.mode === "PRO",
+              preferServer: job.mode === "PRO" || job.mode === "DUBBING",
               onStatus: (msg, pct) => {
                 setRenderStatusByJob((prev) => ({
                   ...prev,
@@ -867,6 +974,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setReviewSegments((prev) =>
       prev.map((s) => ({ ...s, text: applyCharacterReplacements(s.text, reps) })),
     );
+    setReviewDubbingCues((prev) =>
+      prev.map((c) => ({
+        ...c,
+        translatedText: applyCharacterReplacements(c.translatedText, reps),
+      })),
+    );
     setCharFrom("");
     setCharTo("");
   }
@@ -897,6 +1010,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         index: b.index,
         narration: b.narration,
       }));
+    } else if (reviewDubbingCues.length > 0) {
+      payload.dubbingCues = reviewDubbingCues;
     } else if (reviewSegments.length > 0) {
       payload.segments = reviewSegments.map((s) => ({
         index: s.index,
@@ -1072,6 +1187,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       );
       setPreparedSource(null);
       setSourcePrep(null);
+      setDubbingCues([]);
+      dubbingCuesSourceRef.current = null;
       lastPrepKeyRef.current = null;
     }
 
@@ -1099,7 +1216,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       void startStep1FileUpload(
         nextFile,
         resolvedSec,
-        preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE",
+        preferAudio && mode === "MANUAL",
       );
     }
   }
@@ -1109,11 +1226,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (nextMode === "SUBTITLE") {
       setPreferAudio(false);
       setLook((prev) => ({ ...prev, originalAudio: "keep" }));
-    } else if (nextMode === "AI" || nextMode === "PRO") {
+    } else if (nextMode === "AI" || nextMode === "PRO" || nextMode === "DUBBING") {
       setPreferAudio(false);
       setLook((prev) => ({
         ...prev,
-        originalAudio: prev.originalAudio === "keep" ? "duck" : prev.originalAudio,
+        originalAudio:
+          nextMode === "DUBBING"
+            ? prev.dubbingVoices?.duckOriginalAudio === false
+              ? "mute"
+              : "duck"
+            : prev.originalAudio === "keep"
+              ? "duck"
+              : prev.originalAudio,
       }));
     }
 
@@ -1148,6 +1272,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setLinkInspecting(false);
     setPreparedSource(null);
     setSourcePrep(null);
+    setDubbingCues([]);
+    dubbingCuesSourceRef.current = null;
     setMovieTitle("");
     setMovieContext(null);
     lastPrepKeyRef.current = null;
@@ -1409,6 +1535,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setActivePath(null);
     setPreparedSource(null);
     setSourcePrep(null);
+    setDubbingCues([]);
+    dubbingCuesSourceRef.current = null;
     lastPrepKeyRef.current = null;
     setLinkInspect(null);
     setErrorText(null);
@@ -1420,7 +1548,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setInfoText(null);
     setActiveJobId(job.id);
     setSelectedJobEventsId(job.id);
-    if (job.mode === "MANUAL" || job.mode === "SUBTITLE" || job.mode === "AI" || job.mode === "PRO") {
+    if (
+      job.mode === "MANUAL" ||
+      job.mode === "SUBTITLE" ||
+      job.mode === "AI" ||
+      job.mode === "PRO" ||
+      job.mode === "DUBBING"
+    ) {
       setMode(job.mode);
     }
     if (job.lang === "my" || job.lang === "en") {
@@ -1435,6 +1569,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         ...DEFAULT_LOOK,
         ...l,
         fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(l.fbPoster ?? {}) },
+        dubbingVoices: {
+          ...DEFAULT_LOOK.dubbingVoices,
+          ...(l.dubbingVoices ?? {}),
+        },
       });
     }
     setStep(5);
@@ -1575,12 +1713,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     });
   }
 
-  async function handlePreviewVoice() {
-    if (previewPlaying) {
+  async function handlePreviewVoice(overrideVoiceId?: string) {
+    if (previewPlaying && !overrideVoiceId) {
       stopVoicePreview();
       return;
     }
-    if (!voiceId || voiceId === "none") return;
+    const targetVoiceId = overrideVoiceId ?? voiceId;
+    if (!targetVoiceId || targetVoiceId === "none") return;
+    stopVoicePreview();
     setErrorText(null);
     setPreviewLoading(true);
     try {
@@ -1592,7 +1732,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           "X-CSRF-Token": csrf,
         },
         body: JSON.stringify({
-          voiceId,
+          voiceId: targetVoiceId,
           lang,
           voiceGenre: look.voiceGenre ?? "auto",
           speechRate: look.speechRate ?? 1,
@@ -1651,11 +1791,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setInfoText(null);
     setSubmitting(true);
     const resolvedVoice =
-      mode === "AI" || mode === "PRO"
-        ? voiceId
-        : mode === "MANUAL" && voiceId && voiceId !== "none"
+      mode === "DUBBING"
+        ? look.dubbingVoices.maleVoiceId
+        : mode === "AI" || mode === "PRO"
           ? voiceId
-          : undefined;
+          : mode === "MANUAL" && voiceId && voiceId !== "none"
+            ? voiceId
+            : undefined;
 
     const cleanName = src.title
       ? src.kind === "UPLOAD"
@@ -1676,6 +1818,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
+        ...(mode === "DUBBING" ? { dubbingVoices: look.dubbingVoices } : {}),
+        ...(mode === "DUBBING" && dubbingCues.length > 0 ? { dubbingCues } : {}),
         ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
         ...(movieContext ? { movieContext } : {}),
       }),
@@ -1700,6 +1844,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setLinkInspect(null);
     setPreparedSource(null);
     setSourcePrep(null);
+    setDubbingCues([]);
+    dubbingCuesSourceRef.current = null;
     lastPrepKeyRef.current = null;
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
@@ -1717,7 +1863,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       const done = await startStep1FileUpload(
         file,
         probedDuration,
-        preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE",
+        preferAudio && mode === "MANUAL",
       );
       if (done?.status === "READY") {
         await submitPreparedJob({ ...done, errorCode: null, errorMessage: null });
@@ -1738,11 +1884,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setInfoText(null);
     setSubmitting(true);
     const resolvedVoice =
-      mode === "AI" || mode === "PRO"
-        ? voiceId
-        : mode === "MANUAL" && voiceId && voiceId !== "none"
+      mode === "DUBBING"
+        ? look.dubbingVoices.maleVoiceId
+        : mode === "AI" || mode === "PRO"
           ? voiceId
-          : undefined;
+          : mode === "MANUAL" && voiceId && voiceId !== "none"
+            ? voiceId
+            : undefined;
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -1754,6 +1902,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
+        ...(mode === "DUBBING" ? { dubbingVoices: look.dubbingVoices } : {}),
+        ...(mode === "DUBBING" && dubbingCues.length > 0 ? { dubbingCues } : {}),
         ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
         ...(movieContext ? { movieContext } : {}),
       }),
@@ -1996,6 +2146,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     SUBTITLE: IconLayers,
     AI: IconSparkles,
     PRO: IconFilm,
+    DUBBING: IconMic,
   } as const;
 
   const activeJob = useMemo(
@@ -2047,7 +2198,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const step5Mismatch = useMemo(() => {
     const srcSec = sourcePrep?.durationSeconds ?? preparedSource?.durationSeconds ?? probedDuration;
     const rawNarrSec = sourcePrep?.estimatedNarrationSeconds ?? null;
-    if (!srcSec || !rawNarrSec || mode === "PRO" || mode === "SUBTITLE") return null;
+    if (!srcSec || !rawNarrSec || mode === "PRO" || mode === "SUBTITLE" || mode === "DUBBING") {
+      return null;
+    }
     const prosody = resolveVoiceProsody({
       voiceGenre: look.voiceGenre,
       speechRate: look.speechRate,
@@ -2104,6 +2257,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {mode === "PRO" && typeof sourcePrep.clipCount === "number" && sourcePrep.clipCount > 0 ? (
+              <span className="rounded-full border border-fuchsia-400/40 bg-fuchsia-500/15 px-2.5 py-0.5 text-[11px] font-medium text-fuchsia-200">
+                {translate(locale, "studio.proClipCount", { count: sourcePrep.clipCount })}
+              </span>
+            ) : null}
             {sourcePrep.hasSrt ? (
               <a
                 href={`/api/sources/${encodeURIComponent(preparedSource.sourceId)}/prepare?download=srt`}
@@ -2452,8 +2610,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   <label className="flex items-center gap-2.5 text-sm text-white/85">
                     <input
                       type="checkbox"
-                      checked={preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE"}
-                      disabled={mode === "AI" || mode === "PRO" || mode === "SUBTITLE"}
+                      checked={preferAudio && mode === "MANUAL"}
+                      disabled={mode !== "MANUAL"}
                       onChange={(e) => {
                         const checked = e.target.checked;
                         setPreferAudio(checked);
@@ -2466,7 +2624,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     <span>{t["studio.preferAudio"]}</span>
                   </label>
                   <p className="mt-1 pl-6 text-xs text-white/50">
-                    {preferAudio && mode !== "AI" && mode !== "PRO" && mode !== "SUBTITLE"
+                    {preferAudio && mode === "MANUAL"
                       ? t["upload.audioOnly"]
                       : t["upload.fullVideo"]}
                   </p>
@@ -2937,19 +3095,33 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                               ? "bg-fuchsia-500/20 text-fuchsia-200"
                               : m === "AI"
                                 ? "bg-rose-500/20 text-rose-200"
-                                : m === "SUBTITLE"
-                                  ? "bg-sky-500/20 text-sky-200"
-                                  : "bg-white/10 text-white/70"
+                                : m === "DUBBING"
+                                  ? "bg-violet-500/20 text-violet-200"
+                                  : m === "SUBTITLE"
+                                    ? "bg-sky-500/20 text-sky-200"
+                                    : "bg-white/10 text-white/70"
                           }`}
                         >
                           {m === "PRO"
                             ? "Visual Recap + Cuts"
                             : m === "AI"
-                              ? "Full Dubbing"
-                              : m === "SUBTITLE"
-                                ? "Video + Captions"
-                                : "BYOK / SRT"}
+                              ? "Narration Recap"
+                              : m === "DUBBING"
+                                ? "Multi-Speaker Dub"
+                                : m === "SUBTITLE"
+                                  ? "Video + Captions"
+                                  : "BYOK / SRT"}
                         </span>
+                        {m === "PRO" &&
+                        mode === "PRO" &&
+                        typeof sourcePrep?.clipCount === "number" &&
+                        sourcePrep.clipCount > 0 ? (
+                          <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                            {translate(locale, "studio.proClipCount", {
+                              count: sourcePrep.clipCount,
+                            })}
+                          </span>
+                        ) : null}
                         {locked ? (
                           <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
                             {t["plans.buy"]}
@@ -2977,18 +3149,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   ? "border-fuchsia-500/35 bg-fuchsia-500/10 text-fuchsia-100"
                   : mode === "AI"
                     ? "border-rose-500/35 bg-rose-500/10 text-rose-100"
-                    : mode === "SUBTITLE"
-                      ? "border-sky-500/35 bg-sky-500/10 text-sky-100"
-                      : "border-white/15 bg-white/[0.04] text-white/80"
+                    : mode === "DUBBING"
+                      ? "border-violet-500/35 bg-violet-500/10 text-violet-100"
+                      : mode === "SUBTITLE"
+                        ? "border-sky-500/35 bg-sky-500/10 text-sky-100"
+                        : "border-white/15 bg-white/[0.04] text-white/80"
               }`}
             >
               {mode === "SUBTITLE"
                 ? t["studio.modeSubtitleNotice"]
                 : mode === "MANUAL"
                   ? t["studio.modeManualNotice"]
-                  : mode === "PRO"
-                    ? t["studio.modeProNote"]
-                    : t["studio.modeAiNote"]}
+                  : mode === "DUBBING"
+                    ? t["studio.modeDesc.DUBBING"]
+                    : mode === "PRO"
+                      ? t["studio.modeProNote"]
+                      : t["studio.modeAiNote"]}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -3040,11 +3216,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     onChange={(e) => setVoiceId(e.target.value)}
                     className="studio-input"
                   >
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.gender})
-                      </option>
-                    ))}
+                    {voiceProfiles.length > 0 ? (
+                      <optgroup label={t["studio.voiceProfiles.savedGroup"]}>
+                        {voiceProfiles.map((vp) => (
+                          <option key={vp.id} value={vp.id}>
+                            ★ {vp.name} ({vp.gender} · {vp.provider})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    <optgroup label={t["studio.voiceProfiles.builtinGroup"]}>
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} ({v.gender})
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </label>
               ) : mode === "MANUAL" ? (
@@ -3060,11 +3247,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     className="studio-input"
                   >
                     <option value="none">{t["studio.noVoiceSubtitlesOnly"]}</option>
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.gender})
-                      </option>
-                    ))}
+                    {voiceProfiles.length > 0 ? (
+                      <optgroup label={t["studio.voiceProfiles.savedGroup"]}>
+                        {voiceProfiles.map((vp) => (
+                          <option key={vp.id} value={vp.id}>
+                            ★ {vp.name} ({vp.gender} · {vp.provider})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    <optgroup label={t["studio.voiceProfiles.builtinGroup"]}>
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} ({v.gender})
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </label>
               ) : null}
@@ -3096,7 +3294,242 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               ) : null}
             </div>
 
-            {(mode === "AI" || mode === "PRO" || (mode === "MANUAL" && voiceId !== "none")) ? (
+            {mode === "DUBBING" ? (
+              <div className="studio-subcard space-y-4 border-violet-500/35 p-4 text-xs">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <span className="block font-medium text-sky-200">
+                      {t["studio.dubbing.maleVoiceLabel"]}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={look.dubbingVoices.maleVoiceId}
+                        onChange={(e) =>
+                          setLook((prev) => ({
+                            ...prev,
+                            dubbingVoices: {
+                              ...prev.dubbingVoices,
+                              maleVoiceId: e.target.value,
+                            },
+                          }))
+                        }
+                        className="studio-input !py-1.5 flex-1"
+                      >
+                        {voiceProfiles.length > 0 ? (
+                          <optgroup label={t["studio.voiceProfiles.savedGroup"]}>
+                            {voiceProfiles.map((vp) => (
+                              <option key={vp.id} value={vp.id}>
+                                ★ {vp.name} ({vp.gender} · {vp.provider})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                        <optgroup label={t["studio.voiceProfiles.builtinGroup"]}>
+                          {voices.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name} ({v.gender})
+                            </option>
+                          ))}
+                        </optgroup>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={() => void handlePreviewVoice(look.dubbingVoices.maleVoiceId)}
+                        className="studio-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[11px]"
+                        title={t["studio.previewVoice"]}
+                      >
+                        <IconPlay className="h-3.5 w-3.5 text-sky-300" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block font-medium text-pink-200">
+                      {t["studio.dubbing.femaleVoiceLabel"]}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={look.dubbingVoices.femaleVoiceId}
+                        onChange={(e) =>
+                          setLook((prev) => ({
+                            ...prev,
+                            dubbingVoices: {
+                              ...prev.dubbingVoices,
+                              femaleVoiceId: e.target.value,
+                            },
+                          }))
+                        }
+                        className="studio-input !py-1.5 flex-1"
+                      >
+                        {voiceProfiles.length > 0 ? (
+                          <optgroup label={t["studio.voiceProfiles.savedGroup"]}>
+                            {voiceProfiles.map((vp) => (
+                              <option key={vp.id} value={vp.id}>
+                                ★ {vp.name} ({vp.gender} · {vp.provider})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                        <optgroup label={t["studio.voiceProfiles.builtinGroup"]}>
+                          {voices.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name} ({v.gender})
+                            </option>
+                          ))}
+                        </optgroup>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={() => void handlePreviewVoice(look.dubbingVoices.femaleVoiceId)}
+                        className="studio-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[11px]"
+                        title={t["studio.previewVoice"]}
+                      >
+                        <IconPlay className="h-3.5 w-3.5 text-pink-300" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid items-center gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1.5">
+                    <span className="font-medium text-white/70">
+                      {t["studio.dubbing.narratorVoiceLabel"]}
+                    </span>
+                    <select
+                      value={look.dubbingVoices.narratorVoiceId ?? ""}
+                      onChange={(e) =>
+                        setLook((prev) => ({
+                          ...prev,
+                          dubbingVoices: {
+                            ...prev.dubbingVoices,
+                            narratorVoiceId: e.target.value || undefined,
+                          },
+                        }))
+                      }
+                      className="studio-input !py-1.5"
+                    >
+                      <option value="">{t["studio.dubbing.speakerMale"]} (default)</option>
+                      {voiceProfiles.length > 0 ? (
+                        <optgroup label={t["studio.voiceProfiles.savedGroup"]}>
+                          {voiceProfiles.map((vp) => (
+                            <option key={vp.id} value={vp.id}>
+                              ★ {vp.name} ({vp.gender} · {vp.provider})
+                            </option>
+                          ))}
+                        </optgroup>
+                      ) : null}
+                      <optgroup label={t["studio.voiceProfiles.builtinGroup"]}>
+                        {voices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name} ({v.gender})
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
+                  </label>
+
+                  <label className="flex items-center gap-2 pt-4 text-xs text-white/85">
+                    <input
+                      type="checkbox"
+                      checked={look.dubbingVoices.duckOriginalAudio !== false}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setLook((prev) => ({
+                          ...prev,
+                          originalAudio: checked ? "duck" : "mute",
+                          dubbingVoices: {
+                            ...prev.dubbingVoices,
+                            duckOriginalAudio: checked,
+                          },
+                        }));
+                      }}
+                      className="h-4 w-4 accent-violet-500"
+                    />
+                    <span>{t["studio.dubbing.ambienceLabel"]}</span>
+                  </label>
+                </div>
+
+                {/* Dialogue Speaker Cue List */}
+                <div className="space-y-2 border-t border-white/10 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-violet-200">
+                      {translate(locale, "studio.dubbing.previewTitle", {
+                        count: dubbingCues.length,
+                      })}
+                    </span>
+                    {previewAudioUrl && !previewPlaying ? (
+                      <audio controls src={previewAudioUrl} className="h-7 max-w-xs" />
+                    ) : null}
+                  </div>
+                  {dubbingCues.length === 0 ? (
+                    <p className="text-[11px] text-white/55">{t["studio.dubbing.previewEmpty"]}</p>
+                  ) : (
+                    <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                      {dubbingCues.map((cue, idx) => {
+                        const nextSpeaker = (): DubbingSpeaker =>
+                          cue.speaker === "MALE"
+                            ? "FEMALE"
+                            : cue.speaker === "FEMALE"
+                              ? "NARRATOR"
+                              : "MALE";
+                        const speakerBadgeClass =
+                          cue.speaker === "FEMALE"
+                            ? "border-pink-400/45 bg-pink-500/20 text-pink-200 hover:bg-pink-500/30"
+                            : cue.speaker === "NARRATOR"
+                              ? "border-amber-400/45 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                              : "border-sky-400/45 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30";
+                        return (
+                          <div
+                            key={`${cue.index}-${idx}`}
+                            className="space-y-1.5 rounded-xl border border-white/10 bg-black/35 p-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDubbingCues((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, speaker: nextSpeaker() } : item,
+                                      ),
+                                    )
+                                  }
+                                  className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${speakerBadgeClass}`}
+                                >
+                                  {t[`studio.dubbing.speaker${cue.speaker === "FEMALE" ? "Female" : cue.speaker === "NARRATOR" ? "Narrator" : "Male"}`]}
+                                </button>
+                                <span className="font-mono text-[10px] tabular-nums text-white/50">
+                                  {cue.start.toFixed(1)}s → {cue.end.toFixed(1)}s
+                                </span>
+                              </div>
+                              <span className="max-w-[260px] truncate text-[10px] text-white/45">
+                                {cue.originalText}
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              value={cue.translatedText}
+                              onChange={(e) =>
+                                setDubbingCues((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, translatedText: e.target.value } : item,
+                                  ),
+                                )
+                              }
+                              className="studio-input !py-1 text-xs"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            {(mode === "AI" || mode === "PRO" || mode === "DUBBING" || (mode === "MANUAL" && voiceId !== "none")) ? (
               <div className="studio-subcard space-y-3.5 p-3.5 text-xs">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1.5">
@@ -3302,6 +3735,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               suggestedBgm={movieContext?.suggestedBgm ?? null}
               movieTitle={movieTitle}
               movieContext={movieContext}
+              proClipCount={
+                mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
+              }
             />
             <div>
               <button
@@ -3381,9 +3817,21 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               <div>
                 <span className="text-white/50">{t["studio.voiceLabel"]}</span>
                 <p className="mt-0.5 truncate font-semibold text-white">
-                  {mode === "AI" || mode === "PRO" || (mode === "MANUAL" && voiceId !== "none")
-                    ? voices.find((v) => v.id === voiceId)?.name ?? voiceId
-                    : t["studio.origAudioKeep"]}
+                  {mode === "DUBBING"
+                    ? `M: ${
+                        voiceProfiles.find((p) => p.id === look.dubbingVoices.maleVoiceId)?.name ??
+                        voices.find((v) => v.id === look.dubbingVoices.maleVoiceId)?.name ??
+                        look.dubbingVoices.maleVoiceId
+                      } / F: ${
+                        voiceProfiles.find((p) => p.id === look.dubbingVoices.femaleVoiceId)?.name ??
+                        voices.find((v) => v.id === look.dubbingVoices.femaleVoiceId)?.name ??
+                        look.dubbingVoices.femaleVoiceId
+                      }`
+                    : mode === "AI" || mode === "PRO" || (mode === "MANUAL" && voiceId !== "none")
+                      ? voiceProfiles.find((p) => p.id === voiceId)?.name ??
+                        voices.find((v) => v.id === voiceId)?.name ??
+                        voiceId
+                      : t["studio.origAudioKeep"]}
                 </p>
               </div>
               <div>
@@ -3568,11 +4016,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     onChange={(e) => setReviewVoiceId(e.target.value)}
                     className="studio-input mt-1 !py-1 !text-xs"
                   >
-                    {reviewVoices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.gender})
-                      </option>
-                    ))}
+                    {voiceProfiles.length > 0 ? (
+                      <optgroup label={t["studio.voiceProfiles.savedGroup"]}>
+                        {voiceProfiles.map((vp) => (
+                          <option key={vp.id} value={vp.id}>
+                            ★ {vp.name} ({vp.gender} · {vp.provider})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    <optgroup label={t["studio.voiceProfiles.builtinGroup"]}>
+                      {reviewVoices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} ({v.gender})
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
               </div>
@@ -3722,7 +4181,53 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                         />
                       </div>
                     ))
-                  : reviewSegments.map((seg, idx) => (
+                  : reviewDubbingCues.length > 0
+                    ? reviewDubbingCues.map((cue, idx) => {
+                        const nextSpeaker = (): DubbingSpeaker =>
+                          cue.speaker === "MALE"
+                            ? "FEMALE"
+                            : cue.speaker === "FEMALE"
+                              ? "NARRATOR"
+                              : "MALE";
+                        return (
+                          <div key={cue.index} className="studio-subcard space-y-1.5 p-3 text-xs">
+                            <div className="flex items-center justify-between text-white/55">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReviewDubbingCues((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, speaker: nextSpeaker() } : item,
+                                      ),
+                                    )
+                                  }
+                                  className="rounded border border-violet-400/45 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200"
+                                >
+                                  {cue.speaker}
+                                </button>
+                                <span>#{idx + 1}</span>
+                              </div>
+                              <span className="font-mono tabular-nums">
+                                {cue.start.toFixed(1)}s → {cue.end.toFixed(1)}s
+                              </span>
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={cue.translatedText}
+                              onChange={(e) =>
+                                setReviewDubbingCues((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, translatedText: e.target.value } : item,
+                                  ),
+                                )
+                              }
+                              className="studio-input !py-1.5 text-xs leading-relaxed"
+                            />
+                          </div>
+                        );
+                      })
+                    : reviewSegments.map((seg, idx) => (
                       <div key={seg.index} className="studio-subcard space-y-1.5 p-3 text-xs">
                         <div className="flex items-center justify-between text-white/55">
                           <span>#{idx + 1}</span>
@@ -3880,6 +4385,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     {job.mode === "PRO" && job.sourceSeconds && job.outputSeconds ? (
                       <span className="rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] text-fuchsia-200">
                         {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
+                      </span>
+                    ) : null}
+                    {job.mode === "PRO" && typeof job.clipCount === "number" && job.clipCount > 0 ? (
+                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-200">
+                        {translate(locale, "studio.proClipCount", { count: job.clipCount })}
                       </span>
                     ) : null}
                     {job.renderPath ? (

@@ -251,6 +251,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
               <option value="">{t["library.all"]}</option>
               <option value="AI">AI</option>
               <option value="PRO">PRO</option>
+              <option value="DUBBING">DUBBING</option>
               <option value="SUBTITLE">SUBTITLE</option>
               <option value="MANUAL">MANUAL</option>
             </select>

@@ -20,7 +20,7 @@ export type TelegramPrefs = {
   username?: string;
   firstName?: string;
   linkedAt: string;
-  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
   lang: "my" | "en";
 };
 
@@ -58,7 +58,11 @@ export function readTelegramPrefs(rawPrefs: unknown): TelegramPrefs | null {
   const rec = tg as Record<string, unknown>;
   if (typeof rec.chatId !== "string" || !rec.chatId.trim()) return null;
   const mode =
-    rec.mode === "AI" || rec.mode === "PRO" || rec.mode === "SUBTITLE" || rec.mode === "MANUAL"
+    rec.mode === "AI" ||
+    rec.mode === "PRO" ||
+    rec.mode === "SUBTITLE" ||
+    rec.mode === "MANUAL" ||
+    rec.mode === "DUBBING"
       ? rec.mode
       : "PRO";
   const lang = rec.lang === "my" || rec.lang === "en" ? rec.lang : "my";
@@ -223,7 +227,7 @@ export async function unlinkTelegramAccount(userId: string): Promise<void> {
 
 export async function updateTelegramPreferences(
   userId: string,
-  patch: { mode?: "AI" | "PRO" | "SUBTITLE" | "MANUAL"; lang?: "my" | "en" },
+  patch: { mode?: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING"; lang?: "my" | "en" },
 ): Promise<TelegramPrefs | null> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return null;
@@ -326,7 +330,7 @@ export async function createTelegramSyncedJob(opts: {
   sourceUrl?: string;
   sourceSeconds?: number;
   fileBytes?: Buffer;
-  mode?: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+  mode?: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
   lang?: "my" | "en";
 }) {
   const cfg = env();

@@ -1171,7 +1171,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               className="studio-input !w-auto !py-1.5 !text-xs"
             >
               <option value="">{t["admin.jobFilterMode"]}</option>
-              {["MANUAL", "SUBTITLE", "AI", "PRO"].map((m) => (
+              {["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"].map((m) => (
                 <option key={m} value={m}>
                   {m}
                 </option>

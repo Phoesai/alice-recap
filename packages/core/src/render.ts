@@ -654,6 +654,7 @@ export function buildAudioMixFilter(params: {
   bgmInputIdx: number | null;
   padNarration?: boolean;
   targetDurationSec?: number;
+  sourceDuckVolume?: string;
 }): string | null {
   const {
     look,
@@ -662,6 +663,7 @@ export function buildAudioMixFilter(params: {
     bgmInputIdx,
     padNarration,
     targetDurationSec,
+    sourceDuckVolume,
   } = params;
   const useSource = hasSourceAudio && look.originalAudio !== "mute";
   const hasNarration = narrationInputIdx !== null;
@@ -673,7 +675,11 @@ export function buildAudioMixFilter(params: {
 
   if (useSource) {
     const origGain =
-      !hasNarration && !useBgm ? "1.0" : look.originalAudio === "duck" ? "0.2" : "0.85";
+      !hasNarration && !useBgm
+        ? "1.0"
+        : look.originalAudio === "duck"
+          ? (sourceDuckVolume ?? "0.2")
+          : "0.85";
     if (!hasNarration && !useBgm) {
       return null;
     }
@@ -866,6 +872,7 @@ export function buildServerFfmpegFilter(params: {
   posterInputIndex?: number | null;
   extendSlowFactor?: number;
   extendPadSec?: number;
+  sourceDuckVolume?: string;
 }): { videoFilter: string; audioFilter: string | null } {
   const {
     look,
@@ -878,6 +885,7 @@ export function buildServerFfmpegFilter(params: {
     posterInputIndex = null,
     extendSlowFactor,
     extendPadSec,
+    sourceDuckVolume,
   } = params;
   const assExpr = buildAssFilterExpr(assPathEscaped, fontsDirEscaped);
 
@@ -962,7 +970,7 @@ export function buildServerFfmpegFilter(params: {
   }
 
   if (bgmInputIndex === null && hasNarration && hasSourceAudio && look.originalAudio !== "mute") {
-    const origGain = look.originalAudio === "duck" ? "0.2" : "0.85";
+    const origGain = look.originalAudio === "duck" ? (sourceDuckVolume ?? "0.2") : "0.85";
     return {
       videoFilter,
       audioFilter: `[0:a]volume=${origGain},aresample=44100[a0];[1:a]volume=1.0,aresample=44100[a1];[a0][a1]amix=inputs=2:duration=longest:dropout_transition=2[ao]`,
@@ -975,6 +983,7 @@ export function buildServerFfmpegFilter(params: {
     narrationInputIdx: hasNarration ? 1 : null,
     bgmInputIdx: bgmInputIndex,
     padNarration: false,
+    sourceDuckVolume,
   });
 
   return { videoFilter, audioFilter };

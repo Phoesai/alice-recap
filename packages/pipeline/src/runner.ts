@@ -6,11 +6,13 @@ import { canRerenderJob } from "@alice/core/manual";
 import {
   assertValidTransition,
   buildSubtitleSegmentsForLook,
+  dubbingCuesToSegments,
   getOrderedRecapClips,
   hasTargetLanguageScript,
   remapSegmentsToRecapTimeline,
   sanitizeMovieTitle,
   segmentsToSrt,
+  type DubbingCue,
   type JobStatus,
   type MovieContext,
   type RecapPlan,
@@ -31,6 +33,7 @@ import {
   inferHeuristicMovieContext,
   type AiRegistry,
   type Segment,
+  type UserVoiceProfileRef,
 } from "@alice/ai";
 import { prisma as defaultPrisma } from "@alice/db";
 import { defaultMediaTools, type MediaTools } from "./media";
@@ -201,6 +204,7 @@ export type JobScriptData = {
   segments?: TranscriptSegment[];
   sourceSegments?: TranscriptSegment[];
   recap?: RecapPlan;
+  dubbingCues?: DubbingCue[];
   narrationSeconds?: number;
   reviewed?: boolean;
   manualAutoRender?: boolean;
@@ -236,6 +240,7 @@ async function synthesizeJobNarration(params: {
   voiceId: string | null;
   look: Look;
   script: JobScriptData;
+  userVoiceProfiles?: readonly UserVoiceProfileRef[];
   ai: AiRegistry;
   media: MediaTools;
   store: typeof defaultStorage;
@@ -247,7 +252,20 @@ async function synthesizeJobNarration(params: {
   provider: string;
   fallback?: { from: string; to: string; reason: string };
 }> {
-  const { jobId, mode, lang, voiceId, look, script, ai, media, store, aiMock, signal } = params;
+  const {
+    jobId,
+    mode,
+    lang,
+    voiceId,
+    look,
+    script,
+    userVoiceProfiles,
+    ai,
+    media,
+    store,
+    aiMock,
+    signal,
+  } = params;
   const voice = resolveVoiceConfig(voiceId, lang);
   const prosody = resolveVoiceProsody({
     voiceGenre: look.voiceGenre,
@@ -259,6 +277,102 @@ async function synthesizeJobNarration(params: {
   });
   const narrationRel = `jobs/${jobId}/narration.wav`;
   const segments = script.segments ?? [];
+
+  if (mode === "DUBBING") {
+    const dubbingVoices = look.dubbingVoices ?? {
+      maleVoiceId: lang === "en" ? "en-US-GuyNeural" : "my-MM-ThihaNeural",
+      femaleVoiceId: lang === "en" ? "en-US-JennyNeural" : "my-MM-NilarNeural",
+      duckOriginalAudio: true,
+    };
+    const rawCues: DubbingCue[] =
+      script.dubbingCues && script.dubbingCues.length > 0
+        ? script.dubbingCues
+        : segments.map((seg, idx) => ({
+            index: idx,
+            start: seg.start,
+            end: Math.max(seg.start + 0.35, seg.end),
+            speaker: idx % 2 === 0 ? "MALE" : "FEMALE",
+            originalText: seg.text,
+            translatedText: (seg.translated ?? seg.text).trim() || seg.text,
+          }));
+
+    const synthCues: Array<{
+      index: number;
+      start: number;
+      end: number;
+      audio: Buffer;
+      estimatedSec: number;
+    }> = [];
+    let provider = "edge";
+    let fallbackNotice: { from: string; to: string; reason: string } | undefined;
+
+    for (const cue of rawCues) {
+      const targetVoiceId =
+        cue.speaker === "FEMALE"
+          ? dubbingVoices.femaleVoiceId
+          : cue.speaker === "NARRATOR"
+            ? dubbingVoices.narratorVoiceId || dubbingVoices.femaleVoiceId || voice.id
+            : dubbingVoices.maleVoiceId;
+
+      const cueProsody = resolveVoiceProsody({
+        voiceGenre: look.voiceGenre,
+        speechRate: look.speechRate,
+        movieTone: script.movieContext?.suggestedTone,
+        preserveExactRate: false,
+        lang,
+        voiceId: targetVoiceId,
+      });
+
+      const res = await ai.synthesizeTts(
+        {
+          text: cue.translatedText.trim() || cue.originalText.trim() || "...",
+          voiceId: targetVoiceId,
+          lang,
+          userVoiceProfiles,
+          rate: cueProsody.effectiveRate,
+          pitch: cueProsody.pitchHz,
+          genre: cueProsody.resolvedGenre,
+        },
+        { signal },
+      );
+      provider = res.provider;
+      if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
+      synthCues.push({
+        index: cue.index,
+        start: cue.start,
+        end: cue.end,
+        audio: res.audio,
+        estimatedSec: res.seconds,
+      });
+    }
+
+    let totalSeconds = 0;
+    if (media.alignDubbingAudioClips) {
+      const aligned = await media.alignDubbingAudioClips({
+        cues: synthCues,
+        outWavAbsPath: resolveSafeStoragePath(narrationRel),
+        aiMock,
+        signal,
+      });
+      totalSeconds = aligned.totalSeconds;
+    } else if (synthCues.length > 0) {
+      await store.writeFile(narrationRel, Buffer.concat(synthCues.map((c) => c.audio)));
+      totalSeconds = synthCues.reduce((sum, c) => sum + c.estimatedSec, 0);
+    }
+
+    const updatedSegments = dubbingCuesToSegments(rawCues);
+    return {
+      script: {
+        ...script,
+        dubbingCues: rawCues,
+        segments: updatedSegments,
+        narrationSeconds: totalSeconds,
+      },
+      seconds: totalSeconds,
+      provider,
+      fallback: fallbackNotice,
+    };
+  }
 
   if (mode === "PRO" && script.recap && script.recap.keep.length > 0) {
     const order =
@@ -283,6 +397,8 @@ async function synthesizeJobNarration(params: {
           {
             text: entry.clip.narration!.trim(),
             voiceId: voice.id,
+            lang,
+            userVoiceProfiles,
             rate: prosody.effectiveRate,
             pitch: prosody.pitchHz,
             genre: prosody.resolvedGenre,
@@ -345,6 +461,8 @@ async function synthesizeJobNarration(params: {
     {
       text: narrationText || "Recap narration.",
       voiceId: voice.id,
+      lang,
+      userVoiceProfiles,
       rate: prosody.effectiveRate,
       pitch: prosody.pitchHz,
       genre: prosody.resolvedGenre,
@@ -378,7 +496,25 @@ export type PipelineDeps = {
     gemini?: string;
     openrouter?: string;
   }>;
+  userVoiceProfilesResolver?: (userId: string) => Promise<UserVoiceProfileRef[]>;
 };
+
+export async function resolveUserVoiceProfilesFromDb(
+  db: typeof defaultPrisma,
+  userId: string,
+): Promise<UserVoiceProfileRef[]> {
+  const model = (db as unknown as {
+    userVoiceProfile?: {
+      findMany?: (args: { where: { userId: string } }) => Promise<UserVoiceProfileRef[]>;
+    };
+  }).userVoiceProfile;
+  if (!model?.findMany) return [];
+  try {
+    return await model.findMany({ where: { userId } });
+  } catch {
+    return [];
+  }
+}
 
 export async function resolveUserKeysFromDb(
   db: typeof defaultPrisma,
@@ -1051,8 +1187,9 @@ export async function runStage(
       const proCanDirectStoryRecap =
         job.mode === "PRO" &&
         (aiMock || hasProDirectLlmKey() || Boolean(opts?.deps?.ai));
+      const directToScriptStage = proCanDirectStoryRecap || job.mode === "DUBBING";
       return {
-        nextStage: proCanDirectStoryRecap ? "recap-script" : "translate",
+        nextStage: directToScriptStage ? "recap-script" : "translate",
         status: "RUNNING",
       };
     }
@@ -1169,13 +1306,103 @@ export async function runStage(
       });
 
       const nextStage: PipelineStage =
-        job.mode === "AI" || job.mode === "PRO" ? "recap-script" : "captions";
+        job.mode === "AI" || job.mode === "PRO" || job.mode === "DUBBING"
+          ? "recap-script"
+          : "captions";
       return { nextStage, status: "RUNNING" };
     }
 
     case "recap-script": {
       const currentScript = (job.script as JobScriptData | null) ?? {};
       const prep = await readJobPrepCache(store, job.id);
+
+      if (job.mode === "DUBBING") {
+        const existingCues =
+          currentScript.dubbingCues && currentScript.dubbingCues.length > 0
+            ? currentScript.dubbingCues
+            : prep?.mode === "DUBBING" &&
+                prep?.lang === job.lang &&
+                prep.script?.dubbingCues &&
+                prep.script.dubbingCues.length > 0
+              ? prep.script.dubbingCues
+              : null;
+
+        if (existingCues) {
+          const syncedSegments = dubbingCuesToSegments(existingCues);
+          const nextScript: JobScriptData = {
+            ...currentScript,
+            ...(prep?.script ?? {}),
+            dubbingCues: existingCues,
+            segments: syncedSegments,
+          };
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              progress: cumulativeProgress("recap-script", 1),
+              script: nextScript as object,
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "recap-script",
+              status: "RUNNING",
+              level: "info",
+              message: `Prepared multi-speaker dubbing dialogue (${existingCues.length} cues)`,
+            },
+          });
+          return { nextStage: "tts", status: "RUNNING" };
+        }
+
+        const sourceSegments = currentScript.sourceSegments ?? currentScript.segments ?? [];
+        const cleanTitle =
+          sanitizeMovieTitle(currentScript.movieTitle || job.sourceName || "") || undefined;
+        let resolvedMovieContext = currentScript.movieContext ?? null;
+        if (!resolvedMovieContext && cleanTitle) {
+          resolvedMovieContext =
+            typeof ai.lookupMovieContext === "function"
+              ? await ai
+                  .lookupMovieContext({ title: cleanTitle }, { signal })
+                  .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"))
+              : inferHeuristicMovieContext(cleanTitle, "heuristic");
+        }
+
+        const dubbingCues = await ai.generateDubbingScript(
+          {
+            segments: sourceSegments,
+            targetLang: job.lang,
+            movieContext: resolvedMovieContext ?? undefined,
+          },
+          { signal },
+        );
+        const syncedSegments = dubbingCuesToSegments(dubbingCues);
+        const nextScript: JobScriptData = {
+          ...currentScript,
+          ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
+          ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
+          sourceSegments,
+          dubbingCues,
+          segments: syncedSegments,
+        };
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            progress: cumulativeProgress("recap-script", 1),
+            script: nextScript as object,
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "recap-script",
+            status: "RUNNING",
+            level: "info",
+            message: `Diarized & translated multi-speaker dubbing script (${dubbingCues.length} cues)`,
+          },
+        });
+        return { nextStage: "tts", status: "RUNNING" };
+      }
+
       if (
         prep?.mode === job.mode &&
         prep?.lang === job.lang &&
@@ -1407,6 +1634,9 @@ export async function runStage(
     case "tts": {
       const currentScript = (job.script as JobScriptData | null) ?? {};
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      const userVoiceProfiles = opts?.deps?.userVoiceProfilesResolver
+        ? await opts.deps.userVoiceProfilesResolver(job.userId)
+        : await resolveUserVoiceProfilesFromDb(db, job.userId);
 
       const ttsOut = await synthesizeJobNarration({
         jobId: job.id,
@@ -1415,6 +1645,7 @@ export async function runStage(
         voiceId: job.voiceId,
         look,
         script: currentScript,
+        userVoiceProfiles,
         ai,
         media,
         store,
@@ -1498,7 +1729,7 @@ export async function runStage(
       const postKitRel = `jobs/${job.id}/postkit.txt`;
       await store.writeFile(postKitRel, postKitText);
 
-      if (job.mode === "SUBTITLE") {
+      if (job.mode === "SUBTITLE" || job.mode === "DUBBING") {
         const hasSourceVideo =
           job.sourceKind !== "AUDIO" &&
           Boolean(job.sourcePath) &&
@@ -1521,7 +1752,10 @@ export async function runStage(
               stage: "captions",
               status: "RUNNING",
               level: "info",
-              message: "Subtitles ready — burning captions & Look onto output video",
+              message:
+                job.mode === "DUBBING"
+                  ? "Multi-speaker dubbing & subtitles ready — rendering dubbed output video"
+                  : "Subtitles ready — burning captions & Look onto output video",
             },
           });
           return { nextStage: "render", status: "RUNNING" };
@@ -1656,7 +1890,17 @@ export async function runStage(
     case "render": {
       const currentScript = (job.script as JobScriptData | null) ?? {};
       const segments = currentScript.segments ?? [];
-      const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      const rawLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      const look: Look =
+        job.mode === "DUBBING"
+          ? {
+              ...rawLook,
+              originalAudio:
+                rawLook.dubbingVoices?.duckOriginalAudio === false ? "mute" : "duck",
+            }
+          : rawLook;
+      const sourceDuckVolume =
+        job.mode === "DUBBING" && look.originalAudio === "duck" ? "0.063" : undefined;
       const dims = resolveEffectiveRenderDimensions(look);
       const posterRel = look.fbPoster?.bgImagePath?.trim() ?? "";
       const posterBgAbsPath =
@@ -1727,9 +1971,22 @@ export async function runStage(
         narrationSeconds: currentScript.narrationSeconds ?? undefined,
         recapClips,
         posterBgAbsPath,
+        sourceDuckVolume,
         aiMock,
         signal,
       });
+
+      if (rendered.clipCutFallback) {
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "render",
+            status: "RUNNING",
+            level: "warn",
+            message: "PRO clip extraction failed — fell back to full timeline render",
+          },
+        });
+      }
 
       const partsRelDir = `jobs/${job.id}/parts`;
       const splitParts = await splitVideoIntoParts({
@@ -1874,7 +2131,16 @@ export async function rerenderJobWithLook(
     throw new ApiError("RERENDER_UNAVAILABLE", check.reason);
   }
 
-  const nextLook = lookSchema.parse(opts.look);
+  const rawNextLook = lookSchema.parse(opts.look);
+  const nextLook: Look =
+    job.mode === "DUBBING"
+      ? {
+          ...rawNextLook,
+          originalAudio: rawNextLook.dubbingVoices?.duckOriginalAudio === false ? "mute" : "duck",
+        }
+      : rawNextLook;
+  const sourceDuckVolume =
+    job.mode === "DUBBING" && nextLook.originalAudio === "duck" ? "0.063" : undefined;
   const nextLang = opts.lang ?? job.lang;
   const nextVoiceId = opts.voiceId ?? job.voiceId;
   const currentScript = (job.script as JobScriptData | null) ?? {};
@@ -1901,7 +2167,7 @@ export async function rerenderJobWithLook(
 
   const hasSavedSource = Boolean(job.sourcePath && (await store.stat(job.sourcePath)));
 
-  if (job.mode === "AI" || job.mode === "PRO") {
+  if (job.mode === "AI" || job.mode === "PRO" || job.mode === "DUBBING") {
     const srcRel = job.sourcePath;
     if (!srcRel || !hasSavedSource) {
       throw new ApiError(
@@ -1928,14 +2194,21 @@ export async function rerenderJobWithLook(
       lang: nextLang,
       voiceId: nextVoiceId,
     });
+    const dubbingVoicesChanged =
+      job.mode === "DUBBING" &&
+      JSON.stringify(prevLook.dubbingVoices) !== JSON.stringify(nextLook.dubbingVoices);
     const needTts =
       nextVoiceId !== job.voiceId ||
       nextLang !== job.lang ||
+      dubbingVoicesChanged ||
       Math.abs(nextProsody.effectiveRate - prevProsody.effectiveRate) > 0.01 ||
       nextProsody.pitchHz !== prevProsody.pitchHz ||
       !(await store.stat(narrationRel));
 
     if (needTts) {
+      const userVoiceProfiles = opts.deps?.userVoiceProfilesResolver
+        ? await opts.deps.userVoiceProfilesResolver(job.userId)
+        : await resolveUserVoiceProfilesFromDb(db, job.userId);
       const ttsOut = await synthesizeJobNarration({
         jobId: job.id,
         mode: job.mode,
@@ -1943,6 +2216,7 @@ export async function rerenderJobWithLook(
         voiceId: nextVoiceId ?? null,
         look: nextLook,
         script: currentScript,
+        userVoiceProfiles,
         ai,
         media: opts.deps?.media ?? defaultMediaTools,
         store,
@@ -2030,7 +2304,7 @@ export async function rerenderJobWithLook(
     }),
   );
 
-  if (job.mode === "AI" || job.mode === "PRO" || hasSavedSource) {
+  if (job.mode === "AI" || job.mode === "PRO" || job.mode === "DUBBING" || hasSavedSource) {
     const srcRel = job.sourcePath!;
     const narrationRel = `jobs/${job.id}/narration.wav`;
     const hasNarration = Boolean(await store.stat(narrationRel));
@@ -2052,6 +2326,7 @@ export async function rerenderJobWithLook(
       narrationSeconds: updatedScript.narrationSeconds ?? undefined,
       recapClips,
       posterBgAbsPath: nextPosterBgAbsPath,
+      sourceDuckVolume,
       aiMock,
     });
 

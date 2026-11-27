@@ -161,6 +161,17 @@ export type MockUserMediaCookie = {
   updatedAt: Date;
 };
 
+export type MockUserVoiceProfile = {
+  id: string;
+  userId: string;
+  name: string;
+  gender: string;
+  provider: string;
+  externalVoiceId: string;
+  sampleAudioUrl: string | null;
+  createdAt: Date;
+};
+
 function matchesJobWhere(
   job: MockJob,
   where?: {
@@ -320,6 +331,7 @@ export function createMockPrisma() {
   const funnelEvents: MockFunnelEvent[] = [];
   const userKeys = new Map<string, MockUserKey>();
   const userMediaCookies = new Map<string, MockUserMediaCookie>();
+  const userVoiceProfiles = new Map<string, MockUserVoiceProfile>();
 
   const prisma = {
     __store: {
@@ -334,6 +346,7 @@ export function createMockPrisma() {
       funnelEvents,
       userKeys,
       userMediaCookies,
+      userVoiceProfiles,
     },
     __reset() {
       users.clear();
@@ -352,6 +365,7 @@ export function createMockPrisma() {
       funnelEvents.length = 0;
       userKeys.clear();
       userMediaCookies.clear();
+      userVoiceProfiles.clear();
     },
     async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
       return fn(prisma);
@@ -1201,6 +1215,87 @@ export function createMockPrisma() {
           if (where?.userId && row.userId !== where.userId) continue;
           if (where?.platform && row.platform !== where.platform) continue;
           userMediaCookies.delete(k);
+          count += 1;
+        }
+        return { count };
+      },
+    },
+    userVoiceProfile: {
+      async findUnique({ where }: { where: { id: string } }) {
+        return userVoiceProfiles.get(where.id) ?? null;
+      },
+      async findFirst({ where }: { where: { id?: string; userId?: string } }) {
+        for (const row of userVoiceProfiles.values()) {
+          if (where.id && row.id !== where.id) continue;
+          if (where.userId && row.userId !== where.userId) continue;
+          return row;
+        }
+        return null;
+      },
+      async findMany({
+        where,
+        orderBy,
+      }: {
+        where?: { userId?: string; gender?: string; provider?: string };
+        orderBy?: { createdAt?: "asc" | "desc" };
+      } = {}) {
+        const list = [...userVoiceProfiles.values()].filter((p) => {
+          if (where?.userId && p.userId !== where.userId) return false;
+          if (where?.gender && p.gender !== where.gender) return false;
+          if (where?.provider && p.provider !== where.provider) return false;
+          return true;
+        });
+        if (orderBy?.createdAt) {
+          list.sort((a, b) =>
+            orderBy.createdAt === "asc"
+              ? a.createdAt.getTime() - b.createdAt.getTime()
+              : b.createdAt.getTime() - a.createdAt.getTime(),
+          );
+        }
+        return list;
+      },
+      async create({
+        data,
+      }: {
+        data: {
+          id?: string;
+          userId: string;
+          name: string;
+          gender: string;
+          provider: string;
+          externalVoiceId: string;
+          sampleAudioUrl?: string | null;
+        };
+      }) {
+        const row: MockUserVoiceProfile = {
+          id: data.id ?? randomUUID(),
+          userId: data.userId,
+          name: data.name,
+          gender: data.gender,
+          provider: data.provider,
+          externalVoiceId: data.externalVoiceId,
+          sampleAudioUrl: data.sampleAudioUrl ?? null,
+          createdAt: new Date(),
+        };
+        userVoiceProfiles.set(row.id, row);
+        return row;
+      },
+      async delete({ where }: { where: { id: string } }) {
+        const existing = userVoiceProfiles.get(where.id);
+        if (!existing) throw new Error("UserVoiceProfile not found");
+        userVoiceProfiles.delete(where.id);
+        return existing;
+      },
+      async deleteMany({
+        where,
+      }: {
+        where?: { id?: string; userId?: string };
+      } = {}) {
+        let count = 0;
+        for (const [k, row] of userVoiceProfiles) {
+          if (where?.id && row.id !== where.id) continue;
+          if (where?.userId && row.userId !== where.userId) continue;
+          userVoiceProfiles.delete(k);
           count += 1;
         }
         return { count };

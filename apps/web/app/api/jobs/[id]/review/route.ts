@@ -7,8 +7,11 @@ import {
   analyzeDurationMismatch,
   applyCharacterReplacements,
   assertValidTransition,
+  dubbingCueSchema,
+  dubbingCuesToSegments,
   estimateSpeechDurationSeconds,
   remapSegmentsToRecapTimeline,
+  type DubbingCue,
   type RecapPlan,
   type TranscriptSegment,
 } from "@alice/core/pipeline";
@@ -55,6 +58,7 @@ const reviewSchema = z.object({
     )
     .max(5000)
     .optional(),
+  dubbingCues: z.array(dubbingCueSchema).max(5000).optional(),
   action: z.enum(["save", "approve"]).default("approve"),
 });
 
@@ -115,13 +119,24 @@ export async function POST(
 
     let nextSegments: TranscriptSegment[] = (currentScript.segments ?? []).map((s) => ({ ...s }));
     const sourceSegments: TranscriptSegment[] = currentScript.sourceSegments ?? nextSegments;
+    let nextDubbingCues: DubbingCue[] | undefined = Array.isArray(currentScript.dubbingCues)
+      ? currentScript.dubbingCues.map((c) => ({ ...c }))
+      : undefined;
 
-    if (body.segments && body.segments.length > 0) {
+    if (body.dubbingCues && body.dubbingCues.length > 0) {
+      nextDubbingCues = body.dubbingCues.map((c, idx) => ({ ...c, index: idx }));
+      nextSegments = dubbingCuesToSegments(nextDubbingCues);
+    }
+
+    if (body.segments && body.segments.length > 0 && !(body.dubbingCues && body.dubbingCues.length > 0)) {
       for (const s of body.segments) {
         const target = nextSegments[s.index];
         if (target) {
           target.translated = s.text;
           if (!target.text) target.text = s.text;
+        }
+        if (nextDubbingCues?.[s.index]) {
+          nextDubbingCues[s.index]!.translatedText = s.text;
         }
       }
     }
@@ -134,6 +149,12 @@ export async function POST(
           ? { translated: applyCharacterReplacements(seg.translated, replacements) }
           : {}),
       }));
+      if (nextDubbingCues) {
+        nextDubbingCues = nextDubbingCues.map((cue) => ({
+          ...cue,
+          translatedText: applyCharacterReplacements(cue.translatedText, replacements),
+        }));
+      }
     }
 
     // For PRO beats edited without manual cue overrides, re-sync narration segments cleanly
@@ -196,6 +217,7 @@ export async function POST(
     const nextScript: JobScriptData = {
       ...currentScript,
       segments: nextSegments,
+      ...(nextDubbingCues ? { dubbingCues: nextDubbingCues } : {}),
       ...(nextPlan ? { recap: nextPlan } : {}),
       reviewed: body.action === "approve",
     };
@@ -214,6 +236,7 @@ export async function POST(
           job: toPublicJob(saved),
           segments: nextSegments,
           recap: nextPlan ?? null,
+          dubbingCues: nextDubbingCues ?? [],
           movieContext: nextScript.movieContext ?? null,
           reviewSummary: {
             reviewed: false,
@@ -274,6 +297,7 @@ export async function POST(
         job: toPublicJob(updated),
         segments: nextSegments,
         recap: nextPlan ?? null,
+        dubbingCues: nextDubbingCues ?? [],
         movieContext: nextScript.movieContext ?? null,
         reviewSummary: {
           reviewed: true,

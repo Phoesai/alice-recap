@@ -6,7 +6,8 @@ import {
   resolveVoiceProsody,
   VOICE_GENRE_PROFILES,
 } from "@alice/core/render";
-import { createAiRegistry } from "@alice/ai";
+import { createAiRegistry, type UserVoiceProfileRef } from "@alice/ai";
+import { prisma } from "@alice/db";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -15,7 +16,7 @@ import { jsonError, parseJson } from "@/lib/http";
 export const dynamic = "force-dynamic";
 
 const previewSchema = z.object({
-  voiceId: z.string().trim().min(1).max(80),
+  voiceId: z.string().trim().min(1).max(120),
   lang: z.enum(["my", "en"]).optional(),
   text: z.string().trim().min(1).max(300).optional(),
   rate: z.number().min(0.5).max(2).optional(),
@@ -27,27 +28,43 @@ const previewSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    await requireAuth(request);
+    const ctx = await requireAuth(request);
     const body = await parseJson(request, previewSchema);
 
-    const voice = resolveVoiceConfig(body.voiceId, body.lang ?? "my");
+    let userVoiceProfiles: UserVoiceProfileRef[] = [];
+    if (typeof (prisma as { userVoiceProfile?: { findMany?: unknown } }).userVoiceProfile?.findMany === "function") {
+      userVoiceProfiles = await prisma.userVoiceProfile
+        .findMany({ where: { userId: ctx.user.id } })
+        .catch(() => []);
+    }
+
+    const matchedProfile = userVoiceProfiles.find(
+      (p) => p.id === body.voiceId || p.externalVoiceId === body.voiceId,
+    );
+    const targetVoiceForCatalog =
+      matchedProfile && matchedProfile.provider === "edge"
+        ? matchedProfile.externalVoiceId
+        : body.voiceId;
+    const voice = resolveVoiceConfig(targetVoiceForCatalog, body.lang ?? "my");
     const prosody = resolveVoiceProsody({
       voiceGenre: body.voiceGenre,
       speechRate: body.speechRate ?? body.rate,
       movieTone: body.movieTone,
-      lang: voice.lang,
-      voiceId: voice.id,
+      lang: body.lang ?? voice.lang,
+      voiceId: matchedProfile ? matchedProfile.externalVoiceId : voice.id,
     });
     const genreScript =
       body.voiceGenre && body.voiceGenre !== "auto"
-        ? VOICE_GENRE_PROFILES[prosody.resolvedGenre].previewText[voice.lang]
+        ? VOICE_GENRE_PROFILES[prosody.resolvedGenre].previewText[body.lang ?? voice.lang]
         : undefined;
     const sampleText = body.text || genreScript || voice.previewText;
     const ai = createAiRegistry({ aiMock: env().AI_MOCK });
 
     const tts = await ai.synthesizeTts({
       text: sampleText,
-      voiceId: voice.id,
+      voiceId: matchedProfile ? matchedProfile.id : voice.id,
+      userVoiceProfiles,
+      lang: body.lang ?? voice.lang,
       rate: prosody.effectiveRate,
       pitch: prosody.pitchHz,
       genre: prosody.resolvedGenre,

@@ -346,7 +346,7 @@ export function canRerenderJob(job: {
   if (!script || !Array.isArray(script.segments) || script.segments.length === 0) {
     return { ok: false, reason: "No cached transcript segments available." };
   }
-  if ((job.mode === "AI" || job.mode === "PRO") && !job.sourcePath) {
+  if ((job.mode === "AI" || job.mode === "PRO" || job.mode === "DUBBING") && !job.sourcePath) {
     return { ok: false, reason: "No cached source video available for re-render." };
   }
   return { ok: true };

@@ -72,6 +72,7 @@ export async function GET(
         job: toPublicJob(job),
         segments,
         recap: script?.recap ?? null,
+        dubbingCues: Array.isArray(script?.dubbingCues) ? script.dubbingCues : [],
         movieContext: script?.movieContext ?? null,
         reviewSummary: {
           reviewed: Boolean(script?.reviewed),

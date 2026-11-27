@@ -57,7 +57,7 @@ export type ResumableUploadParams = {
   /** Actual bytes to upload (audio-only blob or full video file). */
   payload: Blob;
   createPayload: {
-    mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+    mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
     sourceKind: "VIDEO" | "AUDIO";
     sourceName: string;
     sourceSeconds?: number;
@@ -65,6 +65,8 @@ export type ResumableUploadParams = {
     voiceId?: string;
     fontId?: string;
     look?: Look;
+    dubbingVoices?: Look["dubbingVoices"];
+    dubbingCues?: unknown[];
   };
   chunkSize?: number;
   onProgress?: (progress: UploadProgress) => void;

@@ -3,7 +3,7 @@
  * 1 credit = 1 minute. SUBTITLE costs half. Minimum 1 credit.
  * ADMIN accounts bypass all credit, daily quota, concurrency, plan-lock, and length caps.
  */
-export type JobMode = "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+export type JobMode = "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
 
 export const DEFAULT_ADMIN_EMAILS = [
   "starex9848@gmail.com",
@@ -38,6 +38,7 @@ export const MODE_MULTIPLIER: Record<JobMode, number> = {
   PRO: 1,
   SUBTITLE: 0.5,
   MANUAL: 0,
+  DUBBING: 1,
 };
 
 /** Credits for a job of `sourceSeconds`, rounded up, never below 1 (except MANUAL). */

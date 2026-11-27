@@ -77,6 +77,15 @@ export const fbPosterSchema = z.object({
   clipGrade: z.enum(CLIP_GRADES).default("natural"),
 });
 
+export const dubbingVoicesSchema = z.object({
+  maleVoiceId: z.string().trim().min(1).max(120).default("my-MM-ThihaNeural"),
+  femaleVoiceId: z.string().trim().min(1).max(120).default("my-MM-NilarNeural"),
+  narratorVoiceId: z.string().trim().min(1).max(120).optional(),
+  duckOriginalAudio: z.boolean().default(true),
+});
+
+export type DubbingVoicesConfig = z.infer<typeof dubbingVoicesSchema>;
+
 export const lookSchema = z.object({
   layout: z.enum(RECAP_LAYOUTS).default("standard"),
   frameBg: z.enum(FRAME_BGS).default("crop"),
@@ -115,6 +124,7 @@ export const lookSchema = z.object({
   introText: z.string().max(120).default(""),
   outroText: z.string().max(120).default(""),
   originalAudio: z.enum(ORIGINAL_AUDIO).default("duck"),
+  dubbingVoices: dubbingVoicesSchema.default({}),
   quality: z.enum(QUALITIES).default("720p"),
   watermark: z.boolean().default(true),
 });

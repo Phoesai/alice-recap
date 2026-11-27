@@ -21,6 +21,15 @@ type KeysState = {
   openrouter: KeyEntry;
 };
 
+type VoiceProfileItem = {
+  id: string;
+  name: string;
+  gender: "MALE" | "FEMALE" | "NEUTRAL";
+  provider: "edge" | "elevenlabs" | "fish-audio" | "custom";
+  externalVoiceId: string;
+  sampleAudioUrl?: string | null;
+};
+
 const PROVIDERS = ["groq", "assemblyai", "gemini", "openrouter"] as const;
 
 export function SettingsPanel({ locale }: { locale: Locale }) {
@@ -45,7 +54,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
     chatId: string;
     username?: string;
     firstName?: string;
-    mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+    mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
     lang: "my" | "en";
   } | null>(null);
   const [tgBotUsername, setTgBotUsername] = useState<string | null>(null);
@@ -56,6 +65,13 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
   } | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
 
+  const [voiceProfiles, setVoiceProfiles] = useState<VoiceProfileItem[]>([]);
+  const [vpName, setVpName] = useState("");
+  const [vpGender, setVpGender] = useState<"MALE" | "FEMALE" | "NEUTRAL">("FEMALE");
+  const [vpProvider, setVpProvider] = useState<"edge" | "elevenlabs" | "fish-audio" | "custom">("edge");
+  const [vpExternalId, setVpExternalId] = useState("");
+  const [vpBusy, setVpBusy] = useState(false);
+
   const errMsg = useCallback(
     (code: string, fallback: string) => {
       const m = translate(locale, `errors.${code}`);
@@ -65,7 +81,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
   );
 
   const load = useCallback(async () => {
-    const [kRes, pRes, tgRes] = await Promise.all([
+    const [kRes, pRes, tgRes, vpRes] = await Promise.all([
       apiFetch<{ keys: KeysState }>("/api/keys"),
       apiFetch<{
         prefs: { locale: Locale; font: string; voice: string; quality: "720p" | "1080p" };
@@ -75,12 +91,13 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
           chatId: string;
           username?: string;
           firstName?: string;
-          mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+          mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
           lang: "my" | "en";
         } | null;
         botUsername: string | null;
         configured: boolean;
       }>("/api/telegram/link"),
+      apiFetch<{ voiceProfiles: VoiceProfileItem[] }>("/api/voices/profiles"),
     ]);
     if (kRes.ok) setKeys(kRes.data.keys);
     if (pRes.ok) {
@@ -93,6 +110,9 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
       setTgState(tgRes.data.telegram);
       setTgBotUsername(tgRes.data.botUsername);
       setTgConfigured(tgRes.data.configured);
+    }
+    if (vpRes.ok) {
+      setVoiceProfiles(vpRes.data.voiceProfiles);
     }
   }, []);
 
@@ -172,6 +192,47 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
     document.cookie = `${LOCALE_COOKIE}=${prefLocale}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
     setInfoText(t["settings.prefsSaved"]);
     router.refresh();
+  }
+
+  async function handleCreateVoiceProfile(e: FormEvent) {
+    e.preventDefault();
+    if (!vpName.trim() || !vpExternalId.trim() || vpBusy) return;
+    setErrorText(null);
+    setInfoText(null);
+    setVpBusy(true);
+    const res = await apiFetch<{ voiceProfile: VoiceProfileItem }>("/api/voices/profiles", {
+      method: "POST",
+      body: JSON.stringify({
+        name: vpName.trim(),
+        gender: vpGender,
+        provider: vpProvider,
+        externalVoiceId: vpExternalId.trim(),
+      }),
+    });
+    setVpBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setVpName("");
+    setVpExternalId("");
+    setInfoText(`${t["studio.voiceProfiles.customBadge"]}: ${res.data.voiceProfile.name}`);
+    await load();
+  }
+
+  async function handleDeleteVoiceProfile(profileId: string) {
+    setErrorText(null);
+    setInfoText(null);
+    setVpBusy(true);
+    const res = await apiFetch(`/api/voices/profiles/${encodeURIComponent(profileId)}`, {
+      method: "DELETE",
+    });
+    setVpBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    await load();
   }
 
   async function handleGenerateTgToken() {
@@ -394,6 +455,90 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
         </form>
       </section>
 
+      <section id="voice-profiles" className="studio-card space-y-4 p-6">
+        <div>
+          <h2 className="text-base font-semibold">{t["studio.voiceProfiles.savedGroup"]}</h2>
+          <p className="mt-0.5 text-xs text-white/55">
+            {t["studio.voiceProfiles.customBadge"]} (Edge / ElevenLabs / Fish Audio / Custom)
+          </p>
+        </div>
+
+        <form onSubmit={(e) => void handleCreateVoiceProfile(e)} className="grid gap-3 sm:grid-cols-4">
+          <input
+            type="text"
+            required
+            maxLength={80}
+            value={vpName}
+            onChange={(e) => setVpName(e.target.value)}
+            placeholder="Profile Name (e.g. Heroine)"
+            className="studio-input text-xs"
+          />
+          <select
+            value={vpGender}
+            onChange={(e) => setVpGender(e.target.value as typeof vpGender)}
+            className="studio-input text-xs"
+          >
+            <option value="FEMALE">FEMALE</option>
+            <option value="MALE">MALE</option>
+            <option value="NEUTRAL">NEUTRAL</option>
+          </select>
+          <select
+            value={vpProvider}
+            onChange={(e) => setVpProvider(e.target.value as typeof vpProvider)}
+            className="studio-input text-xs"
+          >
+            <option value="edge">Edge Neural</option>
+            <option value="elevenlabs">ElevenLabs</option>
+            <option value="fish-audio">Fish Audio</option>
+            <option value="custom">Custom Clone</option>
+          </select>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              required
+              maxLength={160}
+              value={vpExternalId}
+              onChange={(e) => setVpExternalId(e.target.value)}
+              placeholder="Voice ID / Model ID"
+              className="studio-input flex-1 text-xs"
+            />
+            <button type="submit" disabled={vpBusy} className="studio-btn-primary shrink-0 !px-3 !text-xs">
+              +
+            </button>
+          </div>
+        </form>
+
+        {voiceProfiles.length > 0 ? (
+          <div className="space-y-2">
+            {voiceProfiles.map((vp) => (
+              <div
+                key={vp.id}
+                className="studio-subcard flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-white">{vp.name}</span>
+                  <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-white/75">
+                    {vp.gender}
+                  </span>
+                  <span className="rounded bg-violet-500/20 px-2 py-0.5 text-[10px] text-violet-200">
+                    {vp.provider}
+                  </span>
+                  <span className="font-mono text-[11px] text-white/50">{vp.externalVoiceId}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={vpBusy}
+                  onClick={() => void handleDeleteVoiceProfile(vp.id)}
+                  className="rounded-lg border border-rose-500/35 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                >
+                  {t["common.delete"]}
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+
       <section id="telegram" className="studio-card space-y-4 p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -435,6 +580,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
                 >
                   <option value="PRO">PRO</option>
                   <option value="AI">AI</option>
+                  <option value="DUBBING">DUBBING</option>
                   <option value="SUBTITLE">SUBTITLE</option>
                   <option value="MANUAL">MANUAL</option>
                 </select>

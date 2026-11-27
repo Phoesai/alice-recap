@@ -9,10 +9,12 @@ import {
 import { isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import {
+  dubbingCuesToSegments,
   estimateSpeechDurationSeconds,
   remapSegmentsToRecapTimeline,
   sanitizeMovieTitle,
   segmentsToSrt,
+  type DubbingCue,
   type MovieContext,
 } from "@alice/core/pipeline";
 import { prisma } from "@alice/db";
@@ -23,7 +25,7 @@ import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
 import { randomToken } from "@/lib/session";
 import { resolveSafeStoragePath } from "@/lib/storage";
 
-export type SourcePrepMode = "MANUAL" | "SUBTITLE" | "AI" | "PRO";
+export type SourcePrepMode = "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
 export type SourcePrepStatus = "IDLE" | "RUNNING" | "READY" | "FAILED";
 export type SourcePrepStage = "probe" | "extract" | "transcribe" | "translate" | "recap-script";
 
@@ -41,6 +43,8 @@ export type SourcePrepManifest = {
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
   lineCount: number;
+  clipCount?: number;
+  dubbingCues?: DubbingCue[] | null;
   sampleCaption: string | null;
   hasSrt: boolean;
   script?: JobScriptData;
@@ -211,6 +215,13 @@ export async function readSourcePrepSrt(
 
 export function toPublicPrep(m: SourcePrepManifest | null) {
   if (!m) return null;
+  const clipCount =
+    typeof m.clipCount === "number"
+      ? m.clipCount
+      : Array.isArray(m.script?.recap?.keep)
+        ? m.script.recap.keep.length
+        : 0;
+  const dubbingCues = m.dubbingCues ?? m.script?.dubbingCues ?? null;
   return {
     sourceId: m.sourceId,
     mode: m.mode,
@@ -224,6 +235,8 @@ export function toPublicPrep(m: SourcePrepManifest | null) {
     movieTitle: m.movieTitle ?? m.script?.movieTitle ?? null,
     movieContext: m.movieContext ?? m.script?.movieContext ?? null,
     lineCount: m.lineCount,
+    clipCount,
+    dubbingCues,
     sampleCaption: m.sampleCaption,
     hasSrt: m.hasSrt,
     errorCode: m.errorCode,
@@ -551,10 +564,11 @@ async function startSourcePrepInner(opts: {
         state.movieTitle = cleanTitle;
       }
 
-      // 4. Translate (unless PRO direct Gemini/OpenRouter story recap skips separate translate)
+      // 4. Translate (PRO direct story recap and DUBBING single-pass diarization+translation skip separate translate)
       const proCanDirect = opts.mode === "PRO" && (aiMock || hasProDirectLlmKey());
+      const skipGenericTranslate = proCanDirect || opts.mode === "DUBBING";
 
-      if (!proCanDirect) {
+      if (!skipGenericTranslate) {
         await saveProgress({ stage: "translate" });
         const trRes = await ai.translate(
           {
@@ -581,7 +595,39 @@ async function startSourcePrepInner(opts: {
         }
       }
 
-      // 5. Recap script planning for AI / PRO
+      // 5. Dubbing diarization & dialogue translation (DUBBING mode)
+      if (opts.mode === "DUBBING") {
+        await saveProgress({ stage: "recap-script" });
+        const dubbingCues = await ai.generateDubbingScript(
+          {
+            segments: stt.segments,
+            targetLang: opts.lang,
+            movieContext: resolvedMovieContext ?? undefined,
+          },
+          { signal },
+        );
+        if (signal.aborted) return;
+
+        const dubbedSegs = dubbingCuesToSegments(dubbingCues);
+        script = {
+          sourceLanguage: stt.language,
+          ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
+          ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
+          sourceSegments: stt.segments,
+          dubbingCues,
+          segments: dubbedSegs,
+        };
+        state.dubbingCues = dubbingCues;
+
+        if (paths.srtAbs) {
+          const dubSrt = segmentsToSrt(dubbedSegs, opts.lang);
+          await fs.writeFile(paths.srtAbs, dubSrt, "utf8");
+          state.hasSrt = true;
+        }
+        state.completedStages = ["probe", "extract", "transcribe", "recap-script"];
+      }
+
+      // 6. Recap script planning for AI / PRO
       if (opts.mode === "AI" || opts.mode === "PRO") {
         await saveProgress({ stage: "recap-script" });
         const isPro = opts.mode === "PRO";
@@ -629,6 +675,7 @@ async function startSourcePrepInner(opts: {
         if (signal.aborted) return;
 
         script = { ...script, recap: planRes };
+        state.clipCount = planRes.keep.length;
         if (isPro) {
           const recapSegs = remapSegmentsToRecapTimeline(planRes, sourceSegments, opts.lang);
           planRes.narrationSegments = recapSegs;
@@ -706,7 +753,7 @@ export async function copySourcePrepToJob(opts: {
   srtPath: string | null;
   script: JobScriptData | null;
 }> {
-  const mode = (["MANUAL", "SUBTITLE", "AI", "PRO"].includes(opts.mode)
+  const mode = (["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"].includes(opts.mode)
     ? opts.mode
     : "MANUAL") as SourcePrepMode;
   const lang = opts.lang === "en" ? "en" : "my";

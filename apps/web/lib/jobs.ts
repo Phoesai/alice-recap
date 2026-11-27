@@ -8,7 +8,7 @@ export type PublicSplitPart = {
 
 export type PublicJob = {
   id: string;
-  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
   status: string;
   stage: string | null;
   progress: number;
@@ -30,6 +30,7 @@ export type PublicJob = {
   engine: string | null;
   renderPath: string | null;
   outputSeconds: number | null;
+  clipCount: number;
   splitParts: PublicSplitPart[];
   hasSrt: boolean;
   hasVideo: boolean;
@@ -40,6 +41,12 @@ export type PublicJob = {
   startedAt: Date | null;
   finishedAt: Date | null;
 };
+
+function extractClipCount(script: unknown): number {
+  if (!script || typeof script !== "object") return 0;
+  const keep = (script as { recap?: { keep?: unknown } }).recap?.keep;
+  return Array.isArray(keep) ? keep.length : 0;
+}
 
 function extractPublicSplitParts(script: unknown): PublicSplitPart[] {
   if (!script || typeof script !== "object") return [];
@@ -59,7 +66,7 @@ function extractPublicSplitParts(script: unknown): PublicSplitPart[] {
 
 export function toPublicJob(job: {
   id: string;
-  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL";
+  mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
   status: string;
   stage: string | null;
   progress: number;
@@ -115,6 +122,7 @@ export function toPublicJob(job: {
     engine: job.engine,
     renderPath: job.renderPath,
     outputSeconds: job.outputSeconds,
+    clipCount: extractClipCount(job.script),
     splitParts: extractPublicSplitParts(job.script),
     hasSrt: Boolean(job.srtPath),
     hasVideo: Boolean(job.outputPath),

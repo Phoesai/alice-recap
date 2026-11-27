@@ -14,7 +14,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const prepareSchema = z.object({
-  mode: z.enum(["MANUAL", "SUBTITLE", "AI", "PRO"]),
+  mode: z.enum(["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"]),
   lang: z.enum(["my", "en"]).default("my"),
   movieTitle: z.string().trim().max(255).optional(),
   retry: z.boolean().optional(),

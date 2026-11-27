@@ -5,8 +5,13 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
-import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
-import { movieContextSchema, sanitizeMovieTitle } from "@alice/core/pipeline";
+import { DEFAULT_LOOK, dubbingVoicesSchema, lookSchema } from "@alice/core/look";
+import {
+  dubbingCueSchema,
+  dubbingCuesToSegments,
+  movieContextSchema,
+  sanitizeMovieTitle,
+} from "@alice/core/pipeline";
 import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
 import { resolvePlatformEnvCookies, resolveShortMediaUrl } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
@@ -30,7 +35,7 @@ import { resolveSafeStoragePath } from "@/lib/storage";
 export const dynamic = "force-dynamic";
 
 const createJobSchema = z.object({
-  mode: z.enum(["AI", "PRO", "SUBTITLE", "MANUAL"]),
+  mode: z.enum(["AI", "PRO", "SUBTITLE", "MANUAL", "DUBBING"]),
   sourceKind: z.enum(["VIDEO", "AUDIO", "LINK"]),
   sourceName: z.string().trim().min(1).max(255).optional(),
   sourceSize: z.number().int().positive().optional(),
@@ -39,9 +44,11 @@ const createJobSchema = z.object({
   preparedSourceId: z.string().regex(LINK_SOURCE_ID_RE).optional(),
   lang: z.enum(["my", "en"]).default("my"),
   sourceLang: z.string().trim().min(2).max(16).optional(),
-  voiceId: z.string().trim().max(64).optional(),
+  voiceId: z.string().trim().max(120).optional(),
   fontId: z.string().trim().max(64).optional(),
   look: lookSchema.optional(),
+  dubbingVoices: dubbingVoicesSchema.optional(),
+  dubbingCues: z.array(dubbingCueSchema).max(5000).optional(),
   movieTitle: z.string().trim().max(255).optional(),
   movieContext: movieContextSchema.optional(),
 });
@@ -222,11 +229,25 @@ export async function POST(request: NextRequest) {
       const cleanMovieTitle = body.movieTitle
         ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
         : undefined;
+      const resolvedLook = lookSchema.parse({
+        ...(body.look ?? DEFAULT_LOOK),
+        ...(body.dubbingVoices ? { dubbingVoices: body.dubbingVoices } : {}),
+      });
+      const initialDubbingCues =
+        body.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
+          ? body.dubbingCues
+          : undefined;
       const initialScriptData =
-        cleanMovieTitle || body.movieContext
+        cleanMovieTitle || body.movieContext || initialDubbingCues
           ? {
               ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
               ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+              ...(initialDubbingCues
+                ? {
+                    dubbingCues: initialDubbingCues,
+                    segments: dubbingCuesToSegments(initialDubbingCues),
+                  }
+                : {}),
             }
           : undefined;
 
@@ -253,7 +274,7 @@ export async function POST(request: NextRequest) {
           lang: body.lang ?? "my",
           voiceId: body.voiceId ?? null,
           fontId: body.fontId ?? null,
-          look: (body.look ?? DEFAULT_LOOK) as object,
+          look: resolvedLook as object,
           ...(initialScriptData ? { script: initialScriptData as object } : {}),
           creditsHeld: cost,
           creditsCharged: 0,
@@ -314,11 +335,19 @@ export async function POST(request: NextRequest) {
         const cleanMovieTitle = body.movieTitle
           ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
           : undefined;
+        const overriddenDubbing =
+          job.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
+            ? {
+                dubbingCues: body.dubbingCues,
+                segments: dubbingCuesToSegments(body.dubbingCues),
+              }
+            : {};
         const mergedScript = copied.script
           ? {
               ...copied.script,
               ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
               ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+              ...overriddenDubbing,
             }
           : undefined;
         await prisma.job.update({

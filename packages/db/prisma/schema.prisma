@@ -18,6 +18,7 @@ enum JobMode {
   PRO
   SUBTITLE
   MANUAL
+  DUBBING
 }
 
 enum JobStatus {
@@ -93,8 +94,9 @@ model User {
   jobs         Job[]
   ledger       LedgerEntry[]
   orders       Order[]
-  keys         UserKey[]
-  mediaCookies UserMediaCookie[]
+  keys          UserKey[]
+  mediaCookies  UserMediaCookie[]
+  voiceProfiles UserVoiceProfile[]
 
   @@index([planId])
   @@index([role])
@@ -262,6 +264,20 @@ model UserMediaCookie {
 
   @@unique([userId, platform])
   @@index([userId])
+}
+
+model UserVoiceProfile {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  gender          String
+  provider        String
+  externalVoiceId String
+  sampleAudioUrl  String?
+  createdAt       DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model Setting {

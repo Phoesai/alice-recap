@@ -42,6 +42,14 @@ export default async function HomePage() {
       desc: t["studio.modeDesc.PRO"],
     },
     {
+      id: "DUBBING",
+      badge: "1 credit / min",
+      accent: "from-violet-500/20 to-indigo-500/5 border-violet-500/30",
+      icon: IconMic,
+      iconColor: "text-violet-400",
+      desc: t["studio.modeDesc.DUBBING"],
+    },
+    {
       id: "SUBTITLE",
       badge: "0.5 credit / min",
       accent: "from-sky-500/20 to-cyan-500/5 border-sky-500/30",
@@ -156,7 +164,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 4 Modes Bento */}
+      {/* 5 Modes Bento */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">
@@ -166,7 +174,7 @@ export default async function HomePage() {
             {t["auth.signup"]} →
           </a>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {modeCards.map((m) => {
             const Icon = m.icon;
             return (

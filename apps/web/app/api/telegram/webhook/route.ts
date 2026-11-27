@@ -79,7 +79,7 @@ function helpText(appUrl: string): string {
     ``,
     `<b>Commands:</b>`,
     `• /status — Credit လက်ကျန်နှင့် နောက်ဆုံးအလုပ်များ`,
-    `• /mode PRO | AI | SUBTITLE — Default mode ပြောင်းရန်`,
+    `• /mode PRO | AI | DUBBING | SUBTITLE — Default mode ပြောင်းရန်`,
     `• /lang my | en — ထွက်မည့် ဘာသာ ပြောင်းရန်`,
   ].join("\n");
 }
@@ -324,7 +324,13 @@ export async function POST(request: NextRequest) {
 
     if (text.startsWith("/mode ")) {
       const modeArg = text.slice(6).trim().toUpperCase();
-      if (modeArg === "AI" || modeArg === "PRO" || modeArg === "SUBTITLE" || modeArg === "MANUAL") {
+      if (
+        modeArg === "AI" ||
+        modeArg === "PRO" ||
+        modeArg === "DUBBING" ||
+        modeArg === "SUBTITLE" ||
+        modeArg === "MANUAL"
+      ) {
         await updateTelegramPreferences(linked.user.id, { mode: modeArg });
         await sendTelegramMessage({
           chatId,
@@ -332,7 +338,10 @@ export async function POST(request: NextRequest) {
         });
         return NextResponse.json({ ok: true, command: "mode", mode: modeArg }, { status: 200 });
       }
-      await sendTelegramMessage({ chatId, text: "Usage: <code>/mode PRO</code> (AI | PRO | SUBTITLE | MANUAL)" });
+      await sendTelegramMessage({
+        chatId,
+        text: "Usage: <code>/mode PRO</code> (AI | PRO | DUBBING | SUBTITLE | MANUAL)",
+      });
       return NextResponse.json({ ok: true }, { status: 200 });
     }
 
