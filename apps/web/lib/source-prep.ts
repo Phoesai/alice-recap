@@ -111,9 +111,28 @@ function prepPaths(userId: string, sourceId: string, mode?: SourcePrepMode, lang
 
 async function writeJsonAtomic(absPath: string, data: unknown): Promise<void> {
   await fs.mkdir(path.dirname(absPath), { recursive: true });
+  const payload = JSON.stringify(data);
   const tmp = `${absPath}.${randomToken(4)}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(data), "utf8");
-  await fs.rename(tmp, absPath);
+  await fs.writeFile(tmp, payload, "utf8");
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await fs.rename(tmp, absPath);
+      return;
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
+        continue;
+      }
+      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+        await fs.writeFile(absPath, payload, "utf8");
+        await fs.rm(tmp, { force: true }).catch(() => {});
+        return;
+      }
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
 }
 
 async function readJsonSafe<T>(absPath: string | null): Promise<T | null> {

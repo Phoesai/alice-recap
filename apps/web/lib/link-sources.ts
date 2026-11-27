@@ -108,9 +108,28 @@ export function sourceRelPaths(userId: string, sourceId: string) {
 
 async function writeMeta(metaAbs: string, record: LinkSourceRecord): Promise<void> {
   await fs.mkdir(path.dirname(metaAbs), { recursive: true });
+  const payload = JSON.stringify(record);
   const tmp = `${metaAbs}.${randomToken(4)}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(record), "utf8");
-  await fs.rename(tmp, metaAbs);
+  await fs.writeFile(tmp, payload, "utf8");
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await fs.rename(tmp, metaAbs);
+      return;
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
+        continue;
+      }
+      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+        await fs.writeFile(metaAbs, payload, "utf8");
+        await fs.rm(tmp, { force: true }).catch(() => {});
+        return;
+      }
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
 }
 
 export async function readLinkSource(userId: string, sourceId: string): Promise<LinkSourceRecord> {

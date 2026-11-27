@@ -58,7 +58,7 @@ describe("@alice/core/render", () => {
     );
     expect(ass).toContain("PlayResX: 720");
     expect(ass).toContain("PlayResY: 1280");
-    expect(ass).toContain("Style: Default,PT16_Burmese,");
+    expect(ass).toContain("Style: Default,Noto Sans Myanmar,");
     expect(ass).toContain("Dialogue: 0,0:00:00.50,0:00:02.75,Default,,0,0,0,,မင်္ဂလာပါ Alice");
   });
 
@@ -305,7 +305,7 @@ describe("@alice/core/render", () => {
       { width: 720, height: 1280 },
       10,
     );
-    expect(ass).toContain("Style: Default,PT16_Burmese,");
+    expect(ass).toContain("Style: Default,Padauk Book,");
     expect(ass).toContain(",&H78000000,0,0,0,0,100,100,0,0,3,");
 
     const blurFilter = buildServerFfmpegFilter({
@@ -355,5 +355,32 @@ describe("@alice/core/render", () => {
       .join("")
       .replace(/\s+/g, "");
     expect(renderedBody).toBe(longBurmese.replace(/\s+/g, ""));
+  });
+
+  it("includes escaped :fontsdir when fontsDirEscaped is passed to filter and concat builders", () => {
+    const winFonts = "C\\:/Projects/alice-recap/packages/core/assets/fonts";
+    const single = buildServerFfmpegFilter({
+      look: DEFAULT_LOOK,
+      dims: { width: 720, height: 1280 },
+      assPathEscaped: "C\\:/tmp/captions.ass",
+      fontsDirEscaped: winFonts,
+      hasNarration: true,
+    });
+    expect(single.videoFilter).toMatch(
+      /ass='C\\:\/tmp\/captions\.ass':fontsdir='C\\:\/Projects\/alice-recap\/packages\/core\/assets\/fonts'/,
+    );
+
+    const concatArgs = buildFinalConcatFfmpegArgs({
+      concatListAbsPath: "C:\\tmp\\concat.txt",
+      narrationAbsPath: "C:\\tmp\\narr.wav",
+      assPathEscaped: "C\\:/tmp/captions.ass",
+      fontsDirEscaped: winFonts,
+      outVideoAbsPath: "C:\\tmp\\out.mp4",
+      look: DEFAULT_LOOK,
+      hasConcatAudio: true,
+      preset: "veryfast",
+    });
+    const fc = concatArgs[concatArgs.indexOf("-filter_complex") + 1] ?? "";
+    expect(fc).toMatch(/fontsdir='[^']*packages\/core\/assets\/fonts'/);
   });
 });
