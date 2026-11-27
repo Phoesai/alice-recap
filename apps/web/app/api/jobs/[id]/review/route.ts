@@ -179,8 +179,13 @@ export async function POST(
       job.lang,
       prosody.effectiveRate,
     );
+    const clipDurationSum =
+      job.mode === "PRO" && nextPlan?.keep?.length
+        ? nextPlan.keep.reduce((sum, k) => sum + Math.max(0.5, k.end - k.start), 0)
+        : 0;
+    const compareVideoSec = clipDurationSum > 0 ? clipDurationSum : job.sourceSeconds ?? 0;
     const durationMismatch = analyzeDurationMismatch({
-      sourceDurationSec: job.sourceSeconds ?? 0,
+      sourceDurationSec: compareVideoSec,
       narrationDurationSec: estimatedSeconds,
       currentSpeechRate: prosody.effectiveRate,
       lang: job.lang,

@@ -4,6 +4,7 @@ import { ApiError } from "@alice/core/errors";
 import { detectMediaFormat, isAllowedSourceUrl } from "@alice/core/upload";
 import { detectLinkPlatform, defaultMediaTools, probeLinkMeta, type LinkMeta } from "@alice/pipeline";
 import { randomToken } from "@/lib/session";
+import { readUserSourceCookies } from "@/lib/source-cookies";
 import { resolveSafeStoragePath } from "@/lib/storage";
 
 export const LINK_SOURCE_ID_RE = /^src_[A-Za-z0-9_-]{8,64}$/;
@@ -411,6 +412,7 @@ export async function startLinkSourceDownload(opts: {
   userId: string;
   url: string;
   maxLenMin: number;
+  cookiesText?: string | null;
   aiMock: boolean;
 }): Promise<LinkSourceRecord> {
   if (!isAllowedSourceUrl(opts.url)) {
@@ -429,6 +431,8 @@ export async function startLinkSourceDownload(opts: {
   const { metaAbs, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
   const now = new Date().toISOString();
   const platform = detectLinkPlatform(opts.url);
+  const resolvedCookies =
+    opts.cookiesText?.trim() || (await readUserSourceCookies(opts.userId).catch(() => null));
 
   const initial: LinkSourceRecord = {
     sourceId,
@@ -458,7 +462,11 @@ export async function startLinkSourceDownload(opts: {
   const runDownload = async () => {
     try {
       const [metaInfo, probeResult] = await Promise.all([
-        probeLinkMeta({ url: opts.url, aiMock: opts.aiMock }).catch(() => ({
+        probeLinkMeta({
+          url: opts.url,
+          cookiesText: resolvedCookies,
+          aiMock: opts.aiMock,
+        }).catch(() => ({
           platform,
           title: null,
           durationSeconds: null,
@@ -468,6 +476,7 @@ export async function startLinkSourceDownload(opts: {
           outAbsPath: mediaAbs,
           maxLenMin: opts.maxLenMin,
           includeVideo: true,
+          cookiesText: resolvedCookies,
           aiMock: opts.aiMock,
         }),
       ]);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "./errors";
-import type { SubtitleLanguage } from "./look";
+import type { SubtitleLanguage, TargetLength } from "./look";
 
 export const JOB_STATUSES = [
   "QUEUED",
@@ -358,25 +358,68 @@ export function maxCharsPerLine(lang: string): number {
   return lang === "my" ? 35 : 42;
 }
 
-export function computeTargetRecapDuration(sourceSeconds: number): {
+export function getTargetLengthGuide(targetLength: TargetLength = "standard"): {
+  label: string;
+  minSec: number;
+  maxSec: number;
+  targetSec: number;
+  wordRange: string;
+  myCharRange: string;
+} {
+  if (targetLength === "short") {
+    return {
+      label: "Short (2–3m)",
+      minSec: 120,
+      maxSec: 180,
+      targetSec: 150,
+      wordRange: "~300–450 words",
+      myCharRange: "~1,400–2,100 Myanmar characters",
+    };
+  }
+  if (targetLength === "extended") {
+    return {
+      label: "Extended (6–8m)",
+      minSec: 360,
+      maxSec: 480,
+      targetSec: 420,
+      wordRange: "~900–1,200 words",
+      myCharRange: "~4,100–5,500 Myanmar characters",
+    };
+  }
+  return {
+    label: "Standard (3–5m)",
+    minSec: 180,
+    maxSec: 300,
+    targetSec: 240,
+    wordRange: "~450–750 words",
+    myCharRange: "~2,000–3,400 Myanmar characters",
+  };
+}
+
+export function computeTargetRecapDuration(
+  sourceSeconds: number,
+  targetLength: TargetLength = "standard",
+): {
   minSec: number;
   maxSec: number;
   targetSec: number;
 } {
   const safe = Math.max(4, Number.isFinite(sourceSeconds) ? sourceSeconds : 60);
-  if (safe >= 600) {
-    // 10 min – 1 hr+ films -> 3 to 5 min true recap (target ~4 min)
-    const maxSec = Math.min(300, Math.round(safe * 0.55));
-    const minSec = Math.min(180, maxSec);
-    const targetSec = Math.min(240, Math.max(minSec, Math.round(safe * 0.45)));
+  const guide = getTargetLengthGuide(targetLength);
+  const maxAllowedBySource = Math.max(3, Math.round(safe * 0.58));
+
+  if (safe >= 360) {
+    const maxSec = Math.min(guide.maxSec, maxAllowedBySource);
+    const minSec = Math.min(guide.minSec, maxSec);
+    const targetSec = Math.min(maxSec, Math.max(minSec, Math.min(guide.targetSec, maxAllowedBySource)));
     return { minSec, maxSec, targetSec };
   }
   if (safe >= 120) {
-    return {
-      minSec: Math.round(safe * 0.35),
-      maxSec: Math.round(safe * 0.58),
-      targetSec: Math.round(safe * 0.48),
-    };
+    const maxSec = Math.min(guide.maxSec, maxAllowedBySource);
+    const ratioMin = targetLength === "short" ? 0.28 : 0.35;
+    const minSec = Math.min(maxSec, Math.round(safe * ratioMin));
+    const targetSec = Math.min(maxSec, Math.max(minSec, Math.round(safe * 0.48)));
+    return { minSec, maxSec, targetSec };
   }
   return {
     minSec: Math.max(2, Math.round(safe * 0.35)),
@@ -540,14 +583,16 @@ export function validateRecapPlan(plan: RecapPlan, sourceSeconds: number): boole
  * Normalizes LLM-generated recap plans: clamps to [0, sourceSeconds], sorts `keep`,
  * fixes slight overlaps, preserves `order` & per-clip `narration`, and enforces duration budget.
  */
-export function normalizeRecapPlan(raw: RecapPlan, sourceSeconds: number): RecapPlan | null {
+export function normalizeRecapPlan(
+  raw: RecapPlan,
+  sourceSeconds: number,
+  targetLength: TargetLength = "standard",
+): RecapPlan | null {
   if (!Array.isArray(raw.keep) || raw.keep.length === 0) return null;
   const safeDur = Math.max(2, Number.isFinite(sourceSeconds) ? sourceSeconds : 60);
   const minSegLen = safeDur >= 6 ? 2 : 0.5;
-  const maxBudget =
-    safeDur >= 600
-      ? Math.min(300, Number((safeDur * 0.58).toFixed(2)))
-      : Number(Math.max(minSegLen, safeDur * 0.58).toFixed(2));
+  const target = computeTargetRecapDuration(safeDur, targetLength);
+  const maxBudget = Number(Math.max(minSegLen, Math.min(target.maxSec, safeDur * 0.58)).toFixed(2));
 
   type TaggedRange = RecapKeepRange & { origIdx: number };
   const cleaned: TaggedRange[] = [];
@@ -770,11 +815,16 @@ export function remapSegmentsToRecapTimeline(
  * samples from first 40%, middle 30%, and last 30%, capped <= 60% of source
  * (and <= 240s / 4 min for long 10+ min films).
  */
-export function buildFallbackRecapPlan(sourceSeconds: number, title = "Video Recap"): RecapPlan {
+export function buildFallbackRecapPlan(
+  sourceSeconds: number,
+  title = "Video Recap",
+  targetLength: TargetLength = "standard",
+): RecapPlan {
   const safeDur = Math.max(4, sourceSeconds);
+  const guide = getTargetLengthGuide(targetLength);
   const budget =
-    safeDur >= 600
-      ? Math.min(240, Number((safeDur * 0.55).toFixed(2)))
+    safeDur >= 360
+      ? Math.min(guide.targetSec, Number((safeDur * 0.55).toFixed(2)))
       : Math.max(2, safeDur * 0.55);
 
   if (safeDur < 12) {

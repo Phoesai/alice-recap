@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
+import { detectImageUploadFormat } from "@alice/core/payments";
 import type { RecapSplitPart } from "@alice/core/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { verifyDownloadToken, type DownloadKind } from "@/lib/download-token";
@@ -77,7 +78,13 @@ export async function GET(
       throw new ApiError("NOT_FOUND", "Artifact not found.");
     }
 
-    const meta = MIME_BY_KIND[kind] ?? { mime: "application/octet-stream", ext: "bin" };
+    let meta = MIME_BY_KIND[kind] ?? { mime: "application/octet-stream", ext: "bin" };
+    if (kind === "thumb") {
+      const detectedImg = detectImageUploadFormat(data.subarray(0, 16));
+      if (detectedImg === "png") meta = { mime: "image/png", ext: "png" };
+      else if (detectedImg === "webp") meta = { mime: "image/webp", ext: "webp" };
+      else meta = { mime: "image/jpeg", ext: "jpg" };
+    }
     const baseName = (job.sourceName ?? job.id).replace(/[^a-zA-Z0-9._-]/g, "_");
     const filename = `${baseName}${suffix}.${meta.ext}`;
 

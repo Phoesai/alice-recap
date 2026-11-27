@@ -93,6 +93,16 @@ const ALLOWED_LINK_HOSTS = new Set([
   "www.facebook.com",
   "m.facebook.com",
   "fb.watch",
+  "bilibili.com",
+  "www.bilibili.com",
+  "m.bilibili.com",
+  "b23.tv",
+  "bili2233.cn",
+  "xiaohongshu.com",
+  "www.xiaohongshu.com",
+  "xhslink.com",
+  "xhs.cn",
+  "www.xhs.cn",
 ]);
 
 /**

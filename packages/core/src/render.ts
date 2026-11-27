@@ -249,6 +249,12 @@ export function resolveEffectiveRenderDimensions(
   return resolveRenderDimensions(look.ratio, look.quality, sourceWidth, sourceHeight);
 }
 
+/** Resolves compact H.264 CRF: 720p Balanced uses CRF 26 for compact cloud/mobile output; 1080p High uses CRF 23 (26 on low-RAM hosts). */
+export function resolveEncodeCrf(quality: Look["quality"], isLowMem = false): string {
+  if (quality === "720p") return "26";
+  return isLowMem ? "26" : "23";
+}
+
 /** Resolves the centered 16:9 strip dimensions used inside `fb_poster_bg` composite mode. */
 export function resolveClipExtractDimensions(
   look: Look,
@@ -1006,7 +1012,7 @@ export function buildClipExtractFfmpegArgs(params: {
     "-preset",
     "ultrafast",
     "-crf",
-    "19",
+    look.quality === "720p" ? "24" : "21",
     "-pix_fmt",
     "yuv420p",
   );
@@ -1102,7 +1108,11 @@ export function buildFinalConcatFfmpegArgs(params: {
   }
 
   let posterIdx: number | null = null;
-  if (look.layout === "fb_poster_bg" && look.fbPoster.bgMode === "poster_image" && posterBgAbsPath) {
+  if (
+    look.layout === "fb_poster_bg" &&
+    (look.fbPoster.bgMode === "poster_image" || look.fbPoster.bgMode === "ai_cover") &&
+    posterBgAbsPath
+  ) {
     posterIdx = nextIdx++;
     args.push("-loop", "1", "-i", posterBgAbsPath);
   }
@@ -1146,7 +1156,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     args.push("-an");
   }
 
-  args.push("-threads", "2", "-c:v", "libx264", "-preset", preset, "-crf", "20");
+  args.push("-threads", "2", "-c:v", "libx264", "-preset", preset, "-crf", resolveEncodeCrf(look.quality));
   if (enableKeyframeSplit) {
     args.push("-force_key_frames", "expr:gte(t,n_forced*60)");
   }

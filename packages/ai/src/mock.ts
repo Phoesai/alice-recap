@@ -115,7 +115,7 @@ export const mockRecapScriptAdapter: RecapScriptAdapter = {
           ? "ဇာတ်လမ်းအကျဉ်း (Visual Recap)"
           : "Visual Story Recap"
         : "Mock Recap Highlights");
-    const base = buildFallbackRecapPlan(input.durationSeconds, cleanHint);
+    const base = buildFallbackRecapPlan(input.durationSeconds, cleanHint, input.targetLength);
     if (input.mode !== "PRO") return base;
 
     const story = MOCK_PRO_STORY_BEATS[input.lang] ?? MOCK_PRO_STORY_BEATS.en!;

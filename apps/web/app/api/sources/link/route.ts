@@ -9,12 +9,18 @@ import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { startLinkSourceDownload } from "@/lib/link-sources";
+import {
+  MAX_COOKIE_TEXT_BYTES,
+  readUserSourceCookies,
+  saveUserSourceCookies,
+} from "@/lib/source-cookies";
 
 export const dynamic = "force-dynamic";
 
 const linkRequestSchema = z.object({
   url: z.string().trim().url().max(2048),
   action: z.enum(["inspect", "download"]).default("download"),
+  cookiesText: z.string().max(MAX_COOKIE_TEXT_BYTES).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -28,17 +34,28 @@ export async function POST(request: NextRequest) {
       throw new ApiError("VALIDATION_FAILED", "Please enter a valid video link URL.");
     }
 
-    const { url, action } = parsed.data;
+    const { url, action, cookiesText } = parsed.data;
     if (!isAllowedSourceUrl(url)) {
       throw new ApiError(
         "LINK_UNREACHABLE",
-        "Could not read that link. Try a YouTube, TikTok, Facebook, or direct video link.",
+        "Could not read that link. Try a YouTube, TikTok, Facebook, Bilibili, or RedNote video link.",
       );
     }
 
+    const inlineCookies = cookiesText?.trim();
+    if (inlineCookies) {
+      await saveUserSourceCookies(ctx.user.id, inlineCookies);
+    }
+    const effectiveCookies =
+      inlineCookies || (await readUserSourceCookies(ctx.user.id).catch(() => null));
+
     const e = env();
     if (action === "inspect") {
-      const meta = await probeLinkMeta({ url, aiMock: e.AI_MOCK });
+      const meta = await probeLinkMeta({
+        url,
+        cookiesText: effectiveCookies,
+        aiMock: e.AI_MOCK,
+      });
       return NextResponse.json(
         {
           url,
@@ -57,6 +74,7 @@ export async function POST(request: NextRequest) {
       userId: ctx.user.id,
       url,
       maxLenMin,
+      cookiesText: effectiveCookies,
       aiMock: e.AI_MOCK,
     });
 

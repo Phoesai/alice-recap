@@ -1,5 +1,5 @@
 import type { Readable } from "node:stream";
-import type { VoiceGenre } from "@alice/core/look";
+import type { TargetLength, VoiceGenre } from "@alice/core/look";
 import type { MovieContext, RecapPlan } from "@alice/core/pipeline";
 
 export type Segment = {
@@ -80,6 +80,7 @@ export interface RecapScriptAdapter {
       keyframes?: RecapKeyframe[];
       titleHint?: string;
       movieContext?: MovieContext;
+      targetLength?: TargetLength;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<RecapPlan>;

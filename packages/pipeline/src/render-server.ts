@@ -15,6 +15,7 @@ import {
   buildSegmentSplitFfmpegArgs,
   buildServerFfmpegFilter,
   resolveEffectiveRenderDimensions,
+  resolveEncodeCrf,
   segmentsToAss,
   type BgmInputSpec,
 } from "@alice/core/render";
@@ -292,7 +293,7 @@ export async function renderServerVideo(opts: {
   const clips = opts.recapClips && opts.recapClips.length > 0 ? opts.recapClips : null;
   const validPosterPath =
     opts.look.layout === "fb_poster_bg" &&
-    opts.look.fbPoster.bgMode === "poster_image" &&
+    (opts.look.fbPoster.bgMode === "poster_image" || opts.look.fbPoster.bgMode === "ai_cover") &&
     opts.posterBgAbsPath &&
     (await fs.stat(opts.posterBgAbsPath).catch(() => null))?.isFile()
       ? opts.posterBgAbsPath
@@ -327,7 +328,7 @@ export async function renderServerVideo(opts: {
     if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const isLowMem = Boolean(process.env.RENDER) || os.totalmem() <= 1.5 * 1024 * 1024 * 1024;
     const preset =
-      opts.renderPreset ?? process.env.RENDER_PRESET ?? (isLowMem ? "ultrafast" : "superfast");
+      opts.renderPreset ?? process.env.RENDER_PRESET ?? (isLowMem ? "ultrafast" : "veryfast");
     const safePreset = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"].includes(
       preset,
     )
@@ -523,7 +524,7 @@ export async function renderServerVideo(opts: {
         "-preset",
         pass.preset,
         "-crf",
-        "20",
+        resolveEncodeCrf(pass.look.quality, isLowMem || pass.forceLowMem),
         "-force_key_frames",
         "expr:gte(t,n_forced*60)",
         "-c:a",
@@ -617,6 +618,7 @@ export async function renderThumbnailJpeg(opts: {
   sourceAbsPath: string | null;
   outThumbAbsPath: string;
   seekSeconds?: number;
+  coverBgAbsPath?: string | null;
   aiMock: boolean;
   signal?: AbortSignal;
 }): Promise<{ bytes: number }> {
@@ -625,6 +627,38 @@ export async function renderThumbnailJpeg(opts: {
     typeof opts.seekSeconds === "number" && Number.isFinite(opts.seekSeconds) && opts.seekSeconds >= 0
       ? opts.seekSeconds.toFixed(2)
       : "0.5";
+
+  if (opts.coverBgAbsPath) {
+    const coverStat = await fs.stat(opts.coverBgAbsPath).catch(() => null);
+    if (coverStat?.isFile() && coverStat.size > 0) {
+      if (!opts.aiMock) {
+        try {
+          await execFileAsync(
+            "ffmpeg",
+            [
+              "-y",
+              "-i",
+              opts.coverBgAbsPath,
+              "-frames:v",
+              "1",
+              "-vf",
+              "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+              "-q:v",
+              "2",
+              opts.outThumbAbsPath,
+            ],
+            { timeout: 30_000, signal: opts.signal },
+          );
+          const st = await fs.stat(opts.outThumbAbsPath);
+          if (st.size > 0) return { bytes: st.size };
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+        }
+      }
+      await fs.copyFile(opts.coverBgAbsPath, opts.outThumbAbsPath);
+      return { bytes: coverStat.size };
+    }
+  }
 
   if (!opts.aiMock && opts.sourceAbsPath) {
     try {

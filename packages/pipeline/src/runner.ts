@@ -751,11 +751,16 @@ export async function runStage(
         }
         resolvedSourcePath = `jobs/${job.id}/source.bin`;
         const absOut = resolveSafeStoragePath(resolvedSourcePath);
+        const cookieRel = `sources/${job.userId}/cookies.txt`;
+        const cookiesText = (await store.stat(cookieRel))
+          ? await store.readFile(cookieRel).then((b) => b.toString("utf8")).catch(() => null)
+          : null;
         probeResult = await media.downloadLink({
           url: job.sourceUrl,
           outAbsPath: absOut,
           maxLenMin,
           includeVideo: job.mode !== "MANUAL" || Boolean(job.voiceId),
+          cookiesText,
           aiMock,
           signal,
         });
@@ -1223,6 +1228,7 @@ export async function runStage(
               .catch(() => [])
           : [];
 
+      const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
       const rawPlan = await ai.planRecap(
         {
           segments: sourceSegments,
@@ -1232,6 +1238,7 @@ export async function runStage(
           keyframes,
           titleHint: cleanTitle,
           movieContext: resolvedMovieContext ?? undefined,
+          targetLength: look.targetLength,
         },
         { signal },
       );
@@ -1709,6 +1716,10 @@ export async function runStage(
         sourceAbsPath: resolveSafeStoragePath(srcRel),
         outThumbAbsPath: resolveSafeStoragePath(thumbRel),
         seekSeconds: thumbSeekSec,
+        coverBgAbsPath:
+          look.layout === "fb_poster_bg" && look.fbPoster.bgMode === "ai_cover"
+            ? posterBgAbsPath
+            : null,
         aiMock,
         signal,
       });
@@ -2021,6 +2032,10 @@ export async function rerenderJobWithLook(
       sourceAbsPath: resolveSafeStoragePath(srcRel),
       outThumbAbsPath: resolveSafeStoragePath(thumbRel),
       seekSeconds: thumbSeekSec,
+      coverBgAbsPath:
+        nextLook.layout === "fb_poster_bg" && nextLook.fbPoster.bgMode === "ai_cover"
+          ? nextPosterBgAbsPath
+          : null,
       aiMock,
     });
 

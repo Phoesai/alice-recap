@@ -7,6 +7,7 @@ import { z } from "zod";
 
 export const RATIOS = ["16:9", "9:16", "1:1", "4:5", "original"] as const;
 export const QUALITIES = ["720p", "1080p"] as const;
+export const TARGET_LENGTHS = ["short", "standard", "extended"] as const;
 export const VOICE_GENRES = ["auto", "horror", "romance", "action", "mystery"] as const;
 export const SUBTITLE_LANGUAGES = ["same", "my", "en", "dual", "none"] as const;
 export const GENRE_BGM_PRESETS = [
@@ -24,9 +25,10 @@ export const LOGO_CORNERS = ["tl", "tr", "bl", "br"] as const;
 export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
 export const RECAP_LAYOUTS = ["standard", "fb_poster_bg"] as const;
 export const FRAME_BGS = ["crop", "blur_fill"] as const;
-export const FB_BG_MODES = ["auto_blur", "poster_image"] as const;
+export const FB_BG_MODES = ["auto_blur", "poster_image", "ai_cover"] as const;
 export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
 
+export type TargetLength = (typeof TARGET_LENGTHS)[number];
 export type VoiceGenre = (typeof VOICE_GENRES)[number];
 export type SubtitleLanguage = (typeof SUBTITLE_LANGUAGES)[number];
 export type GenreBgmPreset = (typeof GENRE_BGM_PRESETS)[number];
@@ -89,6 +91,7 @@ export const lookSchema = z.object({
   voiceGenre: z.enum(VOICE_GENRES).default("auto"),
   speechRate: z.number().min(0.75).max(1.75).default(1),
   subtitleLang: z.enum(SUBTITLE_LANGUAGES).default("same"),
+  targetLength: z.enum(TARGET_LENGTHS).default("standard"),
   durationFitMode: z.enum(DURATION_FIT_MODES).default("auto"),
   fontId: z.string().min(1).default("noto-sans-myanmar"),
   captionStyle: captionStyleSchema.default({}),
@@ -111,7 +114,7 @@ export const lookSchema = z.object({
   introText: z.string().max(120).default(""),
   outroText: z.string().max(120).default(""),
   originalAudio: z.enum(ORIGINAL_AUDIO).default("duck"),
-  quality: z.enum(QUALITIES).default("1080p"),
+  quality: z.enum(QUALITIES).default("720p"),
   watermark: z.boolean().default(true),
 });
 

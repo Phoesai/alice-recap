@@ -15,6 +15,7 @@ import {
   SUBTITLE_LANGUAGES,
   type Look,
 } from "@alice/core/look";
+import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
 import { FONTS_CATALOG, resolveFontFamily } from "@alice/core/render";
 import { ensureCsrfToken } from "@/lib/client-api";
 import { dictionary } from "@/lib/i18n";
@@ -53,6 +54,8 @@ export function LookEditor({
   previewVideoUrl,
   sampleCaptionText,
   suggestedBgm,
+  movieTitle,
+  movieContext,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -65,10 +68,17 @@ export function LookEditor({
   previewVideoUrl?: string | null;
   sampleCaptionText?: string | null;
   suggestedBgm?: Look["bgm"]["preset"] | null;
+  movieTitle?: string | null;
+  movieContext?: MovieContext | null;
 }) {
   const t = dictionary(locale);
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
+  const [hooksGenerating, setHooksGenerating] = useState(false);
+  const [hookVariation, setHookVariation] = useState(0);
+  const [aiCoverPrompt, setAiCoverPrompt] = useState("");
+  const [aiCoverGenerating, setAiCoverGenerating] = useState(false);
+  const [aiCoverProvider, setAiCoverProvider] = useState<string | null>(null);
   const [draggingCaption, setDraggingCaption] = useState(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [previewMuted, setPreviewMuted] = useState(true);
@@ -79,6 +89,9 @@ export function LookEditor({
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const autoHooksKeyRef = useRef<string | null>(null);
+  const lookRef = useRef(look);
+  lookRef.current = look;
 
   const fontList =
     fonts && fonts.length > 0
@@ -278,7 +291,7 @@ export function LookEditor({
       const csrf = await ensureCsrfToken();
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch("/api/look/poster", {
+      const res = await fetch("/api/studio/background", {
         method: "POST",
         headers: csrf ? { [CSRF_HEADER]: csrf } : {},
         body: form,
@@ -290,14 +303,158 @@ export function LookEditor({
       if (!res.ok || !json.bgImagePath) {
         setPosterError(json.error ?? "Upload failed");
       } else {
+        setAiCoverProvider(null);
         patchFbPoster({ bgMode: "poster_image", bgImagePath: json.bgImagePath });
       }
     } catch {
-      setPosterError("Poster upload failed");
+      setPosterError("Background image upload failed");
     } finally {
       setPosterUploading(false);
     }
   }
+
+  async function handleGenerateHooks(opts?: { variation?: number; force?: boolean }) {
+    const nextVar = opts?.variation ?? hookVariation;
+    const latest = lookRef.current;
+    const latestFb = latest.fbPoster ?? fb;
+    const cleanTitle =
+      sanitizeMovieTitle(movieTitle ?? "") ||
+      sanitizeMovieTitle(movieContext?.title ?? "") ||
+      movieTitle?.trim() ||
+      movieContext?.title?.trim() ||
+      (latestFb.titleTag && latestFb.titleTag !== "Movie Recap (2026)" ? latestFb.titleTag : "");
+
+    setHooksGenerating(true);
+    setPosterError(null);
+    try {
+      const csrf = await ensureCsrfToken();
+      const res = await fetch("/api/studio/hooks", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrf ? { [CSRF_HEADER]: csrf } : {}),
+        },
+        body: JSON.stringify({
+          title: cleanTitle || undefined,
+          movieContext: movieContext ?? null,
+          lang,
+          variation: nextVar,
+        }),
+      });
+      if (!res.ok) return;
+      const json = (await res.json().catch(() => null)) as {
+        titleTag?: string;
+        hookLine1?: string;
+        hookLine2?: string;
+      } | null;
+      if (!json) return;
+
+      const cur = lookRef.current;
+      const curFb = cur.fbPoster ?? fb;
+      const resolvedTitleTag =
+        json.titleTag?.trim() ||
+        cleanTitle ||
+        (curFb.titleTag === "Movie Recap (2026)" ? "" : curFb.titleTag) ||
+        "Movie Recap (2026)";
+
+      onChange({
+        ...cur,
+        fbPoster: {
+          ...curFb,
+          titleTag: opts?.force || !curFb.titleTag || curFb.titleTag === "Movie Recap (2026)"
+            ? resolvedTitleTag
+            : curFb.titleTag,
+          hookLine1: json.hookLine1?.trim() || curFb.hookLine1,
+          hookLine2: json.hookLine2?.trim() || curFb.hookLine2,
+        },
+      });
+    } finally {
+      setHooksGenerating(false);
+    }
+  }
+
+  async function handleGenerateAiCover() {
+    const latest = lookRef.current;
+    const latestFb = latest.fbPoster ?? fb;
+    const cleanTitle =
+      sanitizeMovieTitle(movieTitle ?? "") ||
+      sanitizeMovieTitle(movieContext?.title ?? "") ||
+      movieTitle?.trim() ||
+      movieContext?.title?.trim() ||
+      latestFb.titleTag ||
+      undefined;
+
+    setAiCoverGenerating(true);
+    setPosterError(null);
+    try {
+      const csrf = await ensureCsrfToken();
+      const res = await fetch("/api/studio/cover", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrf ? { [CSRF_HEADER]: csrf } : {}),
+        },
+        body: JSON.stringify({
+          title: cleanTitle,
+          movieContext: movieContext ?? null,
+          hookLine1: latestFb.hookLine1 || undefined,
+          hookLine2: latestFb.hookLine2 || undefined,
+          customPrompt: aiCoverPrompt.trim() || undefined,
+          lang,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        bgImagePath?: string;
+        provider?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.bgImagePath) {
+        setPosterError(json.error ?? "AI cover generation failed");
+        return;
+      }
+      setAiCoverProvider(json.provider ?? "ai");
+      onChange({
+        ...lookRef.current,
+        fbPoster: {
+          ...(lookRef.current.fbPoster ?? fb),
+          bgMode: "ai_cover",
+          bgImagePath: json.bgImagePath,
+        },
+      });
+    } catch {
+      setPosterError("AI cover generation failed");
+    } finally {
+      setAiCoverGenerating(false);
+    }
+  }
+
+  useEffect(() => {
+    const verticalActive = isPosterBg || look.ratio === "9:16";
+    if (!verticalActive) return;
+
+    const resolvedTitle =
+      sanitizeMovieTitle(movieTitle ?? "") ||
+      sanitizeMovieTitle(movieContext?.title ?? "") ||
+      movieTitle?.trim() ||
+      movieContext?.title?.trim() ||
+      "";
+    const hasCustomContext = Boolean(resolvedTitle || movieContext);
+    if (!hasCustomContext) return;
+
+    const key = `${resolvedTitle}|${movieContext?.genre ?? ""}|${movieContext?.vibeSummary ?? ""}|${lang}`;
+    const isGenericHook1 =
+      !fb.hookLine1.trim() ||
+      fb.hookLine1 === "YOU WON'T EXPECT THIS ENDING" ||
+      fb.hookLine1 === "မထင်မှတ်ထားတဲ့ ဇာတ်သိမ်းပိုင်း";
+    const isGenericHook2 = !fb.hookLine2.trim();
+    const isGenericTitle = !fb.titleTag.trim() || fb.titleTag === "Movie Recap (2026)";
+
+    if (autoHooksKeyRef.current !== key && (isGenericHook1 || isGenericHook2 || isGenericTitle)) {
+      autoHooksKeyRef.current = key;
+      void handleGenerateHooks({ variation: 0, force: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPosterBg, look.ratio, movieTitle, movieContext, lang]);
 
   const audioOptionLabel = (oa: Look["originalAudio"]) => {
     if (oa === "duck") return t["studio.origAudioDub"];
@@ -324,7 +481,13 @@ export function LookEditor({
               </button>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const cleanTitle =
+                    sanitizeMovieTitle(movieTitle ?? "") ||
+                    sanitizeMovieTitle(movieContext?.title ?? "") ||
+                    movieTitle?.trim() ||
+                    movieContext?.title?.trim() ||
+                    "";
                   onChange({
                     ...look,
                     layout: "fb_poster_bg",
@@ -333,13 +496,18 @@ export function LookEditor({
                       ...fb,
                       hookLine1:
                         fb.hookLine1 ||
-                        (lang === "my"
-                          ? "မထင်မှတ်ထားတဲ့ ဇာတ်သိမ်းပိုင်း"
-                          : "YOU WON'T EXPECT THIS ENDING"),
-                      titleTag: fb.titleTag || "Movie Recap (2026)",
+                        (cleanTitle
+                          ? ""
+                          : lang === "my"
+                            ? "မထင်မှတ်ထားတဲ့ ဇာတ်သိမ်းပိုင်း"
+                            : "YOU WON'T EXPECT THIS ENDING"),
+                      titleTag:
+                        (fb.titleTag && fb.titleTag !== "Movie Recap (2026)" ? fb.titleTag : "") ||
+                        cleanTitle ||
+                        "Movie Recap (2026)",
                     },
-                  })
-                }
+                  });
+                }}
                 className={`rounded-lg px-3 py-1.5 font-medium transition ${
                   isPosterBg
                     ? "bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-sm"
@@ -403,9 +571,75 @@ export function LookEditor({
                   </label>
                 </div>
               ) : null}
+
+              {look.ratio === "9:16" ? (
+                <div className="space-y-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.05] p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-amber-200/90">
+                      9:16 {t["look.titleTag"]} & Hooks
+                    </span>
+                    <button
+                      type="button"
+                      disabled={hooksGenerating}
+                      onClick={() => {
+                        const nextV = hookVariation + 1;
+                        setHookVariation(nextV);
+                        void handleGenerateHooks({ variation: nextV, force: true });
+                      }}
+                      className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
+                    >
+                      {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
+                    </button>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={fb.hookLine1}
+                      onChange={(e) => patchFbPoster({ hookLine1: e.target.value })}
+                      placeholder={t["look.hookLine1"]}
+                      className="studio-input !py-1 text-xs sm:col-span-2"
+                    />
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={fb.hookLine2}
+                      onChange={(e) => patchFbPoster({ hookLine2: e.target.value })}
+                      placeholder={t["look.hookLine2"]}
+                      className="studio-input !py-1 text-xs"
+                    />
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={fb.titleTag}
+                      onChange={(e) => patchFbPoster({ titleTag: e.target.value })}
+                      placeholder={t["look.titleTag"]}
+                      className="studio-input !py-1 text-xs"
+                    />
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+                <span className="text-[11px] text-white/55">
+                  {movieTitle || movieContext ? t["look.autoHooksHint"] : ""}
+                </span>
+                <button
+                  type="button"
+                  disabled={hooksGenerating}
+                  onClick={() => {
+                    const nextV = hookVariation + 1;
+                    setHookVariation(nextV);
+                    void handleGenerateHooks({ variation: nextV, force: true });
+                  }}
+                  className="rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
+                </button>
+              </div>
+
               <label className="block space-y-1 text-xs sm:col-span-2">
                 <span className="text-amber-300/90">{t["look.hookLine1"]}</span>
                 <input
@@ -441,7 +675,7 @@ export function LookEditor({
                   maxLength={60}
                   value={fb.titleTag}
                   onChange={(e) => patchFbPoster({ titleTag: e.target.value })}
-                  placeholder="Lucky Strike (2026)"
+                  placeholder={movieTitle?.trim() || "Movie title"}
                   className="studio-input !py-1.5"
                 />
               </label>
@@ -457,6 +691,7 @@ export function LookEditor({
                 >
                   <option value="auto_blur">{t["look.bgAutoBlur"]}</option>
                   <option value="poster_image">{t["look.bgPosterImage"]}</option>
+                  <option value="ai_cover">{t["look.bgAiCover"]}</option>
                 </select>
               </label>
 
@@ -483,7 +718,7 @@ export function LookEditor({
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="file"
-                      accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                      accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                       disabled={posterUploading}
                       onChange={(e) => void handleUploadPoster(e.target.files?.[0] ?? null)}
                       className="flex-1 rounded-xl border border-dashed border-white/20 bg-black/40 p-2 text-xs text-white/80"
@@ -500,6 +735,53 @@ export function LookEditor({
                   </div>
                   {posterUploading ? (
                     <p className="text-[11px] text-white/55">{t["common.loading"]}</p>
+                  ) : null}
+                  {posterError ? <p className="text-[11px] text-rose-300">{posterError}</p> : null}
+                </div>
+              ) : null}
+
+              {fb.bgMode === "ai_cover" ? (
+                <div className="space-y-2.5 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.06] p-3 text-xs sm:col-span-2">
+                  <label className="block space-y-1">
+                    <span className="text-fuchsia-200/90">{t["look.aiCoverPromptLabel"]}</span>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={aiCoverPrompt}
+                      onChange={(e) => setAiCoverPrompt(e.target.value)}
+                      placeholder={t["look.aiCoverPromptPlaceholder"]}
+                      className="studio-input !py-1.5 text-xs"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={aiCoverGenerating}
+                      onClick={() => void handleGenerateAiCover()}
+                      className="studio-btn-primary !px-3.5 !py-1.5 !text-xs"
+                    >
+                      {aiCoverGenerating
+                        ? t["look.aiCoverGenerating"]
+                        : t["look.aiCoverGenerateBtn"]}
+                    </button>
+                    {fb.bgImagePath ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiCoverProvider(null);
+                          patchFbPoster({ bgImagePath: null, bgMode: "auto_blur" });
+                        }}
+                        className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs text-rose-200"
+                      >
+                        Remove
+                      </button>
+                    ) : null}
+                  </div>
+                  {fb.bgImagePath ? (
+                    <p className="text-[11px] text-emerald-300">
+                      ✓ {t["look.aiCoverReady"]}
+                      {aiCoverProvider ? ` (${aiCoverProvider})` : ""}
+                    </p>
                   ) : null}
                   {posterError ? <p className="text-[11px] text-rose-300">{posterError}</p> : null}
                 </div>
@@ -565,7 +847,7 @@ export function LookEditor({
             >
               {QUALITIES.map((q) => (
                 <option key={q} value={q}>
-                  {q}
+                  {q === "720p" ? t["studio.qualityBalanced"] : t["studio.qualityHigh"]}
                 </option>
               ))}
             </select>
@@ -1093,7 +1375,7 @@ export function LookEditor({
                   filter: `blur(${Math.min(14, Math.round(fb.bgBlur / 2))}px)`,
                 }}
               >
-                {fb.bgMode === "poster_image" && fb.bgImagePath ? (
+                {(fb.bgMode === "poster_image" || fb.bgMode === "ai_cover") && fb.bgImagePath ? (
                   <img
                     src={`/api/look/poster?path=${encodeURIComponent(fb.bgImagePath)}`}
                     alt="Poster Background"

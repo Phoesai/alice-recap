@@ -53,8 +53,13 @@ export async function GET(
     const estimatedSeconds = combinedText
       ? estimateSpeechDurationSeconds(combinedText, job.lang, prosody.effectiveRate)
       : Math.round(job.sourceSeconds ?? 0);
+    const clipDurationSum =
+      job.mode === "PRO" && script?.recap?.keep?.length
+        ? script.recap.keep.reduce((sum, k) => sum + Math.max(0.5, k.end - k.start), 0)
+        : 0;
+    const compareVideoSec = clipDurationSum > 0 ? clipDurationSum : job.sourceSeconds ?? 0;
     const durationMismatch = analyzeDurationMismatch({
-      sourceDurationSec: job.sourceSeconds ?? 0,
+      sourceDurationSec: compareVideoSec,
       narrationDurationSec: estimatedSeconds,
       currentSpeechRate: prosody.effectiveRate,
       lang: job.lang,

@@ -3,6 +3,7 @@ import { DEFAULT_LOOK, lookSchema, normalizeBgmPreset } from "../src/look";
 import {
   analyzeDurationMismatch,
   buildSubtitleSegmentsForLook,
+  computeTargetRecapDuration,
   hasTargetLanguageScript,
   isGenericMediaTitle,
   looksLikeRawFilename,
@@ -10,7 +11,9 @@ import {
 } from "../src/pipeline";
 import {
   buildBgmLavfiSpec,
+  buildFinalConcatFfmpegArgs,
   buildServerFfmpegFilter,
+  resolveEncodeCrf,
   resolveVoiceProsody,
   segmentsToAss,
 } from "../src/render";
@@ -120,5 +123,36 @@ describe("Studio upgrade core helpers", () => {
     });
     expect(noDuck.audioFilter).not.toContain("sidechaincompress");
     expect(noDuck.audioFilter).toContain("amix=inputs=2");
+  });
+
+  it("defaults to 720p CRF 26 compact encode preset and computes 3–5 min target lengths", () => {
+    expect(DEFAULT_LOOK.quality).toBe("720p");
+    expect(DEFAULT_LOOK.targetLength).toBe("standard");
+    expect(resolveEncodeCrf("720p")).toBe("26");
+    expect(resolveEncodeCrf("1080p", false)).toBe("23");
+    expect(resolveEncodeCrf("1080p", true)).toBe("26");
+
+    const args720 = buildFinalConcatFfmpegArgs({
+      concatListAbsPath: "/tmp/concat.txt",
+      narrationAbsPath: "/tmp/narration.wav",
+      assPathEscaped: "/tmp/captions.ass",
+      outVideoAbsPath: "/tmp/out.mp4",
+      look: DEFAULT_LOOK,
+      hasConcatAudio: true,
+      preset: "veryfast",
+    });
+    expect(args720[args720.indexOf("-crf") + 1]).toBe("26");
+    expect(args720[args720.indexOf("-preset") + 1]).toBe("veryfast");
+    expect(args720[args720.indexOf("-b:a") + 1]).toBe("128k");
+
+    const std = computeTargetRecapDuration(1500, "standard");
+    expect(std.minSec).toBe(180);
+    expect(std.maxSec).toBe(300);
+    const short = computeTargetRecapDuration(1500, "short");
+    expect(short.minSec).toBe(120);
+    expect(short.maxSec).toBe(180);
+    const extended = computeTargetRecapDuration(1500, "extended");
+    expect(extended.minSec).toBe(360);
+    expect(extended.maxSec).toBe(480);
   });
 });

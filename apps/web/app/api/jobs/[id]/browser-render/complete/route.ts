@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
+import { lookSchema } from "@alice/core/look";
 import {
   renderThumbnailJpeg,
   resolveSafeStoragePath,
@@ -92,8 +93,25 @@ export async function POST(
 
     const thumbRel = `jobs/${job.id}/thumb.jpg`;
     const thumbAbs = resolveSafeStoragePath(thumbRel);
+    const parsedLook = lookSchema.safeParse(job.look).data;
+    const aiCoverRel =
+      parsedLook?.layout === "fb_poster_bg" &&
+      parsedLook.fbPoster.bgMode === "ai_cover" &&
+      parsedLook.fbPoster.bgImagePath?.startsWith(`posters/${job.userId}/`) &&
+      !parsedLook.fbPoster.bgImagePath.includes("..")
+        ? parsedLook.fbPoster.bgImagePath
+        : null;
     let wroteThumb = false;
-    if (body.thumbBase64) {
+    if (aiCoverRel) {
+      await renderThumbnailJpeg({
+        sourceAbsPath: job.sourcePath ? resolveSafeStoragePath(job.sourcePath) : null,
+        outThumbAbsPath: thumbAbs,
+        coverBgAbsPath: resolveSafeStoragePath(aiCoverRel),
+        aiMock,
+      });
+      wroteThumb = true;
+    }
+    if (!wroteThumb && body.thumbBase64) {
       const cleaned = body.thumbBase64.replace(/^data:image\/jpeg;base64,/, "");
       const thumbBuf = Buffer.from(cleaned, "base64");
       if (thumbBuf.length >= 2 && thumbBuf[0] === 0xff && thumbBuf[1] === 0xd8) {

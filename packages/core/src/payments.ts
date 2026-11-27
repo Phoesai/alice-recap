@@ -8,6 +8,36 @@ export const MYANMAR_PAY_METHODS = ["KPAY", "AYAPAY", "MMQR", "WAVEPAY"] as cons
 export const MAX_PROOF_BYTES = 5 * 1024 * 1024; // 5 MB (§13.3)
 
 export type ProofFormat = "jpg" | "png" | "pdf";
+export type ImageUploadFormat = "jpg" | "png" | "webp";
+
+/** Inspects magic bytes of uploaded studio background/poster image (JPG, PNG, or WebP). */
+export function detectImageUploadFormat(head: Buffer): ImageUploadFormat | null {
+  if (head.length < 4) return null;
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) {
+    return "jpg";
+  }
+  if (
+    head.length >= 8 &&
+    head[0] === 0x89 &&
+    head[1] === 0x50 &&
+    head[2] === 0x4e &&
+    head[3] === 0x47 &&
+    head[4] === 0x0d &&
+    head[5] === 0x0a &&
+    head[6] === 0x1a &&
+    head[7] === 0x0a
+  ) {
+    return "png";
+  }
+  if (
+    head.length >= 12 &&
+    head.subarray(0, 4).toString("ascii") === "RIFF" &&
+    head.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "webp";
+  }
+  return null;
+}
 
 /** Inspects magic bytes of uploaded payment slip — never trusts filename/MIME (plan §13.3). */
 export function detectProofFormat(head: Buffer): ProofFormat | null {

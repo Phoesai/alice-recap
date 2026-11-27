@@ -156,4 +156,63 @@ describe("AI Movie Context, PRO localization, and Script Condensation", () => {
     expect(second.title).toBe("Parasite");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("enforces 3–5 min cap and target-language constraints in PRO Visual Recap planner", async () => {
+    let capturedSystem = "";
+    const fetchSpy = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      capturedSystem = String(init?.body ?? "");
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      title: "အောက်ထပ်အခန်း (၂၀၂၆)",
+                      hook: "ညသန်းခေါင်အချိန်မှာ မထင်မှတ်ထားတဲ့ လျှို့ဝှက်ချက်တစ်ခု ပေါ်ပေါက်လာတယ်။",
+                      keep: [
+                        { start: 0, end: 120, narration: "Elena ဟာ အိမ်ဟောင်းကြီးဆီ ရောက်လာပါတယ်။" },
+                        { start: 200, end: 360, narration: "အောက်ထပ်တံခါးနောက်က အသံတွေကို ကြားလိုက်ရတယ်။" },
+                        { start: 500, end: 700, narration: "နောက်ဆုံးမှာ အမှန်တရားကို ရှာတွေ့သွားပါတယ်။" },
+                      ],
+                      order: [0, 1, 2],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const ai = createAiRegistry({
+      aiMock: false,
+      geminiApiKey: "AIzaSyMockProRecapPromptKey12345",
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+
+    const ctx = inferHeuristicMovieContext("The Room Below (2026)", "heuristic");
+    ctx.characters = ["Elena", "Marcus"];
+    const plan = await ai.planRecap({
+      segments: [{ start: 0, end: 1500, text: "A 25-minute horror mystery." }],
+      durationSeconds: 1500,
+      mode: "PRO",
+      lang: "my",
+      titleHint: "The Room Below (2026)",
+      movieContext: ctx,
+      targetLength: "standard",
+    });
+
+    expect(capturedSystem).toContain("180s and 300s");
+    expect(capturedSystem).toContain("~450–750 words");
+    expect(capturedSystem).toContain("Elena, Marcus");
+    expect(capturedSystem).toContain("Burmese");
+
+    const totalKept = plan.keep.reduce((sum, k) => sum + (k.end - k.start), 0);
+    expect(totalKept).toBeLessThanOrEqual(300.25);
+    expect(plan.title).toBe("အောက်ထပ်အခန်း (၂၀၂၆)");
+  });
 });

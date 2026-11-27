@@ -16,6 +16,14 @@ import {
   mockTtsAdapter,
 } from "./mock";
 import { condenseRecapScript, type CondenseScriptInput } from "./recap/condense";
+import {
+  generateAiPosterCover as runAiPosterCover,
+  type GenerateAiPosterCoverParams,
+} from "./recap/cover";
+import {
+  generatePosterHooks as runPosterHooks,
+  type GeneratePosterHooksParams,
+} from "./recap/hooks";
 import { lookupMovieContext as runMovieContextLookup } from "./recap/movie-context";
 import { createGeminiRecapAdapter } from "./recap/script";
 import { createAssemblyAiSttAdapter } from "./stt/assemblyai";
@@ -795,6 +803,36 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     });
   }
 
+  async function generateHooks(
+    input: Omit<GeneratePosterHooksParams, "aiMock" | "geminiPool" | "groqPool" | "fetchImpl">,
+    opts?: { signal?: AbortSignal },
+  ) {
+    return runPosterHooks({
+      ...input,
+      aiMock,
+      geminiPool,
+      groqPool,
+      openaiKey: config?.openaiApiKey ?? process.env.OPENAI_API_KEY?.trim(),
+      deepseekKey: config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim(),
+      openrouterKey: config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY?.trim(),
+      fetchImpl: config?.fetchImpl,
+      signal: opts?.signal ?? input.signal,
+    });
+  }
+
+  async function generateCover(
+    input: Omit<GenerateAiPosterCoverParams, "aiMock" | "geminiPool" | "fetchImpl">,
+    opts?: { signal?: AbortSignal },
+  ) {
+    return runAiPosterCover({
+      ...input,
+      aiMock,
+      geminiPool,
+      fetchImpl: config?.fetchImpl,
+      signal: opts?.signal ?? input.signal,
+    });
+  }
+
   async function synthesizeTts(
     input: {
       text: string;
@@ -875,6 +913,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     planRecap,
     lookupMovieContext,
     condenseScript,
+    generateHooks,
+    generateCover,
     synthesizeTts,
     breaker,
     cache,

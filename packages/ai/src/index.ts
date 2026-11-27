@@ -19,5 +19,7 @@ export * from "./recap/script";
 export * from "./recap/movie-context";
 export * from "./recap/condense";
 export * from "./recap/localize";
+export * from "./recap/hooks";
+export * from "./recap/cover";
 export * from "./key-pool";
 export * from "./registry";

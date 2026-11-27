@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
+import type { TargetLength } from "@alice/core/look";
 import {
   buildFallbackRecapPlan,
   computeTargetRecapDuration,
+  getTargetLengthGuide,
   normalizeRecapPlan,
   sanitizeMovieTitle,
   validateRecapPlan,
@@ -81,6 +83,7 @@ function buildSystemInstruction(input: {
   durationSeconds: number;
   hasVisualFrames: boolean;
   movieContext?: MovieContext;
+  targetLength?: TargetLength;
 }): string {
   const ctxLines: string[] = [];
   if (input.movieContext) {
@@ -107,12 +110,14 @@ function buildSystemInstruction(input: {
     ].join(" ");
   }
 
-  const target = computeTargetRecapDuration(input.durationSeconds);
+  const targetLength = input.targetLength ?? "standard";
+  const target = computeTargetRecapDuration(input.durationSeconds, targetLength);
+  const guide = getTargetLengthGuide(targetLength);
   const targetLang = languageDisplayName(input.lang);
   const paceHint =
     input.lang === "my"
-      ? "Write roughly 10-12 characters of narration per second of clip length. CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER translate or transliterate names into Burmese script. Use accurate standard Myanmar Unicode spelling and smooth natural spoken storytelling phrasing (no Zawgyi)."
-      : "Write roughly 2.2 words of narration per second of clip length. Keep character names in original spelling.";
+      ? `Write roughly 10-12 characters of narration per second of clip length (${guide.myCharRange} total). CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER translate or transliterate names into Burmese script. Use accurate standard Myanmar Unicode spelling and smooth natural spoken storytelling phrasing (no Zawgyi).`
+      : `Write roughly 2.2 words of narration per second of clip length (${guide.wordRange} total). Keep character names in original spelling.`;
 
   return [
     "Select the most engaging intervals for a short video recap and write a true visual storytelling movie recap script.",
@@ -123,8 +128,8 @@ function buildSystemInstruction(input: {
       ? "You are given timestamped video keyframes AND the spoken dialogue transcript. Look closely at the visual scenes (characters, actions, emotions, locations, twists) together with the dialogue."
       : "Use the timestamped dialogue transcript to reconstruct the complete story arc (setup, conflict, climax, resolution).",
     "Do NOT literally translate dialogue line-by-line. Instead, narrate what happens in the story in engaging third-person storytelling prose (like a movie recap narrator).",
-    `Keep total selected clip duration between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; never exceed 58% of source duration).`,
-    "Choose 4 to 16 key visual scenes (`keep`), each >= 3s (or >= 2s for short clips), chronological, non-overlapping, within [0, duration].",
+    `Recap length preset (${guide.label}): keep total selected clip duration concise between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; ~${guide.wordRange}; never exceed 58% of source duration, even for 20+ minute source films, so output stays punchy in 3-5 parts).`,
+    "Choose 4 to 14 key visual scenes (`keep`), each >= 3s (or >= 2s for short clips), chronological, non-overlapping, within [0, duration].",
     "For each kept clip, write `narration` in the target language describing what unfolds visually and dramatically during that clip.",
     paceHint,
     "Optionally use `order` to put a dramatic hook scene first (e.g. [2, 0, 1, 3]), otherwise [0, 1, 2, ...].",
@@ -200,8 +205,9 @@ export function createGeminiRecapAdapter(opts: {
     async plan(input, callOpts): Promise<RecapPlan> {
       const fallbackTitle =
         sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
+      const targetLength = input.targetLength ?? "standard";
       if (!opts.apiKey) {
-        return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle);
+        return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
       }
 
       const isPro = input.mode === "PRO";
@@ -214,6 +220,7 @@ export function createGeminiRecapAdapter(opts: {
         durationSeconds: input.durationSeconds,
         hasVisualFrames,
         movieContext: input.movieContext,
+        targetLength,
       });
       const userParts = buildUserParts(input, isPro);
       const maxAttempts = isPro ? 2 : 1;
@@ -270,7 +277,7 @@ export function createGeminiRecapAdapter(opts: {
               });
             }
             if (res.status === 429 && attempt < maxAttempts) continue;
-            return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle);
+            return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
           }
 
           const data = (await res.json()) as {
@@ -290,12 +297,12 @@ export function createGeminiRecapAdapter(opts: {
             visualAnalyzed: hasVisualFrames,
           };
 
-          if (validateRecapPlan(candidate, input.durationSeconds)) {
-            return candidate;
-          }
-          const normalized = normalizeRecapPlan(candidate, input.durationSeconds);
+          const normalized = normalizeRecapPlan(candidate, input.durationSeconds, targetLength);
           if (normalized) {
             return normalized;
+          }
+          if (validateRecapPlan(candidate, input.durationSeconds)) {
+            return candidate;
           }
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
@@ -304,7 +311,7 @@ export function createGeminiRecapAdapter(opts: {
         }
       }
 
-      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle);
+      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
     },
   };
 }

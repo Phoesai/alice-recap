@@ -3,7 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { creditsForJob } from "@alice/core/credit";
 import { type Locale } from "@alice/core/i18n";
-import { DEFAULT_LOOK, VOICE_GENRES, type Look } from "@alice/core/look";
+import {
+  DEFAULT_LOOK,
+  GENRE_BGM_PRESETS,
+  normalizeBgmPreset,
+  SUBTITLE_LANGUAGES,
+  TARGET_LENGTHS,
+  VOICE_GENRES,
+  type Look,
+} from "@alice/core/look";
 import { estimateManualSelfCost, formatRetentionCountdown } from "@alice/core/manual";
 import {
   analyzeDurationMismatch,
@@ -21,6 +29,7 @@ import {
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { runRenderLadder } from "@/lib/render/ladder";
+import { CSRF_HEADER } from "@/lib/session";
 import {
   UploadClientError,
   uploadSourcePrepared,
@@ -150,6 +159,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     platform: string;
     title: string | null;
   } | null>(null);
+  const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
+  const [cookieText, setCookieText] = useState("");
+  const [cookieSaved, setCookieSaved] = useState(false);
+  const [cookieBusy, setCookieBusy] = useState(false);
   const [preparedSource, setPreparedSource] = useState<PreparedSource | null>(null);
   const [sourcePrep, setSourcePrep] = useState<SourcePrepState | null>(null);
   const lastPrepKeyRef = useRef<string | null>(null);
@@ -181,6 +194,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [step3BgmPlaying, setStep3BgmPlaying] = useState(false);
+  const step3BgmAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [selectedJobEventsId, setSelectedJobEventsId] = useState<string | null>(null);
@@ -397,10 +412,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
 
     void (async () => {
-      const [fRes, pRes, meRes] = await Promise.all([
+      const [fRes, pRes, meRes, cookieRes] = await Promise.all([
         apiFetch<{ fonts: FontOption[] }>("/api/fonts"),
         apiFetch<{ prefs: { look?: Look; voice?: string } }>("/api/me/preferences"),
         apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me"),
+        apiFetch<{ hasCookies: boolean }>("/api/sources/cookies"),
       ]);
       if (fRes.ok) setFonts(fRes.data.fonts);
       if (pRes.ok) {
@@ -417,6 +433,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       }
       if (meRes.ok && meRes.data.wallet) {
         setWallet(meRes.data.wallet);
+      }
+      if (cookieRes.ok) {
+        setCookieSaved(Boolean(cookieRes.data.hasCookies));
       }
     })();
   }, [loadEvents, loadJobs]);
@@ -658,14 +677,19 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }, [reviewBeats, reviewJob, reviewProsody.effectiveRate, reviewSegments]);
 
   const reviewMismatch = useMemo(() => {
-    if (!reviewJob || !reviewJob.sourceSeconds || reviewJob.mode === "PRO") return null;
+    if (!reviewJob || !reviewJob.sourceSeconds) return null;
+    const clipSum =
+      reviewJob.mode === "PRO" && reviewBeats.length > 0
+        ? reviewBeats.reduce((sum, b) => sum + Math.max(0.5, b.end - b.start), 0)
+        : 0;
+    const targetVideoSec = clipSum > 0 ? clipSum : reviewJob.sourceSeconds;
     return analyzeDurationMismatch({
-      sourceDurationSec: reviewJob.sourceSeconds,
+      sourceDurationSec: targetVideoSec,
       narrationDurationSec: reviewEstSeconds,
       currentSpeechRate: reviewProsody.effectiveRate,
       lang: reviewJob.lang,
     });
-  }, [reviewEstSeconds, reviewJob, reviewProsody.effectiveRate]);
+  }, [reviewBeats, reviewEstSeconds, reviewJob, reviewProsody.effectiveRate]);
 
   async function handleCondenseReviewScript() {
     if (!reviewJob) return;
@@ -1007,6 +1031,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setMovieContext(null);
     lastPrepKeyRef.current = null;
     stopVoicePreview();
+    stopStep3BgmPreview();
     setActiveJobId(null);
     setRerenderJob(null);
     setReviewJob(null);
@@ -1028,17 +1053,86 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
   }
 
+  async function handleSaveCookies() {
+    const clean = cookieText.trim();
+    if (!clean || cookieBusy) return;
+    setErrorText(null);
+    setCookieBusy(true);
+    const res = await apiFetch<{ hasCookies: boolean }>("/api/sources/cookies", {
+      method: "POST",
+      body: JSON.stringify({ cookiesText: clean }),
+    });
+    setCookieBusy(false);
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    setCookieSaved(res.data.hasCookies);
+    setCookieText("");
+    setInfoText(t["studio.cookieSavedStatus"]);
+  }
+
+  async function handleUploadCookiesFile(fileObj: File | null) {
+    if (!fileObj || cookieBusy) return;
+    setErrorText(null);
+    setCookieBusy(true);
+    try {
+      const csrf = await ensureCsrfToken();
+      const form = new FormData();
+      form.append("file", fileObj);
+      const res = await fetch("/api/sources/cookies", {
+        method: "POST",
+        headers: csrf ? { [CSRF_HEADER]: csrf } : {},
+        body: form,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        hasCookies?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        setErrorText(data.error ?? "Failed to upload cookies.txt");
+        return;
+      }
+      setCookieSaved(Boolean(data.hasCookies));
+      setCookieText("");
+      setInfoText(t["studio.cookieSavedStatus"]);
+    } finally {
+      setCookieBusy(false);
+    }
+  }
+
+  async function handleClearCookies() {
+    if (cookieBusy) return;
+    setErrorText(null);
+    setCookieBusy(true);
+    const res = await apiFetch<{ hasCookies: boolean }>("/api/sources/cookies", {
+      method: "DELETE",
+    });
+    setCookieBusy(false);
+    if (!res.ok) {
+      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      return;
+    }
+    setCookieSaved(false);
+    setCookieText("");
+  }
+
   async function handleInspectLink() {
     const clean = linkUrl.trim();
     if (!clean || linkInspecting) return;
     setErrorText(null);
     setInfoText(null);
     setLinkInspecting(true);
+    const inlineCookies = cookieText.trim();
     const res = await apiFetch<{ url: string; platform: string; title: string | null }>(
       "/api/sources/link",
       {
         method: "POST",
-        body: JSON.stringify({ url: clean, action: "inspect" }),
+        body: JSON.stringify({
+          url: clean,
+          action: "inspect",
+          ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
+        }),
       },
     );
     setLinkInspecting(false);
@@ -1058,13 +1152,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (!targetUrl) return;
     setErrorText(null);
     setInfoText(null);
+    const inlineCookies = cookieText.trim();
     const res = await apiFetch<{ source: PreparedSource }>("/api/sources/link", {
       method: "POST",
-      body: JSON.stringify({ url: targetUrl, action: "download" }),
+      body: JSON.stringify({
+        url: targetUrl,
+        action: "download",
+        ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
+      }),
     });
     if (!res.ok) {
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
+    }
+    if (inlineCookies) {
+      setCookieSaved(true);
+      setCookieText("");
     }
     setLinkInspect(null);
     setPreparedSource(res.data.source);
@@ -1138,10 +1241,42 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setPreviewPlaying(false);
   }
 
+  function stopStep3BgmPreview() {
+    step3BgmAudioRef.current?.pause();
+    step3BgmAudioRef.current = null;
+    setStep3BgmPlaying(false);
+  }
+
+  function toggleStep3BgmPreview() {
+    if (step3BgmPlaying) {
+      stopStep3BgmPreview();
+      return;
+    }
+    const preset = normalizeBgmPreset(look.bgm.preset);
+    if (preset === "none") return;
+    stopStep3BgmPreview();
+    const audio = new Audio(`/api/bgm/preview?preset=${encodeURIComponent(preset)}`);
+    audio.loop = true;
+    audio.volume = Math.max(0.1, Math.min(1, look.bgm.volume || 0.25));
+    audio.onended = () => setStep3BgmPlaying(false);
+    audio.onerror = () => {
+      setStep3BgmPlaying(false);
+      setErrorText(t["studio.voicePreviewError"]);
+    };
+    step3BgmAudioRef.current = audio;
+    setStep3BgmPlaying(true);
+    void audio.play().catch(() => {
+      setStep3BgmPlaying(false);
+      setErrorText(t["studio.voicePreviewError"]);
+    });
+  }
+
   useEffect(() => {
     return () => {
       voicePreviewAudioRef.current?.pause();
       voicePreviewAudioRef.current = null;
+      step3BgmAudioRef.current?.pause();
+      step3BgmAudioRef.current = null;
     };
   }, []);
 
@@ -1170,12 +1305,56 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     const ctx = res.data.movieContext;
     setMovieTitle(ctx.title);
     setMovieContext(ctx);
-    if (look.bgm.preset === "none" && ctx.suggestedBgm !== "none") {
-      setLook((prev) => ({
-        ...prev,
-        bgm: { ...prev.bgm, preset: ctx.suggestedBgm },
-      }));
-    }
+    setLook((prev) => ({
+      ...prev,
+      ...(prev.voiceGenre === "auto" ? { voiceGenre: ctx.suggestedTone } : {}),
+      ...(prev.bgm.preset === "none" && ctx.suggestedBgm !== "none"
+        ? { bgm: { ...prev.bgm, preset: ctx.suggestedBgm } }
+        : {}),
+      fbPoster: {
+        ...prev.fbPoster,
+        titleTag:
+          !prev.fbPoster.titleTag.trim() || prev.fbPoster.titleTag === "Movie Recap (2026)"
+            ? ctx.title
+            : prev.fbPoster.titleTag,
+      },
+    }));
+
+    void apiFetch<{ titleTag?: string; hookLine1?: string; hookLine2?: string }>(
+      "/api/studio/hooks",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: ctx.title,
+          movieContext: ctx,
+          lang,
+          variation: 0,
+        }),
+      },
+    ).then((hookRes) => {
+      if (!hookRes.ok) return;
+      setLook((prev) => {
+        const curTitle = prev.fbPoster.titleTag;
+        const curHook1 = prev.fbPoster.hookLine1;
+        const curHook2 = prev.fbPoster.hookLine2;
+        const genericHook1 =
+          !curHook1.trim() ||
+          curHook1 === "YOU WON'T EXPECT THIS ENDING" ||
+          curHook1 === "မထင်မှတ်ထားတဲ့ ဇာတ်သိမ်းပိုင်း";
+        return {
+          ...prev,
+          fbPoster: {
+            ...prev.fbPoster,
+            titleTag:
+              !curTitle.trim() || curTitle === "Movie Recap (2026)"
+                ? hookRes.data.titleTag || ctx.title
+                : curTitle,
+            hookLine1: genericHook1 ? hookRes.data.hookLine1 || curHook1 : curHook1,
+            hookLine2: !curHook2.trim() ? hookRes.data.hookLine2 || curHook2 : curHook2,
+          },
+        };
+      });
+    });
   }
 
   async function handlePreviewVoice() {
@@ -1213,10 +1392,18 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       setPreviewAudioUrl(url);
       const audio = new Audio(url);
       audio.onended = () => setPreviewPlaying(false);
-      audio.onerror = () => setPreviewPlaying(false);
+      audio.onerror = () => {
+        setPreviewPlaying(false);
+        setErrorText(t["studio.voicePreviewError"]);
+      };
       voicePreviewAudioRef.current = audio;
       setPreviewPlaying(true);
-      await audio.play().catch(() => setPreviewPlaying(false));
+      await audio.play().catch(() => {
+        setPreviewPlaying(false);
+        setErrorText(t["studio.voicePreviewError"]);
+      });
+    } catch {
+      setErrorText(t["studio.voicePreviewError"]);
     } finally {
       setPreviewLoading(false);
     }
@@ -2108,6 +2295,109 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   )}
                 </div>
 
+                {/* Collapsible Browse & Login / Cookies Helper (Bilibili & RedNote) */}
+                <div className="studio-subcard overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setCookiePanelOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span>{t["studio.linkBrowsePanelTitle"]}</span>
+                      {cookieSaved ? (
+                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
+                          ✓ Cookie saved
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="text-[11px] text-white/50">
+                      {cookiePanelOpen ? "▲" : "▼"}
+                    </span>
+                  </button>
+
+                  {cookiePanelOpen ? (
+                    <div className="space-y-3 border-t border-white/10 p-3.5 text-xs">
+                      <p className="leading-relaxed text-white/60">
+                        {t["studio.cookieHelperHint"]}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href="https://www.bilibili.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                        >
+                          {t["studio.openBilibiliBtn"]}
+                        </a>
+                        <a
+                          href="https://www.xiaohongshu.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                        >
+                          {t["studio.openRedNoteBtn"]}
+                        </a>
+                      </div>
+
+                      <label className="block space-y-1">
+                        <span className="font-medium text-white/75">
+                          {t["studio.cookieInputLabel"]}
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={cookieText}
+                          onChange={(e) => setCookieText(e.target.value)}
+                          placeholder={t["studio.cookieInputPlaceholder"]}
+                          className="studio-input font-mono text-[11px]"
+                        />
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!cookieText.trim() || cookieBusy}
+                          onClick={() => void handleSaveCookies()}
+                          className="studio-btn-primary !px-3 !py-1.5 !text-xs disabled:opacity-45"
+                        >
+                          {cookieBusy ? t["common.loading"] : t["studio.cookieSaveBtn"]}
+                        </button>
+                        <label className="studio-btn-secondary cursor-pointer !px-3 !py-1.5 !text-xs">
+                          <IconUpload className="h-3.5 w-3.5" />
+                          <span>{t["studio.cookieUploadBtn"]}</span>
+                          <input
+                            type="file"
+                            accept=".txt,text/plain"
+                            disabled={cookieBusy}
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0] ?? null;
+                              e.target.value = "";
+                              void handleUploadCookiesFile(picked);
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                        {cookieSaved ? (
+                          <button
+                            type="button"
+                            disabled={cookieBusy}
+                            onClick={() => void handleClearCookies()}
+                            className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                          >
+                            {t["studio.cookieClearBtn"]}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {cookieSaved ? (
+                        <p className="text-[11px] text-emerald-300">
+                          ✓ {t["studio.cookieSavedStatus"]}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+
                 {/* Confirmation card ("Are you sure?") before Step 1 download */}
                 {linkInspect ? (
                   <div className="studio-subcard space-y-3 border-amber-500/50 bg-amber-500/10 p-4 text-xs">
@@ -2387,7 +2677,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     : t["studio.modeAiNote"]}
             </div>
 
-            <div className={`grid gap-4 ${mode !== "SUBTITLE" ? "sm:grid-cols-2" : ""}`}>
+            <div className="grid gap-4 sm:grid-cols-2">
               <label className="block space-y-1.5 text-xs">
                 <span className="font-medium text-white/70">{t["studio.langLabel"]}</span>
                 <select
@@ -2397,6 +2687,34 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 >
                   <option value="my">Burmese (my)</option>
                   <option value="en">English (en)</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium text-white/70">{t["studio.subLangLabel"]}</span>
+                <select
+                  value={look.subtitleLang ?? "same"}
+                  onChange={(e) =>
+                    setLook((prev) => ({
+                      ...prev,
+                      subtitleLang: e.target.value as Look["subtitleLang"],
+                    }))
+                  }
+                  className="studio-input"
+                >
+                  {SUBTITLE_LANGUAGES.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub === "my"
+                        ? t["studio.subLangMy"]
+                        : sub === "en"
+                          ? t["studio.subLangEn"]
+                          : sub === "dual"
+                            ? t["studio.subLangDual"]
+                            : sub === "none"
+                              ? t["studio.subLangNone"]
+                              : t["studio.subLangSame"]}
+                    </option>
+                  ))}
                 </select>
               </label>
 
@@ -2431,6 +2749,32 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     {voices.map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.name} ({v.gender})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
+              {mode === "PRO" ? (
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium text-white/70">{t["studio.targetLengthLabel"]}</span>
+                  <select
+                    value={look.targetLength ?? "standard"}
+                    onChange={(e) =>
+                      setLook((prev) => ({
+                        ...prev,
+                        targetLength: e.target.value as Look["targetLength"],
+                      }))
+                    }
+                    className="studio-input"
+                  >
+                    {TARGET_LENGTHS.map((tl) => (
+                      <option key={tl} value={tl}>
+                        {tl === "short"
+                          ? t["studio.targetLengthShort"]
+                          : tl === "extended"
+                            ? t["studio.targetLengthExtended"]
+                            : t["studio.targetLengthStandard"]}
                       </option>
                     ))}
                   </select>
@@ -2496,10 +2840,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     </div>
                     <input
                       type="range"
-                      min={0.75}
-                      max={1.65}
+                      min={0.85}
+                      max={1.3}
                       step={0.05}
-                      value={look.speechRate ?? 1}
+                      value={Math.max(0.85, Math.min(1.3, look.speechRate ?? 1))}
                       onChange={(e) =>
                         setLook((prev) => ({
                           ...prev,
@@ -2531,6 +2875,93 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     <audio controls src={previewAudioUrl} className="h-8 max-w-xs" />
                   ) : null}
                 </div>
+
+                <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-white/70">{t["studio.bgmFreeLabel"]}</span>
+                      {movieContext?.suggestedBgm && movieContext.suggestedBgm !== "none" ? (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                          {t["studio.bgmSuggestedBadge"]}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={normalizeBgmPreset(look.bgm.preset)}
+                        onChange={(e) => {
+                          stopStep3BgmPreview();
+                          setLook((prev) => ({
+                            ...prev,
+                            bgm: {
+                              ...prev.bgm,
+                              preset: e.target.value as Look["bgm"]["preset"],
+                            },
+                          }));
+                        }}
+                        className="studio-input !py-1.5 flex-1"
+                      >
+                        {GENRE_BGM_PRESETS.map((b) => (
+                          <option key={b} value={b}>
+                            {b === "horror-ambient"
+                              ? t["studio.bgmPresetHorror"]
+                              : b === "romance-piano"
+                                ? t["studio.bgmPresetRomance"]
+                                : b === "action-pulse"
+                                  ? t["studio.bgmPresetAction"]
+                                  : b === "mystery-pad"
+                                    ? t["studio.bgmPresetMystery"]
+                                    : t["studio.bgmPresetNone"]}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={normalizeBgmPreset(look.bgm.preset) === "none"}
+                        onClick={toggleStep3BgmPreview}
+                        className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-white/85 hover:border-rose-400/60 disabled:opacity-40"
+                      >
+                        {step3BgmPlaying ? `■ ${t["studio.bgmStopBtn"]}` : `▶ ${t["studio.bgmPreviewBtn"]}`}
+                      </button>
+                    </div>
+                  </div>
+
+                  {normalizeBgmPreset(look.bgm.preset) !== "none" ? (
+                    <div className="space-y-1.5">
+                      <span className="block text-white/70">
+                        {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={0.6}
+                        step={0.05}
+                        value={look.bgm.volume}
+                        onChange={(e) =>
+                          setLook((prev) => ({
+                            ...prev,
+                            bgm: { ...prev.bgm, volume: Number(e.target.value) },
+                          }))
+                        }
+                        className="w-full accent-rose-500"
+                      />
+                      <label className="flex items-center gap-2 text-[11px] text-white/80">
+                        <input
+                          type="checkbox"
+                          checked={look.bgm.autoDuck !== false}
+                          onChange={(e) =>
+                            setLook((prev) => ({
+                              ...prev,
+                              bgm: { ...prev.bgm, autoDuck: e.target.checked },
+                            }))
+                          }
+                          className="h-3.5 w-3.5 accent-rose-500"
+                        />
+                        <span>{t["studio.bgmAutoDuckLabel"]}</span>
+                      </label>
+                    </div>
+                  ) : null}
+                </div>
               </div>
             ) : null}
             {prepStatusBanner}
@@ -2555,6 +2986,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               }
               sampleCaptionText={sourcePrep?.sampleCaption}
               suggestedBgm={movieContext?.suggestedBgm ?? null}
+              movieTitle={movieTitle}
+              movieContext={movieContext}
             />
             <div>
               <button
@@ -2756,6 +3189,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   void handleInspectLink();
                 }
                 return;
+              }
+              if (step === 1 && movieTitle.trim()) {
+                const cleanTitle = sanitizeMovieTitle(movieTitle) || movieTitle.trim();
+                if (cleanTitle && movieContext?.title.toLowerCase() !== cleanTitle.toLowerCase()) {
+                  void handleLookupMovieContext();
+                }
               }
               setStep((prev) => (prev < 5 ? ((prev + 1) as typeof step) : prev));
             }}
@@ -3053,6 +3492,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             look={rerenderLook}
             onChange={setRerenderLook}
             fonts={fonts}
+            movieTitle={movieTitle}
+            movieContext={movieContext}
             compact
           />
           <button

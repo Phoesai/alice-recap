@@ -58,12 +58,6 @@ export async function POST(
       preserveExactRate: parsedLook.durationFitMode === "speed_up",
     });
 
-    const sourceSeconds = job.sourceSeconds ?? 60;
-    const targetSeconds = Math.max(
-      4,
-      Number(((body?.targetDurationSec ?? sourceSeconds) * 0.94).toFixed(2)),
-    );
-
     const existingPlan: RecapPlan | undefined = currentScript.recap
       ? {
           ...currentScript.recap,
@@ -71,6 +65,16 @@ export async function POST(
           order: [...currentScript.recap.order],
         }
       : undefined;
+
+    const clipDurationSum =
+      job.mode === "PRO" && existingPlan?.keep?.length
+        ? existingPlan.keep.reduce((sum, k) => sum + Math.max(0.5, k.end - k.start), 0)
+        : 0;
+    const sourceSeconds = clipDurationSum > 0 ? clipDurationSum : job.sourceSeconds ?? 60;
+    const targetSeconds = Math.max(
+      4,
+      Number(((body?.targetDurationSec ?? sourceSeconds) * 0.94).toFixed(2)),
+    );
 
     const existingSegments: TranscriptSegment[] = (currentScript.segments ?? []).map((s) => ({ ...s }));
     const sourceSegments: TranscriptSegment[] = currentScript.sourceSegments ?? existingSegments;

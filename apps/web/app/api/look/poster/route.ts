@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { NextResponse, type NextRequest } from "next/server";
 import { ApiError } from "@alice/core/errors";
-import { detectProofFormat, MAX_PROOF_BYTES } from "@alice/core/payments";
+import { detectImageUploadFormat, MAX_PROOF_BYTES } from "@alice/core/payments";
 import { resolveSafeStoragePath, storage } from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -10,7 +10,7 @@ import { randomToken } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-const POSTER_PATH_RE = /^posters\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+\.(jpg|png))$/;
+const POSTER_PATH_RE = /^posters\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+\.(jpg|png|webp))$/;
 
 export async function GET(request: NextRequest) {
   try {
@@ -31,7 +31,11 @@ export async function GET(request: NextRequest) {
       throw new ApiError("NOT_FOUND", "Poster image not found.");
     }
 
-    const contentType = rel.endsWith(".png") ? "image/png" : "image/jpeg";
+    const contentType = rel.endsWith(".png")
+      ? "image/png"
+      : rel.endsWith(".webp")
+        ? "image/webp"
+        : "image/jpeg";
     return new NextResponse(new Uint8Array(bytes), {
       status: 200,
       headers: {
@@ -64,9 +68,9 @@ export async function POST(request: NextRequest) {
     }
 
     const buf = Buffer.from(await file.arrayBuffer());
-    const fmt = detectProofFormat(buf);
-    if (fmt !== "jpg" && fmt !== "png") {
-      throw new ApiError("SOURCE_UNSUPPORTED", "Poster must be a valid JPG or PNG image.");
+    const fmt = detectImageUploadFormat(buf);
+    if (!fmt) {
+      throw new ApiError("SOURCE_UNSUPPORTED", "Poster must be a valid JPG, PNG, or WebP image.");
     }
 
     const relPath = `posters/${ctx.user.id}/${randomToken(10)}.${fmt}`;
