@@ -112,6 +112,7 @@ type PreparedSource = {
   platform: string;
   title: string | null;
   url: string;
+  resolvedUrl?: string;
   durationSeconds: number | null;
   bytes: number | null;
   totalBytes?: number | null;
@@ -488,6 +489,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         if (!res.ok) return;
         const src = res.data.source;
         setPreparedSource(src);
+        const expandedUrl = src.resolvedUrl ?? src.url;
+        if (expandedUrl && expandedUrl.startsWith("http")) {
+          setLinkUrl((prev) => (prev !== expandedUrl ? expandedUrl : prev));
+        }
         if (src.status === "READY") {
           if (src.durationSeconds) setProbedDuration(src.durationSeconds);
           if (src.title) {
@@ -837,6 +842,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }, [mode, probedDuration, t, wallet?.unlimited]);
 
   function formatApiError(code: string, fallbackMessage: string, details?: Record<string, unknown>) {
+    if ((code === "LINK_UNREACHABLE" || code === "LINK_IP_BLOCKED") && fallbackMessage.trim()) {
+      return fallbackMessage;
+    }
     const vars: Record<string, string | number> = {};
     if (details) {
       for (const [k, v] of Object.entries(details)) {
@@ -1124,23 +1132,33 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setInfoText(null);
     setLinkInspecting(true);
     const inlineCookies = cookieText.trim();
-    const res = await apiFetch<{ url: string; platform: string; title: string | null }>(
-      "/api/sources/link",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          url: clean,
-          action: "inspect",
-          ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
-        }),
-      },
-    );
+    const res = await apiFetch<{
+      url: string;
+      resolvedUrl?: string;
+      platform: string;
+      title: string | null;
+    }>("/api/sources/link", {
+      method: "POST",
+      body: JSON.stringify({
+        url: clean,
+        action: "inspect",
+        ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
+      }),
+    });
     setLinkInspecting(false);
     if (!res.ok) {
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
     }
-    setLinkInspect(res.data);
+    const expandedUrl = res.data.resolvedUrl ?? res.data.url;
+    if (expandedUrl && expandedUrl !== clean) {
+      setLinkUrl(expandedUrl);
+    }
+    setLinkInspect({
+      url: expandedUrl,
+      platform: res.data.platform,
+      title: res.data.title,
+    });
     if (res.data.title) {
       const cleaned = sanitizeMovieTitle(res.data.title);
       if (cleaned) setMovieTitle(cleaned);
@@ -1153,17 +1171,25 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setErrorText(null);
     setInfoText(null);
     const inlineCookies = cookieText.trim();
-    const res = await apiFetch<{ source: PreparedSource }>("/api/sources/link", {
-      method: "POST",
-      body: JSON.stringify({
-        url: targetUrl,
-        action: "download",
-        ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
-      }),
-    });
+    const res = await apiFetch<{ resolvedUrl?: string; source: PreparedSource }>(
+      "/api/sources/link",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          url: targetUrl,
+          action: "download",
+          ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
+        }),
+      },
+    );
     if (!res.ok) {
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
+    }
+    const expandedUrl =
+      res.data.resolvedUrl ?? res.data.source.resolvedUrl ?? res.data.source.url;
+    if (expandedUrl && expandedUrl !== linkUrl.trim()) {
+      setLinkUrl(expandedUrl);
     }
     if (inlineCookies) {
       setCookieSaved(true);

@@ -2,7 +2,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ApiError } from "@alice/core/errors";
 import { detectMediaFormat, isAllowedSourceUrl } from "@alice/core/upload";
-import { detectLinkPlatform, defaultMediaTools, probeLinkMeta, type LinkMeta } from "@alice/pipeline";
+import {
+  detectLinkPlatform,
+  defaultMediaTools,
+  probeLinkMeta,
+  resolveShortMediaUrl,
+  type LinkMeta,
+} from "@alice/pipeline";
 import { randomToken } from "@/lib/session";
 import { readUserSourceCookies } from "@/lib/source-cookies";
 import { resolveSafeStoragePath } from "@/lib/storage";
@@ -430,16 +436,20 @@ export async function startLinkSourceDownload(opts: {
   const sourceId = `src_${randomToken(10)}`;
   const { metaAbs, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
   const now = new Date().toISOString();
-  const platform = detectLinkPlatform(opts.url);
   const resolvedCookies =
     opts.cookiesText?.trim() || (await readUserSourceCookies(opts.userId).catch(() => null));
+  const resolvedUrl = await resolveShortMediaUrl(opts.url, {
+    cookiesText: resolvedCookies,
+    aiMock: opts.aiMock,
+  });
+  const platform = detectLinkPlatform(resolvedUrl);
 
   const initial: LinkSourceRecord = {
     sourceId,
     userId: opts.userId,
     kind: "LINK",
     sourceKind: "VIDEO",
-    url: opts.url,
+    url: resolvedUrl,
     platform,
     title: null,
     status: "DOWNLOADING",
@@ -463,7 +473,7 @@ export async function startLinkSourceDownload(opts: {
     try {
       const [metaInfo, probeResult] = await Promise.all([
         probeLinkMeta({
-          url: opts.url,
+          url: resolvedUrl,
           cookiesText: resolvedCookies,
           aiMock: opts.aiMock,
         }).catch(() => ({
@@ -472,7 +482,7 @@ export async function startLinkSourceDownload(opts: {
           durationSeconds: null,
         })),
         defaultMediaTools.downloadLink({
-          url: opts.url,
+          url: resolvedUrl,
           outAbsPath: mediaAbs,
           maxLenMin: opts.maxLenMin,
           includeVideo: true,

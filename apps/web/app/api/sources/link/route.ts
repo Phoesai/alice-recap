@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { isAllowedSourceUrl } from "@alice/core/upload";
-import { probeLinkMeta } from "@alice/pipeline";
+import { probeLinkMeta, resolveShortMediaUrl } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
     if (!isAllowedSourceUrl(url)) {
       throw new ApiError(
         "LINK_UNREACHABLE",
-        "Could not read that link. Try a YouTube, TikTok, Facebook, Bilibili, or RedNote video link.",
+        "Could not read that link. Try a YouTube, TikTok, Instagram, Facebook, Bilibili, or RedNote video link.",
       );
     }
 
@@ -50,15 +50,22 @@ export async function POST(request: NextRequest) {
       inlineCookies || (await readUserSourceCookies(ctx.user.id).catch(() => null));
 
     const e = env();
+    const resolvedUrl = await resolveShortMediaUrl(url, {
+      cookiesText: effectiveCookies,
+      aiMock: e.AI_MOCK,
+    });
+
     if (action === "inspect") {
       const meta = await probeLinkMeta({
-        url,
+        url: resolvedUrl,
         cookiesText: effectiveCookies,
         aiMock: e.AI_MOCK,
       });
       return NextResponse.json(
         {
-          url,
+          url: resolvedUrl,
+          resolvedUrl,
+          originalUrl: url,
           platform: meta.platform,
           title: meta.title,
           durationSeconds: meta.durationSeconds,
@@ -72,7 +79,7 @@ export async function POST(request: NextRequest) {
       : ctx.wallet.maxLenMin;
     const record = await startLinkSourceDownload({
       userId: ctx.user.id,
-      url,
+      url: resolvedUrl,
       maxLenMin,
       cookiesText: effectiveCookies,
       aiMock: e.AI_MOCK,
@@ -80,12 +87,14 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(
       {
+        resolvedUrl: record.url,
         source: {
           sourceId: record.sourceId,
           status: record.status,
           platform: record.platform,
           title: record.title,
           url: record.url,
+          resolvedUrl: record.url,
           durationSeconds: record.durationSeconds,
           bytes: record.bytes,
           format: record.format,

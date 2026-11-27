@@ -58,7 +58,7 @@ describe("@alice/core/render", () => {
     );
     expect(ass).toContain("PlayResX: 720");
     expect(ass).toContain("PlayResY: 1280");
-    expect(ass).toContain("Style: Default,Noto Sans Myanmar,");
+    expect(ass).toContain("Style: Default,PT16_Burmese,");
     expect(ass).toContain("Dialogue: 0,0:00:00.50,0:00:02.75,Default,,0,0,0,,မင်္ဂလာပါ Alice");
   });
 
@@ -305,7 +305,7 @@ describe("@alice/core/render", () => {
       { width: 720, height: 1280 },
       10,
     );
-    expect(ass).toContain("Style: Default,Padauk Book,");
+    expect(ass).toContain("Style: Default,PT16_Burmese,");
     expect(ass).toContain(",&H78000000,0,0,0,0,100,100,0,0,3,");
 
     const blurFilter = buildServerFfmpegFilter({

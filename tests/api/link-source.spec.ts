@@ -214,4 +214,69 @@ describe("Step 1 Video Link Inspection, Pre-Download, Preview & IDOR", () => {
       { params: Promise.resolve({ id: created.job.id }) },
     );
   });
+
+  it("canonicalizes Step 1 links, returns resolvedUrl in inspect & download JSON, and rejects SSRF targets with 422", async () => {
+    const u = await mkSession("link-canon@example.com", 20);
+    const headers = {
+      "Content-Type": "application/json",
+      Cookie: `${SESSION_COOKIE}=${u.sid}; ${CSRF_COOKIE}=${CSRF}`,
+      [CSRF_HEADER]: CSRF,
+    };
+
+    const inspectXhs = await linkPOST(
+      new NextRequest("http://localhost:3000/api/sources/link", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          url: "https://www.xiaohongshu.com/discovery/item/65a1b2c3d4?xsec_token=tok_keep&xhsshare=drop",
+          action: "inspect",
+        }),
+      }),
+    );
+    expect(inspectXhs.status).toBe(200);
+    const inspectBody = (await inspectXhs.json()) as {
+      url: string;
+      resolvedUrl: string;
+      platform: string;
+    };
+    expect(inspectBody.platform).toBe("RedNote");
+    expect(inspectBody.resolvedUrl).toBe(
+      "https://www.xiaohongshu.com/explore/65a1b2c3d4?xsec_token=tok_keep",
+    );
+    expect(inspectBody.url).toBe(inspectBody.resolvedUrl);
+
+    const dlTikTok = await linkPOST(
+      new NextRequest("http://localhost:3000/api/sources/link", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          url: "https://www.tiktok.com/@creator/video/7400001?_t=tracking&_r=1",
+          action: "download",
+        }),
+      }),
+    );
+    expect(dlTikTok.status).toBe(202);
+    const dlBody = (await dlTikTok.json()) as {
+      resolvedUrl: string;
+      source: { sourceId: string; url: string; resolvedUrl: string };
+    };
+    expect(dlBody.resolvedUrl).toBe("https://www.tiktok.com/@creator/video/7400001");
+    expect(dlBody.source.url).toBe("https://www.tiktok.com/@creator/video/7400001");
+    expect(dlBody.source.resolvedUrl).toBe("https://www.tiktok.com/@creator/video/7400001");
+
+    // Wait briefly so background mock completes cleanly before tmp cleanup
+    await new Promise((r) => setTimeout(r, 80));
+
+    const ssrfRes = await linkPOST(
+      new NextRequest("http://localhost:3000/api/sources/link", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          url: "http://127.0.0.1:8080/internal",
+          action: "inspect",
+        }),
+      }),
+    );
+    expect(ssrfRes.status).toBe(422);
+  });
 });

@@ -1,10 +1,19 @@
 import { execFile } from "node:child_process";
+import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
-import { detectMediaFormat, isAllowedSourceUrl } from "@alice/core/upload";
+import {
+  canonicalizeMediaUrl,
+  detectMediaFormat,
+  isAllowedResolvedMediaHost,
+  isAllowedSourceUrl,
+  isPrivateOrReservedHost,
+  isSafeExternalHttpUrl,
+  isShortMediaUrl,
+} from "@alice/core/upload";
 
 const execFileAsync = promisify(execFile);
 
@@ -113,6 +122,10 @@ async function probeMediaDurationSeconds(
 export const DEFAULT_BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+const MAX_SHORT_LINK_HOPS = 5;
+const DEFAULT_SHORT_LINK_TIMEOUT_MS = 8000;
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
 export function resolveLinkHeaders(url: string): { referer?: string; userAgent?: string } {
   const platform = detectLinkPlatform(url);
   if (platform === "Bilibili") {
@@ -127,7 +140,313 @@ export function resolveLinkHeaders(url: string): { referer?: string; userAgent?:
       userAgent: DEFAULT_BROWSER_USER_AGENT,
     };
   }
+  if (platform === "TikTok") {
+    return {
+      referer: "https://www.tiktok.com/",
+      userAgent: DEFAULT_BROWSER_USER_AGENT,
+    };
+  }
+  if (platform === "Facebook") {
+    return {
+      referer: "https://www.facebook.com/",
+      userAgent: DEFAULT_BROWSER_USER_AGENT,
+    };
+  }
+  if (platform === "Instagram") {
+    return {
+      referer: "https://www.instagram.com/",
+      userAgent: DEFAULT_BROWSER_USER_AGENT,
+    };
+  }
   return {};
+}
+
+export function buildCookieHeaderFromText(rawCookies?: string | null): string | undefined {
+  const trimmed = rawCookies?.trim();
+  if (!trimmed) return undefined;
+  const lines = trimmed
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const netscapePairs: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("#")) continue;
+    const cols = line.split("\t");
+    if (cols.length >= 7 && cols[5] && cols[6]) {
+      netscapePairs.push(`${cols[5]}=${cols[6]}`);
+    }
+  }
+  if (netscapePairs.length > 0) {
+    return netscapePairs.join("; ");
+  }
+  const clean = trimmed.replace(/^cookie:\s*/i, "").replace(/[\r\n]+/g, "; ");
+  return clean || undefined;
+}
+
+export type ResolveShortMediaUrlOptions = {
+  cookieHeader?: string;
+  cookiesText?: string | null;
+  timeoutMs?: number;
+  aiMock?: boolean;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  lookupImpl?: (hostname: string) => Promise<string[]>;
+};
+
+async function assertSafeResolvedHostname(
+  targetUrl: string,
+  lookupImpl?: (hostname: string) => Promise<string[]>,
+  shouldCheckDns = true,
+): Promise<void> {
+  if (!isSafeExternalHttpUrl(targetUrl)) {
+    throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe redirect target.");
+  }
+  if (!shouldCheckDns && !lookupImpl) return;
+
+  let hostname: string;
+  try {
+    hostname = new URL(targetUrl).hostname;
+  } catch {
+    throw new ApiError("LINK_UNREACHABLE", "Blocked invalid redirect target.");
+  }
+  if (isPrivateOrReservedHost(hostname)) {
+    throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe redirect target.");
+  }
+
+  try {
+    const addrs = lookupImpl
+      ? await lookupImpl(hostname)
+      : (await dns.lookup(hostname, { all: true })).map((r) => r.address);
+    if (addrs.some((addr) => isPrivateOrReservedHost(addr))) {
+      throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe redirect target.");
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    // Ignore transient DNS lookup failures here; fetch() will fail/timeout and fall back safely
+  }
+}
+
+export async function resolveShortMediaUrl(
+  rawUrl: string,
+  options: ResolveShortMediaUrlOptions = {},
+): Promise<string> {
+  if (!isAllowedSourceUrl(rawUrl) || !isSafeExternalHttpUrl(rawUrl)) {
+    throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
+  }
+
+  if (!isShortMediaUrl(rawUrl)) {
+    return canonicalizeMediaUrl(rawUrl);
+  }
+
+  if (options.aiMock && !options.fetchImpl) {
+    return canonicalizeMediaUrl(rawUrl);
+  }
+
+  const fetchFn = options.fetchImpl ?? fetch;
+  const shouldCheckDns = !options.fetchImpl || Boolean(options.lookupImpl);
+  const timeoutMs = Math.max(250, Math.min(20_000, options.timeoutMs ?? DEFAULT_SHORT_LINK_TIMEOUT_MS));
+  const effectiveCookieHeader =
+    options.cookieHeader?.trim() || buildCookieHeaderFromText(options.cookiesText);
+  const sourcePlatform = detectLinkPlatform(rawUrl);
+
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => {
+    timeoutController.abort(new DOMException("Short link resolution timed out", "TimeoutError"));
+  }, timeoutMs);
+  const onExternalAbort = () => {
+    timeoutController.abort(options.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+  };
+  if (options.signal) {
+    if (options.signal.aborted) onExternalAbort();
+    else options.signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  let currentUrl = rawUrl;
+  let hops = 0;
+
+  try {
+    for (let step = 0; step <= MAX_SHORT_LINK_HOPS; step += 1) {
+      await assertSafeResolvedHostname(currentUrl, options.lookupImpl, shouldCheckDns);
+
+      const headers: Record<string, string> = {
+        "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+        "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
+      };
+      const stepHeaders = resolveLinkHeaders(currentUrl);
+      const originHeaders = resolveLinkHeaders(rawUrl);
+      const referer = stepHeaders.referer ?? originHeaders.referer;
+      if (referer) headers.Referer = referer;
+      if (effectiveCookieHeader && detectLinkPlatform(currentUrl) === sourcePlatform) {
+        headers.Cookie = effectiveCookieHeader;
+      }
+
+      const res = await fetchFn(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        headers,
+        signal: timeoutController.signal,
+      });
+      await res.body?.cancel?.().catch(() => {});
+
+      if (REDIRECT_STATUS_CODES.has(res.status)) {
+        const location = res.headers.get("location")?.trim();
+        if (!location) {
+          break;
+        }
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(location, currentUrl).toString();
+        } catch {
+          throw new ApiError("LINK_UNREACHABLE", "Blocked invalid redirect target.");
+        }
+
+        await assertSafeResolvedHostname(nextUrl, options.lookupImpl, shouldCheckDns);
+
+        if (hops >= MAX_SHORT_LINK_HOPS) {
+          return rawUrl;
+        }
+
+        currentUrl = nextUrl;
+        hops += 1;
+        continue;
+      }
+
+      // Non-redirect response (200 challenge page, 403, etc.)
+      if (hops === 0) {
+        return rawUrl;
+      }
+
+      const finalHost = new URL(currentUrl).hostname;
+      if (!isAllowedResolvedMediaHost(finalHost)) {
+        throw new ApiError(
+          "LINK_UNREACHABLE",
+          "Short link redirected outside allowed video platforms.",
+        );
+      }
+      return canonicalizeMediaUrl(currentUrl);
+    }
+
+    if (hops > 0) {
+      const finalHost = new URL(currentUrl).hostname;
+      if (!isAllowedResolvedMediaHost(finalHost)) {
+        throw new ApiError(
+          "LINK_UNREACHABLE",
+          "Short link redirected outside allowed video platforms.",
+        );
+      }
+      return isShortMediaUrl(currentUrl) ? rawUrl : canonicalizeMediaUrl(currentUrl);
+    }
+
+    return rawUrl;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (options.signal?.aborted) throw err;
+
+    if (hops > 0 && !isShortMediaUrl(currentUrl)) {
+      try {
+        if (isAllowedResolvedMediaHost(new URL(currentUrl).hostname)) {
+          return canonicalizeMediaUrl(currentUrl);
+        }
+      } catch {
+        // ignore parse failure
+      }
+    }
+    return rawUrl;
+  } finally {
+    clearTimeout(timer);
+    if (options.signal) {
+      options.signal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
+export function classifyLinkDownloadError(opts: {
+  url: string;
+  stderr: string;
+  hasCookies: boolean;
+  isEnoentErr?: boolean;
+}): ApiError {
+  const platform = detectLinkPlatform(opts.url);
+  const stderr = opts.stderr ?? "";
+
+  if (opts.isEnoentErr) {
+    return new ApiError(
+      "LINK_UNREACHABLE",
+      "Video link downloader (yt-dlp) is unavailable on this server — please upload the MP4 file directly via 'Upload file'.",
+    );
+  }
+
+  const isAuthOrBotBlock =
+    /429|403|412|sign in|login required|cookies|bot|blocked|captcha|verify|security|anti-?bot|waf|access denied|http error 403/i.test(
+      stderr,
+    );
+  const isUnsupportedOrExtractorFail =
+    /unsupported url|no video formats|unable to extract|extractor error|video unavailable|not available/i.test(
+      stderr,
+    );
+
+  if (platform === "RedNote") {
+    if (!opts.hasCookies) {
+      return new ApiError(
+        isAuthOrBotBlock ? "LINK_IP_BLOCKED" : "LINK_UNREACHABLE",
+        "RedNote requires session cookies — open 'Browse & Login / Cookies' above and paste your Cookie header or upload cookies.txt.",
+      );
+    }
+    if (isAuthOrBotBlock) {
+      return new ApiError(
+        "LINK_IP_BLOCKED",
+        "RedNote is blocking our server's datacenter IP — download the video on your device and upload the MP4 file directly via 'Upload file'.",
+      );
+    }
+    return new ApiError(
+      "LINK_UNREACHABLE",
+      "Could not extract that RedNote video — refresh your RedNote cookies in 'Browse & Login / Cookies' or upload the MP4 file directly via 'Upload file'.",
+    );
+  }
+
+  if (platform === "TikTok") {
+    if (isAuthOrBotBlock || isUnsupportedOrExtractorFail || stderr.trim().length > 0) {
+      return new ApiError(
+        "LINK_IP_BLOCKED",
+        "TikTok is blocking our server's cloud/datacenter IP — download the video on your device and upload the MP4 file directly via 'Upload file'.",
+      );
+    }
+  }
+
+  if (platform === "Bilibili") {
+    if (!opts.hasCookies && isAuthOrBotBlock) {
+      return new ApiError(
+        "LINK_IP_BLOCKED",
+        "Bilibili blocked this request or requires login — open 'Browse & Login / Cookies' above and paste your Cookie header, or upload the MP4 file directly via 'Upload file'.",
+      );
+    }
+    if (isAuthOrBotBlock) {
+      return new ApiError(
+        "LINK_IP_BLOCKED",
+        "Bilibili is blocking our server IP — download the video on your device and upload the MP4 file directly via 'Upload file'.",
+      );
+    }
+  }
+
+  if (isAuthOrBotBlock) {
+    return new ApiError(
+      "LINK_IP_BLOCKED",
+      `${platform === "Other" ? "This site" : platform} blocked our server's IP or requires sign-in — add session cookies via 'Browse & Login / Cookies' or upload the MP4 file directly via 'Upload file'.`,
+    );
+  }
+
+  if (isUnsupportedOrExtractorFail) {
+    return new ApiError(
+      "LINK_UNREACHABLE",
+      `Could not extract video from this ${platform === "Other" ? "" : `${platform} `}link — paste the full canonical video URL or upload the MP4 file directly via 'Upload file'.`,
+    );
+  }
+
+  return new ApiError(
+    "LINK_UNREACHABLE",
+    `Could not download that ${platform === "Other" ? "" : `${platform} `}link. Please upload the MP4 file directly via 'Upload file'.`,
+  );
 }
 
 export function normalizeCookiesToNetscape(rawCookies: string, url: string): string {
@@ -403,8 +722,9 @@ export const defaultMediaTools: MediaTools = {
 
     let tempCookieFile: string | null = null;
     const stderrParts: string[] = [];
+    let effectiveUrl = url;
+    let resolvedCookiesPath: string | null = null;
     try {
-      let resolvedCookiesPath: string | null = null;
       const inlineCookies = cookiesText?.trim() ? normalizeCookiesToNetscape(cookiesText, url) : "";
       const envCookiesPath = process.env.YTDLP_COOKIES_PATH?.trim();
       const envCookiesB64 = process.env.YTDLP_COOKIES_B64?.trim();
@@ -424,8 +744,14 @@ export const defaultMediaTools: MediaTools = {
         resolvedCookiesPath = tempCookieFile;
       }
 
+      effectiveUrl = await resolveShortMediaUrl(url, {
+        cookiesText,
+        aiMock,
+        signal,
+      });
+
       const attempts = buildYtDlpAttempts({
-        url,
+        url: effectiveUrl,
         outAbsPath,
         includeVideo,
         cookiesPath: resolvedCookiesPath,
@@ -461,7 +787,7 @@ export const defaultMediaTools: MediaTools = {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              url,
+              url: effectiveUrl,
               videoQuality: "1080",
               downloadMode: includeVideo ? "auto" : "audio",
             }),
@@ -469,7 +795,7 @@ export const defaultMediaTools: MediaTools = {
           });
           if (cRes.ok) {
             const cData = (await cRes.json()) as { status?: string; url?: string };
-            if (cData.url && isAllowedSourceUrl(cData.url)) {
+            if (cData.url && isSafeExternalHttpUrl(cData.url)) {
               const dl = await fetch(cData.url, { signal });
               if (dl.ok && dl.body) {
                 const buf = Buffer.from(await dl.arrayBuffer());
@@ -519,15 +845,8 @@ export const defaultMediaTools: MediaTools = {
           : "",
       ].join("\n");
 
-      if (/429|403|sign in to confirm|bot|blocked|captcha|login required/i.test(combinedStderr)) {
-        throw new ApiError(
-          "LINK_IP_BLOCKED",
-          "This site blocks our server from downloading it. Please upload the file.",
-        );
-      }
-
       if (aiMock && isEnoent(err)) {
-        if (/ip-blocked|blocked\.test|forbidden/i.test(url)) {
+        if (/ip-blocked|blocked\.test|forbidden/i.test(effectiveUrl)) {
           throw new ApiError(
             "LINK_IP_BLOCKED",
             "This site blocks our server from downloading it. Please upload the file.",
@@ -538,10 +857,12 @@ export const defaultMediaTools: MediaTools = {
         return { durationSeconds: 60, hasAudio: true, hasVideo: Boolean(includeVideo), format: "wav" };
       }
 
-      throw new ApiError(
-        "LINK_UNREACHABLE",
-        "Could not read that link. Try uploading the file instead.",
-      );
+      throw classifyLinkDownloadError({
+        url: effectiveUrl,
+        stderr: combinedStderr,
+        hasCookies: Boolean(resolvedCookiesPath),
+        isEnoentErr: isEnoent(err),
+      });
     } finally {
       if (tempCookieFile) {
         await fs.rm(tempCookieFile, { force: true }).catch(() => {});
@@ -775,7 +1096,7 @@ export const defaultMediaTools: MediaTools = {
 };
 
 export type LinkMeta = {
-  platform: "YouTube" | "TikTok" | "Facebook" | "Bilibili" | "RedNote" | "Other";
+  platform: "YouTube" | "TikTok" | "Facebook" | "Instagram" | "Bilibili" | "RedNote" | "Other";
   title: string | null;
   durationSeconds: number | null;
 };
@@ -784,32 +1105,10 @@ export function detectLinkPlatform(url: string): LinkMeta["platform"] {
   if (/(?:youtube\.com|youtu\.be)/i.test(url)) return "YouTube";
   if (/tiktok\.com/i.test(url)) return "TikTok";
   if (/(?:facebook\.com|fb\.watch|fb\.com)/i.test(url)) return "Facebook";
+  if (/instagram\.com/i.test(url)) return "Instagram";
   if (/(?:bilibili\.com|b23\.tv|bili2233\.cn)/i.test(url)) return "Bilibili";
   if (/(?:xiaohongshu\.com|xhslink\.com|xhs\.cn)/i.test(url)) return "RedNote";
   return "Other";
-}
-
-function buildCookieHeaderFromText(rawCookies?: string | null): string | undefined {
-  const trimmed = rawCookies?.trim();
-  if (!trimmed) return undefined;
-  const lines = trimmed
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const netscapePairs: string[] = [];
-  for (const line of lines) {
-    if (line.startsWith("#")) continue;
-    const cols = line.split("\t");
-    if (cols.length >= 7 && cols[5] && cols[6]) {
-      netscapePairs.push(`${cols[5]}=${cols[6]}`);
-    }
-  }
-  if (netscapePairs.length > 0) {
-    return netscapePairs.join("; ");
-  }
-  const clean = trimmed.replace(/^cookie:\s*/i, "").replace(/[\r\n]+/g, "; ");
-  return clean || undefined;
 }
 
 export async function probeLinkMeta(opts: {
@@ -817,7 +1116,12 @@ export async function probeLinkMeta(opts: {
   cookiesText?: string | null;
   aiMock?: boolean;
 }): Promise<LinkMeta> {
-  const platform = detectLinkPlatform(opts.url);
+  const effectiveUrl = await resolveShortMediaUrl(opts.url, {
+    cookiesText: opts.cookiesText,
+    aiMock: opts.aiMock,
+  }).catch(() => opts.url);
+  const platform = detectLinkPlatform(effectiveUrl);
+
   if (opts.aiMock) {
     return {
       platform,
@@ -830,7 +1134,7 @@ export async function probeLinkMeta(opts: {
   try {
     if (platform === "YouTube") {
       const res = await fetch(
-        `https://www.youtube.com/oembed?url=${encodeURIComponent(opts.url)}&format=json`,
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(effectiveUrl)}&format=json`,
         { signal: AbortSignal.timeout(4000) },
       );
       if (res.ok) {
@@ -843,7 +1147,7 @@ export async function probeLinkMeta(opts: {
       }
     } else if (platform === "TikTok") {
       const res = await fetch(
-        `https://www.tiktok.com/oembed?url=${encodeURIComponent(opts.url)}`,
+        `https://www.tiktok.com/oembed?url=${encodeURIComponent(effectiveUrl)}`,
         { signal: AbortSignal.timeout(4000) },
       );
       if (res.ok) {
@@ -855,15 +1159,15 @@ export async function probeLinkMeta(opts: {
         };
       }
     } else if (platform === "Bilibili" || platform === "RedNote") {
-      const linkHeaders = resolveLinkHeaders(opts.url);
+      const linkHeaders = resolveLinkHeaders(effectiveUrl);
       const cookieHeader = buildCookieHeaderFromText(opts.cookiesText);
-      const res = await fetch(opts.url, {
+      const res = await fetch(effectiveUrl, {
         headers: {
           ...(linkHeaders.referer ? { Referer: linkHeaders.referer } : {}),
           ...(linkHeaders.userAgent ? { "User-Agent": linkHeaders.userAgent } : {}),
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
-        redirect: "follow",
+        redirect: "manual",
         signal: AbortSignal.timeout(4000),
       });
       if (res.ok) {

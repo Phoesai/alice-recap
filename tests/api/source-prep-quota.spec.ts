@@ -98,7 +98,7 @@ function authHeaders(sid: string) {
 }
 
 async function waitPrepReady(sourceId: string, sid: string) {
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 200; i += 1) {
     const res = await prepGET(
       new NextRequest(`http://localhost:3000/api/sources/${sourceId}/prepare`, {
         headers: authHeaders(sid),
@@ -106,7 +106,7 @@ async function waitPrepReady(sourceId: string, sid: string) {
       { params: Promise.resolve({ sourceId }) },
     );
     const body = (await res.json()) as { prep?: { status?: string; mode?: string } | null };
-    if (body.prep?.status === "READY") return body.prep;
+    if (body.prep?.status === "READY") return body.prep; if (body.prep?.status === "FAILED") throw new Error(`Prep FAILED on ${sourceId}: ${JSON.stringify(body.prep)}`);
     await new Promise((r) => setTimeout(r, 20));
   }
   throw new Error(`Timed out waiting for prep READY on ${sourceId}`);

@@ -84,6 +84,7 @@ export async function GET(
           platform: record.platform,
           title: record.title,
           url: record.url,
+          resolvedUrl: record.url,
           durationSeconds: record.durationSeconds,
           bytes: record.bytes,
           format: record.format,

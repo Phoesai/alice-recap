@@ -56,6 +56,17 @@ export type VoiceItem = {
   previewText: string;
 };
 
+export const BURMESE_ASS_FONT_FAMILY = "PT16_Burmese";
+export const ASS_FONTS_DIR = "packages/core/assets/fonts";
+
+/** Builds an FFmpeg libass filter that can resolve fonts bundled with @alice/core. */
+export function buildAssFilter(
+  assPathEscaped: string,
+  fontsDirEscaped = ASS_FONTS_DIR,
+): string {
+  return `ass='${assPathEscaped}':fontsdir='${fontsDirEscaped}'`;
+}
+
 export const FONTS_CATALOG: readonly FontItem[] = [
   { id: "noto-sans-myanmar", family: "Noto Sans Myanmar", label: "Noto Sans Myanmar (Clean)", lang: "my", url: null },
   { id: "noto-serif-myanmar", family: "Noto Serif Myanmar", label: "Noto Serif Myanmar (Cinema)", lang: "my", url: null },
@@ -205,6 +216,11 @@ export function resolveFontFamily(fontId?: string | null): string {
   return "Noto Sans Myanmar";
 }
 
+/** Uses the bundled Burmese face for Myanmar ASS; other languages honor the selected Look font. */
+export function resolveAssFontFamily(fontId: string | null | undefined, lang: string): string {
+  return lang === "my" ? BURMESE_ASS_FONT_FAMILY : resolveFontFamily(fontId);
+}
+
 export function resolveRenderDimensions(
   ratio: Look["ratio"],
   quality: Look["quality"],
@@ -306,7 +322,7 @@ export function segmentsToAss(
   dims: { width: number; height: number },
   totalDurationSec?: number,
 ): string {
-  const font = resolveFontFamily(look.fontId);
+  const font = resolveAssFontFamily(look.fontId, lang);
   const isPosterBg = look.layout === "fb_poster_bg";
   const baseFontSize = isPosterBg
     ? Math.round((dims.width / 720) * 32 * (look.captionStyle.size / 100))
@@ -723,6 +739,7 @@ function buildPosterCompositeVideoFilter(params: {
   look: Look;
   dims: { width: number; height: number };
   assPathEscaped: string;
+  fontsDirEscaped: string;
   posterInputIndex: number | null;
   speedScaleInThisPass: boolean;
   preSizedFg: boolean;
@@ -733,6 +750,7 @@ function buildPosterCompositeVideoFilter(params: {
     look,
     dims,
     assPathEscaped,
+    fontsDirEscaped,
     posterInputIndex,
     speedScaleInThisPass,
     preSizedFg,
@@ -767,7 +785,7 @@ function buildPosterCompositeVideoFilter(params: {
     return [
       `[${posterInputIndex}:v]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase,crop=${dims.width}:${dims.height}${posterBlur},eq=brightness=${bgBrightness},setsar=1,format=yuv420p[vbg]`,
       `[0:v]${fgExpr}[vfg]`,
-      `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,ass='${assPathEscaped}',fps=30,format=yuv420p[vo]`,
+      `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,${buildAssFilter(assPathEscaped, fontsDirEscaped)},fps=30,format=yuv420p[vo]`,
     ].join(";");
   }
 
@@ -792,7 +810,7 @@ function buildPosterCompositeVideoFilter(params: {
     `[0:v]split=2[vsrc_bg][vsrc_fg]`,
     `[vsrc_bg]${bgSteps.join(",")}[vbg]`,
     `[vsrc_fg]${fgExpr}[vfg]`,
-    `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,ass='${assPathEscaped}',fps=30,format=yuv420p[vo]`,
+    `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,${buildAssFilter(assPathEscaped, fontsDirEscaped)},fps=30,format=yuv420p[vo]`,
   ].join(";");
 }
 
@@ -803,6 +821,7 @@ export function buildServerFfmpegFilter(params: {
   look: Look;
   dims: { width: number; height: number };
   assPathEscaped: string;
+  fontsDirEscaped?: string;
   hasNarration: boolean;
   hasSourceAudio?: boolean;
   bgmInputIndex?: number | null;
@@ -814,6 +833,7 @@ export function buildServerFfmpegFilter(params: {
     look,
     dims,
     assPathEscaped,
+    fontsDirEscaped = ASS_FONTS_DIR,
     hasNarration,
     hasSourceAudio = true,
     bgmInputIndex = null,
@@ -837,6 +857,7 @@ export function buildServerFfmpegFilter(params: {
       look,
       dims,
       assPathEscaped,
+      fontsDirEscaped,
       posterInputIndex,
       speedScaleInThisPass: true,
       preSizedFg: false,
@@ -873,7 +894,7 @@ export function buildServerFfmpegFilter(params: {
       `[0:v]split=2[vsrc_bg][vsrc_fg]`,
       `[vsrc_bg]${bgSteps.join(",")}[vbg]`,
       `[vsrc_fg]${fgSteps.join(",")}[vfg]`,
-      `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,ass='${assPathEscaped}',fps=30[vo]`,
+      `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,${buildAssFilter(assPathEscaped, fontsDirEscaped)},fps=30[vo]`,
     ].join(";");
   } else {
     const vChain = buildSpatialLookVideoChain(look, dims);
@@ -883,7 +904,7 @@ export function buildServerFfmpegFilter(params: {
     if (padFilter) {
       vChain.push(padFilter);
     }
-    vChain.push(`ass='${assPathEscaped}'`);
+    vChain.push(`${buildAssFilter(assPathEscaped, fontsDirEscaped)}`);
     vChain.push("fps=30");
     videoFilter = `[0:v]${vChain.join(",")}[vo]`;
   }
@@ -1062,6 +1083,7 @@ export function buildFinalConcatFfmpegArgs(params: {
   concatListAbsPath: string;
   narrationAbsPath: string | null;
   assPathEscaped: string;
+  fontsDirEscaped?: string;
   outVideoAbsPath: string;
   look: Look;
   dims?: { width: number; height: number };
@@ -1077,6 +1099,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     concatListAbsPath,
     narrationAbsPath,
     assPathEscaped,
+    fontsDirEscaped = ASS_FONTS_DIR,
     outVideoAbsPath,
     look,
     dims,
@@ -1124,6 +1147,7 @@ export function buildFinalConcatFfmpegArgs(params: {
       look,
       dims: targetDims,
       assPathEscaped,
+      fontsDirEscaped,
       posterInputIndex: posterIdx,
       speedScaleInThisPass: !skipSpeedScale,
       preSizedFg: true,
@@ -1133,7 +1157,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     if (!skipSpeedScale && Math.abs(look.speed - 1) > 0.01) {
       vChain.push(`setpts=${(1 / look.speed).toFixed(3)}*PTS`);
     }
-    vChain.push(`ass='${assPathEscaped}'`, "fps=30", "format=yuv420p");
+    vChain.push(`${buildAssFilter(assPathEscaped, fontsDirEscaped)}`, "fps=30", "format=yuv420p");
     videoFilter = `[0:v]${vChain.join(",")}[vo]`;
   }
 

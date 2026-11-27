@@ -10,7 +10,7 @@ describe("error contract", () => {
   it("has a translation for every code in every locale", () => {
     for (const locale of ["my", "en"]) {
       const dict = JSON.parse(
-        fs.readFileSync(path.join(process.cwd(), "packages/core/i18n", `${locale}.json`), "utf8"),
+        fs.readFileSync(path.join(process.cwd(), (process.cwd().endsWith("core") ? "i18n" : "packages/core/i18n") + "", `${locale}.json`), "utf8"),
       ) as { errors: Record<string, string> };
       for (const code of ERROR_CODES) {
         expect(dict.errors[code], `${locale}:${code}`).toBeTruthy();

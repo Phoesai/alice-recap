@@ -8,6 +8,7 @@ import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import { movieContextSchema, sanitizeMovieTitle } from "@alice/core/pipeline";
 import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
+import { resolveShortMediaUrl } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -112,10 +113,12 @@ export async function POST(request: NextRequest) {
       throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
     }
 
+    let resolvedDirectSourceUrl: string | null = body.sourceUrl ?? null;
     if (!prepared && body.sourceKind === "LINK") {
       if (!body.sourceUrl || !isAllowedSourceUrl(body.sourceUrl)) {
         throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
       }
+      resolvedDirectSourceUrl = await resolveShortMediaUrl(body.sourceUrl, { aiMock: cfg.AI_MOCK });
     }
 
     const effectiveSeconds = prepared?.durationSeconds ?? body.sourceSeconds;
@@ -238,7 +241,7 @@ export async function POST(request: NextRequest) {
           sourceReceived: isPrepared ? BigInt(preparedBytes!) : BigInt(0),
           sourceSeconds: effectiveSeconds ?? null,
           sourcePath,
-          sourceUrl: prepared?.url ? prepared.url : body.sourceUrl ?? null,
+          sourceUrl: prepared?.url ? prepared.url : resolvedDirectSourceUrl,
           sourceLang: body.sourceLang ?? null,
           lang: body.lang ?? "my",
           voiceId: body.voiceId ?? null,

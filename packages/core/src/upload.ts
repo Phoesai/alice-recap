@@ -87,11 +87,13 @@ const ALLOWED_LINK_HOSTS = new Set([
   "youtu.be",
   "tiktok.com",
   "www.tiktok.com",
+  "m.tiktok.com",
   "vm.tiktok.com",
   "vt.tiktok.com",
   "facebook.com",
   "www.facebook.com",
   "m.facebook.com",
+  "web.facebook.com",
   "fb.watch",
   "bilibili.com",
   "www.bilibili.com",
@@ -103,17 +105,209 @@ const ALLOWED_LINK_HOSTS = new Set([
   "xhslink.com",
   "xhs.cn",
   "www.xhs.cn",
+  "instagram.com",
+  "www.instagram.com",
 ]);
+
+const ALLOWED_RESOLVED_VIDEO_ROOTS = [
+  "tiktok.com",
+  "xiaohongshu.com",
+  "bilibili.com",
+  "youtube.com",
+  "youtu.be",
+  "facebook.com",
+  "instagram.com",
+] as const;
+
+function stripIpBrackets(hostname: string): string {
+  return hostname.startsWith("[") && hostname.endsWith("]")
+    ? hostname.slice(1, -1).toLowerCase()
+    : hostname.toLowerCase();
+}
+
+function isPrivateIpv4Octets(a: number, b: number): boolean {
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8 (RFC1918)
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (a === 127) return true; // 127.0.0.0/8 (loopback)
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC1918)
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC1918)
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+/**
+ * Checks whether a hostname or IP literal resolves to localhost, loopback, link-local,
+ * or private/reserved IPv4/IPv6 ranges (SSRF protection).
+ */
+export function isPrivateOrReservedHost(rawHost: string): boolean {
+  const host = stripIpBrackets(rawHost.trim().replace(/\.$/, ""));
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+
+  // Standard dotted-quad IPv4 (including octal/hex octet variants handled by URL parser)
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    const c = Number(ipv4Match[3]);
+    const d = Number(ipv4Match[4]);
+    if ([a, b, c, d].some((n) => n < 0 || n > 255)) return true;
+    return isPrivateIpv4Octets(a, b);
+  }
+
+  // Integer / hex single-token IPv4 forms (e.g. 2130706433 or 0x7f000001)
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host)) {
+    const num = Number(host);
+    if (Number.isFinite(num) && num >= 0 && num <= 0xffffffff) {
+      const a = (num >>> 24) & 0xff;
+      const b = (num >>> 16) & 0xff;
+      return isPrivateIpv4Octets(a, b);
+    }
+    return true;
+  }
+
+  // IPv6 literals
+  if (host.includes(":")) {
+    const bare = host.split("%")[0] ?? host;
+    if (bare === "::" || bare === "::1" || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(bare)) {
+      return true;
+    }
+    if (/^fe[89ab][0-9a-f]:/i.test(bare)) return true; // fe80::/10 link-local
+    if (/^f[cd][0-9a-f]{2}:/i.test(bare)) return true; // fc00::/7 ULA
+    const mappedV4 = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(bare);
+    if (mappedV4) {
+      return isPrivateIpv4Octets(Number(mappedV4[1]), Number(mappedV4[2]));
+    }
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(bare);
+    if (mappedHex) {
+      const hi = Number.parseInt(mappedHex[1]!, 16);
+      return isPrivateIpv4Octets((hi >> 8) & 0xff, hi & 0xff);
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Verifies URL uses http(s), has no embedded userinfo, and does not target localhost/private/link-local IPs.
+ */
+export function isSafeExternalHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (parsed.username || parsed.password) return false;
+    return !isPrivateOrReservedHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedResolvedMediaHost(rawHost: string): boolean {
+  const host = stripIpBrackets(rawHost.trim().replace(/\.$/, ""));
+  if (!host || isPrivateOrReservedHost(host)) return false;
+  return ALLOWED_RESOLVED_VIDEO_ROOTS.some(
+    (root) => host === root || host.endsWith(`.${root}`),
+  );
+}
+
+export function isShortMediaUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "vt.tiktok.com" ||
+      host === "vm.tiktok.com" ||
+      host === "xhslink.com" ||
+      host === "b23.tv" ||
+      host === "fb.watch" ||
+      host === "youtu.be"
+    ) {
+      return true;
+    }
+    if (
+      (host === "www.tiktok.com" || host === "tiktok.com" || host === "m.tiktok.com") &&
+      /^\/t\//i.test(parsed.pathname)
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Normalizes canonical media URLs while stripping tracking params and preserving
+ * essential tokens (`xsec_token`, `xsec_source` on Xiaohongshu; `p` on Bilibili).
+ */
+export function canonicalizeMediaUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+
+    // TikTok: canonicalize /@user/video/<id> or /@user/photo/<id>, stripping tracking query params
+    if (host === "tiktok.com" || host.endsWith(".tiktok.com")) {
+      if (host === "vt.tiktok.com" || host === "vm.tiktok.com" || /^\/t\//i.test(parsed.pathname)) {
+        return parsed.toString();
+      }
+      const match = /^\/(@[^/]+\/(?:video|photo)\/\d+)/.exec(parsed.pathname);
+      if (match) {
+        return `https://www.tiktok.com/${match[1]}`;
+      }
+      return `https://www.tiktok.com${parsed.pathname}`;
+    }
+
+    // RedNote / Xiaohongshu: normalize /discovery/item/<id> -> /explore/<id> while keeping xsec_token & xsec_source
+    if (host === "xiaohongshu.com" || host.endsWith(".xiaohongshu.com")) {
+      const normalizedPath = parsed.pathname.replace(
+        /^\/discovery\/item\/([A-Za-z0-9_-]+)/i,
+        "/explore/$1",
+      );
+      const out = new URL(`https://www.xiaohongshu.com${normalizedPath}`);
+      const xsecToken = parsed.searchParams.get("xsec_token");
+      const xsecSource = parsed.searchParams.get("xsec_source");
+      if (xsecToken) out.searchParams.set("xsec_token", xsecToken);
+      if (xsecSource) out.searchParams.set("xsec_source", xsecSource);
+      return out.toString();
+    }
+
+    // Bilibili: normalize to https://www.bilibili.com/video/BV... while preserving ?p=<page>
+    if (host === "bilibili.com" || host.endsWith(".bilibili.com")) {
+      const bvMatch = /^\/(?:s\/)?(video\/(?:BV[0-9A-Za-z]+|av\d+))/i.exec(parsed.pathname);
+      if (bvMatch) {
+        const out = new URL(`https://www.bilibili.com/${bvMatch[1]}`);
+        const page = parsed.searchParams.get("p");
+        if (page && /^\d+$/.test(page)) {
+          out.searchParams.set("p", page);
+        }
+        return out.toString();
+      }
+    }
+
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
 
 /**
  * SSRF guard for LINK mode (plan §15.4): only allowlisted video domains over https/http.
  */
 export function isAllowedSourceUrl(raw: string): boolean {
   try {
+    if (!isSafeExternalHttpUrl(raw)) return false;
     const parsed = new URL(raw);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
     const host = parsed.hostname.toLowerCase();
-    return ALLOWED_LINK_HOSTS.has(host);
+    return ALLOWED_LINK_HOSTS.has(host) || isAllowedResolvedMediaHost(host);
   } catch {
     return false;
   }
