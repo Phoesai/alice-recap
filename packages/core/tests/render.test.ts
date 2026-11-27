@@ -383,4 +383,67 @@ describe("@alice/core/render", () => {
     const fc = concatArgs[concatArgs.indexOf("-filter_complex") + 1] ?? "";
     expect(fc).toMatch(/fontsdir='[^']*packages\/core\/assets\/fonts'/);
   });
+
+  it("applies targeted bottom-band boxblur=18:3 before ASS subtitles only when blurSourceSubs is enabled", () => {
+    const offFilter = buildServerFfmpegFilter({
+      look: { ...DEFAULT_LOOK, blurSourceSubs: false },
+      dims: { width: 1280, height: 720 },
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: false,
+    });
+    expect(offFilter.videoFilter).not.toContain("boxblur=18:3");
+
+    const stdOn = buildServerFfmpegFilter({
+      look: { ...DEFAULT_LOOK, blurSourceSubs: true },
+      dims: { width: 1280, height: 720 },
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: true,
+    });
+    expect(stdOn.videoFilter).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
+    expect(stdOn.videoFilter).toContain("overlay=0:H*0.61");
+    expect(stdOn.videoFilter.indexOf("boxblur=18:3")).toBeLessThan(
+      stdOn.videoFilter.indexOf("ass='/tmp/captions.ass'"),
+    );
+
+    const blurFillOn = buildServerFfmpegFilter({
+      look: { ...DEFAULT_LOOK, ratio: "9:16", frameBg: "blur_fill", blurSourceSubs: true },
+      dims: { width: 720, height: 1280 },
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: true,
+    });
+    expect(blurFillOn.videoFilter).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
+    expect(blurFillOn.videoFilter).toContain("overlay=0:H*0.61");
+    expect(blurFillOn.videoFilter.indexOf("boxblur=18:3")).toBeLessThan(
+      blurFillOn.videoFilter.indexOf("ass='/tmp/captions.ass'"),
+    );
+
+    const posterOn = buildServerFfmpegFilter({
+      look: { ...DEFAULT_LOOK, layout: "fb_poster_bg", ratio: "9:16", blurSourceSubs: true },
+      dims: { width: 720, height: 1280 },
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: true,
+    });
+    expect(posterOn.videoFilter).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
+    expect(posterOn.videoFilter).toContain("overlay=0:H*0.61");
+    expect(posterOn.videoFilter.indexOf("boxblur=18:3")).toBeLessThan(
+      posterOn.videoFilter.indexOf("ass='/tmp/captions.ass'"),
+    );
+
+    const concatBlurArgs = buildFinalConcatFfmpegArgs({
+      concatListAbsPath: "/tmp/concat.txt",
+      narrationAbsPath: "/tmp/narr.wav",
+      assPathEscaped: "/tmp/captions.ass",
+      outVideoAbsPath: "/tmp/out.mp4",
+      look: { ...DEFAULT_LOOK, blurSourceSubs: true },
+      dims: { width: 1280, height: 720 },
+      hasConcatAudio: true,
+      preset: "veryfast",
+    });
+    const concatFc = concatBlurArgs[concatBlurArgs.indexOf("-filter_complex") + 1] ?? "";
+    expect(concatFc).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
+    expect(concatFc).toContain("overlay=0:H*0.61");
+    expect(concatFc.indexOf("boxblur=18:3")).toBeLessThan(
+      concatFc.indexOf("ass='/tmp/captions.ass'"),
+    );
+  });
 });

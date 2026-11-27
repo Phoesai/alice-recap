@@ -12,11 +12,13 @@ import {
 import {
   buildYtDlpAttempts,
   decodeEnvCookiesB64,
+  executeYtDlpWithCookieFallback,
   getEnvCookiesSummary,
   isAllowedTikTokStreamUrl,
   resolveEffectiveMediaCookies,
   resolvePlatformEnvCookies,
   resolvePlatformProxyUrl,
+  shouldRetryCookielessPublic,
   tryTikTokFallbackDownload,
 } from "@alice/pipeline";
 
@@ -272,5 +274,95 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
         fetchImpl: ssrfFetch,
       }),
     ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("includes --force-ipv4 and --socket-timeout 30 across all yt-dlp attempts and retries cookieless on 403", async () => {
+    for (const url of [
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "https://www.tiktok.com/@creator/video/7400004",
+      "https://www.facebook.com/watch/?v=123456",
+    ]) {
+      const attempts = buildYtDlpAttempts({
+        url,
+        outAbsPath: "/tmp/out.mp4",
+        includeVideo: true,
+        cookiesPath: "/tmp/user-cookies.txt",
+      });
+      for (const args of attempts) {
+        expect(args).toContain("--force-ipv4");
+        const timeoutIdx = args.indexOf("--socket-timeout");
+        expect(timeoutIdx).toBeGreaterThan(-1);
+        expect(args[timeoutIdx + 1]).toBe("30");
+      }
+    }
+
+    // Cookieless retry on TikTok 403 with stale cookies
+    const ttCalls: string[][] = [];
+    const ttResult = await executeYtDlpWithCookieFallback({
+      url: "https://www.tiktok.com/@creator/video/7400005",
+      outAbsPath: "/tmp/tt-403.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/stale-tt-cookies.txt",
+      execImpl: async (_file, args) => {
+        ttCalls.push(args);
+        if (args.includes("--cookies")) {
+          const err = new Error("yt-dlp failed") as Error & { stderr?: string };
+          err.stderr = "ERROR: [TikTok] 7400005: HTTP Error 403: Forbidden";
+          throw err;
+        }
+      },
+    });
+    expect(ttResult.downloaded).toBe(true);
+    expect(ttResult.usedCookielessFallback).toBe(true);
+    expect(ttCalls.length).toBe(4); // 3 cookie attempts + 1st cookieless attempt succeeded
+    expect(ttCalls[0]).toContain("--cookies");
+    const winningTikTokArgs = ttCalls[ttCalls.length - 1]!;
+    expect(winningTikTokArgs).not.toContain("--cookies");
+    expect(winningTikTokArgs).toContain("--force-ipv4");
+    expect(winningTikTokArgs).toContain("--socket-timeout");
+    expect(winningTikTokArgs).toContain("--impersonate");
+    expect(winningTikTokArgs).toContain(
+      "tiktok:api_hostname=api22-normal-c-useast2a.tiktokv.com,api16-normal-c-useast1a.tiktokv.com",
+    );
+
+    // Cookieless retry on YouTube bot-check
+    const ytCalls: string[][] = [];
+    const ytResult = await executeYtDlpWithCookieFallback({
+      url: "https://www.youtube.com/watch?v=abc123",
+      outAbsPath: "/tmp/yt-bot.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/stale-yt-cookies.txt",
+      execImpl: async (_file, args) => {
+        ytCalls.push(args);
+        if (args.includes("--cookies")) {
+          const err = new Error("bot check") as Error & { stderr?: string };
+          err.stderr = "ERROR: [youtube] Sign in to confirm you're not a bot (HTTP 403)";
+          throw err;
+        }
+      },
+    });
+    expect(ytResult.downloaded).toBe(true);
+    expect(ytResult.usedCookielessFallback).toBe(true);
+    expect(ytCalls.length).toBe(3);
+    expect(ytCalls[2]).not.toContain("--cookies");
+    expect(ytCalls[2]).toContain("youtube:player_client=android_vr,android,ios,mweb");
+
+    // Do not retry cookieless if yt-dlp binary itself is missing (ENOENT) or no cookies were used
+    expect(
+      shouldRetryCookielessPublic({
+        url: "https://www.tiktok.com/@u/video/1",
+        stderr: "HTTP Error 403",
+        hasCookies: false,
+        isEnoentErr: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRetryCookielessPublic({
+        url: "https://www.tiktok.com/@u/video/1",
+        stderr: "spawn yt-dlp ENOENT",
+        hasCookies: true,
+        isEnoentErr: true,
+      }),
+    ).toBe(false);
   });
 });

@@ -133,8 +133,25 @@ describe("Studio UX & Pipeline Upgrade APIs", () => {
     );
     expect(horrorPreview.status).toBe(200);
     expect(horrorPreview.headers.get("X-Voice-Genre")).toBe("horror");
-    expect(horrorPreview.headers.get("X-Voice-Pitch")).toBe("-8");
+    expect(horrorPreview.headers.get("X-Voice-Pitch")).toBe("0");
+    expect(horrorPreview.headers.get("X-Voice-Rate")).toBe("0.92");
     const horrorBuf = await horrorPreview.arrayBuffer();
+
+    const enHorrorPreview = await voicePreviewPOST(
+      new NextRequest("http://localhost:3000/api/voices/preview", {
+        method: "POST",
+        headers: auth.headers,
+        body: JSON.stringify({
+          voiceId: "en-jenny",
+          lang: "en",
+          voiceGenre: "horror",
+          speechRate: 1.0,
+        }),
+      }),
+    );
+    expect(enHorrorPreview.status).toBe(200);
+    expect(enHorrorPreview.headers.get("X-Voice-Genre")).toBe("horror");
+    expect(enHorrorPreview.headers.get("X-Voice-Pitch")).toBe("-8");
 
     const actionPreview = await voicePreviewPOST(
       new NextRequest("http://localhost:3000/api/voices/preview", {

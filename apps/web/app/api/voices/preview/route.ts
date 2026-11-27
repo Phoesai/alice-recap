@@ -35,6 +35,8 @@ export async function POST(request: NextRequest) {
       voiceGenre: body.voiceGenre,
       speechRate: body.speechRate ?? body.rate,
       movieTone: body.movieTone,
+      lang: voice.lang,
+      voiceId: voice.id,
     });
     const genreScript =
       body.voiceGenre && body.voiceGenre !== "auto"

@@ -87,6 +87,7 @@ export const lookSchema = z.object({
   zoom: z.number().min(1).max(2).default(1),
   mirror: z.boolean().default(false),
   randCropPx: z.number().int().min(0).max(20).default(0),
+  blurSourceSubs: z.boolean().default(false),
   speed: z.number().min(0.5).max(2).default(1),
   voiceGenre: z.enum(VOICE_GENRES).default("auto"),
   speechRate: z.number().min(0.75).max(1.75).default(1),

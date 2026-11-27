@@ -1071,6 +1071,16 @@ export function LookEditor({
               <span>{t["look.captionBoxBg"]}</span>
             </label>
 
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={Boolean(look.blurSourceSubs)}
+                onChange={(e) => onChange({ ...look, blurSourceSubs: e.target.checked })}
+                className="h-4 w-4 accent-rose-500"
+              />
+              <span>{t["studio.blurSourceSubsLabel"]}</span>
+            </label>
+
             {!compact ? (
               <label className="flex items-center gap-2">
                 <input
@@ -1473,6 +1483,12 @@ export function LookEditor({
                     }}
                   />
                 )}
+                {look.blurSourceSubs ? (
+                  <div
+                    className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/30 backdrop-blur-md"
+                    style={{ top: "61%", height: "16%" }}
+                  />
+                ) : null}
                 {look.logo.enabled || look.watermark ? (
                   <span className="absolute bottom-1 right-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold text-white/85">
                     {look.logo.text.trim() || "ALICE"}
@@ -1564,6 +1580,13 @@ export function LookEditor({
               }}
             />
           )}
+
+          {!isPosterBg && look.blurSourceSubs ? (
+            <div
+              className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/30 backdrop-blur-md"
+              style={{ top: "61%", height: "16%" }}
+            />
+          ) : null}
 
           {look.introText.trim() ? (
             <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 rounded-md bg-black/70 px-2 py-0.5 text-[10px] text-amber-200">

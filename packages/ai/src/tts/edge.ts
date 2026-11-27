@@ -9,13 +9,57 @@ import type { TtsAdapter } from "../types";
 
 const execFileAsync = promisify(execFile);
 
+export function buildEdgeTtsArgs(params: {
+  voiceId?: string | null;
+  text: string;
+  outPath: string;
+  rate?: number | null;
+  pitch?: number | null;
+}): {
+  edgeVoice: string;
+  lang: "my" | "en";
+  rateStr: string;
+  pitchHz: number;
+  args: string[];
+} {
+  const voice = resolveVoiceConfig(params.voiceId);
+  const isBurmeseVoice =
+    voice.lang === "my" || voice.edgeVoice.toLowerCase().startsWith("my-");
+  const safeRate = Math.max(0.5, Math.min(2, params.rate ?? 1));
+  const ratePct = Math.round((safeRate - 1) * 100);
+  const rateStr = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
+  const requestedPitch =
+    typeof params.pitch === "number" && Number.isFinite(params.pitch)
+      ? Math.round(Math.max(-30, Math.min(30, params.pitch)))
+      : 0;
+  // Edge TTS Burmese voices (my-MM-ThihaNeural / my-MM-NilarNeural) reject non-zero pitch shifts
+  const pitchHz = isBurmeseVoice ? 0 : requestedPitch;
+  const pitchStr = `${pitchHz >= 0 ? "+" : ""}${pitchHz}Hz`;
+  const args = [
+    "--voice",
+    voice.edgeVoice,
+    `--rate=${rateStr}`,
+    `--pitch=${pitchStr}`,
+    "--text",
+    params.text.trim(),
+    "--write-media",
+    params.outPath,
+  ];
+  return {
+    edgeVoice: voice.edgeVoice,
+    lang: voice.lang,
+    rateStr,
+    pitchHz,
+    args,
+  };
+}
+
 export function createEdgeTtsAdapter(opts?: {
   execImpl?: (voice: string, text: string, outPath: string, rate?: number, pitch?: number, signal?: AbortSignal) => Promise<void>;
 }): TtsAdapter {
   return {
     id: "edge",
     async synthesize(input, callOpts) {
-      const voice = resolveVoiceConfig(input.voiceId);
       const text = input.text.trim();
       if (!text) {
         throw new ApiError("TTS_FAILED", "Empty narration text");
@@ -25,29 +69,26 @@ export function createEdgeTtsAdapter(opts?: {
         os.tmpdir(),
         `alice-edge-${Date.now()}-${Math.random().toString(16).slice(2)}.mp3`,
       );
+      const built = buildEdgeTtsArgs({
+        voiceId: input.voiceId,
+        text,
+        outPath: tmpFile,
+        rate: input.rate,
+        pitch: input.pitch,
+      });
 
       try {
         if (opts?.execImpl) {
-          await opts.execImpl(voice.edgeVoice, text, tmpFile, input.rate, input.pitch, callOpts?.signal);
-        } else {
-          const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
-          const ratePct = Math.round((safeRate - 1) * 100);
-          const rateStr = `${ratePct >= 0 ? "+" : ""}${ratePct}%`;
-          const pitchHz =
-            typeof input.pitch === "number" && Number.isFinite(input.pitch)
-              ? Math.round(Math.max(-30, Math.min(30, input.pitch)))
-              : 0;
-          const args = [
-            "--voice",
-            voice.edgeVoice,
-            `--rate=${rateStr}`,
-            ...(pitchHz !== 0 ? [`--pitch=${pitchHz > 0 ? "+" : ""}${pitchHz}Hz`] : []),
-            "--text",
+          await opts.execImpl(
+            built.edgeVoice,
             text,
-            "--write-media",
             tmpFile,
-          ];
-          await execFileAsync("edge-tts", args, {
+            input.rate,
+            built.pitchHz,
+            callOpts?.signal,
+          );
+        } else {
+          await execFileAsync("edge-tts", built.args, {
             timeout: 120_000,
             signal: callOpts?.signal,
           });

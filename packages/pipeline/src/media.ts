@@ -876,6 +876,8 @@ export function buildYtDlpAttempts(opts: {
     return [
       [
         "--force-ipv4",
+        "--socket-timeout",
+        "30",
         "--no-playlist",
         "--geo-bypass",
         "--js-runtimes",
@@ -888,6 +890,8 @@ export function buildYtDlpAttempts(opts: {
       ],
       [
         "--force-ipv4",
+        "--socket-timeout",
+        "30",
         "--no-playlist",
         "--geo-bypass",
         "--js-runtimes",
@@ -907,6 +911,8 @@ export function buildYtDlpAttempts(opts: {
     return [
       [
         "--force-ipv4",
+        "--socket-timeout",
+        "30",
         "--no-playlist",
         "--geo-bypass",
         "--impersonate",
@@ -919,6 +925,8 @@ export function buildYtDlpAttempts(opts: {
       ],
       [
         "--force-ipv4",
+        "--socket-timeout",
+        "30",
         "--no-playlist",
         "--geo-bypass",
         "--impersonate",
@@ -929,6 +937,8 @@ export function buildYtDlpAttempts(opts: {
       ],
       [
         "--force-ipv4",
+        "--socket-timeout",
+        "30",
         "--no-playlist",
         "--geo-bypass",
         ...extraAuthArgs,
@@ -941,6 +951,8 @@ export function buildYtDlpAttempts(opts: {
   return [
     [
       "--force-ipv4",
+      "--socket-timeout",
+      "30",
       "--no-playlist",
       "--geo-bypass",
       "--impersonate",
@@ -951,6 +963,8 @@ export function buildYtDlpAttempts(opts: {
     ],
     [
       "--force-ipv4",
+      "--socket-timeout",
+      "30",
       "--no-playlist",
       "--geo-bypass",
       ...extraAuthArgs,
@@ -958,6 +972,122 @@ export function buildYtDlpAttempts(opts: {
       ...commonTail,
     ],
   ];
+}
+
+export function shouldRetryCookielessPublic(opts: {
+  url: string;
+  stderr: string;
+  hasCookies: boolean;
+  isEnoentErr: boolean;
+}): boolean {
+  if (!opts.hasCookies || opts.isEnoentErr) return false;
+  const msg = opts.stderr.toLowerCase();
+  if (
+    /403|forbidden|bot|not a bot|sign in|login|cookie|captcha|verify|blocked|unauthorized|invalid|expired|429|412|unable to extract/i.test(
+      msg,
+    )
+  ) {
+    return true;
+  }
+  const platform = detectLinkPlatform(opts.url);
+  return platform === "TikTok" || platform === "YouTube";
+}
+
+export async function executeYtDlpWithCookieFallback(opts: {
+  url: string;
+  outAbsPath: string;
+  includeVideo?: boolean;
+  cookiesPath?: string | null;
+  proxy?: string | null;
+  signal?: AbortSignal;
+  execImpl?: (
+    file: string,
+    args: string[],
+    execOpts: { timeout: number; signal?: AbortSignal },
+  ) => Promise<unknown>;
+}): Promise<{
+  downloaded: boolean;
+  usedCookielessFallback: boolean;
+  stderrParts: string[];
+  lastErr: unknown;
+}> {
+  const execFn =
+    opts.execImpl ??
+    ((file: string, args: string[], execOpts: { timeout: number; signal?: AbortSignal }) =>
+      execFileAsync(file, args, execOpts));
+
+  const stderrParts: string[] = [];
+  const diagnosticParts: string[] = [];
+  let lastErr: unknown = null;
+  let downloaded = false;
+  let usedCookielessFallback = false;
+  let sawEnoent = false;
+
+  const primaryAttempts = buildYtDlpAttempts({
+    url: opts.url,
+    outAbsPath: opts.outAbsPath,
+    includeVideo: opts.includeVideo,
+    cookiesPath: opts.cookiesPath,
+    proxy: opts.proxy,
+  });
+
+  for (const args of primaryAttempts) {
+    try {
+      await execFn("yt-dlp", args, { timeout: 600_000, signal: opts.signal });
+      downloaded = true;
+      break;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      lastErr = err;
+      if (typeof err === "object" && err !== null && "stderr" in err) {
+        const s = String((err as { stderr?: string }).stderr ?? "");
+        stderrParts.push(s);
+        diagnosticParts.push(s);
+      }
+      if (err instanceof Error && err.message) {
+        diagnosticParts.push(err.message);
+      }
+      if (isEnoent(err)) {
+        sawEnoent = true;
+        break;
+      }
+    }
+  }
+
+  if (
+    !downloaded &&
+    shouldRetryCookielessPublic({
+      url: opts.url,
+      stderr: diagnosticParts.join("\n"),
+      hasCookies: Boolean(opts.cookiesPath?.trim()),
+      isEnoentErr: sawEnoent,
+    })
+  ) {
+    const publicAttempts = buildYtDlpAttempts({
+      url: opts.url,
+      outAbsPath: opts.outAbsPath,
+      includeVideo: opts.includeVideo,
+      cookiesPath: null,
+      proxy: opts.proxy,
+    });
+    for (const args of publicAttempts) {
+      try {
+        await execFn("yt-dlp", args, { timeout: 600_000, signal: opts.signal });
+        downloaded = true;
+        usedCookielessFallback = true;
+        break;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        lastErr = err;
+        if (typeof err === "object" && err !== null && "stderr" in err) {
+          stderrParts.push(String((err as { stderr?: string }).stderr ?? ""));
+        }
+        if (isEnoent(err)) break;
+      }
+    }
+  }
+
+  return { downloaded, usedCookielessFallback, stderrParts, lastErr };
 }
 
 export function isAllowedTikTokStreamUrl(
@@ -1434,31 +1564,17 @@ export const defaultMediaTools: MediaTools = {
 
       const effectiveProxyUrl = resolvePlatformProxyUrl(effectiveUrl) ?? proxyUrl;
 
-      const attempts = buildYtDlpAttempts({
+      const ytResult = await executeYtDlpWithCookieFallback({
         url: effectiveUrl,
         outAbsPath,
         includeVideo,
         cookiesPath: resolvedCookiesPath,
         proxy: effectiveProxyUrl,
+        signal,
       });
-
-      let lastErr: unknown = null;
-      let downloaded = false;
-
-      for (const args of attempts) {
-        try {
-          await execFileAsync("yt-dlp", args, { timeout: 600_000, signal });
-          downloaded = true;
-          break;
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") throw err;
-          lastErr = err;
-          if (typeof err === "object" && err !== null && "stderr" in err) {
-            stderrParts.push(String((err as { stderr?: string }).stderr ?? ""));
-          }
-          if (isEnoent(err)) break;
-        }
-      }
+      stderrParts.push(...ytResult.stderrParts);
+      const lastErr: unknown = ytResult.lastErr;
+      let downloaded = ytResult.downloaded;
 
       // TikTok datacenter-IP bypass fallback (tikwm / configurable TIKTOK_FALLBACK_API_URL / mobile page rehydration)
       if (!downloaded && detectLinkPlatform(effectiveUrl) === "TikTok") {

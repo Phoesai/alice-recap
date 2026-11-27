@@ -254,6 +254,8 @@ async function synthesizeJobNarration(params: {
     speechRate: look.speechRate,
     movieTone: script.movieContext?.suggestedTone,
     preserveExactRate: look.durationFitMode === "speed_up",
+    lang,
+    voiceId: voice.id,
   });
   const narrationRel = `jobs/${jobId}/narration.wav`;
   const segments = script.segments ?? [];
@@ -1915,12 +1917,16 @@ export async function rerenderJobWithLook(
       speechRate: prevLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: prevLook.durationFitMode === "speed_up",
+      lang: job.lang,
+      voiceId: job.voiceId,
     });
     const nextProsody = resolveVoiceProsody({
       voiceGenre: nextLook.voiceGenre,
       speechRate: nextLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: nextLook.durationFitMode === "speed_up",
+      lang: nextLang,
+      voiceId: nextVoiceId,
     });
     const needTts =
       nextVoiceId !== job.voiceId ||
@@ -1952,12 +1958,16 @@ export async function rerenderJobWithLook(
       speechRate: prevLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: prevLook.durationFitMode === "speed_up",
+      lang: job.lang,
+      voiceId: job.voiceId,
     });
     const nextProsody = resolveVoiceProsody({
       voiceGenre: nextLook.voiceGenre,
       speechRate: nextLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: nextLook.durationFitMode === "speed_up",
+      lang: nextLang,
+      voiceId: nextVoiceId,
     });
     const needTts =
       nextVoiceId !== job.voiceId ||

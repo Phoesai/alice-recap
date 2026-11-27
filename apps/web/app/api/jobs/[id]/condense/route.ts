@@ -56,6 +56,8 @@ export async function POST(
       speechRate: parsedLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: parsedLook.durationFitMode === "speed_up",
+      lang: job.lang,
+      voiceId: job.voiceId,
     });
 
     const existingPlan: RecapPlan | undefined = currentScript.recap
