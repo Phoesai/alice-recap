@@ -8,7 +8,7 @@ import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import { movieContextSchema, sanitizeMovieTitle } from "@alice/core/pipeline";
 import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
-import { resolveShortMediaUrl } from "@alice/pipeline";
+import { resolvePlatformEnvCookies, resolveShortMediaUrl } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -21,6 +21,7 @@ import {
   readLinkSource,
   type LinkSourceRecord,
 } from "@/lib/link-sources";
+import { readUserSourceCookies } from "@/lib/source-cookies";
 import { copySourcePrepToJob } from "@/lib/source-prep";
 import { enqueuePipelineStart } from "@/lib/queue";
 import { randomToken } from "@/lib/session";
@@ -118,7 +119,13 @@ export async function POST(request: NextRequest) {
       if (!body.sourceUrl || !isAllowedSourceUrl(body.sourceUrl)) {
         throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
       }
-      resolvedDirectSourceUrl = await resolveShortMediaUrl(body.sourceUrl, { aiMock: cfg.AI_MOCK });
+      const userCookies = await readUserSourceCookies(ctx.user.id, body.sourceUrl).catch(() => null);
+      const effectiveCookies =
+        userCookies ?? resolvePlatformEnvCookies(body.sourceUrl).cookiesText;
+      resolvedDirectSourceUrl = await resolveShortMediaUrl(body.sourceUrl, {
+        cookiesText: effectiveCookies,
+        aiMock: cfg.AI_MOCK,
+      });
     }
 
     const effectiveSeconds = prepared?.durationSeconds ?? body.sourceSeconds;

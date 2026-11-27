@@ -1,18 +1,25 @@
 import { execFile } from "node:child_process";
 import dns from "node:dns/promises";
 import fs from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import tls from "node:tls";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
 import {
   canonicalizeMediaUrl,
+  detectCookiePlatformForUrl,
   detectMediaFormat,
   isAllowedResolvedMediaHost,
   isAllowedSourceUrl,
   isPrivateOrReservedHost,
   isSafeExternalHttpUrl,
   isShortMediaUrl,
+  normalizeCookiePayloadForPlatform,
+  type SpecificCookiePlatform,
 } from "@alice/core/upload";
 
 const execFileAsync = promisify(execFile);
@@ -45,6 +52,7 @@ export interface MediaTools {
     maxLenMin: number;
     includeVideo?: boolean;
     cookiesText?: string | null;
+    dbCookiesText?: string | null;
     aiMock: boolean;
     signal?: AbortSignal;
   }): Promise<ProbeResult>;
@@ -187,12 +195,381 @@ export function buildCookieHeaderFromText(rawCookies?: string | null): string | 
 export type ResolveShortMediaUrlOptions = {
   cookieHeader?: string;
   cookiesText?: string | null;
+  proxyUrl?: string | null;
   timeoutMs?: number;
   aiMock?: boolean;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   lookupImpl?: (hostname: string) => Promise<string[]>;
 };
+
+export const DEFAULT_TIKTOK_FALLBACK_API_URL = "https://www.tikwm.com/api/";
+const MAX_TIKTOK_FALLBACK_BYTES = 500 * 1024 * 1024;
+const TIKTOK_STREAM_ALLOWED_ROOTS = [
+  "tiktok.com",
+  "tiktokcdn.com",
+  "tiktokcdn-us.com",
+  "tiktokcdn-eu.com",
+  "tiktokcdn-in.com",
+  "tiktokv.com",
+  "tiktokv-us.com",
+  "byteoversea.com",
+  "ibytedtos.com",
+  "ibyteimg.com",
+  "muscdn.com",
+  "tikwm.com",
+  "akamaized.net",
+  "cloudfront.net",
+] as const;
+
+export function getEnvCookiesSummary(
+  envMap: Record<string, string | undefined> = process.env,
+): Record<SpecificCookiePlatform, boolean> {
+  const hasCombined = Boolean(
+    envMap.MEDIA_COOKIES_B64?.trim() ||
+      envMap.YTDLP_COOKIES_B64?.trim() ||
+      envMap.YTDLP_COOKIES_PATH?.trim(),
+  );
+  return {
+    youtube: Boolean(envMap.YOUTUBE_COOKIES_B64?.trim()) || hasCombined,
+    tiktok: Boolean(envMap.TIKTOK_COOKIES_B64?.trim()) || hasCombined,
+    bilibili: Boolean(envMap.BILIBILI_COOKIES_B64?.trim()) || hasCombined,
+    rednote: Boolean(envMap.REDNOTE_COOKIES_B64?.trim()) || hasCombined,
+  };
+}
+
+export function decodeEnvCookiesB64(rawValue: string | undefined, url: string): string {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) return "";
+
+  let decoded = "";
+  if (
+    /^#\s*(?:Netscape\s+)?HTTP Cookie File/i.test(trimmed) ||
+    trimmed.includes("\t")
+  ) {
+    decoded = trimmed;
+  } else {
+    const compact = trimmed.replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9+/_=-]+$/.test(compact)) {
+      return "";
+    }
+    const buf = Buffer.from(compact, "base64");
+    if (buf.byteLength === 0) return "";
+    decoded = buf.toString("utf8");
+  }
+
+  if (!decoded || decoded.includes("\0")) return "";
+  return normalizeCookiesToNetscape(decoded, url);
+}
+
+export function resolvePlatformEnvCookies(
+  url: string,
+  envMap: Record<string, string | undefined> = process.env,
+): { cookiesText: string | null; cookiesPath: string | null } {
+  const platform = detectCookiePlatformForUrl(url);
+  const platformKey =
+    platform === "youtube"
+      ? envMap.YOUTUBE_COOKIES_B64
+      : platform === "tiktok"
+        ? envMap.TIKTOK_COOKIES_B64
+        : platform === "bilibili"
+          ? envMap.BILIBILI_COOKIES_B64
+          : platform === "rednote"
+            ? envMap.REDNOTE_COOKIES_B64
+            : undefined;
+
+  for (const candidate of [platformKey, envMap.MEDIA_COOKIES_B64, envMap.YTDLP_COOKIES_B64]) {
+    const decoded = decodeEnvCookiesB64(candidate, url);
+    if (decoded) {
+      return { cookiesText: decoded, cookiesPath: null };
+    }
+  }
+
+  const envPath = envMap.YTDLP_COOKIES_PATH?.trim();
+  if (envPath) {
+    return { cookiesText: null, cookiesPath: envPath };
+  }
+
+  return { cookiesText: null, cookiesPath: null };
+}
+
+export function resolveEffectiveMediaCookies(opts: {
+  url: string;
+  requestCookiesText?: string | null;
+  dbCookiesText?: string | null;
+  envMap?: Record<string, string | undefined>;
+}): {
+  cookiesText: string | null;
+  cookiesPath: string | null;
+  source: "request" | "db" | "env" | "none";
+} {
+  const reqRaw = opts.requestCookiesText?.trim();
+  if (reqRaw) {
+    const normalized = normalizeCookiesToNetscape(reqRaw, opts.url);
+    if (normalized) {
+      return { cookiesText: normalized, cookiesPath: null, source: "request" };
+    }
+  }
+
+  const dbRaw = opts.dbCookiesText?.trim();
+  if (dbRaw) {
+    const normalized = normalizeCookiesToNetscape(dbRaw, opts.url);
+    if (normalized) {
+      return { cookiesText: normalized, cookiesPath: null, source: "db" };
+    }
+  }
+
+  const envResolved = resolvePlatformEnvCookies(opts.url, opts.envMap ?? process.env);
+  if (envResolved.cookiesText || envResolved.cookiesPath) {
+    return { ...envResolved, source: "env" };
+  }
+
+  return { cookiesText: null, cookiesPath: null, source: "none" };
+}
+
+export function resolvePlatformProxyUrl(
+  url: string,
+  envMap: Record<string, string | undefined> = process.env,
+): string | null {
+  const platform = detectLinkPlatform(url);
+  const candidates =
+    platform === "TikTok"
+      ? [envMap.TIKTOK_PROXY_URL, envMap.MEDIA_PROXY_URL, envMap.YTDLP_PROXY]
+      : platform === "YouTube"
+        ? [envMap.YOUTUBE_PROXY_URL, envMap.MEDIA_PROXY_URL, envMap.YTDLP_PROXY]
+        : [envMap.MEDIA_PROXY_URL, envMap.YTDLP_PROXY];
+
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed || /[\r\n\0\s]/.test(trimmed)) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.protocol === "http:" ||
+        parsed.protocol === "https:" ||
+        parsed.protocol === "socks4:" ||
+        parsed.protocol === "socks5:" ||
+        parsed.protocol === "socks5h:"
+      ) {
+        return trimmed;
+      }
+    } catch {
+      // ignore invalid proxy URL
+    }
+  }
+  return null;
+}
+
+async function fetchViaHttpProxy(
+  targetUrl: string,
+  proxyUrl: string,
+  init: RequestInit,
+): Promise<Response> {
+  const proxy = new URL(proxyUrl);
+  const target = new URL(targetUrl);
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers: Record<string, string> = {};
+  if (init.headers) {
+    const h = new Headers(init.headers);
+    h.forEach((v, k) => {
+      headers[k] = v;
+    });
+  }
+  const bodyBuf =
+    typeof init.body === "string"
+      ? Buffer.from(init.body, "utf8")
+      : init.body instanceof Uint8Array
+        ? Buffer.from(init.body)
+        : undefined;
+  if (bodyBuf && !headers["content-length"] && !headers["Content-Length"]) {
+    headers["Content-Length"] = String(bodyBuf.byteLength);
+  }
+  const proxyAuth =
+    proxy.username || proxy.password
+      ? `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}`
+      : undefined;
+
+  if (proxy.protocol.startsWith("socks")) {
+    const curlArgs = [
+      "-sS",
+      "-i",
+      "--max-redirs",
+      "0",
+      "--proxy",
+      proxyUrl,
+      "-X",
+      method,
+    ];
+    for (const [k, v] of Object.entries(headers)) {
+      curlArgs.push("-H", `${k}: ${v}`);
+    }
+    if (bodyBuf) {
+      curlArgs.push("--data-binary", bodyBuf.toString("utf8"));
+    }
+    curlArgs.push(targetUrl);
+    const { stdout } = await execFileAsync("curl", curlArgs, {
+      encoding: "buffer",
+      maxBuffer: 32 * 1024 * 1024,
+      signal: init.signal ?? undefined,
+    });
+    const raw = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+    const sepIdx = raw.indexOf("\r\n\r\n");
+    const headRaw = sepIdx >= 0 ? raw.subarray(0, sepIdx).toString("utf8") : raw.toString("utf8");
+    const bodyOut = sepIdx >= 0 ? raw.subarray(sepIdx + 4) : Buffer.alloc(0);
+    const statusBlocks = headRaw.split(/\r\n(?=HTTP\/)/);
+    const lastHead = statusBlocks[statusBlocks.length - 1] ?? "";
+    const headLines = lastHead.split("\r\n");
+    const statusMatch = /^HTTP\/[0-9.]+\s+(\d{3})/.exec(headLines[0] ?? "");
+    const status = statusMatch ? Number(statusMatch[1]) : 200;
+    const respHeaders = new Headers();
+    for (const line of headLines.slice(1)) {
+      const idx = line.indexOf(":");
+      if (idx > 0) {
+        respHeaders.append(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
+      }
+    }
+    return new Response(bodyOut.byteLength > 0 ? new Uint8Array(bodyOut) : null, {
+      status,
+      headers: respHeaders,
+    });
+  }
+
+  return await new Promise<Response>((resolve, reject) => {
+    const proxyPort = Number(proxy.port) || (proxy.protocol === "https:" ? 443 : 80);
+    const targetPort = Number(target.port) || (target.protocol === "https:" ? 443 : 80);
+
+    const finishWithResponse = (res: http.IncomingMessage) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on("data", (chunk: Buffer) => {
+        total += chunk.byteLength;
+        if (total <= MAX_TIKTOK_FALLBACK_BYTES + 1024 * 1024) {
+          chunks.push(chunk);
+        } else {
+          res.destroy(new Error("Proxy response exceeded max allowed bytes"));
+        }
+      });
+      res.on("end", () => {
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (typeof v === "string") respHeaders.append(k, v);
+          else if (Array.isArray(v)) {
+            for (const item of v) respHeaders.append(k, item);
+          }
+        }
+        const outBuf = Buffer.concat(chunks);
+        const status = res.statusCode ?? 200;
+        const bodyAllowed = status !== 204 && status !== 304 && !(status >= 300 && status < 400);
+        resolve(
+          new Response(bodyAllowed ? new Uint8Array(outBuf) : null, {
+            status,
+            headers: respHeaders,
+          }),
+        );
+      });
+      res.on("error", reject);
+    };
+
+    if (target.protocol === "http:" && proxy.protocol === "http:") {
+      const reqHeaders: Record<string, string> = { ...headers, Host: target.host };
+      if (proxyAuth) reqHeaders["Proxy-Authorization"] = proxyAuth;
+      const req = http.request(
+        {
+          host: proxy.hostname,
+          port: proxyPort,
+          method,
+          path: target.toString(),
+          headers: reqHeaders,
+          signal: init.signal ?? undefined,
+        },
+        finishWithResponse,
+      );
+      req.on("error", reject);
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+      return;
+    }
+
+    const socket =
+      proxy.protocol === "https:"
+        ? tls.connect({ host: proxy.hostname, port: proxyPort, servername: proxy.hostname })
+        : net.connect({ host: proxy.hostname, port: proxyPort });
+
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      reject(err);
+    };
+    const onAbort = () => fail(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    if (init.signal) {
+      if (init.signal.aborted) {
+        onAbort();
+        return;
+      }
+      init.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    socket.on("error", fail);
+    socket.once("connect", () => {
+      const connectLines = [
+        `CONNECT ${target.hostname}:${targetPort} HTTP/1.1`,
+        `Host: ${target.hostname}:${targetPort}`,
+      ];
+      if (proxyAuth) connectLines.push(`Proxy-Authorization: ${proxyAuth}`);
+      socket.write(`${connectLines.join("\r\n")}\r\n\r\n`);
+    });
+    let headBuf = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      headBuf = Buffer.concat([headBuf, chunk]);
+      const endIdx = headBuf.indexOf("\r\n\r\n");
+      if (endIdx < 0) return;
+      socket.off("data", onData);
+      const statusLine = headBuf.subarray(0, endIdx).toString("utf8").split("\r\n")[0] ?? "";
+      if (!/^HTTP\/[0-9.]+\s+200\b/.test(statusLine)) {
+        fail(new Error(`Proxy CONNECT failed: ${statusLine}`));
+        return;
+      }
+      const reqMod = target.protocol === "https:" ? https : http;
+      const req = reqMod.request(
+        target,
+        {
+          method,
+          headers: { ...headers, Host: target.host },
+          createConnection: () =>
+            target.protocol === "https:"
+              ? tls.connect({ socket, servername: target.hostname })
+              : socket,
+          signal: init.signal ?? undefined,
+        },
+        (res) => {
+          settled = true;
+          if (init.signal) init.signal.removeEventListener("abort", onAbort);
+          finishWithResponse(res);
+        },
+      );
+      req.on("error", fail);
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+    };
+    socket.on("data", onData);
+  });
+}
+
+async function fetchWithOptionalProxy(
+  url: string,
+  init: RequestInit,
+  opts: { proxyUrl?: string | null; fetchImpl?: typeof fetch },
+): Promise<Response> {
+  if (opts.fetchImpl) {
+    return opts.fetchImpl(url, init);
+  }
+  const proxyUrl = opts.proxyUrl?.trim();
+  if (proxyUrl) {
+    return fetchViaHttpProxy(url, proxyUrl, init);
+  }
+  return fetch(url, init);
+}
 
 async function assertSafeResolvedHostname(
   targetUrl: string,
@@ -245,6 +622,9 @@ export async function resolveShortMediaUrl(
 
   const fetchFn = options.fetchImpl ?? fetch;
   const shouldCheckDns = !options.fetchImpl || Boolean(options.lookupImpl);
+  const effectiveProxyUrl = options.fetchImpl
+    ? null
+    : options.proxyUrl?.trim() || resolvePlatformProxyUrl(rawUrl);
   const timeoutMs = Math.max(250, Math.min(20_000, options.timeoutMs ?? DEFAULT_SHORT_LINK_TIMEOUT_MS));
   const effectiveCookieHeader =
     options.cookieHeader?.trim() || buildCookieHeaderFromText(options.cookiesText);
@@ -281,12 +661,16 @@ export async function resolveShortMediaUrl(
         headers.Cookie = effectiveCookieHeader;
       }
 
-      const res = await fetchFn(currentUrl, {
-        method: "GET",
-        redirect: "manual",
-        headers,
-        signal: timeoutController.signal,
-      });
+      const res = await fetchWithOptionalProxy(
+        currentUrl,
+        {
+          method: "GET",
+          redirect: "manual",
+          headers,
+          signal: timeoutController.signal,
+        },
+        { proxyUrl: effectiveProxyUrl, fetchImpl: options.fetchImpl },
+      );
       await res.body?.cancel?.().catch(() => {});
 
       if (REDIRECT_STATUS_CODES.has(res.status)) {
@@ -450,59 +834,7 @@ export function classifyLinkDownloadError(opts: {
 }
 
 export function normalizeCookiesToNetscape(rawCookies: string, url: string): string {
-  const trimmed = rawCookies.replace(/\r\n/g, "\n").trim();
-  if (!trimmed) return "";
-
-  const lines = trimmed
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  const hasNetscapeRows =
-    lines.some((l) => /^#\s*(?:Netscape\s+)?HTTP Cookie File/i.test(l)) ||
-    lines.some((l) => !l.startsWith("#") && l.split("\t").length >= 7);
-
-  if (hasNetscapeRows) {
-    const body = lines.filter((l) => !/^#\s*(?:Netscape\s+)?HTTP Cookie File/i.test(l));
-    return ["# Netscape HTTP Cookie File", "# Generated by Alice Recap", ...body, ""].join("\n");
-  }
-
-  let domain = ".bilibili.com";
-  const platform = detectLinkPlatform(url);
-  if (platform === "RedNote") {
-    domain = ".xiaohongshu.com";
-  } else if (platform === "YouTube") {
-    domain = ".youtube.com";
-  } else if (platform === "TikTok") {
-    domain = ".tiktok.com";
-  } else if (platform === "Facebook") {
-    domain = ".facebook.com";
-  } else {
-    try {
-      const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-      if (host) domain = `.${host}`;
-    } catch {
-      // keep default
-    }
-  }
-
-  const singleLine = trimmed
-    .replace(/^cookie:\s*/i, "")
-    .replace(/[\r\n]+/g, "; ");
-  const outLines = ["# Netscape HTTP Cookie File", "# Generated by Alice Recap"];
-  const expiry = String(Math.floor(Date.now() / 1000) + 30 * 24 * 3600);
-
-  for (const part of singleLine.split(";")) {
-    const item = part.trim();
-    const eq = item.indexOf("=");
-    if (eq <= 0) continue;
-    const name = item.slice(0, eq).replace(/[\t\r\n]/g, "").trim();
-    const value = item.slice(eq + 1).replace(/[\t\r\n]/g, "").trim();
-    if (!name || !value) continue;
-    outLines.push(`${domain}\tTRUE\t/\tTRUE\t${expiry}\t${name}\t${value}`);
-  }
-
-  return outLines.length > 2 ? `${outLines.join("\n")}\n` : "";
+  return normalizeCookiePayloadForPlatform(rawCookies, url);
 }
 
 export function buildYtDlpAttempts(opts: {
@@ -537,10 +869,10 @@ export function buildYtDlpAttempts(opts: {
     extraAuthArgs.push("--user-agent", headers.userAgent);
   }
 
-  const isYouTube = detectLinkPlatform(opts.url) === "YouTube";
+  const platform = detectLinkPlatform(opts.url);
   const commonTail = ["--max-filesize", "1G", "-o", opts.outAbsPath, "--", opts.url];
 
-  if (isYouTube) {
+  if (platform === "YouTube") {
     return [
       [
         "--force-ipv4",
@@ -571,6 +903,41 @@ export function buildYtDlpAttempts(opts: {
     ];
   }
 
+  if (platform === "TikTok") {
+    return [
+      [
+        "--force-ipv4",
+        "--no-playlist",
+        "--geo-bypass",
+        "--impersonate",
+        "chrome",
+        "--extractor-args",
+        "tiktok:api_hostname=api22-normal-c-useast2a.tiktokv.com,api16-normal-c-useast1a.tiktokv.com",
+        ...extraAuthArgs,
+        ...baseFormatArgs,
+        ...commonTail,
+      ],
+      [
+        "--force-ipv4",
+        "--no-playlist",
+        "--geo-bypass",
+        "--impersonate",
+        "chrome",
+        ...extraAuthArgs,
+        ...baseFormatArgs,
+        ...commonTail,
+      ],
+      [
+        "--force-ipv4",
+        "--no-playlist",
+        "--geo-bypass",
+        ...extraAuthArgs,
+        ...baseFormatArgs,
+        ...commonTail,
+      ],
+    ];
+  }
+
   return [
     [
       "--force-ipv4",
@@ -591,6 +958,308 @@ export function buildYtDlpAttempts(opts: {
       ...commonTail,
     ],
   ];
+}
+
+export function isAllowedTikTokStreamUrl(
+  rawUrl: string,
+  extraAllowedHosts: string[] = [],
+): boolean {
+  if (!isSafeExternalHttpUrl(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "");
+    if (!host || isPrivateOrReservedHost(host)) return false;
+    if (TIKTOK_STREAM_ALLOWED_ROOTS.some((root) => host === root || host.endsWith(`.${root}`))) {
+      return true;
+    }
+    return extraAllowedHosts.some((allowed) => {
+      const clean = allowed.trim().toLowerCase().replace(/\.$/, "");
+      return Boolean(clean) && (host === clean || host.endsWith(`.${clean}`));
+    });
+  } catch {
+    return false;
+  }
+}
+
+function unescapeTikTokJsonUrl(raw: string): string {
+  return raw
+    .replace(/\\u002F/gi, "/")
+    .replace(/\\u0026/gi, "&")
+    .replace(/\\u003D/gi, "=")
+    .replace(/\\\//g, "/")
+    .trim();
+}
+
+function findTikTokAddrInJson(node: unknown, depth = 0): string | null {
+  if (depth > 14 || !node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findTikTokAddrInJson(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const obj = node as Record<string, unknown>;
+  for (const key of ["playAddr", "downloadAddr"]) {
+    const val = obj[key];
+    if (typeof val === "string" && /^https?:\/\//i.test(val)) {
+      return val;
+    }
+  }
+  for (const val of Object.values(obj)) {
+    const found = findTikTokAddrInJson(val, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+function extractTikTokStreamFromRehydrationHtml(html: string): string | null {
+  const scriptMatch =
+    /<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i.exec(
+      html,
+    ) ?? /<script[^>]+id=["']SIGI_STATE["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+
+  const payload = scriptMatch?.[1] ?? html;
+  if (scriptMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(scriptMatch[1]) as unknown;
+      const fromJson = findTikTokAddrInJson(parsed);
+      if (fromJson) return fromJson;
+    } catch {
+      // fall through to regex
+    }
+  }
+  const addrMatch = /"(?:playAddr|downloadAddr)"\s*:\s*"(https?:(?:\\?\/\\?\/|\\u002[fF]\\u002[fF]|\/\/)[^"]+)"/i.exec(
+    payload,
+  );
+  if (!addrMatch?.[1]) return null;
+  return unescapeTikTokJsonUrl(addrMatch[1]);
+}
+
+export async function tryTikTokFallbackDownload(opts: {
+  url: string;
+  outAbsPath: string;
+  includeVideo?: boolean;
+  cookiesText?: string | null;
+  proxyUrl?: string | null;
+  fallbackApiUrl?: string | null;
+  timeoutMs?: number;
+  maxBytes?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  lookupImpl?: (hostname: string) => Promise<string[]>;
+}): Promise<boolean> {
+  const rawApiBase = (
+    opts.fallbackApiUrl ??
+    process.env.TIKTOK_FALLBACK_API_URL ??
+    DEFAULT_TIKTOK_FALLBACK_API_URL
+  ).trim();
+  const shouldCheckDns = !opts.fetchImpl || Boolean(opts.lookupImpl);
+  const proxyUrl = opts.fetchImpl ? null : opts.proxyUrl ?? resolvePlatformProxyUrl(opts.url);
+  const maxBytes = opts.maxBytes ?? MAX_TIKTOK_FALLBACK_BYTES;
+  const apiTimeoutMs = Math.min(20_000, Math.max(1000, opts.timeoutMs ?? 15_000));
+  const streamTimeoutMs = Math.min(120_000, Math.max(2000, opts.timeoutMs ?? 45_000));
+  const extraAllowedHosts: string[] = [];
+
+  let candidateStreamUrl: string | null = null;
+
+  if (rawApiBase && isSafeExternalHttpUrl(rawApiBase)) {
+    try {
+      await assertSafeResolvedHostname(rawApiBase, opts.lookupImpl, shouldCheckDns);
+      extraAllowedHosts.push(new URL(rawApiBase).hostname.toLowerCase());
+
+      const apiAbort = AbortSignal.timeout(apiTimeoutMs);
+      const combinedSignal = opts.signal
+        ? AbortSignal.any([opts.signal, apiAbort])
+        : apiAbort;
+
+      const apiRes = await fetchWithOptionalProxy(
+        rawApiBase,
+        {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+          },
+          body: `url=${encodeURIComponent(opts.url)}&hd=1`,
+          signal: combinedSignal,
+        },
+        { proxyUrl, fetchImpl: opts.fetchImpl },
+      );
+
+      if (apiRes.ok) {
+        const json = (await apiRes.json().catch(() => null)) as {
+          code?: number;
+          data?: {
+            hdplay?: string;
+            play?: string;
+            wmplay?: string;
+            music?: string;
+          };
+        } | null;
+
+        const rawCandidate = opts.includeVideo === false
+          ? json?.data?.music || json?.data?.hdplay || json?.data?.play
+          : json?.data?.hdplay || json?.data?.play || json?.data?.wmplay;
+
+        if (typeof rawCandidate === "string" && rawCandidate.trim()) {
+          candidateStreamUrl = new URL(rawCandidate.trim(), rawApiBase).toString();
+        }
+      }
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+    }
+  }
+
+  // Fallback B: public TikTok page rehydration extraction
+  if (!candidateStreamUrl) {
+    try {
+      let pageUrl = opts.url;
+      const cookieHeader = buildCookieHeaderFromText(opts.cookiesText);
+      const pageAbort = AbortSignal.timeout(apiTimeoutMs);
+      const combinedSignal = opts.signal
+        ? AbortSignal.any([opts.signal, pageAbort])
+        : pageAbort;
+
+      for (let hop = 0; hop <= 3; hop += 1) {
+        await assertSafeResolvedHostname(pageUrl, opts.lookupImpl, shouldCheckDns);
+        const pageRes = await fetchWithOptionalProxy(
+          pageUrl,
+          {
+            method: "GET",
+            redirect: "manual",
+            headers: {
+              "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+              "Accept-Language": "en-US,en;q=0.9",
+              Referer: "https://www.tiktok.com/",
+              ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+            },
+            signal: combinedSignal,
+          },
+          { proxyUrl, fetchImpl: opts.fetchImpl },
+        );
+
+        if (REDIRECT_STATUS_CODES.has(pageRes.status)) {
+          await pageRes.body?.cancel?.().catch(() => {});
+          const loc = pageRes.headers.get("location")?.trim();
+          if (!loc) break;
+          const nextUrl = new URL(loc, pageUrl).toString();
+          await assertSafeResolvedHostname(nextUrl, opts.lookupImpl, shouldCheckDns);
+          if (!isAllowedSourceUrl(nextUrl)) break;
+          pageUrl = nextUrl;
+          continue;
+        }
+
+        if (pageRes.ok) {
+          const html = (await pageRes.text()).slice(0, 1_500_000);
+          const extracted = extractTikTokStreamFromRehydrationHtml(html);
+          if (extracted) {
+            candidateStreamUrl = extracted;
+          }
+        }
+        break;
+      }
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+    }
+  }
+
+  if (!candidateStreamUrl) {
+    return false;
+  }
+
+  if (!isAllowedTikTokStreamUrl(candidateStreamUrl, extraAllowedHosts)) {
+    throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe TikTok stream URL.");
+  }
+
+  let currentStreamUrl = candidateStreamUrl;
+  const streamAbort = AbortSignal.timeout(streamTimeoutMs);
+  const combinedSignal = opts.signal
+    ? AbortSignal.any([opts.signal, streamAbort])
+    : streamAbort;
+
+  for (let hop = 0; hop <= 3; hop += 1) {
+    await assertSafeResolvedHostname(currentStreamUrl, opts.lookupImpl, shouldCheckDns);
+    if (!isAllowedTikTokStreamUrl(currentStreamUrl, extraAllowedHosts)) {
+      throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe TikTok stream redirect.");
+    }
+
+    const res = await fetchWithOptionalProxy(
+      currentStreamUrl,
+      {
+        method: "GET",
+        redirect: "manual",
+        headers: {
+          "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+          Referer: "https://www.tiktok.com/",
+        },
+        signal: combinedSignal,
+      },
+      { proxyUrl, fetchImpl: opts.fetchImpl },
+    );
+
+    if (REDIRECT_STATUS_CODES.has(res.status)) {
+      await res.body?.cancel?.().catch(() => {});
+      const loc = res.headers.get("location")?.trim();
+      if (!loc) return false;
+      currentStreamUrl = new URL(loc, currentStreamUrl).toString();
+      continue;
+    }
+
+    if (!res.ok) {
+      await res.body?.cancel?.().catch(() => {});
+      return false;
+    }
+
+    const contentLengthHeader = res.headers.get("content-length");
+    if (contentLengthHeader) {
+      const expectedLen = Number(contentLengthHeader);
+      if (Number.isFinite(expectedLen) && expectedLen > maxBytes) {
+        await res.body?.cancel?.().catch(() => {});
+        throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+      }
+    }
+
+    let finalBuf: Buffer;
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+        }
+        chunks.push(Buffer.from(value));
+      }
+      finalBuf = Buffer.concat(chunks);
+    } else {
+      finalBuf = Buffer.from(await res.arrayBuffer());
+      if (finalBuf.byteLength > maxBytes) {
+        throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+      }
+    }
+
+    if (finalBuf.byteLength <= 1024) {
+      return false;
+    }
+
+    const mediaKind = opts.includeVideo === false ? "AUDIO" : "VIDEO";
+    const detected = detectMediaFormat(finalBuf.subarray(0, 64), mediaKind);
+    if (!detected) {
+      return false;
+    }
+
+    await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
+    await fs.writeFile(opts.outAbsPath, finalBuf);
+    return true;
+  }
+
+  return false;
 }
 
 export const defaultMediaTools: MediaTools = {
@@ -701,7 +1370,16 @@ export const defaultMediaTools: MediaTools = {
     }
   },
 
-  async downloadLink({ url, outAbsPath, maxLenMin, includeVideo, cookiesText, aiMock, signal }) {
+  async downloadLink({
+    url,
+    outAbsPath,
+    maxLenMin,
+    includeVideo,
+    cookiesText,
+    dbCookiesText,
+    aiMock,
+    signal,
+  }) {
     if (!isAllowedSourceUrl(url)) {
       throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
     }
@@ -725,37 +1403,43 @@ export const defaultMediaTools: MediaTools = {
     let effectiveUrl = url;
     let resolvedCookiesPath: string | null = null;
     try {
-      const inlineCookies = cookiesText?.trim() ? normalizeCookiesToNetscape(cookiesText, url) : "";
-      const envCookiesPath = process.env.YTDLP_COOKIES_PATH?.trim();
-      const envCookiesB64 = process.env.YTDLP_COOKIES_B64?.trim();
+      const resolvedCookies = resolveEffectiveMediaCookies({
+        url,
+        requestCookiesText: cookiesText,
+        dbCookiesText,
+      });
 
-      if (inlineCookies) {
+      if (resolvedCookies.cookiesText) {
         tempCookieFile = path.join(
           os.tmpdir(),
           `alice-yt-cookies-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`,
         );
-        await fs.writeFile(tempCookieFile, inlineCookies, { encoding: "utf8", mode: 0o600 });
+        await fs.writeFile(tempCookieFile, resolvedCookies.cookiesText, {
+          encoding: "utf8",
+          mode: 0o600,
+        });
         resolvedCookiesPath = tempCookieFile;
-      } else if (envCookiesPath) {
-        resolvedCookiesPath = envCookiesPath;
-      } else if (envCookiesB64) {
-        tempCookieFile = path.join(os.tmpdir(), `alice-yt-cookies-${Date.now()}.txt`);
-        await fs.writeFile(tempCookieFile, Buffer.from(envCookiesB64, "base64"), { mode: 0o600 });
-        resolvedCookiesPath = tempCookieFile;
+      } else if (resolvedCookies.cookiesPath) {
+        resolvedCookiesPath = resolvedCookies.cookiesPath;
       }
 
+      const proxyUrl = resolvePlatformProxyUrl(url);
+
       effectiveUrl = await resolveShortMediaUrl(url, {
-        cookiesText,
+        cookiesText: resolvedCookies.cookiesText,
+        proxyUrl,
         aiMock,
         signal,
       });
+
+      const effectiveProxyUrl = resolvePlatformProxyUrl(effectiveUrl) ?? proxyUrl;
 
       const attempts = buildYtDlpAttempts({
         url: effectiveUrl,
         outAbsPath,
         includeVideo,
         cookiesPath: resolvedCookiesPath,
-        proxy: process.env.YTDLP_PROXY?.trim() || null,
+        proxy: effectiveProxyUrl,
       });
 
       let lastErr: unknown = null;
@@ -776,32 +1460,51 @@ export const defaultMediaTools: MediaTools = {
         }
       }
 
+      // TikTok datacenter-IP bypass fallback (tikwm / configurable TIKTOK_FALLBACK_API_URL / mobile page rehydration)
+      if (!downloaded && detectLinkPlatform(effectiveUrl) === "TikTok") {
+        downloaded = await tryTikTokFallbackDownload({
+          url: effectiveUrl,
+          outAbsPath,
+          includeVideo,
+          cookiesText: resolvedCookies.cookiesText,
+          proxyUrl: effectiveProxyUrl,
+          signal,
+        }).catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          return false;
+        });
+      }
+
       // Optional Cobalt API fallback when datacenter IP is bot-checked by YouTube/TikTok/FB
       if (!downloaded && process.env.COBALT_API_URL?.trim()) {
         try {
           const cobaltBase = process.env.COBALT_API_URL.trim().replace(/\/$/, "");
-          const cRes = await fetch(cobaltBase, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              url: effectiveUrl,
-              videoQuality: "1080",
-              downloadMode: includeVideo ? "auto" : "audio",
-            }),
-            signal: AbortSignal.timeout(45_000),
-          });
-          if (cRes.ok) {
-            const cData = (await cRes.json()) as { status?: string; url?: string };
-            if (cData.url && isSafeExternalHttpUrl(cData.url)) {
-              const dl = await fetch(cData.url, { signal });
-              if (dl.ok && dl.body) {
-                const buf = Buffer.from(await dl.arrayBuffer());
-                if (buf.byteLength > 1024) {
-                  await fs.writeFile(outAbsPath, buf);
-                  downloaded = true;
+          if (isSafeExternalHttpUrl(cobaltBase)) {
+            await assertSafeResolvedHostname(cobaltBase);
+            const cRes = await fetch(cobaltBase, {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                url: effectiveUrl,
+                videoQuality: "1080",
+                downloadMode: includeVideo ? "auto" : "audio",
+              }),
+              signal: AbortSignal.timeout(45_000),
+            });
+            if (cRes.ok) {
+              const cData = (await cRes.json()) as { status?: string; url?: string };
+              if (cData.url && isSafeExternalHttpUrl(cData.url)) {
+                await assertSafeResolvedHostname(cData.url);
+                const dl = await fetch(cData.url, { signal });
+                if (dl.ok && dl.body) {
+                  const buf = Buffer.from(await dl.arrayBuffer());
+                  if (buf.byteLength > 1024 && buf.byteLength <= MAX_TIKTOK_FALLBACK_BYTES) {
+                    await fs.writeFile(outAbsPath, buf);
+                    downloaded = true;
+                  }
                 }
               }
             }

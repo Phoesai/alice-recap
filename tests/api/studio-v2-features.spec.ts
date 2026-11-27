@@ -87,7 +87,16 @@ describe("Studio Step 1 cookies + Step 4 hooks, background & AI cover APIs", () 
       }),
     );
     expect(initGet.status).toBe(200);
-    expect(await initGet.json()).toEqual({ hasCookies: false, updatedAt: null });
+    expect(await initGet.json()).toMatchObject({
+      hasCookies: false,
+      updatedAt: null,
+      savedPlatforms: {
+        youtube: false,
+        tiktok: false,
+        bilibili: false,
+        rednote: false,
+      },
+    });
 
     const saveRes = await cookiesPOST(
       new NextRequest("http://localhost:3000/api/sources/cookies", {
@@ -97,7 +106,11 @@ describe("Studio Step 1 cookies + Step 4 hooks, background & AI cover APIs", () 
       }),
     );
     expect(saveRes.status).toBe(200);
-    expect(await saveRes.json()).toEqual({ hasCookies: true });
+    expect(await saveRes.json()).toMatchObject({
+      hasCookies: true,
+      platform: "bilibili",
+      savedPlatforms: { bilibili: true },
+    });
 
     const statusRes = await cookiesGET(
       new NextRequest("http://localhost:3000/api/sources/cookies", {

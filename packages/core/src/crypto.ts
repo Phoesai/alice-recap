@@ -55,3 +55,50 @@ export function decryptApiKey(cipherText: string, encryptionSecret: string): str
   const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
   return plain;
 }
+
+/**
+ * Derives a domain-separated 256-bit AES key from SESSION_SECRET for persistent
+ * per-user media cookie storage (`UserMediaCookie.encryptedValue`).
+ */
+export function deriveMediaCookieKey(sessionSecret: string): Buffer {
+  const safe = sessionSecret.trim() || "dev-only-session-secret-change-me";
+  return createHash("sha256")
+    .update(`alice-media-cookie-v1:${safe}`, "utf8")
+    .digest();
+}
+
+/**
+ * Encrypts raw session cookie text with AES-256-GCM using a key derived from SESSION_SECRET.
+ * Format: `v1:<iv_b64url>:<tag_b64url>:<ct_b64url>`.
+ */
+export function encryptCookieSecret(plainText: string, sessionSecret: string): string {
+  const clean = plainText.trim();
+  if (!clean) {
+    throw new Error("Cookie payload cannot be empty");
+  }
+  const key = deriveMediaCookieKey(sessionSecret);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${PREFIX}:${iv.toString("base64url")}:${tag.toString("base64url")}:${encrypted.toString("base64url")}`;
+}
+
+/** Decrypts a `UserMediaCookie.encryptedValue` payload using SESSION_SECRET. */
+export function decryptCookieSecret(cipherText: string, sessionSecret: string): string {
+  const parts = cipherText.split(":");
+  if (parts.length !== 4 || parts[0] !== PREFIX) {
+    throw new Error("Unsupported encrypted cookie envelope");
+  }
+  const [, ivB64, tagB64, ctB64] = parts;
+  if (!ivB64 || !tagB64 || !ctB64) {
+    throw new Error("Malformed encrypted cookie payload");
+  }
+  const key = deriveMediaCookieKey(sessionSecret);
+  const iv = Buffer.from(ivB64, "base64url");
+  const tag = Buffer.from(tagB64, "base64url");
+  const ct = Buffer.from(ctB64, "base64url");
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+}

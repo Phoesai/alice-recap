@@ -6,6 +6,7 @@ import {
   detectLinkPlatform,
   defaultMediaTools,
   probeLinkMeta,
+  resolvePlatformEnvCookies,
   resolveShortMediaUrl,
   type LinkMeta,
 } from "@alice/pipeline";
@@ -438,6 +439,7 @@ export async function startLinkSourceDownload(opts: {
   url: string;
   maxLenMin: number;
   cookiesText?: string | null;
+  dbCookiesText?: string | null;
   aiMock: boolean;
 }): Promise<LinkSourceRecord> {
   if (!isAllowedSourceUrl(opts.url)) {
@@ -455,8 +457,13 @@ export async function startLinkSourceDownload(opts: {
   const sourceId = `src_${randomToken(10)}`;
   const { metaAbs, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
   const now = new Date().toISOString();
+  const requestCookies = opts.cookiesText?.trim() || null;
+  const dbCookies = requestCookies
+    ? null
+    : opts.dbCookiesText?.trim() ||
+      (await readUserSourceCookies(opts.userId, opts.url).catch(() => null));
   const resolvedCookies =
-    opts.cookiesText?.trim() || (await readUserSourceCookies(opts.userId).catch(() => null));
+    requestCookies ?? dbCookies ?? resolvePlatformEnvCookies(opts.url).cookiesText;
   const resolvedUrl = await resolveShortMediaUrl(opts.url, {
     cookiesText: resolvedCookies,
     aiMock: opts.aiMock,
@@ -490,10 +497,19 @@ export async function startLinkSourceDownload(opts: {
 
   const runDownload = async () => {
     try {
+      const resolvedDbCookies =
+        requestCookies || resolvedUrl === opts.url
+          ? dbCookies
+          : await readUserSourceCookies(opts.userId, resolvedUrl).catch(() => dbCookies);
+      const effectiveProbeCookies =
+        requestCookies ??
+        resolvedDbCookies ??
+        resolvePlatformEnvCookies(resolvedUrl).cookiesText;
+
       const [metaInfo, probeResult] = await Promise.all([
         probeLinkMeta({
           url: resolvedUrl,
-          cookiesText: resolvedCookies,
+          cookiesText: effectiveProbeCookies,
           aiMock: opts.aiMock,
         }).catch(() => ({
           platform,
@@ -505,7 +521,8 @@ export async function startLinkSourceDownload(opts: {
           outAbsPath: mediaAbs,
           maxLenMin: opts.maxLenMin,
           includeVideo: true,
-          cookiesText: resolvedCookies,
+          cookiesText: requestCookies,
+          dbCookiesText: resolvedDbCookies,
           aiMock: opts.aiMock,
         }),
       ]);
