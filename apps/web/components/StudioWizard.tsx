@@ -31,6 +31,11 @@ import { dictionary, translate } from "@/lib/i18n";
 import { runRenderLadder } from "@/lib/render/ladder";
 import { CSRF_HEADER } from "@/lib/session";
 import {
+  clearStaleSourceDraft,
+  isMissingSourceNotFound,
+  STUDIO_DRAFT_STORAGE_KEY,
+} from "@/lib/studio-draft";
+import {
   UploadClientError,
   uploadSourcePrepared,
   type PreparedUploadSource,
@@ -163,6 +168,19 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
   const [cookieText, setCookieText] = useState("");
   const [cookieSaved, setCookieSaved] = useState(false);
+  const [saveCookiesPermanently, setSaveCookiesPermanently] = useState(true);
+  const [savedCookiePlatforms, setSavedCookiePlatforms] = useState<{
+    youtube: boolean;
+    tiktok: boolean;
+    bilibili: boolean;
+    rednote: boolean;
+  }>({ youtube: false, tiktok: false, bilibili: false, rednote: false });
+  const [envCookiePlatforms, setEnvCookiePlatforms] = useState<{
+    youtube: boolean;
+    tiktok: boolean;
+    bilibili: boolean;
+    rednote: boolean;
+  }>({ youtube: false, tiktok: false, bilibili: false, rednote: false });
   const [cookieBusy, setCookieBusy] = useState(false);
   const [preparedSource, setPreparedSource] = useState<PreparedSource | null>(null);
   const [sourcePrep, setSourcePrep] = useState<SourcePrepState | null>(null);
@@ -245,6 +263,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   const renderingJobsRef = useRef<Set<string>>(new Set());
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
   const draftHydratedRef = useRef(false);
+  const skipNextDraftSaveRef = useRef(false);
 
   const loadJobs = useCallback(async () => {
     const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
@@ -259,6 +278,36 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       setEventsByJob((prev) => ({ ...prev, [jobId]: res.data.events }));
     }
   }, []);
+
+  const recoverFromStaleDraftSource = useCallback(
+    (deadSourceId?: string | null) => {
+      abortRef.current?.abort();
+      skipNextDraftSaveRef.current = true;
+      setFile(null);
+      setFilePreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setPreviewThumbUrl(null);
+      setUploading(false);
+      setExtracting(false);
+      setProgress(null);
+      setActivePath(null);
+      setPreparedSource(null);
+      setSourcePrep(null);
+      lastPrepKeyRef.current = null;
+      setLinkInspect(null);
+      setDraftRestored(false);
+      setSubmitting(false);
+      setStep(1);
+      setErrorText(null);
+      setInfoText(t["studio.draftSourceExpiredNotice"]);
+      if (typeof window !== "undefined") {
+        clearStaleSourceDraft(window.localStorage, deadSourceId);
+      }
+    },
+    [t],
+  );
 
   const openReviewModal = useCallback(async (job: JobItem) => {
     setReviewLoading(true);
@@ -334,7 +383,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         typeof window !== "undefined"
           ? new URLSearchParams(window.location.search).get("job")
           : null;
-      const saved = window.localStorage.getItem("alice_studio_draft_v1");
+      const saved = window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY);
       let draftSourceId: string | null = null;
       if (saved) {
         const parsed = JSON.parse(saved) as {
@@ -376,7 +425,17 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       }
       if (!urlJob) {
         void apiFetch<{ sources: PreparedSource[] }>("/api/sources/upload").then((srcRes) => {
-          if (!srcRes.ok || srcRes.data.sources.length === 0) return;
+          if (!srcRes.ok) {
+            if (draftSourceId && isMissingSourceNotFound(srcRes)) {
+              recoverFromStaleDraftSource(draftSourceId);
+            }
+            return;
+          }
+          if (draftSourceId && !srcRes.data.sources.some((s) => s.sourceId === draftSourceId)) {
+            recoverFromStaleDraftSource(draftSourceId);
+            return;
+          }
+          if (srcRes.data.sources.length === 0) return;
           const picked =
             (draftSourceId
               ? srcRes.data.sources.find((s) => s.sourceId === draftSourceId)
@@ -393,7 +452,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             void apiFetch<{ prep: SourcePrepState | null }>(
               `/api/sources/${encodeURIComponent(picked.sourceId)}/prepare`,
             ).then((prepRes) => {
-              if (prepRes.ok && prepRes.data.prep) {
+              if (!prepRes.ok) {
+                if (isMissingSourceNotFound(prepRes)) {
+                  recoverFromStaleDraftSource(picked.sourceId);
+                }
+                return;
+              }
+              if (prepRes.data.prep) {
                 setSourcePrep(prepRes.data.prep);
                 lastPrepKeyRef.current = `${picked.sourceId}:${prepRes.data.prep.mode}:${prepRes.data.prep.lang}`;
               }
@@ -417,18 +482,32 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         apiFetch<{ fonts: FontOption[] }>("/api/fonts"),
         apiFetch<{ prefs: { look?: Look; voice?: string } }>("/api/me/preferences"),
         apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me"),
-        apiFetch<{ hasCookies: boolean }>("/api/sources/cookies"),
+        apiFetch<{
+          hasCookies: boolean;
+          savedPlatforms?: {
+            youtube: boolean;
+            tiktok: boolean;
+            bilibili: boolean;
+            rednote: boolean;
+          };
+          envConfigured?: {
+            youtube: boolean;
+            tiktok: boolean;
+            bilibili: boolean;
+            rednote: boolean;
+          };
+        }>("/api/sources/cookies"),
       ]);
       if (fRes.ok) setFonts(fRes.data.fonts);
       if (pRes.ok) {
-        if (pRes.data.prefs?.look && !window.localStorage.getItem("alice_studio_draft_v1")) {
+        if (pRes.data.prefs?.look && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
           setLook({
             ...DEFAULT_LOOK,
             ...pRes.data.prefs.look,
             fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(pRes.data.prefs.look.fbPoster ?? {}) },
           });
         }
-        if (pRes.data.prefs?.voice && !window.localStorage.getItem("alice_studio_draft_v1")) {
+        if (pRes.data.prefs?.voice && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
           setVoiceId(pRes.data.prefs.voice);
         }
       }
@@ -437,15 +516,25 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       }
       if (cookieRes.ok) {
         setCookieSaved(Boolean(cookieRes.data.hasCookies));
+        if (cookieRes.data.savedPlatforms) {
+          setSavedCookiePlatforms(cookieRes.data.savedPlatforms);
+        }
+        if (cookieRes.data.envConfigured) {
+          setEnvCookiePlatforms(cookieRes.data.envConfigured);
+        }
       }
     })();
-  }, [loadEvents, loadJobs]);
+  }, [loadEvents, loadJobs, recoverFromStaleDraftSource]);
 
   useEffect(() => {
     if (!draftHydratedRef.current) return;
+    if (skipNextDraftSaveRef.current) {
+      skipNextDraftSaveRef.current = false;
+      return;
+    }
     try {
       window.localStorage.setItem(
-        "alice_studio_draft_v1",
+        STUDIO_DRAFT_STORAGE_KEY,
         JSON.stringify({
           step,
           sourceTab,
@@ -486,7 +575,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       void apiFetch<{ source: PreparedSource }>(
         `/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`,
       ).then((res) => {
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (isMissingSourceNotFound(res)) {
+            recoverFromStaleDraftSource(preparedSource.sourceId);
+          }
+          return;
+        }
         const src = res.data.source;
         setPreparedSource(src);
         const expandedUrl = src.resolvedUrl ?? src.url;
@@ -513,7 +607,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preparedSource?.sourceId, preparedSource?.status]);
+  }, [preparedSource?.sourceId, preparedSource?.status, recoverFromStaleDraftSource]);
 
   const triggerSourcePrep = useCallback(
     async (
@@ -545,9 +639,12 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         }
       } else if (!res.ok) {
         lastPrepKeyRef.current = null;
+        if (isMissingSourceNotFound(res)) {
+          recoverFromStaleDraftSource(srcId);
+        }
       }
     },
-    [],
+    [recoverFromStaleDraftSource],
   );
 
   // Step 2/3 automatic background preparation once Step 1 source is READY
@@ -566,7 +663,13 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       void apiFetch<{ prep: SourcePrepState | null }>(
         `/api/sources/${encodeURIComponent(preparedSource.sourceId)}/prepare`,
       ).then((res) => {
-        if (res.ok && res.data.prep) {
+        if (!res.ok) {
+          if (isMissingSourceNotFound(res)) {
+            recoverFromStaleDraftSource(preparedSource.sourceId);
+          }
+          return;
+        }
+        if (res.data.prep) {
           setSourcePrep(res.data.prep);
           if (res.data.prep.movieContext) {
             setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
@@ -575,7 +678,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       });
     }, 2000);
     return () => clearInterval(timer);
-  }, [preparedSource?.sourceId, sourcePrep?.status]);
+  }, [preparedSource?.sourceId, sourcePrep?.status, recoverFromStaleDraftSource]);
 
   useEffect(() => {
     void (async () => {
@@ -662,14 +765,20 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       speechRate: reviewSpeechRate,
       movieTone: reviewMovieContext?.suggestedTone ?? movieContext?.suggestedTone,
       preserveExactRate: reviewDurationFitMode === "speed_up",
+      lang: reviewJob?.lang ?? lang,
+      voiceId: reviewVoiceId || reviewJob?.voiceId,
     });
   }, [
+    lang,
     look.voiceGenre,
     movieContext?.suggestedTone,
     reviewDurationFitMode,
+    reviewJob?.lang,
     reviewJob?.look,
+    reviewJob?.voiceId,
     reviewMovieContext?.suggestedTone,
     reviewSpeechRate,
+    reviewVoiceId,
   ]);
 
   const reviewEstSeconds = useMemo(() => {
@@ -935,7 +1044,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         return null;
       }
       if (err instanceof UploadClientError) {
-        setErrorText(formatApiError(err.code, err.message, err.details));
+        if (err.status === 404 || err.code === "NOT_FOUND") {
+          recoverFromStaleDraftSource(preparedSource?.sourceId);
+        } else {
+          setErrorText(formatApiError(err.code, err.message, err.details));
+        }
       } else {
         setErrorText(t.errors.INTERNAL);
       }
@@ -1051,8 +1164,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setErrorText(null);
     setInfoText(null);
     setDraftRestored(false);
+    skipNextDraftSaveRef.current = true;
     try {
-      window.localStorage.removeItem("alice_studio_draft_v1");
+      clearStaleSourceDraft(window.localStorage);
       if (window.location.search.includes("job=")) {
         window.history.replaceState(null, "", window.location.pathname);
       }
@@ -1061,23 +1175,70 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
   }
 
+  function applyCookieStatusPayload(data: {
+    hasCookies?: boolean;
+    savedPlatforms?: {
+      youtube: boolean;
+      tiktok: boolean;
+      bilibili: boolean;
+      rednote: boolean;
+    };
+    envConfigured?: {
+      youtube: boolean;
+      tiktok: boolean;
+      bilibili: boolean;
+      rednote: boolean;
+    };
+  }) {
+    setCookieSaved(Boolean(data.hasCookies));
+    if (data.savedPlatforms) {
+      setSavedCookiePlatforms(data.savedPlatforms);
+    }
+    if (data.envConfigured) {
+      setEnvCookiePlatforms(data.envConfigured);
+    }
+  }
+
   async function handleSaveCookies() {
     const clean = cookieText.trim();
     if (!clean || cookieBusy) return;
     setErrorText(null);
     setCookieBusy(true);
-    const res = await apiFetch<{ hasCookies: boolean }>("/api/sources/cookies", {
+    const res = await apiFetch<{
+      hasCookies: boolean;
+      persisted?: boolean;
+      savedPlatforms?: {
+        youtube: boolean;
+        tiktok: boolean;
+        bilibili: boolean;
+        rednote: boolean;
+      };
+      envConfigured?: {
+        youtube: boolean;
+        tiktok: boolean;
+        bilibili: boolean;
+        rednote: boolean;
+      };
+    }>("/api/sources/cookies", {
       method: "POST",
-      body: JSON.stringify({ cookiesText: clean }),
+      body: JSON.stringify({
+        platform: "auto",
+        cookieText: clean,
+        persist: saveCookiesPermanently,
+      }),
     });
     setCookieBusy(false);
     if (!res.ok) {
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
     }
-    setCookieSaved(res.data.hasCookies);
+    applyCookieStatusPayload(res.data);
     setCookieText("");
-    setInfoText(t["studio.cookieSavedStatus"]);
+    setInfoText(
+      saveCookiesPermanently
+        ? t["studio.cookieSavedStatus"]
+        : t["studio.cookieTempSavedStatus"],
+    );
   }
 
   async function handleUploadCookiesFile(fileObj: File | null) {
@@ -1088,6 +1249,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       const csrf = await ensureCsrfToken();
       const form = new FormData();
       form.append("file", fileObj);
+      form.append("platform", "auto");
+      form.append("persist", saveCookiesPermanently ? "true" : "false");
       const res = await fetch("/api/sources/cookies", {
         method: "POST",
         headers: csrf ? { [CSRF_HEADER]: csrf } : {},
@@ -1095,15 +1258,31 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       });
       const data = (await res.json().catch(() => ({}))) as {
         hasCookies?: boolean;
+        savedPlatforms?: {
+          youtube: boolean;
+          tiktok: boolean;
+          bilibili: boolean;
+          rednote: boolean;
+        };
+        envConfigured?: {
+          youtube: boolean;
+          tiktok: boolean;
+          bilibili: boolean;
+          rednote: boolean;
+        };
         error?: string;
       };
       if (!res.ok) {
         setErrorText(data.error ?? "Failed to upload cookies.txt");
         return;
       }
-      setCookieSaved(Boolean(data.hasCookies));
+      applyCookieStatusPayload(data);
       setCookieText("");
-      setInfoText(t["studio.cookieSavedStatus"]);
+      setInfoText(
+        saveCookiesPermanently
+          ? t["studio.cookieSavedStatus"]
+          : t["studio.cookieTempSavedStatus"],
+      );
     } finally {
       setCookieBusy(false);
     }
@@ -1113,7 +1292,21 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (cookieBusy) return;
     setErrorText(null);
     setCookieBusy(true);
-    const res = await apiFetch<{ hasCookies: boolean }>("/api/sources/cookies", {
+    const res = await apiFetch<{
+      hasCookies: boolean;
+      savedPlatforms?: {
+        youtube: boolean;
+        tiktok: boolean;
+        bilibili: boolean;
+        rednote: boolean;
+      };
+      envConfigured?: {
+        youtube: boolean;
+        tiktok: boolean;
+        bilibili: boolean;
+        rednote: boolean;
+      };
+    }>("/api/sources/cookies", {
       method: "DELETE",
     });
     setCookieBusy(false);
@@ -1121,7 +1314,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
     }
-    setCookieSaved(false);
+    applyCookieStatusPayload(res.data);
     setCookieText("");
   }
 
@@ -1192,7 +1385,6 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       setLinkUrl(expandedUrl);
     }
     if (inlineCookies) {
-      setCookieSaved(true);
       setCookieText("");
     }
     setLinkInspect(null);
@@ -1491,6 +1683,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setSubmitting(false);
 
     if (!res.ok) {
+      if (isMissingSourceNotFound(res)) {
+        recoverFromStaleDraftSource(src.sourceId);
+        return;
+      }
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
     }
@@ -1857,6 +2053,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       speechRate: look.speechRate,
       movieTone: movieContext?.suggestedTone,
       preserveExactRate: look.durationFitMode === "speed_up",
+      lang,
+      voiceId,
     });
     const scaledNarrSec = Number((rawNarrSec / Math.max(0.5, prosody.effectiveRate)).toFixed(2));
     return analyzeDurationMismatch({
@@ -1876,6 +2074,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     probedDuration,
     sourcePrep?.durationSeconds,
     sourcePrep?.estimatedNarrationSeconds,
+    voiceId,
   ]);
 
   const prepStatusBanner =
@@ -2321,16 +2520,49 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   )}
                 </div>
 
-                {/* Collapsible Browse & Login / Cookies Helper (Bilibili & RedNote) */}
+                {/* Collapsible Browse & Login / Cookies Helper (YouTube, TikTok, Bilibili & RedNote) */}
                 <div className="studio-subcard overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setCookiePanelOpen((v) => !v)}
                     className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
                   >
-                    <span className="flex items-center gap-2">
+                    <span className="flex flex-wrap items-center gap-1.5">
                       <span>{t["studio.linkBrowsePanelTitle"]}</span>
-                      {cookieSaved ? (
+                      {(
+                        [
+                          { key: "youtube", label: "YouTube" },
+                          { key: "tiktok", label: "TikTok" },
+                          { key: "bilibili", label: "Bilibili" },
+                          { key: "rednote", label: "RedNote" },
+                        ] as const
+                      ).map(({ key, label }) => {
+                        const isSaved = savedCookiePlatforms[key];
+                        const isEnv = envCookiePlatforms[key];
+                        if (!isSaved && !isEnv) return null;
+                        return (
+                          <span
+                            key={key}
+                            title={
+                              isSaved
+                                ? t["studio.cookieSavedStatus"]
+                                : t["studio.cookieServerBadgeNote"]
+                            }
+                            className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                              isSaved
+                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                : "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                            }`}
+                          >
+                            {label} ✓
+                          </span>
+                        );
+                      })}
+                      {cookieSaved &&
+                      !savedCookiePlatforms.youtube &&
+                      !savedCookiePlatforms.tiktok &&
+                      !savedCookiePlatforms.bilibili &&
+                      !savedCookiePlatforms.rednote ? (
                         <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
                           ✓ Cookie saved
                         </span>
@@ -2349,6 +2581,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
 
                       <div className="flex flex-wrap items-center gap-2">
                         <a
+                          href="https://www.youtube.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                        >
+                          {t["studio.openYouTubeBtn"]}
+                        </a>
+                        <a
+                          href="https://www.tiktok.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                        >
+                          {t["studio.openTikTokBtn"]}
+                        </a>
+                        <a
                           href="https://www.bilibili.com/"
                           target="_blank"
                           rel="noopener noreferrer"
@@ -2366,6 +2614,36 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                         </a>
                       </div>
 
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { key: "youtube", label: "YouTube" },
+                            { key: "tiktok", label: "TikTok" },
+                            { key: "bilibili", label: "Bilibili" },
+                            { key: "rednote", label: "RedNote" },
+                          ] as const
+                        ).map(({ key, label }) => {
+                          const isSaved = savedCookiePlatforms[key];
+                          const isEnv = envCookiePlatforms[key];
+                          const active = isSaved || isEnv;
+                          return (
+                            <span
+                              key={key}
+                              className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                                isSaved
+                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                  : isEnv
+                                    ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                                    : "border-white/15 bg-white/5 text-white/45"
+                              }`}
+                            >
+                              {label} {active ? "✓" : "—"}
+                              {!isSaved && isEnv ? ` (${t["studio.cookieServerBadgeNote"]})` : ""}
+                            </span>
+                          );
+                        })}
+                      </div>
+
                       <label className="block space-y-1">
                         <span className="font-medium text-white/75">
                           {t["studio.cookieInputLabel"]}
@@ -2377,6 +2655,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                           placeholder={t["studio.cookieInputPlaceholder"]}
                           className="studio-input font-mono text-[11px]"
                         />
+                      </label>
+
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/80">
+                        <input
+                          type="checkbox"
+                          checked={saveCookiesPermanently}
+                          onChange={(e) => setSaveCookiesPermanently(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-white/30 bg-white/10 accent-emerald-500"
+                        />
+                        <span>{t["studio.cookieSavePermanentLabel"]}</span>
                       </label>
 
                       <div className="flex flex-wrap items-center gap-2">

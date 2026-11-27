@@ -152,6 +152,15 @@ export type MockUserKey = {
   createdAt: Date;
 };
 
+export type MockUserMediaCookie = {
+  id: string;
+  userId: string;
+  platform: string;
+  encryptedValue: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 function matchesJobWhere(
   job: MockJob,
   where?: {
@@ -310,6 +319,7 @@ export function createMockPrisma() {
   ]);
   const funnelEvents: MockFunnelEvent[] = [];
   const userKeys = new Map<string, MockUserKey>();
+  const userMediaCookies = new Map<string, MockUserMediaCookie>();
 
   const prisma = {
     __store: {
@@ -323,6 +333,7 @@ export function createMockPrisma() {
       settings,
       funnelEvents,
       userKeys,
+      userMediaCookies,
     },
     __reset() {
       users.clear();
@@ -340,6 +351,7 @@ export function createMockPrisma() {
       });
       funnelEvents.length = 0;
       userKeys.clear();
+      userMediaCookies.clear();
     },
     async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
       return fn(prisma);
@@ -1114,6 +1126,81 @@ export function createMockPrisma() {
           if (where?.userId && row.userId !== where.userId) continue;
           if (where?.provider && row.provider !== where.provider) continue;
           userKeys.delete(k);
+          count += 1;
+        }
+        return { count };
+      },
+    },
+    userMediaCookie: {
+      async findUnique({
+        where,
+      }: {
+        where: { userId_platform?: { userId: string; platform: string } };
+      }) {
+        if (where.userId_platform) {
+          return (
+            userMediaCookies.get(
+              `${where.userId_platform.userId}:${where.userId_platform.platform}`,
+            ) ?? null
+          );
+        }
+        return null;
+      },
+      async findMany({
+        where,
+      }: {
+        where?: { userId?: string; platform?: string };
+      } = {}) {
+        return [...userMediaCookies.values()].filter((c) => {
+          if (where?.userId && c.userId !== where.userId) return false;
+          if (where?.platform && c.platform !== where.platform) return false;
+          return true;
+        });
+      },
+      async upsert({
+        where,
+        create,
+        update,
+      }: {
+        where: { userId_platform: { userId: string; platform: string } };
+        create: {
+          id?: string;
+          userId: string;
+          platform: string;
+          encryptedValue: string;
+        };
+        update: Partial<MockUserMediaCookie>;
+      }) {
+        const key = `${where.userId_platform.userId}:${where.userId_platform.platform}`;
+        const existing = userMediaCookies.get(key);
+        const now = new Date();
+        const row: MockUserMediaCookie = existing
+          ? {
+              ...existing,
+              ...update,
+              updatedAt: now,
+            }
+          : {
+              id: create.id ?? randomUUID(),
+              userId: create.userId,
+              platform: create.platform,
+              encryptedValue: create.encryptedValue,
+              createdAt: now,
+              updatedAt: now,
+            };
+        userMediaCookies.set(key, row);
+        return row;
+      },
+      async deleteMany({
+        where,
+      }: {
+        where?: { userId?: string; platform?: string };
+      } = {}) {
+        let count = 0;
+        for (const [k, row] of userMediaCookies) {
+          if (where?.userId && row.userId !== where.userId) continue;
+          if (where?.platform && row.platform !== where.platform) continue;
+          userMediaCookies.delete(k);
           count += 1;
         }
         return { count };

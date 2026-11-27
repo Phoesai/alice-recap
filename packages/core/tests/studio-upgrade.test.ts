@@ -155,4 +155,47 @@ describe("Studio upgrade core helpers", () => {
     expect(extended.minSec).toBe(360);
     expect(extended.maxSec).toBe(480);
   });
+
+  it("forces +0Hz pitch for Burmese voices while preserving genre rate adjustment", () => {
+    for (const genre of ["horror", "romance", "action", "mystery"] as const) {
+      const byLang = resolveVoiceProsody({
+        voiceGenre: genre,
+        speechRate: 1,
+        lang: "my",
+      });
+      expect(byLang.pitchHz).toBe(0);
+
+      const byThiha = resolveVoiceProsody({
+        voiceGenre: genre,
+        speechRate: 1,
+        voiceId: "my-MM-ThihaNeural",
+      });
+      expect(byThiha.pitchHz).toBe(0);
+
+      const byNilar = resolveVoiceProsody({
+        voiceGenre: genre,
+        speechRate: 1,
+        voiceId: "my-nilar",
+      });
+      expect(byNilar.pitchHz).toBe(0);
+    }
+
+    const myAction = resolveVoiceProsody({
+      voiceGenre: "action",
+      speechRate: 1,
+      lang: "my",
+      voiceId: "my-thiha",
+    });
+    expect(myAction.pitchHz).toBe(0);
+    expect(myAction.effectiveRate).toBe(1.12);
+
+    const enHorror = resolveVoiceProsody({
+      voiceGenre: "horror",
+      speechRate: 1,
+      lang: "en",
+      voiceId: "en-jenny",
+    });
+    expect(enHorror.pitchHz).toBe(-8);
+    expect(enHorror.effectiveRate).toBe(0.92);
+  });
 });

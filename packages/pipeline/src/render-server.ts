@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -169,6 +170,28 @@ export async function sha256File(absPath: string): Promise<{ sha256: string; byt
 
 function escapeFilterPath(p: string): string {
   return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
+function resolveBundledFontsDir(): string | null {
+  const candidates: string[] = [];
+  const envDir = process.env.ALICE_FONTS_DIR?.trim();
+  if (envDir) candidates.push(envDir);
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    candidates.push(path.resolve(here, "../../core/assets/fonts"));
+  } catch {
+    // ignore
+  }
+  candidates.push(
+    path.resolve(process.cwd(), "packages/core/assets/fonts"),
+    path.resolve(process.cwd(), "../../packages/core/assets/fonts"),
+  );
+  for (const dir of candidates) {
+    if (fsSync.existsSync(dir)) {
+      return dir;
+    }
+  }
+  return null;
 }
 
 function escapeConcatFilePath(p: string): string {
@@ -370,6 +393,9 @@ export async function renderServerVideo(opts: {
     }): Promise<{ bytes: number; sha256: string; seconds: number }> => {
       await fs.rm(opts.outVideoAbsPath, { force: true }).catch(() => {});
 
+      const fontsDir = resolveBundledFontsDir();
+      const fontsDirEscaped = fontsDir ? escapeFilterPath(fontsDir) : null;
+
       // Path A: True Recap Clip Cutting + Concatenation (PRO mode)
       if (clips) {
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-recap-clips-"));
@@ -408,6 +434,7 @@ export async function renderServerVideo(opts: {
               concatListAbsPath: concatListPath,
               narrationAbsPath: opts.narrationAbsPath,
               assPathEscaped: escapeFilterPath(pass.assAbsPath),
+              fontsDirEscaped,
               outVideoAbsPath: opts.outVideoAbsPath,
               look: pass.look,
               dims: pass.dims,
@@ -460,6 +487,7 @@ export async function renderServerVideo(opts: {
         look: pass.look,
         dims: pass.dims,
         assPathEscaped: escapeFilterPath(pass.assAbsPath),
+        fontsDirEscaped,
         hasNarration,
         hasSourceAudio: hasVideo && hasAudio,
         bgmInputIndex,
@@ -497,9 +525,12 @@ export async function renderServerVideo(opts: {
         args.push("-i", opts.sourceAbsPath);
       }
 
+      const audioOnlyAssExpr = fontsDirEscaped
+        ? `ass='${escapeFilterPath(pass.assAbsPath)}':fontsdir='${fontsDirEscaped}'`
+        : `ass='${escapeFilterPath(pass.assAbsPath)}'`;
       const resolvedVideoFilter = hasVideo
         ? videoFilter
-        : `[0:v]ass='${escapeFilterPath(pass.assAbsPath)}',fps=30[vo]`;
+        : `[0:v]${audioOnlyAssExpr},fps=30[vo]`;
       const resolvedAudioFilter =
         !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
       const filterComplex = resolvedAudioFilter

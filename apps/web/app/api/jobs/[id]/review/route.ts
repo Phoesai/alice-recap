@@ -162,6 +162,8 @@ export async function POST(
       speechRate: nextLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: nextLook.durationFitMode === "speed_up",
+      lang: job.lang,
+      voiceId: nextVoiceId,
     });
 
     const beatText =

@@ -6,6 +6,7 @@ import {
   detectLinkPlatform,
   defaultMediaTools,
   probeLinkMeta,
+  resolvePlatformEnvCookies,
   resolveShortMediaUrl,
   type LinkMeta,
 } from "@alice/pipeline";
@@ -108,9 +109,28 @@ export function sourceRelPaths(userId: string, sourceId: string) {
 
 async function writeMeta(metaAbs: string, record: LinkSourceRecord): Promise<void> {
   await fs.mkdir(path.dirname(metaAbs), { recursive: true });
+  const payload = JSON.stringify(record);
   const tmp = `${metaAbs}.${randomToken(4)}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(record), "utf8");
-  await fs.rename(tmp, metaAbs);
+  await fs.writeFile(tmp, payload, "utf8");
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await fs.rename(tmp, metaAbs);
+      return;
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
+        continue;
+      }
+      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+        await fs.writeFile(metaAbs, payload, "utf8");
+        await fs.rm(tmp, { force: true }).catch(() => {});
+        return;
+      }
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
 }
 
 export async function readLinkSource(userId: string, sourceId: string): Promise<LinkSourceRecord> {
@@ -419,6 +439,7 @@ export async function startLinkSourceDownload(opts: {
   url: string;
   maxLenMin: number;
   cookiesText?: string | null;
+  dbCookiesText?: string | null;
   aiMock: boolean;
 }): Promise<LinkSourceRecord> {
   if (!isAllowedSourceUrl(opts.url)) {
@@ -436,8 +457,13 @@ export async function startLinkSourceDownload(opts: {
   const sourceId = `src_${randomToken(10)}`;
   const { metaAbs, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
   const now = new Date().toISOString();
+  const requestCookies = opts.cookiesText?.trim() || null;
+  const dbCookies = requestCookies
+    ? null
+    : opts.dbCookiesText?.trim() ||
+      (await readUserSourceCookies(opts.userId, opts.url).catch(() => null));
   const resolvedCookies =
-    opts.cookiesText?.trim() || (await readUserSourceCookies(opts.userId).catch(() => null));
+    requestCookies ?? dbCookies ?? resolvePlatformEnvCookies(opts.url).cookiesText;
   const resolvedUrl = await resolveShortMediaUrl(opts.url, {
     cookiesText: resolvedCookies,
     aiMock: opts.aiMock,
@@ -471,10 +497,19 @@ export async function startLinkSourceDownload(opts: {
 
   const runDownload = async () => {
     try {
+      const resolvedDbCookies =
+        requestCookies || resolvedUrl === opts.url
+          ? dbCookies
+          : await readUserSourceCookies(opts.userId, resolvedUrl).catch(() => dbCookies);
+      const effectiveProbeCookies =
+        requestCookies ??
+        resolvedDbCookies ??
+        resolvePlatformEnvCookies(resolvedUrl).cookiesText;
+
       const [metaInfo, probeResult] = await Promise.all([
         probeLinkMeta({
           url: resolvedUrl,
-          cookiesText: resolvedCookies,
+          cookiesText: effectiveProbeCookies,
           aiMock: opts.aiMock,
         }).catch(() => ({
           platform,
@@ -486,7 +521,8 @@ export async function startLinkSourceDownload(opts: {
           outAbsPath: mediaAbs,
           maxLenMin: opts.maxLenMin,
           includeVideo: true,
-          cookiesText: resolvedCookies,
+          cookiesText: requestCookies,
+          dbCookiesText: resolvedDbCookies,
           aiMock: opts.aiMock,
         }),
       ]);

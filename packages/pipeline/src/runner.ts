@@ -1,5 +1,5 @@
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
-import { decryptApiKey } from "@alice/core/crypto";
+import { decryptApiKey, decryptCookieSecret } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
 import { canRerenderJob } from "@alice/core/manual";
@@ -24,6 +24,7 @@ import {
   resolveVoiceProsody,
   segmentsToAss,
 } from "@alice/core/render";
+import { detectCookiePlatformForUrl } from "@alice/core/upload";
 import {
   createAiRegistry,
   ensureProRecapLocalized,
@@ -253,6 +254,8 @@ async function synthesizeJobNarration(params: {
     speechRate: look.speechRate,
     movieTone: script.movieContext?.suggestedTone,
     preserveExactRate: look.durationFitMode === "speed_up",
+    lang,
+    voiceId: voice.id,
   });
   const narrationRel = `jobs/${jobId}/narration.wav`;
   const segments = script.segments ?? [];
@@ -751,16 +754,47 @@ export async function runStage(
         }
         resolvedSourcePath = `jobs/${job.id}/source.bin`;
         const absOut = resolveSafeStoragePath(resolvedSourcePath);
-        const cookieRel = `sources/${job.userId}/cookies.txt`;
-        const cookiesText = (await store.stat(cookieRel))
-          ? await store.readFile(cookieRel).then((b) => b.toString("utf8")).catch(() => null)
-          : null;
+        const cookiePlatform = detectCookiePlatformForUrl(job.sourceUrl);
+        const ephemeralCandidates = [
+          `sources/${job.userId}/cookies-${cookiePlatform}.txt`,
+          `sources/${job.userId}/cookies.txt`,
+        ];
+        let requestCookieOverride: string | null = null;
+        for (const rel of ephemeralCandidates) {
+          if (await store.stat(rel)) {
+            requestCookieOverride = await store
+              .readFile(rel)
+              .then((b) => b.toString("utf8"))
+              .catch(() => null);
+            if (requestCookieOverride?.trim()) break;
+          }
+        }
+
+        let dbCookiesText: string | null = null;
+        const sessionSecret = process.env.SESSION_SECRET?.trim() ?? "";
+        if (typeof db.userMediaCookie?.findMany === "function" && sessionSecret) {
+          const rows = await db.userMediaCookie
+            .findMany({ where: { userId: job.userId } })
+            .catch(() => []);
+          const exact = rows.find((r) => r.platform === cookiePlatform);
+          const fallbackGeneral = rows.find((r) => r.platform === "general");
+          const picked = exact ?? fallbackGeneral;
+          if (picked) {
+            try {
+              dbCookiesText = decryptCookieSecret(picked.encryptedValue, sessionSecret);
+            } catch {
+              dbCookiesText = null;
+            }
+          }
+        }
+
         probeResult = await media.downloadLink({
           url: job.sourceUrl,
           outAbsPath: absOut,
           maxLenMin,
           includeVideo: job.mode !== "MANUAL" || Boolean(job.voiceId),
-          cookiesText,
+          cookiesText: requestCookieOverride,
+          dbCookiesText,
           aiMock,
           signal,
         });
@@ -1883,12 +1917,16 @@ export async function rerenderJobWithLook(
       speechRate: prevLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: prevLook.durationFitMode === "speed_up",
+      lang: job.lang,
+      voiceId: job.voiceId,
     });
     const nextProsody = resolveVoiceProsody({
       voiceGenre: nextLook.voiceGenre,
       speechRate: nextLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: nextLook.durationFitMode === "speed_up",
+      lang: nextLang,
+      voiceId: nextVoiceId,
     });
     const needTts =
       nextVoiceId !== job.voiceId ||
@@ -1920,12 +1958,16 @@ export async function rerenderJobWithLook(
       speechRate: prevLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: prevLook.durationFitMode === "speed_up",
+      lang: job.lang,
+      voiceId: job.voiceId,
     });
     const nextProsody = resolveVoiceProsody({
       voiceGenre: nextLook.voiceGenre,
       speechRate: nextLook.speechRate,
       movieTone: currentScript.movieContext?.suggestedTone,
       preserveExactRate: nextLook.durationFitMode === "speed_up",
+      lang: nextLang,
+      voiceId: nextVoiceId,
     });
     const needTts =
       nextVoiceId !== job.voiceId ||

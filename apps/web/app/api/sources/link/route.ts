@@ -3,7 +3,11 @@ import { z } from "zod";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { isAllowedSourceUrl } from "@alice/core/upload";
-import { probeLinkMeta, resolveShortMediaUrl } from "@alice/pipeline";
+import {
+  probeLinkMeta,
+  resolvePlatformEnvCookies,
+  resolveShortMediaUrl,
+} from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -12,7 +16,6 @@ import { startLinkSourceDownload } from "@/lib/link-sources";
 import {
   MAX_COOKIE_TEXT_BYTES,
   readUserSourceCookies,
-  saveUserSourceCookies,
 } from "@/lib/source-cookies";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +24,7 @@ const linkRequestSchema = z.object({
   url: z.string().trim().url().max(2048),
   action: z.enum(["inspect", "download"]).default("download"),
   cookiesText: z.string().max(MAX_COOKIE_TEXT_BYTES).optional(),
+  cookieText: z.string().max(MAX_COOKIE_TEXT_BYTES).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -34,7 +38,7 @@ export async function POST(request: NextRequest) {
       throw new ApiError("VALIDATION_FAILED", "Please enter a valid video link URL.");
     }
 
-    const { url, action, cookiesText } = parsed.data;
+    const { url, action } = parsed.data;
     if (!isAllowedSourceUrl(url)) {
       throw new ApiError(
         "LINK_UNREACHABLE",
@@ -42,12 +46,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const inlineCookies = cookiesText?.trim();
-    if (inlineCookies) {
-      await saveUserSourceCookies(ctx.user.id, inlineCookies);
-    }
+    // Precedence: (1) one-off request cookie, (2) user DB/session cookie for platform, (3) server *_COOKIES_B64 env
+    const inlineCookies = (parsed.data.cookieText ?? parsed.data.cookiesText)?.trim() || null;
+    const dbCookies = inlineCookies
+      ? null
+      : await readUserSourceCookies(ctx.user.id, url).catch(() => null);
     const effectiveCookies =
-      inlineCookies || (await readUserSourceCookies(ctx.user.id).catch(() => null));
+      inlineCookies ?? dbCookies ?? resolvePlatformEnvCookies(url).cookiesText;
 
     const e = env();
     const resolvedUrl = await resolveShortMediaUrl(url, {
@@ -81,7 +86,8 @@ export async function POST(request: NextRequest) {
       userId: ctx.user.id,
       url: resolvedUrl,
       maxLenMin,
-      cookiesText: effectiveCookies,
+      cookiesText: inlineCookies,
+      dbCookiesText: dbCookies,
       aiMock: e.AI_MOCK,
     });
 

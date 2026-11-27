@@ -51,6 +51,23 @@ fs.mkdirSync(storageRoot, { recursive: true });
 
 if (process.env.DATABASE_URL?.trim()) {
   try {
+    const prismaBin = path.join(repoRoot, "node_modules", ".bin", "prisma");
+    if (fs.existsSync(prismaBin)) {
+      console.log("[render-start] Syncing Prisma database schema...");
+      const pushRes = spawnSync(
+        prismaBin,
+        ["db", "push", "--schema", "packages/db/prisma/schema.prisma", "--skip-generate"],
+        {
+          cwd: repoRoot,
+          stdio: "inherit",
+          env: process.env,
+          timeout: 30_000,
+        },
+      );
+      if (pushRes.status !== 0) {
+        console.warn(`[render-start] prisma db push exited with code ${pushRes.status ?? 1} (continuing startup)`);
+      }
+    }
     console.log("[render-start] Syncing database plans & configured admin accounts...");
     const seedRes = spawnSync(
       process.execPath,

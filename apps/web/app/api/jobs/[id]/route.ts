@@ -38,6 +38,8 @@ export async function GET(
       speechRate: parsedLook.speechRate,
       movieTone: script?.movieContext?.suggestedTone,
       preserveExactRate: parsedLook.durationFitMode === "speed_up",
+      lang: job.lang,
+      voiceId: job.voiceId,
     });
 
     const beatText =

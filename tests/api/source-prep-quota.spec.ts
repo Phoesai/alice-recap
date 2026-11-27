@@ -105,9 +105,16 @@ async function waitPrepReady(sourceId: string, sid: string) {
       }),
       { params: Promise.resolve({ sourceId }) },
     );
-    const body = (await res.json()) as { prep?: { status?: string; mode?: string } | null };
-    if (body.prep?.status === "READY") return body.prep; if (body.prep?.status === "FAILED") throw new Error(`Prep FAILED on ${sourceId}: ${JSON.stringify(body.prep)}`);
-    await new Promise((r) => setTimeout(r, 20));
+    const body = (await res.json()) as {
+      prep?: { status?: string; mode?: string; errorMessage?: string | null } | null;
+    };
+    if (body.prep?.status === "READY") return body.prep;
+    if (body.prep?.status === "FAILED") {
+      throw new Error(
+        `Prep FAILED on ${sourceId}: ${body.prep.errorMessage ?? "unknown error"}`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`Timed out waiting for prep READY on ${sourceId}`);
 }
