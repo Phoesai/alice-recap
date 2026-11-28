@@ -12,7 +12,11 @@ import {
   sanitizeMovieTitle,
 } from "@alice/core/pipeline";
 import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
-import { resolvePlatformEnvCookies, resolveShortMediaUrl } from "@alice/pipeline";
+import {
+  RECOVERABLE_STALLED_STATUSES,
+  resolvePlatformEnvCookies,
+  resolveShortMediaUrl,
+} from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -27,11 +31,16 @@ import {
 } from "@/lib/link-sources";
 import { readUserSourceCookies } from "@/lib/source-cookies";
 import { copySourcePrepToJob } from "@/lib/source-prep";
-import { enqueuePipelineStart } from "@/lib/queue";
+import { enqueuePipelineStart, recoverStalledJobIfInline } from "@/lib/queue";
 import { randomToken } from "@/lib/session";
 import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
+
+const burmeseLexiconRuleSchema = z.object({
+  from: z.string().trim().min(1).max(120),
+  to: z.string().trim().max(200),
+});
 
 const createJobSchema = z.object({
   mode: z.enum(["AI", "PRO", "SUBTITLE", "MANUAL", "DUBBING"]),
@@ -42,6 +51,8 @@ const createJobSchema = z.object({
   sourceUrl: z.string().trim().url().max(2048).optional(),
   preparedSourceId: z.string().regex(LINK_SOURCE_ID_RE).optional(),
   hasLocalBrowserFile: z.boolean().optional(),
+  preferServer: z.boolean().optional(),
+  burmeseLexicon: z.array(burmeseLexiconRuleSchema).max(100).optional(),
   lang: z.enum(["my", "en"]).default("my"),
   sourceLang: z.string().trim().min(2).max(16).optional(),
   voiceId: z.string().trim().max(120).optional(),
@@ -68,7 +79,7 @@ export async function GET(request: NextRequest) {
       ...(mode ? { mode: mode as never } : {}),
     };
 
-    const [items, total] = await Promise.all([
+    const [initialItems, total] = await Promise.all([
       prisma.job.findMany({
         where,
         orderBy: { createdAt: "desc" },
@@ -77,6 +88,27 @@ export async function GET(request: NextRequest) {
       }),
       prisma.job.count({ where }),
     ]);
+
+    const recoverableIds = initialItems
+      .filter((item) => RECOVERABLE_STALLED_STATUSES.has(item.status))
+      .map((item) => item.id);
+
+    let items = initialItems;
+    if (recoverableIds.length > 0) {
+      const results = await Promise.all(
+        recoverableIds.map((jobId) =>
+          recoverStalledJobIfInline(jobId).catch(() => ({ recovered: false })),
+        ),
+      );
+      if (results.some((r) => r.recovered)) {
+        items = await prisma.job.findMany({
+          where,
+          orderBy: { createdAt: "desc" },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
+      }
+    }
 
     return NextResponse.json(
       { items: items.map(toPublicJob), total },
@@ -238,12 +270,28 @@ export async function POST(request: NextRequest) {
           ? body.dubbingCues
           : undefined;
       const clientLocalVideo = Boolean(body.hasLocalBrowserFile);
+      const preferServerRender = Boolean(body.preferServer);
+      const cleanBurmeseLexicon =
+        Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
+          ? body.burmeseLexicon
+              .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
+              .filter((rule) => rule.from.length > 0)
+          : undefined;
       const initialScriptData =
-        cleanMovieTitle || body.movieContext || initialDubbingCues || clientLocalVideo
+        cleanMovieTitle ||
+        body.movieContext ||
+        initialDubbingCues ||
+        clientLocalVideo ||
+        preferServerRender ||
+        (cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0)
           ? {
               ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
               ...(body.movieContext ? { movieContext: body.movieContext } : {}),
               ...(clientLocalVideo ? { clientLocalVideo: true } : {}),
+              ...(preferServerRender ? { preferServerRender: true } : {}),
+              ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
+                ? { burmeseLexicon: cleanBurmeseLexicon }
+                : {}),
               ...(initialDubbingCues
                 ? {
                     dubbingCues: initialDubbingCues,
@@ -338,12 +386,22 @@ export async function POST(request: NextRequest) {
                 segments: dubbingCuesToSegments(body.dubbingCues),
               }
             : {};
+        const cleanBurmeseLexicon =
+          Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
+            ? body.burmeseLexicon
+                .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
+                .filter((rule) => rule.from.length > 0)
+            : undefined;
         const mergedScript = copied.script
           ? {
               ...copied.script,
               ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
               ...(body.movieContext ? { movieContext: body.movieContext } : {}),
               ...(body.hasLocalBrowserFile ? { clientLocalVideo: true } : {}),
+              ...(body.preferServer ? { preferServerRender: true } : {}),
+              ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
+                ? { burmeseLexicon: cleanBurmeseLexicon }
+                : {}),
               ...overriddenDubbing,
             }
           : undefined;

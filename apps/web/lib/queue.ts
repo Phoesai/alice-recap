@@ -1,7 +1,14 @@
 import fsSync from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { runJobPipeline, type PipelineStage } from "@alice/pipeline";
+import {
+  isInlineQueueMode,
+  recoverStalledInlineJob,
+  runJobPipeline,
+  type PipelineStage,
+  type RecoverStalledInlineJobOptions,
+  type RecoverStalledInlineJobResult,
+} from "@alice/pipeline";
 import { env } from "@/lib/env";
 
 function findRepoRoot(): string {
@@ -33,7 +40,7 @@ export async function enqueuePipelineStart(
 ): Promise<{ driver: "bullmq" | "inline" }> {
   const redisUrl = env().REDIS_URL;
 
-  if (redisUrl) {
+  if (redisUrl && !isInlineQueueMode(process.env)) {
     try {
       const bullmqEsm = pathToFileURL(
         path.resolve(findRepoRoot(), "apps/worker/node_modules/bullmq/dist/esm/index.js"),
@@ -75,4 +82,22 @@ export async function enqueuePipelineStart(
   }
 
   return { driver: "inline" };
+}
+
+export async function recoverStalledJobIfInline(
+  jobId: string,
+  opts?: RecoverStalledInlineJobOptions,
+): Promise<RecoverStalledInlineJobResult> {
+  const currentEnv = env();
+  return recoverStalledInlineJob(jobId, {
+    ...opts,
+    rawEnv: {
+      REDIS_URL: currentEnv.REDIS_URL,
+      INLINE_QUEUE: currentEnv.INLINE_QUEUE,
+      ...opts?.rawEnv,
+    },
+    triggerPipeline:
+      opts?.triggerPipeline ??
+      ((targetId, startOpts) => runJobPipeline(targetId, startOpts)),
+  });
 }

@@ -5,6 +5,7 @@ import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
 import { canRerenderJob } from "@alice/core/manual";
 import {
+  applyCharacterReplacements,
   assertValidTransition,
   buildSubtitleSegmentsForLook,
   dubbingCuesToSegments,
@@ -114,6 +115,99 @@ export function isNonRetryableError(err: unknown): boolean {
 }
 
 const activeControllers = new Map<string, AbortController>();
+const recoveryLocks = new Set<string>();
+
+export const STALLED_JOB_THRESHOLD_MS = 45_000;
+export const HEARTBEAT_INTERVAL_MS = 15_000;
+
+export const RECOVERABLE_STALLED_STATUSES = new Set<string>([
+  "QUEUED",
+  "RUNNING",
+  "PROBING",
+  "TRANSCRIBING",
+  "TRANSLATING",
+  "SYNTHESIZING",
+]);
+
+export function isInlineQueueMode(
+  rawEnv: Record<string, string | undefined> = process.env,
+): boolean {
+  const inlineFlag = String(rawEnv.INLINE_QUEUE ?? "").trim().toLowerCase();
+  if (inlineFlag === "1" || inlineFlag === "true" || inlineFlag === "yes") {
+    return true;
+  }
+  return !rawEnv.REDIS_URL?.trim();
+}
+
+export function isJobActiveInMemory(jobId: string): boolean {
+  return activeControllers.has(jobId) || recoveryLocks.has(jobId);
+}
+
+export function clearRecoveryLocksForTests(): void {
+  recoveryLocks.clear();
+}
+
+export function resolveResumeStageFromJob(
+  status: string,
+  stage?: string | null,
+): PipelineStage {
+  if (stage && (PIPELINE_STAGES as readonly string[]).includes(stage)) {
+    return stage as PipelineStage;
+  }
+  switch (status.toUpperCase()) {
+    case "PROBING":
+      return "probe";
+    case "TRANSCRIBING":
+      return "transcribe";
+    case "TRANSLATING":
+      return "translate";
+    case "SYNTHESIZING":
+      return "tts";
+    default:
+      return "probe";
+  }
+}
+
+function parseTimestampMs(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (raw instanceof Date) {
+    const ms = raw.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+export function resolveJobLastHeartbeatMs(
+  job: {
+    createdAt?: Date | string | null;
+    startedAt?: Date | string | null;
+    updatedAt?: Date | string | null;
+    script?: unknown;
+  },
+  latestEventAt?: Date | string | null,
+): number {
+  const scriptObj = (job.script as JobScriptData | null) ?? null;
+  const scriptHeartbeatMs = parseTimestampMs(scriptObj?.heartbeatAt);
+  const eventMs = parseTimestampMs(latestEventAt);
+  const updatedAtMs = parseTimestampMs(job.updatedAt);
+
+  if (scriptHeartbeatMs !== null) {
+    return Math.max(scriptHeartbeatMs, eventMs ?? 0);
+  }
+  if (updatedAtMs !== null) {
+    return Math.max(updatedAtMs, eventMs ?? 0);
+  }
+  const startedMs = parseTimestampMs(job.startedAt);
+  const createdMs = parseTimestampMs(job.createdAt);
+  return Math.max(eventMs ?? 0, startedMs ?? 0, createdMs ?? 0);
+}
 
 export function registerJobAbort(jobId: string): AbortController {
   const existing = activeControllers.get(jobId);
@@ -202,6 +296,11 @@ async function ensureSecondarySubtitles(params: {
   }
 }
 
+export type BurmeseLexiconRule = {
+  from: string;
+  to: string;
+};
+
 export type JobScriptData = {
   sourceLanguage?: string;
   movieTitle?: string | null;
@@ -214,9 +313,58 @@ export type JobScriptData = {
   reviewed?: boolean;
   manualAutoRender?: boolean;
   clientLocalVideo?: boolean;
+  preferServerRender?: boolean;
+  burmeseLexicon?: BurmeseLexiconRule[];
   splitParts?: RecapSplitPart[];
   telegram?: TelegramJobRef;
+  heartbeatAt?: string;
+  lastRecoveredAt?: string;
+  recoveryCount?: number;
 };
+
+function applyLexiconToSegments(
+  segments: readonly TranscriptSegment[],
+  rules?: readonly BurmeseLexiconRule[],
+): TranscriptSegment[] {
+  if (!rules || rules.length === 0) return [...segments];
+  return segments.map((seg) => ({
+    ...seg,
+    ...(seg.translated !== undefined
+      ? { translated: applyCharacterReplacements(seg.translated, rules) }
+      : {}),
+  }));
+}
+
+function applyLexiconToPlan(
+  plan: RecapPlan,
+  rules?: readonly BurmeseLexiconRule[],
+): RecapPlan {
+  if (!rules || rules.length === 0) return plan;
+  return {
+    ...plan,
+    title: applyCharacterReplacements(plan.title, rules),
+    hook: applyCharacterReplacements(plan.hook, rules),
+    keep: plan.keep.map((k) =>
+      k.narration !== undefined
+        ? { ...k, narration: applyCharacterReplacements(k.narration, rules) }
+        : k,
+    ),
+    ...(plan.narrationSegments
+      ? { narrationSegments: applyLexiconToSegments(plan.narrationSegments, rules) }
+      : {}),
+  };
+}
+
+function applyLexiconToDubbingCues(
+  cues: readonly DubbingCue[],
+  rules?: readonly BurmeseLexiconRule[],
+): DubbingCue[] {
+  if (!rules || rules.length === 0) return [...cues];
+  return cues.map((cue) => ({
+    ...cue,
+    translatedText: applyCharacterReplacements(cue.translatedText, rules),
+  }));
+}
 
 type JobPrepCache = {
   mode: string;
@@ -835,7 +983,49 @@ export async function settleJobFailure(
   }
 }
 
+async function touchJobHeartbeat(
+  db: typeof defaultPrisma,
+  jobId: string,
+  expectedStage: PipelineStage,
+): Promise<void> {
+  const cur = await db.job.findUnique({ where: { id: jobId } });
+  if (!cur || !RECOVERABLE_STALLED_STATUSES.has(cur.status) || cur.stage !== expectedStage) {
+    return;
+  }
+  const curScript = (cur.script as JobScriptData | null) ?? {};
+  const nextScript: JobScriptData = {
+    ...curScript,
+    heartbeatAt: new Date().toISOString(),
+  };
+  await db.job.updateMany({
+    where: { id: jobId, status: cur.status },
+    data: { script: nextScript as object },
+  });
+}
+
 export async function runStage(
+  stage: PipelineStage,
+  jobId: string,
+  opts?: { signal?: AbortSignal; deps?: PipelineDeps; heartbeatIntervalMs?: number },
+): Promise<{ nextStage: PipelineStage | null; status: JobStatus }> {
+  const db = opts?.deps?.db ?? defaultPrisma;
+  const intervalMs = opts?.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
+  const timer =
+    intervalMs > 0
+      ? setInterval(() => {
+          void touchJobHeartbeat(db, jobId, stage).catch(() => {});
+        }, intervalMs)
+      : null;
+  timer?.unref?.();
+
+  try {
+    return await executeStageBody(stage, jobId, opts);
+  } finally {
+    if (timer) clearInterval(timer);
+  }
+}
+
+async function executeStageBody(
   stage: PipelineStage,
   jobId: string,
   opts?: { signal?: AbortSignal; deps?: PipelineDeps },
@@ -856,15 +1046,31 @@ export async function runStage(
     return { nextStage: null, status: job.status as JobStatus };
   }
 
-  if (stage === "probe" && job.status === "QUEUED") {
-    assertValidTransition(job.status, "RUNNING");
+  const prevScript = (job.script as JobScriptData | null) ?? {};
+  const heartbeatScript: JobScriptData = {
+    ...prevScript,
+    heartbeatAt: new Date().toISOString(),
+  };
+
+  const statusStr = String(job.status);
+  if (
+    statusStr === "QUEUED" ||
+    statusStr === "PROBING" ||
+    statusStr === "TRANSCRIBING" ||
+    statusStr === "TRANSLATING" ||
+    statusStr === "SYNTHESIZING"
+  ) {
+    if (statusStr === "QUEUED") {
+      assertValidTransition(job.status, "RUNNING");
+    }
     await db.job.update({
       where: { id: job.id },
       data: {
         status: "RUNNING",
-        stage: "probe",
-        progress: cumulativeProgress("probe", 0.1),
+        stage,
+        progress: cumulativeProgress(stage, 0.1),
         startedAt: job.startedAt ?? new Date(),
+        script: heartbeatScript as object,
       },
     });
   } else if (stage === "tts" && job.status === "AWAITING_REVIEW") {
@@ -875,6 +1081,7 @@ export async function runStage(
         status: "RUNNING",
         stage: "tts",
         progress: cumulativeProgress("tts", 0.1),
+        script: heartbeatScript as object,
       },
     });
   } else if (stage === "render" && job.status === "AWAITING_BROWSER_RENDER") {
@@ -885,14 +1092,20 @@ export async function runStage(
         status: "RUNNING",
         stage: "render",
         progress: cumulativeProgress("render", 0.1),
+        script: heartbeatScript as object,
       },
     });
   } else {
     await db.job.update({
       where: { id: job.id },
-      data: { stage, progress: cumulativeProgress(stage, 0.1) },
+      data: {
+        stage,
+        progress: cumulativeProgress(stage, 0.1),
+        script: heartbeatScript as object,
+      },
     });
   }
+  job.script = heartbeatScript as unknown as typeof job.script;
 
   await db.jobEvent.create({
     data: {
@@ -1381,11 +1594,17 @@ export async function runStage(
         });
       }
 
+      const translatedSegments = applyLexiconToSegments(
+        trRes.segments,
+        currentScript.burmeseLexicon,
+      );
+
       const nextScript: JobScriptData = {
         ...currentScript,
         ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
         ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
-        segments: trRes.segments,
+        segments: translatedSegments,
+        heartbeatAt: new Date().toISOString(),
       };
 
       await db.job.update({
@@ -1472,13 +1691,17 @@ export async function runStage(
               : inferHeuristicMovieContext(cleanTitle, "heuristic");
         }
 
-        const dubbingCues = await ai.generateDubbingScript(
+        const rawDubbingCues = await ai.generateDubbingScript(
           {
             segments: sourceSegments,
             targetLang: job.lang,
             movieContext: resolvedMovieContext ?? undefined,
           },
           { signal },
+        );
+        const dubbingCues = applyLexiconToDubbingCues(
+          rawDubbingCues,
+          currentScript.burmeseLexicon,
         );
         const syncedSegments = dubbingCuesToSegments(dubbingCues);
         const nextScript: JobScriptData = {
@@ -1488,6 +1711,7 @@ export async function runStage(
           sourceSegments,
           dubbingCues,
           segments: syncedSegments,
+          heartbeatAt: new Date().toISOString(),
         };
         await db.job.update({
           where: { id: job.id },
@@ -1610,7 +1834,7 @@ export async function runStage(
         { signal },
       );
 
-      const plan = isPro
+      const localizedPlan = isPro
         ? await ensureProRecapLocalized({
             plan: rawPlan,
             sourceSegments,
@@ -1621,12 +1845,14 @@ export async function runStage(
             translateFn: (trInput) => ai.translate(trInput, { mode: job.mode, signal }),
           }).catch(() => rawPlan)
         : rawPlan;
+      const plan = applyLexiconToPlan(localizedPlan, currentScript.burmeseLexicon);
 
       let nextScript: JobScriptData = {
         ...currentScript,
         ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
         ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
         recap: plan,
+        heartbeatAt: new Date().toISOString(),
       };
 
       if (isPro) {
@@ -1836,11 +2062,12 @@ export async function runStage(
       await store.writeFile(postKitRel, postKitText);
 
       const hasClientLocalVideo = Boolean(currentScript.clientLocalVideo);
+      const forceServer = Boolean(currentScript.preferServerRender);
       const isLinkJob =
         job.sourceKind === "LINK" || /^https?:\/\//i.test(job.sourceUrl ?? "");
 
       if (job.mode === "SUBTITLE" || job.mode === "DUBBING") {
-        if (hasClientLocalVideo && !isLinkJob && !currentScript.telegram?.autoServerRender) {
+        if (hasClientLocalVideo && !isLinkJob && !currentScript.telegram?.autoServerRender && !forceServer) {
           assertValidTransition("RUNNING", "AWAITING_BROWSER_RENDER");
           await db.job.update({
             where: { id: job.id },
@@ -1939,7 +2166,7 @@ export async function runStage(
             nextScript = ttsOut.script;
           }
 
-          if (hasClientLocalVideo && !isLinkJob && !currentScript.telegram?.autoServerRender) {
+          if (hasClientLocalVideo && !isLinkJob && !currentScript.telegram?.autoServerRender && !forceServer) {
             assertValidTransition("RUNNING", "AWAITING_BROWSER_RENDER");
             await db.job.update({
               where: { id: job.id },
@@ -2007,7 +2234,13 @@ export async function runStage(
         return { nextStage: null, status: "DONE" };
       }
 
-      if (currentScript.telegram?.autoServerRender) {
+      const hasServerVideoForForce =
+        forceServer &&
+        job.sourceKind !== "AUDIO" &&
+        Boolean(job.sourcePath) &&
+        Boolean(await store.stat(job.sourcePath!));
+
+      if (currentScript.telegram?.autoServerRender || hasServerVideoForForce) {
         await db.job.update({
           where: { id: job.id },
           data: {
@@ -2024,7 +2257,9 @@ export async function runStage(
             stage: "captions",
             status: "RUNNING",
             level: "info",
-            message: "Captions & narration ready — continuing server render for Telegram-synced job",
+            message: hasServerVideoForForce
+              ? "Captions & narration ready — starting user-selected server FFmpeg render"
+              : "Captions & narration ready — continuing server render for Telegram-synced job",
           },
         });
         return { nextStage: "render", status: "RUNNING" };
@@ -2293,6 +2528,177 @@ export async function runJobPipeline(
     return { status: lastStatus };
   } finally {
     clearJobAbort(jobId);
+  }
+}
+
+export type RecoverStalledInlineJobOptions = {
+  db?: typeof defaultPrisma;
+  deps?: PipelineDeps;
+  thresholdMs?: number;
+  nowMs?: number;
+  rawEnv?: Record<string, string | undefined>;
+  triggerPipeline?: (
+    jobId: string,
+    opts: { startStage: PipelineStage; deps?: PipelineDeps },
+  ) => Promise<unknown> | unknown;
+  waitForTrigger?: boolean;
+};
+
+export type RecoverStalledInlineJobResult = {
+  recovered: boolean;
+  reason:
+    | "recovered"
+    | "not_inline_mode"
+    | "already_running"
+    | "not_found"
+    | "not_recoverable"
+    | "not_stalled"
+    | "claim_conflict";
+  stage?: PipelineStage;
+};
+
+/**
+ * Self-healing inline-queue recovery:
+ * When running without Redis (or with INLINE_QUEUE=true), detects jobs stuck in
+ * QUEUED / RUNNING / active stage states with no heartbeat for >45s and atomically
+ * claims + re-triggers `runJobPipeline(jobId)` exactly once across concurrent polls.
+ */
+export async function recoverStalledInlineJob(
+  jobId: string,
+  opts?: RecoverStalledInlineJobOptions,
+): Promise<RecoverStalledInlineJobResult> {
+  if (!isInlineQueueMode(opts?.rawEnv ?? process.env)) {
+    return { recovered: false, reason: "not_inline_mode" };
+  }
+
+  if (isJobActiveInMemory(jobId)) {
+    return { recovered: false, reason: "already_running" };
+  }
+
+  recoveryLocks.add(jobId);
+  let handoffToBackground = false;
+
+  try {
+    const db = opts?.db ?? opts?.deps?.db ?? defaultPrisma;
+    const nowMs = opts?.nowMs ?? Date.now();
+    const thresholdMs = opts?.thresholdMs ?? STALLED_JOB_THRESHOLD_MS;
+
+    const claim = await db.$transaction(async (tx) => {
+      const fresh = await tx.job.findUnique({ where: { id: jobId } });
+      if (!fresh) {
+        return { ok: false as const, reason: "not_found" as const };
+      }
+      if (!RECOVERABLE_STALLED_STATUSES.has(fresh.status)) {
+        return { ok: false as const, reason: "not_recoverable" as const };
+      }
+
+      const recentEvents =
+        typeof tx.jobEvent?.findMany === "function"
+          ? await tx.jobEvent.findMany({
+              where: { jobId: fresh.id },
+              orderBy: { at: "desc" },
+              take: 1,
+            })
+          : [];
+      const latestEventAt = recentEvents[0]?.at ?? null;
+      const lastHeartbeatMs = resolveJobLastHeartbeatMs(
+        fresh as {
+          createdAt?: Date | string | null;
+          startedAt?: Date | string | null;
+          updatedAt?: Date | string | null;
+          script?: unknown;
+        },
+        latestEventAt,
+      );
+      const ageMs = nowMs - lastHeartbeatMs;
+
+      if (ageMs < thresholdMs) {
+        return { ok: false as const, reason: "not_stalled" as const };
+      }
+
+      const resumeStage = resolveResumeStageFromJob(fresh.status, fresh.stage);
+      const prevScript = (fresh.script as JobScriptData | null) ?? {};
+      const nextCount = (prevScript.recoveryCount ?? 0) + 1;
+      const heartbeatIso = new Date(nowMs).toISOString();
+      const nextScript: JobScriptData = {
+        ...prevScript,
+        heartbeatAt: heartbeatIso,
+        lastRecoveredAt: heartbeatIso,
+        recoveryCount: nextCount,
+      };
+
+      const claimed = await tx.job.updateMany({
+        where: { id: fresh.id, status: fresh.status },
+        data: {
+          stage: resumeStage,
+          script: nextScript as object,
+        },
+      });
+      if (claimed.count === 0) {
+        return { ok: false as const, reason: "claim_conflict" as const };
+      }
+
+      if (typeof tx.jobEvent?.create === "function") {
+        await tx.jobEvent.create({
+          data: {
+            jobId: fresh.id,
+            stage: resumeStage,
+            status: fresh.status,
+            level: "warn",
+            message: `Stalled inline job detected (>${Math.round(thresholdMs / 1000)}s inactive) — auto-resuming from stage ${resumeStage}`,
+            meta: {
+              stalledRecovery: true,
+              staleMs: Math.max(0, Math.round(ageMs)),
+              resumeStage,
+              recoveryCount: nextCount,
+            },
+          },
+        });
+      }
+
+      return { ok: true as const, stage: resumeStage };
+    });
+
+    if (!claim.ok) {
+      return { recovered: false, reason: claim.reason };
+    }
+
+    const launch = async () => {
+      try {
+        if (opts?.triggerPipeline) {
+          await opts.triggerPipeline(jobId, {
+            startStage: claim.stage,
+            deps: opts?.deps,
+          });
+        } else {
+          await runJobPipeline(jobId, {
+            startStage: claim.stage,
+            deps: opts?.deps,
+          });
+        }
+      } catch (err) {
+        console.error(
+          "[pipeline:recover]",
+          jobId,
+          err instanceof Error ? err.message : err,
+        );
+      } finally {
+        recoveryLocks.delete(jobId);
+      }
+    };
+
+    if (opts?.waitForTrigger) {
+      await launch();
+    } else {
+      handoffToBackground = true;
+      void launch();
+    }
+
+    return { recovered: true, reason: "recovered", stage: claim.stage };
+  } finally {
+    if (!handoffToBackground) {
+      recoveryLocks.delete(jobId);
+    }
   }
 }
 

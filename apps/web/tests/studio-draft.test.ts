@@ -1,9 +1,18 @@
+import React from "react";
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import {
   clearStaleSourceDraft,
+  DEFAULT_STUDIO_UI_STATE,
   isMissingSourceNotFound,
+  migrateLegacyStudioStep,
+  sanitizeBurmeseLexiconRules,
   STUDIO_DRAFT_STORAGE_KEY,
 } from "@/lib/studio-draft";
+import { StudioWizard } from "@/components/StudioWizard";
+
+const webRequire = createRequire(new URL("../package.json", import.meta.url));
+const { renderToStaticMarkup } = webRequire("react-dom/server") as typeof import("react-dom/server");
 
 function createMemoryStorage(initial: Record<string, string>) {
   const map = new Map<string, string>(Object.entries(initial));
@@ -29,7 +38,7 @@ function createMemoryStorage(initial: Record<string, string>) {
   };
 }
 
-describe("Studio stale 404 draft auto-recovery helpers", () => {
+describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First UI", () => {
   it("detects HTTP 404 and NOT_FOUND API errors cleanly", () => {
     expect(isMissingSourceNotFound({ ok: true })).toBe(false);
     expect(isMissingSourceNotFound({ ok: false, status: 404, error: { code: "NOT_FOUND" } })).toBe(
@@ -60,5 +69,96 @@ describe("Studio stale 404 draft auto-recovery helpers", () => {
     expect(snap["alice_upl:movie.mp4:1024:1700:AI:VIDEO:1024"]).toBeUndefined();
     expect(snap["alice_upl:other.mp4:2048:1800:PRO:VIDEO:2048"]).toBe("src_other");
     expect(snap.alice_locale).toBe("my");
+  });
+
+  it("defaults all advanced Studio drawers to collapsed, migrates legacy 5-step drafts, and sanitizes Burmese lexicon rules", () => {
+    expect(DEFAULT_STUDIO_UI_STATE).toEqual({
+      advancedSourceOpen: false,
+      customizeVoiceLookOpen: false,
+      advancedExportOpen: false,
+      reviewLexiconOpen: false,
+    });
+
+    expect(migrateLegacyStudioStep(1)).toBe(1);
+    expect(migrateLegacyStudioStep(2)).toBe(2);
+    expect(migrateLegacyStudioStep(3)).toBe(2);
+    expect(migrateLegacyStudioStep(4)).toBe(2);
+    expect(migrateLegacyStudioStep(5)).toBe(3);
+    expect(migrateLegacyStudioStep(99)).toBe(1);
+    expect(migrateLegacyStudioStep(undefined)).toBe(1);
+
+    expect(
+      sanitizeBurmeseLexiconRules([
+        { from: " John ", to: " ကိုဂျွန် " },
+        { from: "john", to: "duplicate-ignored" },
+        { from: "   ", to: "ignored" },
+        { from: "Alice", to: "အယ်လစ်" },
+      ]),
+    ).toEqual([
+      { from: "John", to: "ကိုဂျွန်" },
+      { from: "Alice", to: "အယ်လစ်" },
+    ]);
+  });
+
+  it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {
+    const htmlEn = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en" }));
+
+    // Streamlined 3-step stepper visible
+    expect(htmlEn).toContain("1. Upload");
+    expect(htmlEn).toContain("2. Mode");
+    expect(htmlEn).toContain("3. Export");
+
+    // Legacy 5-step clutter tabs must NOT appear in stepper
+    expect(htmlEn).not.toContain("3. Voice &amp; Language");
+    expect(htmlEn).not.toContain("4. Look &amp; Preview");
+    expect(htmlEn).not.toContain("5. Export");
+
+    // Primary Cloud-First file dropzone is immediately visible
+    expect(htmlEn).toContain("Select video");
+    expect(htmlEn).toContain("MP4 · MOV · MKV · WebM");
+
+    // Advanced / Link & Cookies drawer renders collapsed by default (aria-expanded="false")
+    expect(htmlEn).toContain('data-testid="advanced-source-toggle"');
+    expect(htmlEn).toContain('aria-expanded="false"');
+    expect(htmlEn).toContain("Advanced / Link &amp; Cookies");
+
+    // Heavy secondary controls (URL box, cookie textarea, movie title lookup, upload bandwidth toggle) stay hidden until expanded
+    expect(htmlEn).not.toContain("YouTube, TikTok, Facebook, Bilibili, or RedNote link");
+    expect(htmlEn).not.toContain("Optional session cookie header");
+    expect(htmlEn).not.toContain("Movie / Series Title (optional)");
+    expect(htmlEn).not.toContain("Upload audio only");
+
+    // Burmese locale renders all 3 Burmese stepper labels cleanly
+    const htmlMy = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "my" }));
+    expect(htmlMy).toContain("၁။ ဖိုင်တင်မည်");
+    expect(htmlMy).toContain("၂။ မုဒ်ရွေးမည်");
+    expect(htmlMy).toContain("၃။ ထုတ်ယူမည်");
+    expect(htmlMy).toContain('data-testid="advanced-source-toggle"');
+    expect(htmlMy).toContain('aria-expanded="false"');
+
+    // Step 2: 5-mode picker visible, Voice/BGM/Look drawer collapsed by default
+    const htmlStep2 = renderToStaticMarkup(
+      React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
+    );
+    expect(htmlStep2).toContain("MANUAL");
+    expect(htmlStep2).toContain("SUBTITLE");
+    expect(htmlStep2).toContain("PRO");
+    expect(htmlStep2).toContain("DUBBING");
+    expect(htmlStep2).toContain('data-testid="customize-voice-look-toggle"');
+    expect(htmlStep2).toContain("Voice, BGM &amp; Look (Optional)");
+    expect(htmlStep2).toContain('aria-expanded="false"');
+    expect(htmlStep2).not.toContain("Narrator voice");
+    expect(htmlStep2).not.toContain("Save as my defaults");
+
+    // Step 3: Start processing primary CTA visible, Render & Burmese Lexicon drawer collapsed by default
+    const htmlStep3 = renderToStaticMarkup(
+      React.createElement(StudioWizard, { locale: "en", initialStep: 3 }),
+    );
+    expect(htmlStep3).toContain("Start processing");
+    expect(htmlStep3).toContain('data-testid="advanced-export-toggle"');
+    expect(htmlStep3).toContain("Advanced / Render &amp; Burmese Lexicon");
+    expect(htmlStep3).toContain('aria-expanded="false"');
+    expect(htmlStep3).not.toContain("Force server FFmpeg render");
+    expect(htmlStep3).not.toContain("Burmese Lexicon / Custom Names");
   });
 });

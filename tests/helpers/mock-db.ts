@@ -730,8 +730,8 @@ export function createMockPrisma() {
           outputSeconds: data.outputSeconds ?? null,
           errorCode: data.errorCode ?? null,
           errorMessage: data.errorMessage ?? null,
-          createdAt: now,
-          updatedAt: now,
+          createdAt: data.createdAt ?? now,
+          updatedAt: data.updatedAt ?? now,
           startedAt: data.startedAt ?? null,
           finishedAt: data.finishedAt ?? null,
           expiresAt: data.expiresAt ?? null,
@@ -821,6 +821,7 @@ export function createMockPrisma() {
           level?: string;
           message?: string | null;
           meta?: unknown;
+          at?: Date;
         };
       }) {
         const row: MockJobEvent = {
@@ -831,7 +832,7 @@ export function createMockPrisma() {
           level: data.level ?? "info",
           message: data.message ?? null,
           meta: data.meta ?? null,
-          at: new Date(),
+          at: data.at ?? new Date(),
         };
         jobEvents.push(row);
         return row;

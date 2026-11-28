@@ -1,5 +1,57 @@
 export const STUDIO_DRAFT_STORAGE_KEY = "alice_studio_draft_v1";
 
+export type StudioStep = 1 | 2 | 3;
+export type RenderOverrideMode = "auto" | "browser" | "server";
+
+export interface BurmeseLexiconRule {
+  from: string;
+  to: string;
+}
+
+export interface StudioCollapsedUiState {
+  advancedSourceOpen: boolean;
+  customizeVoiceLookOpen: boolean;
+  advancedExportOpen: boolean;
+  reviewLexiconOpen: boolean;
+}
+
+export const DEFAULT_STUDIO_UI_STATE: StudioCollapsedUiState = {
+  advancedSourceOpen: false,
+  customizeVoiceLookOpen: false,
+  advancedExportOpen: false,
+  reviewLexiconOpen: false,
+};
+
+/**
+ * Maps legacy 5-step drafts (1..5) onto the streamlined 3-step Cloud-First flow:
+ * 1 (Source) -> 1 (Upload), 2..4 (Mode / Voice / Look) -> 2 (Mode), 5 (Export) -> 3 (Export).
+ */
+export function migrateLegacyStudioStep(rawStep: unknown): StudioStep {
+  if (rawStep === 1) return 1;
+  if (rawStep === 2 || rawStep === 3 || rawStep === 4) return 2;
+  if (rawStep === 5) return 3;
+  return 1;
+}
+
+export function sanitizeBurmeseLexiconRules(
+  rules: ReadonlyArray<{ from?: string; to?: string }> | null | undefined,
+): BurmeseLexiconRule[] {
+  if (!Array.isArray(rules)) return [];
+  const seen = new Set<string>();
+  const out: BurmeseLexiconRule[] = [];
+  for (const r of rules) {
+    const from = (r.from ?? "").trim();
+    const to = (r.to ?? "").trim();
+    if (!from) continue;
+    const key = from.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ from, to });
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
 export type DraftApiFailureLike =
   | { ok: true }
   | { ok: false; status?: number; error?: { code?: string | null } | null };

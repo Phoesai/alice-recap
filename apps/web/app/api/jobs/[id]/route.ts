@@ -8,11 +8,16 @@ import {
   type TranscriptSegment,
 } from "@alice/core/pipeline";
 import { resolveVoiceProsody } from "@alice/core/render";
-import { abortRunningJob, type JobScriptData } from "@alice/pipeline";
+import {
+  abortRunningJob,
+  RECOVERABLE_STALLED_STATUSES,
+  type JobScriptData,
+} from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { TERMINAL_JOB_STATUSES, toPublicJob } from "@/lib/jobs";
+import { recoverStalledJobIfInline } from "@/lib/queue";
 import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -25,9 +30,18 @@ export async function GET(
     const ctx = await requireAuth(request);
     const { id } = await context.params;
 
-    const job = await prisma.job.findUnique({ where: { id } });
+    let job = await prisma.job.findUnique({ where: { id } });
     if (!job || job.userId !== ctx.user.id) {
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+    }
+
+    if (RECOVERABLE_STALLED_STATUSES.has(job.status)) {
+      const recovery = await recoverStalledJobIfInline(job.id).catch(() => ({
+        recovered: false,
+      }));
+      if (recovery.recovered) {
+        job = (await prisma.job.findUnique({ where: { id } })) ?? job;
+      }
     }
 
     const script = (job.script as JobScriptData | null) ?? null;

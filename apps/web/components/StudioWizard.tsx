@@ -46,8 +46,14 @@ import { runRenderLadder } from "@/lib/render/ladder";
 import { CSRF_HEADER } from "@/lib/session";
 import {
   clearStaleSourceDraft,
+  DEFAULT_STUDIO_UI_STATE,
   isMissingSourceNotFound,
+  migrateLegacyStudioStep,
+  sanitizeBurmeseLexiconRules,
   STUDIO_DRAFT_STORAGE_KEY,
+  type BurmeseLexiconRule,
+  type RenderOverrideMode,
+  type StudioStep,
 } from "@/lib/studio-draft";
 import {
   UploadClientError,
@@ -183,9 +189,31 @@ type SourcePrepState = {
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
 const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"] as const;
 
-export function StudioWizard({ locale }: { locale: Locale }) {
+export function StudioWizard({
+  locale,
+  initialStep = 1,
+}: {
+  locale: Locale;
+  initialStep?: StudioStep;
+}) {
   const t = dictionary(locale);
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [step, setStep] = useState<StudioStep>(initialStep);
+  const [advancedSourceOpen, setAdvancedSourceOpen] = useState(
+    DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
+  );
+  const [customizeVoiceLookOpen, setCustomizeVoiceLookOpen] = useState(
+    DEFAULT_STUDIO_UI_STATE.customizeVoiceLookOpen,
+  );
+  const [advancedExportOpen, setAdvancedExportOpen] = useState(
+    DEFAULT_STUDIO_UI_STATE.advancedExportOpen,
+  );
+  const [reviewLexiconOpen, setReviewLexiconOpen] = useState(
+    DEFAULT_STUDIO_UI_STATE.reviewLexiconOpen,
+  );
+  const [renderOverride, setRenderOverride] = useState<RenderOverrideMode>("auto");
+  const [burmeseLexicon, setBurmeseLexicon] = useState<BurmeseLexiconRule[]>([]);
+  const [lexiconFrom, setLexiconFrom] = useState("");
+  const [lexiconTo, setLexiconTo] = useState("");
   const [sourceTab, setSourceTab] = useState<"file" | "link">("file");
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
@@ -442,7 +470,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
       let draftSourceId: string | null = null;
       if (saved) {
         const parsed = JSON.parse(saved) as {
-          step?: 1 | 2 | 3 | 4 | 5;
+          step?: number;
           sourceTab?: "file" | "link";
           linkUrl?: string;
           preparedSourceId?: string | null;
@@ -451,11 +479,15 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           preferAudio?: boolean;
           voiceId?: string;
           look?: Look;
+          renderOverride?: RenderOverrideMode;
+          burmeseLexicon?: BurmeseLexiconRule[];
           movieTitle?: string;
           movieContext?: MovieContext | null;
           activeJobId?: string | null;
         };
-        if (parsed.step && parsed.step >= 1 && parsed.step <= 5) setStep(parsed.step);
+        if (typeof parsed.step === "number") {
+          setStep(migrateLegacyStudioStep(parsed.step));
+        }
         if (parsed.sourceTab === "file" || parsed.sourceTab === "link") setSourceTab(parsed.sourceTab);
         if (typeof parsed.linkUrl === "string") setLinkUrl(parsed.linkUrl);
         draftSourceId = parsed.preparedSourceId ?? null;
@@ -463,6 +495,16 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         if (parsed.lang === "my" || parsed.lang === "en") setLang(parsed.lang);
         if (typeof parsed.preferAudio === "boolean") setPreferAudio(parsed.preferAudio);
         if (parsed.voiceId) setVoiceId(parsed.voiceId);
+        if (
+          parsed.renderOverride === "auto" ||
+          parsed.renderOverride === "browser" ||
+          parsed.renderOverride === "server"
+        ) {
+          setRenderOverride(parsed.renderOverride);
+        }
+        if (Array.isArray(parsed.burmeseLexicon)) {
+          setBurmeseLexicon(sanitizeBurmeseLexiconRules(parsed.burmeseLexicon));
+        }
         if (typeof parsed.movieTitle === "string") setMovieTitle(parsed.movieTitle);
         if (parsed.movieContext) setMovieContext(parsed.movieContext);
         if (parsed.look) {
@@ -622,6 +664,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           preferAudio,
           voiceId,
           look,
+          renderOverride,
+          burmeseLexicon,
           movieTitle,
           movieContext,
           activeJobId,
@@ -640,6 +684,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     preferAudio,
     voiceId,
     look,
+    renderOverride,
+    burmeseLexicon,
     movieTitle,
     movieContext,
     activeJobId,
@@ -888,6 +934,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               localFile,
               mode: job.mode as RenderJobMode,
               isLinkIngested,
+              preferServer: renderOverride === "server",
               onStatus: (msg, pct) => {
                 setRenderStatusByJob((prev) => ({
                   ...prev,
@@ -1326,6 +1373,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setRerenderJob(null);
     setReviewJob(null);
     setStep(1);
+    setAdvancedSourceOpen(false);
+    setCustomizeVoiceLookOpen(false);
+    setAdvancedExportOpen(false);
+    setReviewLexiconOpen(false);
+    setRenderOverride("auto");
     setUploading(false);
     setSubmitting(false);
     setProgress(null);
@@ -1660,7 +1712,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         },
       });
     }
-    setStep(5);
+    setStep(3);
     void loadEvents(job.id);
     if (job.status === "AWAITING_REVIEW") {
       void openReviewModal(job);
@@ -1896,6 +1948,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         : null;
     const hasLocalBrowserFile = Boolean(retainedLocalFile);
 
+    const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -1903,6 +1956,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
         preparedSourceId: src.sourceId,
         hasLocalBrowserFile,
+        ...(renderOverride === "server" ? { preferServer: true } : {}),
+        ...(cleanLexicon.length > 0 ? { burmeseLexicon: cleanLexicon } : {}),
         sourceUrl: src.url || undefined,
         sourceName: cleanName,
         sourceSeconds: src.durationSeconds ?? probedDuration,
@@ -1971,6 +2026,20 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     await handleSubmitLink();
   }
 
+  function handleAddLexiconRule() {
+    const from = lexiconFrom.trim();
+    if (!from) return;
+    setBurmeseLexicon((prev) =>
+      sanitizeBurmeseLexiconRules([...prev, { from, to: lexiconTo.trim() }]),
+    );
+    setLexiconFrom("");
+    setLexiconTo("");
+  }
+
+  function handleRemoveLexiconRule(idx: number) {
+    setBurmeseLexicon((prev) => prev.filter((_, i) => i !== idx));
+  }
+
   async function handleSubmitLink() {
     if (preparedSource?.status === "READY") {
       await submitPreparedJob(preparedSource);
@@ -1989,6 +2058,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           : mode === "MANUAL" && voiceId && voiceId !== "none"
             ? voiceId
             : undefined;
+    const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -1996,6 +2066,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
         sourceKind: "LINK",
         sourceUrl: cleanUrl,
         sourceName: cleanUrl,
+        ...(renderOverride === "server" ? { preferServer: true } : {}),
+        ...(cleanLexicon.length > 0 ? { burmeseLexicon: cleanLexicon } : {}),
         lang,
         voiceId: resolvedVoice,
         fontId: look.fontId,
@@ -2246,11 +2318,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
   }
 
   const stepsMeta = [
-    { num: 1 as const, label: t["studio.step1"], icon: IconFilm },
-    { num: 2 as const, label: t["studio.step2"], icon: IconSparkles },
-    { num: 3 as const, label: t["studio.step3"], icon: IconMic },
-    { num: 4 as const, label: t["studio.step4"], icon: IconSliders },
-    { num: 5 as const, label: t["studio.step5"], icon: IconPlay },
+    { num: 1 as const, label: t["studio.wizardStep1"], icon: IconFilm },
+    { num: 2 as const, label: t["studio.wizardStep2"], icon: IconSparkles },
+    { num: 3 as const, label: t["studio.wizardStep3"], icon: IconPlay },
   ];
 
   const modeIcons = {
@@ -2437,7 +2507,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">{t["studio.title"]}</h1>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/55">
-              <span>{t["upload.resumable"]}</span>
+              <span>{t["studio.cloudFirstTagline"]}</span>
               {draftRestored ? (
                 <>
                   <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
@@ -2472,8 +2542,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           ) : null}
         </div>
 
-        {/* Modern 5-step stepper */}
-        <div className="grid grid-cols-2 gap-2 border-b border-white/10 pb-4 sm:grid-cols-5">
+        {/* Streamlined 3-step Cloud-First stepper */}
+        <div className="grid grid-cols-3 gap-2 border-b border-white/10 pb-4">
           {stepsMeta.map((s) => {
             const Icon = s.icon;
             const active = step === s.num;
@@ -2521,8 +2591,8 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </div>
         ) : null}
 
-        {/* Compact Source Status Strip on Steps 2, 3, and 5 (hidden on Step 1 & Step 4) */}
-        {step !== 1 && step !== 4 && (persistentPreviewTitle || uploading || extracting) ? (
+        {/* Compact Source Status Strip on Steps 2 and 3 */}
+        {step !== 1 && (persistentPreviewTitle || uploading || extracting) ? (
           <div className="studio-subcard space-y-2 border-emerald-500/25 px-3.5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 text-white/75">
               <span className="flex items-center gap-2 truncate font-medium text-emerald-200">
@@ -2543,7 +2613,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 onClick={() => setStep(1)}
                 className="rounded-lg border border-white/15 px-2 py-0.5 text-[11px] text-white/75 hover:border-rose-400/50 hover:text-white"
               >
-                {t["studio.step1"]}
+                {t["studio.wizardStep1"]}
               </button>
             </div>
             {uploading && progress ? (
@@ -2560,30 +2630,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           </div>
         ) : null}
 
-        {/* STEP 1: Source */}
+        {/* STEP 1: Upload (Cloud-First happy path + collapsed Advanced drawer) */}
         {step === 1 ? (
           <div className="space-y-4">
-            <div className="inline-flex rounded-xl border border-white/12 bg-black/40 p-1">
-              <button
-                type="button"
-                onClick={() => setSourceTab("file")}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
-                  sourceTab === "file" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
-                }`}
-              >
-                {t["studio.sourceFileTab"]}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourceTab("link")}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
-                  sourceTab === "link" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
-                }`}
-              >
-                {t["studio.sourceLinkTab"]}
-              </button>
-            </div>
-
             {sourceTab === "file" ? (
               <div className="space-y-4">
                 <label className="group block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-6 text-center transition hover:border-rose-500/60 hover:bg-rose-500/[0.04]">
@@ -2722,544 +2771,598 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                     ) : null}
                   </div>
                 ) : null}
-
-                <div className="studio-subcard space-y-1.5 p-3.5">
-                  <label className="flex items-center gap-2.5 text-sm text-white/85">
-                    <input
-                      type="checkbox"
-                      checked={preferAudio}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setPreferAudio(checked);
-                        if (file) {
-                          void startStep1FileUpload(file, probedDuration, checked);
-                        }
-                      }}
-                      className="h-4 w-4 accent-rose-500"
-                    />
-                    <span>{t["studio.preferAudio"]}</span>
-                  </label>
-                  <p className="pl-6 text-xs text-white/50">
-                    {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
-                  </p>
-                  <p className="pl-6 text-[11px] text-emerald-300/85">
-                    {t["studio.renderPathCloudFirst"]}
-                  </p>
-                </div>
               </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-sky-500/35 bg-sky-500/[0.06] p-3.5 text-xs">
-                  <div className="space-y-1">
-                    <span className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-200">
-                      {t["studio.linkCloudBadge"]}
+            ) : null}
+
+            {/* Collapsed-by-default Advanced / Link & Cookies drawer */}
+            <div className="studio-subcard overflow-hidden border-white/10">
+              <button
+                type="button"
+                data-testid="advanced-source-toggle"
+                aria-expanded={advancedSourceOpen}
+                onClick={() => setAdvancedSourceOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/75 hover:text-white"
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <IconSliders className="h-3.5 w-3.5 text-white/55" />
+                  <span>{t["studio.advancedSourceToggle"]}</span>
+                  {sourceTab === "link" && preparedSource?.kind === "LINK" ? (
+                    <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-200">
+                      {preparedSource.platform}
                     </span>
-                    <p className="leading-relaxed text-white/75">{t["studio.linkCloudHint"]}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSourceTab("file")}
-                    className="studio-btn-secondary shrink-0 !border-emerald-400/40 !text-xs !text-emerald-200"
-                  >
-                    {t["studio.linkUseUploadInsteadBtn"]}
-                  </button>
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <label className="block flex-1 space-y-1.5 text-sm">
-                    <span className="text-xs font-medium text-white/70">
-                      {t["studio.linkUrlLabel"]}
-                    </span>
-                    <input
-                      type="url"
-                      value={linkUrl}
-                      disabled={preparedSource?.status === "DOWNLOADING"}
-                      onChange={(e) => {
-                        setLinkUrl(e.target.value);
-                        setLinkInspect(null);
-                        setErrorText(null);
-                      }}
-                      placeholder={t["studio.linkUrlPlaceholder"]}
-                      className="studio-input"
-                    />
-                  </label>
-
-                  {preparedSource?.status === "READY" ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleClearPreparedSource()}
-                      className="studio-btn-secondary shrink-0 !text-xs"
-                    >
-                      {t["studio.linkChangeBtn"]}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={
-                        !linkUrl.trim() ||
-                        linkInspecting ||
-                        preparedSource?.status === "DOWNLOADING"
-                      }
-                      onClick={() => void handleInspectLink()}
-                      className="studio-btn-primary shrink-0 !text-xs"
-                    >
-                      <IconDownload className="h-4 w-4" />
-                      {linkInspecting
-                        ? t["studio.linkInspecting"]
-                        : t["studio.linkCheckDownloadBtn"]}
-                    </button>
-                  )}
-                </div>
-
-                {/* Collapsible Browse & Login / Cookies Helper (YouTube, TikTok, Bilibili & RedNote) */}
-                <div className="studio-subcard overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setCookiePanelOpen((v) => !v)}
-                    className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
-                  >
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span>{t["studio.linkBrowsePanelTitle"]}</span>
-                      {(
-                        [
-                          { key: "youtube", label: "YouTube" },
-                          { key: "tiktok", label: "TikTok" },
-                          { key: "bilibili", label: "Bilibili" },
-                          { key: "rednote", label: "RedNote" },
-                        ] as const
-                      ).map(({ key, label }) => {
-                        const isSaved = savedCookiePlatforms[key];
-                        const isEnv = envCookiePlatforms[key];
-                        if (!isSaved && !isEnv) return null;
-                        return (
-                          <span
-                            key={key}
-                            title={
-                              isSaved
-                                ? t["studio.cookieSavedStatus"]
-                                : t["studio.cookieServerBadgeNote"]
-                            }
-                            className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                              isSaved
-                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                                : "border-sky-500/40 bg-sky-500/15 text-sky-300"
-                            }`}
-                          >
-                            {label} ✓
-                          </span>
-                        );
-                      })}
-                      {cookieSaved &&
-                      !savedCookiePlatforms.youtube &&
-                      !savedCookiePlatforms.tiktok &&
-                      !savedCookiePlatforms.bilibili &&
-                      !savedCookiePlatforms.rednote ? (
-                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
-                          ✓ Cookie saved
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="text-[11px] text-white/50">
-                      {cookiePanelOpen ? "▲" : "▼"}
-                    </span>
-                  </button>
-
-                  {cookiePanelOpen ? (
-                    <div className="space-y-3 border-t border-white/10 p-3.5 text-xs">
-                      <p className="leading-relaxed text-white/60">
-                        {t["studio.cookieHelperHint"]}
-                      </p>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <a
-                          href="https://www.youtube.com/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                        >
-                          {t["studio.openYouTubeBtn"]}
-                        </a>
-                        <a
-                          href="https://www.tiktok.com/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                        >
-                          {t["studio.openTikTokBtn"]}
-                        </a>
-                        <a
-                          href="https://www.bilibili.com/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                        >
-                          {t["studio.openBilibiliBtn"]}
-                        </a>
-                        <a
-                          href="https://www.xiaohongshu.com/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                        >
-                          {t["studio.openRedNoteBtn"]}
-                        </a>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(
-                          [
-                            { key: "youtube", label: "YouTube" },
-                            { key: "tiktok", label: "TikTok" },
-                            { key: "bilibili", label: "Bilibili" },
-                            { key: "rednote", label: "RedNote" },
-                          ] as const
-                        ).map(({ key, label }) => {
-                          const isSaved = savedCookiePlatforms[key];
-                          const isEnv = envCookiePlatforms[key];
-                          const active = isSaved || isEnv;
-                          return (
-                            <span
-                              key={key}
-                              className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                                isSaved
-                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                                  : isEnv
-                                    ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
-                                    : "border-white/15 bg-white/5 text-white/45"
-                              }`}
-                            >
-                              {label} {active ? "✓" : "—"}
-                              {!isSaved && isEnv ? ` (${t["studio.cookieServerBadgeNote"]})` : ""}
-                            </span>
-                          );
-                        })}
-                      </div>
-
-                      <label className="block space-y-1">
-                        <span className="font-medium text-white/75">
-                          {t["studio.cookieInputLabel"]}
-                        </span>
-                        <textarea
-                          rows={2}
-                          value={cookieText}
-                          onChange={(e) => setCookieText(e.target.value)}
-                          placeholder={t["studio.cookieInputPlaceholder"]}
-                          className="studio-input font-mono text-[11px]"
-                        />
-                      </label>
-
-                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/80">
-                        <input
-                          type="checkbox"
-                          checked={saveCookiesPermanently}
-                          onChange={(e) => setSaveCookiesPermanently(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-white/30 bg-white/10 accent-emerald-500"
-                        />
-                        <span>{t["studio.cookieSavePermanentLabel"]}</span>
-                      </label>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={!cookieText.trim() || cookieBusy}
-                          onClick={() => void handleSaveCookies()}
-                          className="studio-btn-primary !px-3 !py-1.5 !text-xs disabled:opacity-45"
-                        >
-                          {cookieBusy ? t["common.loading"] : t["studio.cookieSaveBtn"]}
-                        </button>
-                        <label className="studio-btn-secondary cursor-pointer !px-3 !py-1.5 !text-xs">
-                          <IconUpload className="h-3.5 w-3.5" />
-                          <span>{t["studio.cookieUploadBtn"]}</span>
-                          <input
-                            type="file"
-                            accept=".txt,text/plain"
-                            disabled={cookieBusy}
-                            onChange={(e) => {
-                              const picked = e.target.files?.[0] ?? null;
-                              e.target.value = "";
-                              void handleUploadCookiesFile(picked);
-                            }}
-                            className="hidden"
-                          />
-                        </label>
-                        {cookieSaved ? (
-                          <button
-                            type="button"
-                            disabled={cookieBusy}
-                            onClick={() => void handleClearCookies()}
-                            className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
-                          >
-                            {t["studio.cookieClearBtn"]}
-                          </button>
-                        ) : null}
-                      </div>
-
-                      {cookieSaved ? (
-                        <p className="text-[11px] text-emerald-300">
-                          ✓ {t["studio.cookieSavedStatus"]}
-                        </p>
-                      ) : null}
-                    </div>
                   ) : null}
-                </div>
+                </span>
+                <span className="text-[11px] text-white/45">
+                  {advancedSourceOpen ? "▲" : "▼"}
+                </span>
+              </button>
 
-                {/* Confirmation card ("Are you sure?") before Step 1 download */}
-                {linkInspect ? (
-                  <div className="studio-subcard space-y-3 border-amber-500/50 bg-amber-500/10 p-4 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 font-semibold text-amber-200">
-                        {linkInspect.platform}
-                      </span>
-                      {linkInspect.title ? (
-                        <span className="font-semibold text-white">{linkInspect.title}</span>
-                      ) : null}
-                    </div>
-                    <p className="truncate font-mono text-[11px] text-white/60">
-                      {linkInspect.url}
-                    </p>
-                    <p className="leading-relaxed text-amber-100">
-                      {t["studio.linkConfirmQuestion"]}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleConfirmDownloadLink()}
-                        className="studio-btn-primary !px-3.5 !py-1.5 !text-xs"
-                      >
-                        <IconDownload className="h-3.5 w-3.5" />
-                        {t["studio.linkConfirmYes"]}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLinkInspect(null)}
-                        className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                      >
-                        {t["common.cancel"]}
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Step 1 Download progress */}
-                {preparedSource?.status === "DOWNLOADING" ? (
-                  <div className="studio-subcard space-y-2.5 border-rose-500/40 bg-rose-500/10 p-4 text-xs">
-                    <div className="flex items-center justify-between gap-2 text-rose-100">
-                      <span className="flex items-center gap-2 font-medium">
-                        <IconDownload className="h-4 w-4 animate-bounce text-rose-400" />
-                        {t["studio.linkDownloading"]} ({preparedSource.platform})
-                      </span>
-                      {linkLogs.length > 0 ? (
-                        <span className="truncate font-mono text-[11px] text-rose-200/80">
-                          {linkLogs[linkLogs.length - 1]?.detail}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                      <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-500" />
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Step 1 Downloaded Video Ready + Playable Preview */}
-                {preparedSource?.status === "READY" ? (
-                  <div className="studio-subcard space-y-3 border-emerald-500/40 p-4 text-xs text-emerald-200">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 font-semibold text-emerald-200">
-                        <IconCheck className="h-4 w-4 text-emerald-400" />
-                        {preparedSource.title ?? preparedSource.platform}
-                      </span>
-                      <span className="shrink-0 tabular-nums text-white/75">
-                        {preparedSource.bytes
-                          ? `${(preparedSource.bytes / (1024 * 1024)).toFixed(1)} MB`
-                          : ""}
-                        {preparedSource.durationSeconds
-                          ? ` · ~${Math.round(preparedSource.durationSeconds)}s`
-                          : ""}
-                      </span>
-                    </div>
-                    <video
-                      src={`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}?preview=1`}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      className="max-h-60 w-full rounded-xl bg-black object-contain"
-                    />
-                    <p className="text-[11px] text-emerald-300">
-                      {t["studio.linkDownloadedReady"]}
-                    </p>
-                  </div>
-                ) : null}
-
-                {/* Step 1 Download Error */}
-                {preparedSource?.status === "FAILED" ? (
-                  <div className="studio-subcard space-y-2 border-rose-500/45 bg-rose-500/10 p-3.5 text-xs text-rose-200">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <p className="flex items-center gap-2 font-medium">
-                        <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
-                        <span>
-                          {formatApiError(
-                            preparedSource.errorCode ?? "LINK_UNREACHABLE",
-                            preparedSource.errorMessage ?? t.errors.LINK_UNREACHABLE,
-                          )}
-                        </span>
-                      </p>
-                      {preparedSource.errorReason ? (
-                        <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
-                          {preparedSource.errorReason}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleInspectLink()}
-                        className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
-                      >
-                        {t["common.retry"]}
-                      </button>
+              {advancedSourceOpen ? (
+                <div className="space-y-4 border-t border-white/10 p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-xl border border-white/12 bg-black/40 p-1">
                       <button
                         type="button"
                         onClick={() => setSourceTab("file")}
-                        className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                        className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                          sourceTab === "file" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                        }`}
                       >
                         {t["studio.sourceFileTab"]}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setSourceTab("link")}
+                        className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                          sourceTab === "link" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                        }`}
+                      >
+                        {t["studio.sourceLinkTab"]}
+                      </button>
                     </div>
+                    <p className="text-[11px] text-white/50">{t["studio.advancedSourceHint"]}</p>
                   </div>
-                ) : null}
 
-                {/* Step 1 Live Terminal Extraction & Download Logs (auto-expanded on error, toggleable anytime) */}
-                {(linkLogs.length > 0 ||
-                  preparedSource?.status === "DOWNLOADING" ||
-                  preparedSource?.status === "FAILED") ? (
-                  <div className="studio-subcard overflow-hidden border-white/10 bg-black/55 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+                  {sourceTab === "file" ? (
+                    <div className="studio-subcard space-y-1.5 p-3.5">
+                      <label className="flex items-center gap-2.5 text-sm text-white/85">
+                        <input
+                          type="checkbox"
+                          checked={preferAudio}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setPreferAudio(checked);
+                            if (file) {
+                              void startStep1FileUpload(file, probedDuration, checked);
+                            }
+                          }}
+                          className="h-4 w-4 accent-rose-500"
+                        />
+                        <span>{t["studio.preferAudio"]}</span>
+                      </label>
+                      <p className="pl-6 text-xs text-white/50">
+                        {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
+                      </p>
+                      <p className="pl-6 text-[11px] text-emerald-300/85">
+                        {t["studio.renderPathCloudFirst"]}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-sky-500/35 bg-sky-500/[0.06] p-3.5 text-xs">
+                        <div className="space-y-1">
+                          <span className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-200">
+                            {t["studio.linkCloudBadge"]}
+                          </span>
+                          <p className="leading-relaxed text-white/75">{t["studio.linkCloudHint"]}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSourceTab("file")}
+                          className="studio-btn-secondary shrink-0 !border-emerald-400/40 !text-xs !text-emerald-200"
+                        >
+                          {t["studio.linkUseUploadInsteadBtn"]}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                        <label className="block flex-1 space-y-1.5 text-sm">
+                          <span className="text-xs font-medium text-white/70">
+                            {t["studio.linkUrlLabel"]}
+                          </span>
+                          <input
+                            type="url"
+                            value={linkUrl}
+                            disabled={preparedSource?.status === "DOWNLOADING"}
+                            onChange={(e) => {
+                              setLinkUrl(e.target.value);
+                              setLinkInspect(null);
+                              setErrorText(null);
+                            }}
+                            placeholder={t["studio.linkUrlPlaceholder"]}
+                            className="studio-input"
+                          />
+                        </label>
+
+                        {preparedSource?.status === "READY" ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearPreparedSource()}
+                            className="studio-btn-secondary shrink-0 !text-xs"
+                          >
+                            {t["studio.linkChangeBtn"]}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={
+                              !linkUrl.trim() ||
+                              linkInspecting ||
+                              preparedSource?.status === "DOWNLOADING"
+                            }
+                            onClick={() => void handleInspectLink()}
+                            className="studio-btn-primary shrink-0 !text-xs"
+                          >
+                            <IconDownload className="h-4 w-4" />
+                            {linkInspecting
+                              ? t["studio.linkInspecting"]
+                              : t["studio.linkCheckDownloadBtn"]}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Collapsible Browse & Login / Cookies Helper (YouTube, TikTok, Bilibili & RedNote) */}
+                      <div className="studio-subcard overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setCookiePanelOpen((v) => !v)}
+                          className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
+                        >
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span>{t["studio.linkBrowsePanelTitle"]}</span>
+                            {(
+                              [
+                                { key: "youtube", label: "YouTube" },
+                                { key: "tiktok", label: "TikTok" },
+                                { key: "bilibili", label: "Bilibili" },
+                                { key: "rednote", label: "RedNote" },
+                              ] as const
+                            ).map(({ key, label }) => {
+                              const isSaved = savedCookiePlatforms[key];
+                              const isEnv = envCookiePlatforms[key];
+                              if (!isSaved && !isEnv) return null;
+                              return (
+                                <span
+                                  key={key}
+                                  title={
+                                    isSaved
+                                      ? t["studio.cookieSavedStatus"]
+                                      : t["studio.cookieServerBadgeNote"]
+                                  }
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                                    isSaved
+                                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                      : "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                                  }`}
+                                >
+                                  {label} ✓
+                                </span>
+                              );
+                            })}
+                            {cookieSaved &&
+                            !savedCookiePlatforms.youtube &&
+                            !savedCookiePlatforms.tiktok &&
+                            !savedCookiePlatforms.bilibili &&
+                            !savedCookiePlatforms.rednote ? (
+                              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
+                                ✓ Cookie saved
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="text-[11px] text-white/50">
+                            {cookiePanelOpen ? "▲" : "▼"}
+                          </span>
+                        </button>
+
+                        {cookiePanelOpen ? (
+                          <div className="space-y-3 border-t border-white/10 p-3.5 text-xs">
+                            <p className="leading-relaxed text-white/60">
+                              {t["studio.cookieHelperHint"]}
+                            </p>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a
+                                href="https://www.youtube.com/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                              >
+                                {t["studio.openYouTubeBtn"]}
+                              </a>
+                              <a
+                                href="https://www.tiktok.com/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                              >
+                                {t["studio.openTikTokBtn"]}
+                              </a>
+                              <a
+                                href="https://www.bilibili.com/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                              >
+                                {t["studio.openBilibiliBtn"]}
+                              </a>
+                              <a
+                                href="https://www.xiaohongshu.com/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                              >
+                                {t["studio.openRedNoteBtn"]}
+                              </a>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {(
+                                [
+                                  { key: "youtube", label: "YouTube" },
+                                  { key: "tiktok", label: "TikTok" },
+                                  { key: "bilibili", label: "Bilibili" },
+                                  { key: "rednote", label: "RedNote" },
+                                ] as const
+                              ).map(({ key, label }) => {
+                                const isSaved = savedCookiePlatforms[key];
+                                const isEnv = envCookiePlatforms[key];
+                                const active = isSaved || isEnv;
+                                return (
+                                  <span
+                                    key={key}
+                                    className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                                      isSaved
+                                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                        : isEnv
+                                          ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                                          : "border-white/15 bg-white/5 text-white/45"
+                                    }`}
+                                  >
+                                    {label} {active ? "✓" : "—"}
+                                    {!isSaved && isEnv ? ` (${t["studio.cookieServerBadgeNote"]})` : ""}
+                                  </span>
+                                );
+                              })}
+                            </div>
+
+                            <label className="block space-y-1">
+                              <span className="font-medium text-white/75">
+                                {t["studio.cookieInputLabel"]}
+                              </span>
+                              <textarea
+                                rows={2}
+                                value={cookieText}
+                                onChange={(e) => setCookieText(e.target.value)}
+                                placeholder={t["studio.cookieInputPlaceholder"]}
+                                className="studio-input font-mono text-[11px]"
+                              />
+                            </label>
+
+                            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/80">
+                              <input
+                                type="checkbox"
+                                checked={saveCookiesPermanently}
+                                onChange={(e) => setSaveCookiesPermanently(e.target.checked)}
+                                className="h-3.5 w-3.5 rounded border-white/30 bg-white/10 accent-emerald-500"
+                              />
+                              <span>{t["studio.cookieSavePermanentLabel"]}</span>
+                            </label>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={!cookieText.trim() || cookieBusy}
+                                onClick={() => void handleSaveCookies()}
+                                className="studio-btn-primary !px-3 !py-1.5 !text-xs disabled:opacity-45"
+                              >
+                                {cookieBusy ? t["common.loading"] : t["studio.cookieSaveBtn"]}
+                              </button>
+                              <label className="studio-btn-secondary cursor-pointer !px-3 !py-1.5 !text-xs">
+                                <IconUpload className="h-3.5 w-3.5" />
+                                <span>{t["studio.cookieUploadBtn"]}</span>
+                                <input
+                                  type="file"
+                                  accept=".txt,text/plain"
+                                  disabled={cookieBusy}
+                                  onChange={(e) => {
+                                    const picked = e.target.files?.[0] ?? null;
+                                    e.target.value = "";
+                                    void handleUploadCookiesFile(picked);
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              {cookieSaved ? (
+                                <button
+                                  type="button"
+                                  disabled={cookieBusy}
+                                  onClick={() => void handleClearCookies()}
+                                  className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                                >
+                                  {t["studio.cookieClearBtn"]}
+                                </button>
+                              ) : null}
+                            </div>
+
+                            {cookieSaved ? (
+                              <p className="text-[11px] text-emerald-300">
+                                ✓ {t["studio.cookieSavedStatus"]}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {/* Confirmation card ("Are you sure?") before Step 1 download */}
+                      {linkInspect ? (
+                        <div className="studio-subcard space-y-3 border-amber-500/50 bg-amber-500/10 p-4 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 font-semibold text-amber-200">
+                              {linkInspect.platform}
+                            </span>
+                            {linkInspect.title ? (
+                              <span className="font-semibold text-white">{linkInspect.title}</span>
+                            ) : null}
+                          </div>
+                          <p className="truncate font-mono text-[11px] text-white/60">
+                            {linkInspect.url}
+                          </p>
+                          <p className="leading-relaxed text-amber-100">
+                            {t["studio.linkConfirmQuestion"]}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleConfirmDownloadLink()}
+                              className="studio-btn-primary !px-3.5 !py-1.5 !text-xs"
+                            >
+                              <IconDownload className="h-3.5 w-3.5" />
+                              {t["studio.linkConfirmYes"]}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLinkInspect(null)}
+                              className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                            >
+                              {t["common.cancel"]}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {/* Step 1 Download progress */}
+                      {preparedSource?.status === "DOWNLOADING" ? (
+                        <div className="studio-subcard space-y-2.5 border-rose-500/40 bg-rose-500/10 p-4 text-xs">
+                          <div className="flex items-center justify-between gap-2 text-rose-100">
+                            <span className="flex items-center gap-2 font-medium">
+                              <IconDownload className="h-4 w-4 animate-bounce text-rose-400" />
+                              {t["studio.linkDownloading"]} ({preparedSource.platform})
+                            </span>
+                            {linkLogs.length > 0 ? (
+                              <span className="truncate font-mono text-[11px] text-rose-200/80">
+                                {linkLogs[linkLogs.length - 1]?.detail}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                            <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-500" />
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {/* Step 1 Downloaded Video Ready + Playable Preview */}
+                      {preparedSource?.status === "READY" ? (
+                        <div className="studio-subcard space-y-3 border-emerald-500/40 p-4 text-xs text-emerald-200">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="flex items-center gap-2 font-semibold text-emerald-200">
+                              <IconCheck className="h-4 w-4 text-emerald-400" />
+                              {preparedSource.title ?? preparedSource.platform}
+                            </span>
+                            <span className="shrink-0 tabular-nums text-white/75">
+                              {preparedSource.bytes
+                                ? `${(preparedSource.bytes / (1024 * 1024)).toFixed(1)} MB`
+                                : ""}
+                              {preparedSource.durationSeconds
+                                ? ` · ~${Math.round(preparedSource.durationSeconds)}s`
+                                : ""}
+                            </span>
+                          </div>
+                          <video
+                            src={`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}?preview=1`}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="max-h-60 w-full rounded-xl bg-black object-contain"
+                          />
+                          <p className="text-[11px] text-emerald-300">
+                            {t["studio.linkDownloadedReady"]}
+                          </p>
+                        </div>
+                      ) : null}
+
+                      {/* Step 1 Download Error */}
+                      {preparedSource?.status === "FAILED" ? (
+                        <div className="studio-subcard space-y-2 border-rose-500/45 bg-rose-500/10 p-3.5 text-xs text-rose-200">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <p className="flex items-center gap-2 font-medium">
+                              <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
+                              <span>
+                                {formatApiError(
+                                  preparedSource.errorCode ?? "LINK_UNREACHABLE",
+                                  preparedSource.errorMessage ?? t.errors.LINK_UNREACHABLE,
+                                )}
+                              </span>
+                            </p>
+                            {preparedSource.errorReason ? (
+                              <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                                {preparedSource.errorReason}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectLink()}
+                              className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                            >
+                              {t["common.retry"]}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSourceTab("file")}
+                              className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                            >
+                              {t["studio.sourceFileTab"]}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {/* Step 1 Live Terminal Extraction & Download Logs */}
+                      {(linkLogs.length > 0 ||
+                        preparedSource?.status === "DOWNLOADING" ||
+                        preparedSource?.status === "FAILED") ? (
+                        <div className="studio-subcard overflow-hidden border-white/10 bg-black/55 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+                            <button
+                              type="button"
+                              onClick={() => setLinkLogsOpen((v) => !v)}
+                              className="flex items-center gap-2 text-left font-medium text-white/85 hover:text-white"
+                            >
+                              <span className="font-mono text-[11px] text-emerald-400">&gt;_</span>
+                              <span>{t["studio.linkLogsTitle"]}</span>
+                              <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white/70">
+                                {linkLogs.length}
+                              </span>
+                              <span className="text-[11px] text-white/50">
+                                ({linkLogsOpen ? t["studio.linkLogsHide"] : t["studio.linkLogsShow"]})
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={linkLogs.length === 0}
+                              onClick={() => void handleCopyLinkLogs()}
+                              className="studio-btn-secondary !px-2.5 !py-1 !text-[11px] disabled:opacity-40"
+                            >
+                              {linkLogsCopied ? t["studio.linkLogsCopied"] : t["studio.linkLogsCopy"]}
+                            </button>
+                          </div>
+                          {linkLogsOpen ? (
+                            <div
+                              ref={linkLogsViewportRef}
+                              className="max-h-56 space-y-1 overflow-y-auto bg-black/75 p-3 font-mono text-[11px] leading-relaxed"
+                            >
+                              {linkLogs.length === 0 ? (
+                                <div className="text-white/45">{t["studio.linkLogsEmpty"]}</div>
+                              ) : (
+                                linkLogs.map((entry, idx) => {
+                                  const hhmmss = entry.ts.slice(11, 19) || entry.ts;
+                                  const levelCls =
+                                    entry.level === "error"
+                                      ? "text-rose-300"
+                                      : entry.level === "warn"
+                                        ? "text-amber-300"
+                                        : entry.level === "ok"
+                                          ? "text-emerald-300"
+                                          : "text-sky-300";
+                                  return (
+                                    <div key={`${entry.ts}-${idx}`} className="flex items-start gap-2 break-words">
+                                      <span className="shrink-0 text-white/40">[{hhmmss}]</span>
+                                      <span className={`shrink-0 font-semibold ${levelCls}`}>
+                                        [{entry.step}]
+                                      </span>
+                                      <span className="min-w-0 flex-1 text-white/85">{entry.detail}</span>
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {/* Movie Title & AI Vibe / Context Analyzer (optional) */}
+                  <div className="studio-subcard space-y-3 p-3.5 text-xs">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                      <label className="block flex-1 space-y-1">
+                        <span className="font-medium text-white/75">{t["studio.movieTitleLabel"]}</span>
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={movieTitle}
+                          onChange={(e) => {
+                            setMovieTitle(e.target.value);
+                            if (!e.target.value.trim()) setMovieContext(null);
+                          }}
+                          placeholder={t["studio.movieTitlePlaceholder"]}
+                          className="studio-input !py-1.5 text-xs"
+                        />
+                      </label>
                       <button
                         type="button"
-                        onClick={() => setLinkLogsOpen((v) => !v)}
-                        className="flex items-center gap-2 text-left font-medium text-white/85 hover:text-white"
+                        disabled={!movieTitle.trim() || movieLookupLoading}
+                        onClick={() => void handleLookupMovieContext()}
+                        className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs disabled:opacity-45"
                       >
-                        <span className="font-mono text-[11px] text-emerald-400">&gt;_</span>
-                        <span>{t["studio.linkLogsTitle"]}</span>
-                        <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white/70">
-                          {linkLogs.length}
-                        </span>
-                        <span className="text-[11px] text-white/50">
-                          ({linkLogsOpen ? t["studio.linkLogsHide"] : t["studio.linkLogsShow"]})
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={linkLogs.length === 0}
-                        onClick={() => void handleCopyLinkLogs()}
-                        className="studio-btn-secondary !px-2.5 !py-1 !text-[11px] disabled:opacity-40"
-                      >
-                        {linkLogsCopied ? t["studio.linkLogsCopied"] : t["studio.linkLogsCopy"]}
+                        <IconSparkles className="h-3.5 w-3.5 text-fuchsia-300" />
+                        {movieLookupLoading ? t["studio.movieLookingUp"] : t["studio.movieLookupBtn"]}
                       </button>
                     </div>
-                    {linkLogsOpen ? (
-                      <div
-                        ref={linkLogsViewportRef}
-                        className="max-h-56 space-y-1 overflow-y-auto bg-black/75 p-3 font-mono text-[11px] leading-relaxed"
-                      >
-                        {linkLogs.length === 0 ? (
-                          <div className="text-white/45">{t["studio.linkLogsEmpty"]}</div>
-                        ) : (
-                          linkLogs.map((entry, idx) => {
-                            const hhmmss = entry.ts.slice(11, 19) || entry.ts;
-                            const levelCls =
-                              entry.level === "error"
-                                ? "text-rose-300"
-                                : entry.level === "warn"
-                                  ? "text-amber-300"
-                                  : entry.level === "ok"
-                                    ? "text-emerald-300"
-                                    : "text-sky-300";
-                            return (
-                              <div key={`${entry.ts}-${idx}`} className="flex items-start gap-2 break-words">
-                                <span className="shrink-0 text-white/40">[{hhmmss}]</span>
-                                <span className={`shrink-0 font-semibold ${levelCls}`}>
-                                  [{entry.step}]
-                                </span>
-                                <span className="min-w-0 flex-1 text-white/85">{entry.detail}</span>
-                              </div>
-                            );
-                          })
-                        )}
+
+                    {movieContext ? (
+                      <div className="space-y-2 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.06] p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-fuchsia-200">
+                            {t["studio.movieVibeReady"]}: {movieContext.title}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="rounded-full bg-fuchsia-500/20 px-2 py-0.5 uppercase text-fuchsia-200">
+                              {movieContext.genre}
+                            </span>
+                            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-200">
+                              {t["studio.movieSuggestedTone"]}: {movieContext.suggestedTone} · {movieContext.suggestedBgm}
+                            </span>
+                          </div>
+                        </div>
+                        {movieContext.vibeSummary ? (
+                          <p className="text-white/80">{movieContext.vibeSummary}</p>
+                        ) : null}
+                        {movieContext.plotContext ? (
+                          <p className="text-[11px] leading-relaxed text-white/65">
+                            <strong className="text-white/80">{t["studio.moviePlotLabel"]}:</strong>{" "}
+                            {movieContext.plotContext}
+                          </p>
+                        ) : null}
+                        {movieContext.characters.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-white/60">
+                              {t["studio.movieCharactersLabel"]}:
+                            </span>
+                            {movieContext.characters.map((ch) => (
+                              <span
+                                key={ch}
+                                className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-white/85"
+                              >
+                                {ch}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
-                ) : null}
-              </div>
-            )}
-
-            {/* Movie Title & AI Vibe / Context Analyzer (optional) */}
-            <div className="studio-subcard space-y-3 p-3.5 text-xs">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                <label className="block flex-1 space-y-1">
-                  <span className="font-medium text-white/75">{t["studio.movieTitleLabel"]}</span>
-                  <input
-                    type="text"
-                    maxLength={200}
-                    value={movieTitle}
-                    onChange={(e) => {
-                      setMovieTitle(e.target.value);
-                      if (!e.target.value.trim()) setMovieContext(null);
-                    }}
-                    placeholder={t["studio.movieTitlePlaceholder"]}
-                    className="studio-input !py-1.5 text-xs"
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={!movieTitle.trim() || movieLookupLoading}
-                  onClick={() => void handleLookupMovieContext()}
-                  className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs disabled:opacity-45"
-                >
-                  <IconSparkles className="h-3.5 w-3.5 text-fuchsia-300" />
-                  {movieLookupLoading ? t["studio.movieLookingUp"] : t["studio.movieLookupBtn"]}
-                </button>
-              </div>
-
-              {movieContext ? (
-                <div className="space-y-2 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.06] p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-fuchsia-200">
-                      {t["studio.movieVibeReady"]}: {movieContext.title}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                      <span className="rounded-full bg-fuchsia-500/20 px-2 py-0.5 uppercase text-fuchsia-200">
-                        {movieContext.genre}
-                      </span>
-                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-200">
-                        {t["studio.movieSuggestedTone"]}: {movieContext.suggestedTone} · {movieContext.suggestedBgm}
-                      </span>
-                    </div>
-                  </div>
-                  {movieContext.vibeSummary ? (
-                    <p className="text-white/80">{movieContext.vibeSummary}</p>
-                  ) : null}
-                  {movieContext.plotContext ? (
-                    <p className="text-[11px] leading-relaxed text-white/65">
-                      <strong className="text-white/80">{t["studio.moviePlotLabel"]}:</strong>{" "}
-                      {movieContext.plotContext}
-                    </p>
-                  ) : null}
-                  {movieContext.characters.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-white/60">
-                        {t["studio.movieCharactersLabel"]}:
-                      </span>
-                      {movieContext.characters.map((ch) => (
-                        <span
-                          key={ch}
-                          className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-white/85"
-                        >
-                          {ch}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -3345,37 +3448,55 @@ export function StudioWizard({ locale }: { locale: Locale }) {
               })}
             </div>
             {prepStatusBanner}
-          </div>
-        ) : null}
 
-        {/* STEP 3: Voice & Language */}
-        {step === 3 ? (
-          <div className="space-y-4">
-            <div
-              className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                mode === "PRO"
-                  ? "border-fuchsia-500/35 bg-fuchsia-500/10 text-fuchsia-100"
-                  : mode === "AI"
-                    ? "border-rose-500/35 bg-rose-500/10 text-rose-100"
-                    : mode === "DUBBING"
-                      ? "border-violet-500/35 bg-violet-500/10 text-violet-100"
-                      : mode === "SUBTITLE"
-                        ? "border-sky-500/35 bg-sky-500/10 text-sky-100"
-                        : "border-white/15 bg-white/[0.04] text-white/80"
-              }`}
-            >
-              {mode === "SUBTITLE"
-                ? t["studio.modeSubtitleNotice"]
-                : mode === "MANUAL"
-                  ? t["studio.modeManualNotice"]
-                  : mode === "DUBBING"
-                    ? t["studio.modeDesc.DUBBING"]
-                    : mode === "PRO"
-                      ? t["studio.modeProNote"]
-                      : t["studio.modeAiNote"]}
-            </div>
+            {/* Collapsed-by-default Voice, BGM & Look (Optional) drawer */}
+            <div className="studio-subcard overflow-hidden border-white/10">
+              <button
+                type="button"
+                data-testid="customize-voice-look-toggle"
+                aria-expanded={customizeVoiceLookOpen}
+                onClick={() => setCustomizeVoiceLookOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <IconSliders className="h-3.5 w-3.5 text-rose-300" />
+                  <span>{t["studio.customizeVoiceLookToggle"]}</span>
+                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-white/65">
+                    {lang.toUpperCase()} · {look.ratio} · {look.quality}
+                  </span>
+                </span>
+                <span className="text-[11px] text-white/45">
+                  {customizeVoiceLookOpen ? "▲" : "▼"}
+                </span>
+              </button>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+              {customizeVoiceLookOpen ? (
+                <div className="space-y-5 border-t border-white/10 p-4">
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                      mode === "PRO"
+                        ? "border-fuchsia-500/35 bg-fuchsia-500/10 text-fuchsia-100"
+                        : mode === "AI"
+                          ? "border-rose-500/35 bg-rose-500/10 text-rose-100"
+                          : mode === "DUBBING"
+                            ? "border-violet-500/35 bg-violet-500/10 text-violet-100"
+                            : mode === "SUBTITLE"
+                              ? "border-sky-500/35 bg-sky-500/10 text-sky-100"
+                              : "border-white/15 bg-white/[0.04] text-white/80"
+                    }`}
+                  >
+                    {mode === "SUBTITLE"
+                      ? t["studio.modeSubtitleNotice"]
+                      : mode === "MANUAL"
+                        ? t["studio.modeManualNotice"]
+                        : mode === "DUBBING"
+                          ? t["studio.modeDesc.DUBBING"]
+                          : mode === "PRO"
+                            ? t["studio.modeProNote"]
+                            : t["studio.modeAiNote"]}
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
               <label className="block space-y-1.5 text-xs">
                 <span className="font-medium text-white/70">{t["studio.langLabel"]}</span>
                 <select
@@ -3919,48 +4040,44 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 </div>
               </div>
             ) : null}
-            {prepStatusBanner}
-          </div>
-        ) : null}
-
-        {/* STEP 4: Look & Live Preview */}
-        {step === 4 ? (
-          <div className="space-y-4">
-            <LookEditor
-              locale={locale}
-              lang={lang}
-              look={look}
-              onChange={setLook}
-              fonts={fonts}
-              mode={mode}
-              previewThumbUrl={previewThumbUrl}
-              previewVideoUrl={
-                preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl
-                  ? null
-                  : persistentPreviewUrl
-              }
-              sampleCaptionText={sourcePrep?.sampleCaption}
-              suggestedBgm={movieContext?.suggestedBgm ?? null}
-              movieTitle={movieTitle}
-              movieContext={movieContext}
-              proClipCount={
-                mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
-              }
-            />
-            <div>
-              <button
-                type="button"
-                onClick={() => void handleSaveDefaults()}
-                className="studio-btn-secondary !text-xs"
-              >
-                {t["studio.saveDefaults"]}
-              </button>
+                  <LookEditor
+                    locale={locale}
+                    lang={lang}
+                    look={look}
+                    onChange={setLook}
+                    fonts={fonts}
+                    mode={mode}
+                    previewThumbUrl={previewThumbUrl}
+                    previewVideoUrl={
+                      preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl
+                        ? null
+                        : persistentPreviewUrl
+                    }
+                    sampleCaptionText={sourcePrep?.sampleCaption}
+                    suggestedBgm={movieContext?.suggestedBgm ?? null}
+                    movieTitle={movieTitle}
+                    movieContext={movieContext}
+                    proClipCount={
+                      mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
+                    }
+                  />
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveDefaults()}
+                      className="studio-btn-secondary !text-xs"
+                    >
+                      {t["studio.saveDefaults"]}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}
 
-        {/* STEP 5: Export */}
-        {step === 5 ? (
+        {/* STEP 3: Export */}
+        {step === 3 ? (
           <div className="space-y-4">
             {prepStatusBanner}
             {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
@@ -4131,6 +4248,116 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 </button>
               )}
             </div>
+
+            {/* Collapsed-by-default Advanced / Render & Burmese Lexicon drawer */}
+            <div className="studio-subcard overflow-hidden border-white/10">
+              <button
+                type="button"
+                data-testid="advanced-export-toggle"
+                aria-expanded={advancedExportOpen}
+                onClick={() => setAdvancedExportOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/75 hover:text-white"
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <IconSliders className="h-3.5 w-3.5 text-white/55" />
+                  <span>{t["studio.advancedExportToggle"]}</span>
+                  {renderOverride !== "auto" || burmeseLexicon.length > 0 ? (
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-200">
+                      {renderOverride !== "auto" ? renderOverride : ""}
+                      {renderOverride !== "auto" && burmeseLexicon.length > 0 ? " · " : ""}
+                      {burmeseLexicon.length > 0 ? `${burmeseLexicon.length} lexicon` : ""}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-[11px] text-white/45">
+                  {advancedExportOpen ? "▲" : "▼"}
+                </span>
+              </button>
+
+              {advancedExportOpen ? (
+                <div className="space-y-4 border-t border-white/10 p-4 text-xs">
+                  <label className="block space-y-1.5">
+                    <span className="font-medium text-white/75">
+                      {t["studio.renderOverrideLabel"]}
+                    </span>
+                    <select
+                      value={renderOverride}
+                      onChange={(e) => setRenderOverride(e.target.value as RenderOverrideMode)}
+                      className="studio-input !py-1.5 text-xs"
+                    >
+                      <option value="auto">{t["studio.renderOverrideAuto"]}</option>
+                      <option value="browser">{t["studio.renderOverrideBrowser"]}</option>
+                      <option value="server">{t["studio.renderOverrideServer"]}</option>
+                    </select>
+                  </label>
+
+                  <div className="space-y-2.5 border-t border-white/10 pt-3">
+                    <div>
+                      <span className="block font-medium text-white/80">
+                        {t["studio.burmeseLexiconTitle"]}
+                      </span>
+                      <p className="mt-0.5 text-[11px] text-white/55">
+                        {t["studio.burmeseLexiconHint"]}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="min-w-[130px] flex-1 space-y-1">
+                        <span className="text-white/60">{t["studio.reviewCharFrom"]}</span>
+                        <input
+                          type="text"
+                          value={lexiconFrom}
+                          onChange={(e) => setLexiconFrom(e.target.value)}
+                          placeholder="John"
+                          className="studio-input !py-1.5 text-xs"
+                        />
+                      </label>
+                      <label className="min-w-[130px] flex-1 space-y-1">
+                        <span className="text-white/60">{t["studio.reviewCharTo"]}</span>
+                        <input
+                          type="text"
+                          value={lexiconTo}
+                          onChange={(e) => setLexiconTo(e.target.value)}
+                          placeholder="ကိုဂျွန်"
+                          className="studio-input !py-1.5 text-xs"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={!lexiconFrom.trim()}
+                        onClick={handleAddLexiconRule}
+                        className="studio-btn-secondary !py-1.5 !text-xs disabled:opacity-45"
+                      >
+                        {t["studio.burmeseLexiconAddBtn"]}
+                      </button>
+                    </div>
+                    {burmeseLexicon.length === 0 ? (
+                      <p className="text-[11px] text-white/45">{t["studio.burmeseLexiconEmpty"]}</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {burmeseLexicon.map((rule, idx) => (
+                          <span
+                            key={`${rule.from}-${idx}`}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/40 px-2.5 py-0.5 text-[11px] text-white/85"
+                          >
+                            <span>
+                              {rule.from} → {rule.to || "(remove)"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveLexiconRule(idx)}
+                              className="text-white/50 hover:text-rose-300"
+                              aria-label="Remove lexicon rule"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : null}
 
@@ -4139,14 +4366,14 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           <button
             type="button"
             disabled={step === 1}
-            onClick={() => setStep((prev) => (prev > 1 ? ((prev - 1) as typeof step) : prev))}
+            onClick={() => setStep((prev) => (prev > 1 ? ((prev - 1) as StudioStep) : prev))}
             className="studio-btn-secondary !text-xs"
           >
             ← {t["common.back"]}
           </button>
           <button
             type="button"
-            disabled={step === 5 || (step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING")}
+            disabled={step === 3 || (step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING")}
             onClick={() => {
               if (
                 step === 1 &&
@@ -4154,6 +4381,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 linkUrl.trim() &&
                 preparedSource?.status !== "READY"
               ) {
+                setAdvancedSourceOpen(true);
                 setInfoText(t["studio.linkNeedDownloadFirst"]);
                 if (!linkInspect) {
                   void handleInspectLink();
@@ -4166,7 +4394,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                   void handleLookupMovieContext();
                 }
               }
-              setStep((prev) => (prev < 5 ? ((prev + 1) as typeof step) : prev));
+              setStep((prev) => (prev < 3 ? ((prev + 1) as StudioStep) : prev));
             }}
             className="studio-btn-primary !text-xs"
           >
@@ -4330,36 +4558,53 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 </label>
               </div>
 
-              {/* Character Name Replacer */}
-              <div className="studio-subcard flex flex-wrap items-end gap-2 p-3.5 text-xs">
-                <label className="min-w-[140px] flex-1 space-y-1">
-                  <span className="text-white/60">{t["studio.reviewCharFrom"]}</span>
-                  <input
-                    type="text"
-                    value={charFrom}
-                    onChange={(e) => setCharFrom(e.target.value)}
-                    placeholder="John"
-                    className="studio-input !py-1.5 text-xs"
-                  />
-                </label>
-                <label className="min-w-[140px] flex-1 space-y-1">
-                  <span className="text-white/60">{t["studio.reviewCharTo"]}</span>
-                  <input
-                    type="text"
-                    value={charTo}
-                    onChange={(e) => setCharTo(e.target.value)}
-                    placeholder="ကိုဂျွန်"
-                    className="studio-input !py-1.5 text-xs"
-                  />
-                </label>
+              {/* Collapsed-by-default Burmese Lexicon & Character Name Replacer */}
+              <div className="studio-subcard overflow-hidden border-white/10">
                 <button
                   type="button"
-                  disabled={!charFrom.trim()}
-                  onClick={handleApplyCharReplace}
-                  className="studio-btn-secondary !py-1.5 !text-xs"
+                  data-testid="review-lexicon-toggle"
+                  aria-expanded={reviewLexiconOpen}
+                  onClick={() => setReviewLexiconOpen((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/75 hover:text-white"
                 >
-                  {t["studio.reviewCharReplace"]}
+                  <span>{t["studio.reviewLexiconToggle"]}</span>
+                  <span className="text-[11px] text-white/45">
+                    {reviewLexiconOpen ? "▲" : "▼"}
+                  </span>
                 </button>
+
+                {reviewLexiconOpen ? (
+                  <div className="flex flex-wrap items-end gap-2 border-t border-white/10 p-3.5 text-xs">
+                    <label className="min-w-[140px] flex-1 space-y-1">
+                      <span className="text-white/60">{t["studio.reviewCharFrom"]}</span>
+                      <input
+                        type="text"
+                        value={charFrom}
+                        onChange={(e) => setCharFrom(e.target.value)}
+                        placeholder="John"
+                        className="studio-input !py-1.5 text-xs"
+                      />
+                    </label>
+                    <label className="min-w-[140px] flex-1 space-y-1">
+                      <span className="text-white/60">{t["studio.reviewCharTo"]}</span>
+                      <input
+                        type="text"
+                        value={charTo}
+                        onChange={(e) => setCharTo(e.target.value)}
+                        placeholder="ကိုဂျွန်"
+                        className="studio-input !py-1.5 text-xs"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!charFrom.trim()}
+                      onClick={handleApplyCharReplace}
+                      className="studio-btn-secondary !py-1.5 !text-xs"
+                    >
+                      {t["studio.reviewCharReplace"]}
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
               {/* Editable Scenes / Lines */}
