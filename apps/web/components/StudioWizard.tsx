@@ -71,6 +71,7 @@ import {
   IconAlert,
   IconCheck,
   IconDownload,
+  IconExternalLink,
   IconFilm,
   IconKey,
   IconLayers,
@@ -200,9 +201,11 @@ const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"] as const;
 export function StudioWizard({
   locale,
   initialStep = 1,
+  initialSourceTab = "file",
 }: {
   locale: Locale;
   initialStep?: StudioStep;
+  initialSourceTab?: "file" | "link";
 }) {
   const t = dictionary(locale);
   const [step, setStep] = useState<StudioStep>(initialStep);
@@ -222,7 +225,7 @@ export function StudioWizard({
   const [burmeseLexicon, setBurmeseLexicon] = useState<BurmeseLexiconRule[]>([]);
   const [lexiconFrom, setLexiconFrom] = useState("");
   const [lexiconTo, setLexiconTo] = useState("");
-  const [sourceTab, setSourceTab] = useState<"file" | "link">("file");
+  const [sourceTab, setSourceTab] = useState<"file" | "link">(initialSourceTab);
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
@@ -240,6 +243,8 @@ export function StudioWizard({
   const [linkLogs, setLinkLogs] = useState<LinkDownloadLogEntry[]>([]);
   const [linkLogsOpen, setLinkLogsOpen] = useState(true);
   const [linkLogsCopied, setLinkLogsCopied] = useState(false);
+  const [extLinkCopied, setExtLinkCopied] = useState(false);
+  const extLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [byokDrawerOpen, setByokDrawerOpen] = useState(false);
   const linkLogsViewportRef = useRef<HTMLDivElement | null>(null);
   const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
@@ -1732,6 +1737,52 @@ export function StudioWizard({
     }
   }
 
+  async function handleQuickLaunchExternalDownloader() {
+    const raw = linkUrl.trim();
+    if (!raw) return;
+    let copied = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(raw);
+        copied = true;
+      }
+    } catch {
+      // Graceful fallback when clipboard permission is denied
+    }
+    if (!copied && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = raw;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setExtLinkCopied(true);
+      if (extLinkTimerRef.current) {
+        clearTimeout(extLinkTimerRef.current);
+      }
+      extLinkTimerRef.current = setTimeout(() => {
+        setExtLinkCopied(false);
+      }, 5000);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (extLinkTimerRef.current) {
+        clearTimeout(extLinkTimerRef.current);
+      }
+    };
+  }, []);
+
   async function handleClearPreparedSource() {
     abortRef.current?.abort();
     if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
@@ -2939,22 +2990,6 @@ export function StudioWizard({
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-sky-500/35 bg-sky-500/[0.06] p-3.5 text-xs">
-                  <div className="space-y-1">
-                    <span className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-200">
-                      {t["studio.linkCloudBadge"]}
-                    </span>
-                    <p className="leading-relaxed text-white/75">{t["studio.linkCloudHint"]}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSourceTab("file")}
-                    className="studio-btn-secondary shrink-0 !border-emerald-400/40 !text-xs !text-emerald-200"
-                  >
-                    {t["studio.linkUseUploadInsteadBtn"]}
-                  </button>
-                </div>
-
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                   <label className="block flex-1 space-y-1.5 text-sm">
                     <span className="text-xs font-medium text-white/70">
@@ -3183,6 +3218,86 @@ export function StudioWizard({
                       )}
                     </div>
                   ) : null}
+                </div>
+
+                {/* Mobile / Browser Quick-Download Helper (External Downloader Quick-Launch Bar) */}
+                <div
+                  data-testid="external-downloader-bar"
+                  className="studio-subcard space-y-3 border-emerald-500/25 bg-emerald-500/[0.04] p-3.5 text-xs"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 font-semibold text-emerald-200">
+                      <IconDownload className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span>{t["studio.extDownloaderTitle"]}</span>
+                    </div>
+                    <p className="leading-relaxed text-white/70">{t["studio.extDownloaderDesc"]}</p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <a
+                      href="https://cobalt.tools/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void handleQuickLaunchExternalDownloader()}
+                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-left transition hover:border-emerald-400/45 hover:bg-emerald-500/10"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold text-white">
+                          {t["studio.extDownloaderCobalt"]}
+                        </span>
+                        <span className="block truncate text-[11px] text-white/55">
+                          {t["studio.extDownloaderCobaltHint"]}
+                        </span>
+                      </span>
+                      <IconExternalLink className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    </a>
+
+                    <a
+                      href="https://snaptik.app/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void handleQuickLaunchExternalDownloader()}
+                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-left transition hover:border-sky-400/45 hover:bg-sky-500/10"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold text-white">
+                          {t["studio.extDownloaderSnapTik"]}
+                        </span>
+                        <span className="block truncate text-[11px] text-white/55">
+                          {t["studio.extDownloaderSnapTikHint"]}
+                        </span>
+                      </span>
+                      <IconExternalLink className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                    </a>
+                  </div>
+
+                  {extLinkCopied ? (
+                    <p
+                      data-testid="external-downloader-copied"
+                      role="status"
+                      className="flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200"
+                    >
+                      <IconCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span>{t["studio.extDownloaderCopied"]}</span>
+                    </p>
+                  ) : null}
+                </div>
+
+                {/* Cloud Mode notice */}
+                <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-sky-500/35 bg-sky-500/[0.06] p-3.5 text-xs">
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-200">
+                      {t["studio.linkCloudBadge"]}
+                    </span>
+                    <p className="leading-relaxed text-white/75">{t["studio.linkCloudHint"]}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSourceTab("file")}
+                    className="studio-btn-secondary shrink-0 !border-emerald-400/40 !text-xs !text-emerald-200"
+                  >
+                    {t["studio.linkUseUploadInsteadBtn"]}
+                  </button>
                 </div>
               </div>
             )}

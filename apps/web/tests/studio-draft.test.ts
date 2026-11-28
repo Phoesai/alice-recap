@@ -13,6 +13,7 @@ import {
 import { ByokLocalDrawer } from "@/components/ByokLocalDrawer";
 import { RenderEnginePicker } from "@/components/RenderEnginePicker";
 import { StudioWizard } from "@/components/StudioWizard";
+import { dictionary } from "@/lib/i18n";
 
 const webRequire = createRequire(new URL("../package.json", import.meta.url));
 const { renderToStaticMarkup } = webRequire("react-dom/server") as typeof import("react-dom/server");
@@ -196,5 +197,52 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlByok).toContain("localStorage");
     expect(htmlByok).toContain("/plans");
     expect(htmlByok).toContain("/wallet");
+  });
+
+  it("renders the Mobile / Browser Quick-Download Helper inside Step 1 Video link tab with Cobalt/SnapTik links and EN/MY parity", () => {
+    // Hidden in default Step 1 Upload file tab
+    const htmlFileTab = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en" }));
+    expect(htmlFileTab).not.toContain('data-testid="external-downloader-bar"');
+
+    // Rendered inside Step 1 Video link tab (EN)
+    const htmlLinkEn = renderToStaticMarkup(
+      React.createElement(StudioWizard, { locale: "en", initialSourceTab: "link" }),
+    );
+    expect(htmlLinkEn).toContain('data-testid="external-downloader-bar"');
+    expect(htmlLinkEn).toContain("Mobile / Browser Quick-Download Helper");
+    expect(htmlLinkEn).toContain('href="https://cobalt.tools/"');
+    expect(htmlLinkEn).toContain('href="https://snaptik.app/"');
+    expect(htmlLinkEn).toContain('target="_blank"');
+    expect(htmlLinkEn).toContain('rel="noopener noreferrer"');
+    expect(htmlLinkEn).toContain("Open Cobalt");
+    expect(htmlLinkEn).toContain("Open SnapTik");
+
+    // Verify exact panel ordering: link-logs-box -> external-downloader-bar -> Cloud Mode notice
+    const logsIdx = htmlLinkEn.indexOf('data-testid="link-logs-box"');
+    const extBarIdx = htmlLinkEn.indexOf('data-testid="external-downloader-bar"');
+    const cloudIdx = htmlLinkEn.indexOf("Cloud Mode");
+    expect(logsIdx).toBeGreaterThan(-1);
+    expect(extBarIdx).toBeGreaterThan(logsIdx);
+    expect(cloudIdx).toBeGreaterThan(extBarIdx);
+
+    // Rendered inside Step 1 Video link tab (MY)
+    const htmlLinkMy = renderToStaticMarkup(
+      React.createElement(StudioWizard, { locale: "my", initialSourceTab: "link" }),
+    );
+    const myDict = dictionary("my");
+    const enDict = dictionary("en");
+    expect(htmlLinkMy).toContain('data-testid="external-downloader-bar"');
+    expect(htmlLinkMy).toContain(myDict["studio.extDownloaderTitle"]);
+    expect(htmlLinkMy).toContain(myDict["studio.extDownloaderCobalt"]);
+    expect(htmlLinkMy).toContain(myDict["studio.extDownloaderSnapTik"]);
+    expect(htmlLinkMy).toContain('href="https://cobalt.tools/"');
+    expect(htmlLinkMy).toContain('href="https://snaptik.app/"');
+
+    // Bilingual EN/MY keys & expected confirmation copy
+    expect(enDict["studio.extDownloaderCopied"]).toBe(
+      "Link copied — paste it in the opened tab, then upload the MP4 here",
+    );
+    expect(myDict["studio.extDownloaderCopied"]).toBeTruthy();
+    expect(myDict["studio.extDownloaderCopied"]).not.toBe(enDict["studio.extDownloaderCopied"]);
   });
 });
