@@ -6,9 +6,12 @@ import {
   DEFAULT_STUDIO_UI_STATE,
   isMissingSourceNotFound,
   migrateLegacyStudioStep,
+  normalizeRenderOverrideMode,
   sanitizeBurmeseLexiconRules,
   STUDIO_DRAFT_STORAGE_KEY,
 } from "@/lib/studio-draft";
+import { ByokLocalDrawer } from "@/components/ByokLocalDrawer";
+import { RenderEnginePicker } from "@/components/RenderEnginePicker";
 import { StudioWizard } from "@/components/StudioWizard";
 
 const webRequire = createRequire(new URL("../package.json", import.meta.url));
@@ -87,6 +90,13 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(migrateLegacyStudioStep(99)).toBe(1);
     expect(migrateLegacyStudioStep(undefined)).toBe(1);
 
+    expect(normalizeRenderOverrideMode("browser")).toBe("webcodecs");
+    expect(normalizeRenderOverrideMode("webcodecs")).toBe("webcodecs");
+    expect(normalizeRenderOverrideMode("wasm")).toBe("wasm");
+    expect(normalizeRenderOverrideMode("server")).toBe("server");
+    expect(normalizeRenderOverrideMode("auto")).toBe("auto");
+    expect(normalizeRenderOverrideMode("unknown")).toBe("auto");
+
     expect(
       sanitizeBurmeseLexiconRules([
         { from: " John ", to: " ကိုဂျွန် " },
@@ -113,14 +123,18 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlEn).not.toContain("4. Look &amp; Preview");
     expect(htmlEn).not.toContain("5. Export");
 
-    // Primary Cloud-First file dropzone is immediately visible
+    // Step 1 renders visible Upload file | Video link switcher AND primary dropzone
+    expect(htmlEn).toContain('data-testid="source-tab-file"');
+    expect(htmlEn).toContain('data-testid="source-tab-link"');
+    expect(htmlEn).toContain("Upload file");
+    expect(htmlEn).toContain("Video link");
     expect(htmlEn).toContain("Select video");
     expect(htmlEn).toContain("MP4 · MOV · MKV · WebM");
 
-    // Advanced / Link & Cookies drawer renders collapsed by default (aria-expanded="false")
+    // Advanced: Platform Cookies & Movie Vibe drawer renders collapsed by default (aria-expanded="false")
     expect(htmlEn).toContain('data-testid="advanced-source-toggle"');
     expect(htmlEn).toContain('aria-expanded="false"');
-    expect(htmlEn).toContain("Advanced / Link &amp; Cookies");
+    expect(htmlEn).toContain("Advanced: Platform Cookies &amp; Movie Vibe");
 
     // Heavy secondary controls (URL box, cookie textarea, movie title lookup, upload bandwidth toggle) stay hidden until expanded
     expect(htmlEn).not.toContain("YouTube, TikTok, Facebook, Bilibili, or RedNote link");
@@ -160,5 +174,27 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlStep3).toContain('aria-expanded="false"');
     expect(htmlStep3).not.toContain("Force server FFmpeg render");
     expect(htmlStep3).not.toContain("Burmese Lexicon / Custom Names");
+
+    // Dedicated RenderEnginePicker renders all 4 engine options cleanly
+    const htmlPicker = renderToStaticMarkup(
+      React.createElement(RenderEnginePicker, {
+        locale: "en",
+        value: "wasm",
+        onChange: () => {},
+      }),
+    );
+    expect(htmlPicker).toContain("Auto (3-Tier Ladder)");
+    expect(htmlPicker).toContain("Browser Hardware (WebCodecs)");
+    expect(htmlPicker).toContain("Browser WASM (ffmpeg.wasm)");
+    expect(htmlPicker).toContain("Server FFmpeg");
+
+    // Dedicated ByokLocalDrawer renders localStorage-only note & Credit fallback prompt cleanly
+    const htmlByok = renderToStaticMarkup(
+      React.createElement(ByokLocalDrawer, { locale: "en", open: true }),
+    );
+    expect(htmlByok).toContain("Local API Key Setup (BYOK)");
+    expect(htmlByok).toContain("localStorage");
+    expect(htmlByok).toContain("/plans");
+    expect(htmlByok).toContain("/wallet");
   });
 });

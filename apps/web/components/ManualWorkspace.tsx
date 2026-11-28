@@ -3,10 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { type Locale } from "@alice/core/i18n";
 import { DEFAULT_LOOK, type Look } from "@alice/core/look";
+import {
+  readLocalByokKeys,
+  hasLocalGeminiKey,
+  type LocalByokKeys,
+} from "@/lib/byok-local";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { getLocalVideoFileForJob, hasLocalVideoFileForJob } from "@/lib/local-video-store";
 import { runRenderLadder } from "@/lib/render/ladder";
+import { ByokLocalDrawer } from "./ByokLocalDrawer";
 import { IconCheck, IconDownload, IconKey, IconSparkles } from "./Icons";
 
 type QuoteRes = {
@@ -73,6 +79,8 @@ export function ManualWorkspace({
   const [wantsRenderVideo, setWantsRenderVideo] = useState<boolean>(false);
   const [promptText, setPromptText] = useState<string | null>(null);
   const [rawJson, setRawJson] = useState("");
+  const [localByokKeys, setLocalByokKeys] = useState<LocalByokKeys>(() => readLocalByokKeys());
+  const [byokDrawerOpen, setByokDrawerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
@@ -243,13 +251,18 @@ export function ManualWorkspace({
   async function handleRunSavedKey(jobId: string) {
     setErrorText(null);
     setInfoText(null);
+    const currentKeys = readLocalByokKeys();
+    setLocalByokKeys(currentKeys);
     setBusy(true);
+    const useLocal = hasLocalGeminiKey(currentKeys);
     const res = await apiFetch<{ job: ManualJobItem; async?: boolean }>(
       `/api/jobs/${encodeURIComponent(jobId)}/manual/translate-with-key`,
       {
         method: "POST",
         body: JSON.stringify({
-          runWithSavedKey: true,
+          runWithSavedKey: !useLocal,
+          runWithLocalKey: useLocal,
+          localByokKeys: useLocal ? currentKeys : undefined,
           lang: targetLang,
           voiceId: selectedVoiceId,
           renderVideo: wantsRenderVideo,
@@ -259,6 +272,9 @@ export function ManualWorkspace({
     );
     setBusy(false);
     if (!res.ok) {
+      if (res.error.code === "GEMINI_KEY_NEEDED") {
+        setByokDrawerOpen(true);
+      }
       setErrorText(errMsg(res.error.code, res.error.error));
       return;
     }
@@ -373,6 +389,14 @@ export function ManualWorkspace({
           </a>
         </div>
       </div>
+
+      {/* Local BYOK Key Drawer */}
+      <ByokLocalDrawer
+        locale={locale}
+        open={byokDrawerOpen}
+        onToggle={() => setByokDrawerOpen((v) => !v)}
+        onKeysChange={setLocalByokKeys}
+      />
 
       {/* Step-by-step Manual Mode Guide */}
       <section className="studio-card border-emerald-500/30 bg-emerald-500/[0.04] p-5">
@@ -593,7 +617,9 @@ export function ManualWorkspace({
                       className="studio-btn-primary !px-3 !py-1 !text-xs"
                     >
                       <IconSparkles className="h-3.5 w-3.5" />
-                      {t["manual.runWithKey"]}
+                      {hasLocalGeminiKey(localByokKeys)
+                        ? t["manual.byokRunWithLocalKey"]
+                        : t["manual.runWithKey"]}
                     </button>
                   </div>
                 </div>

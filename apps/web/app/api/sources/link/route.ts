@@ -3,11 +3,13 @@ import { z } from "zod";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError, toApiErrorBody } from "@alice/core/errors";
 import {
+  canonicalizeMediaUrl,
   isAllowedSourceUrl,
   sanitizeDiagnosticText,
   type LinkDownloadLogEntry,
 } from "@alice/core/upload";
 import {
+  detectLinkPlatform,
   probeLinkMeta,
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
@@ -69,28 +71,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Precedence: (1) one-off request cookie, (2) user DB/session cookie for platform, (3) server *_COOKIES_B64 env
     const inlineCookies = (parsed.data.cookieText ?? parsed.data.cookiesText)?.trim() || null;
-    const dbCookies = inlineCookies
-      ? null
-      : await readUserSourceCookies(ctx.user.id, url).catch(() => null);
-    const effectiveCookies =
-      inlineCookies ?? dbCookies ?? resolvePlatformEnvCookies(url).cookiesText;
-
+    const canonicalUrl = canonicalizeMediaUrl(url);
     const e = env();
-    const resolvedUrl = await resolveShortMediaUrl(url, {
-      cookiesText: effectiveCookies,
-      aiMock: e.AI_MOCK,
-      onLog: pushLog,
-    });
 
     if (action === "inspect") {
+      const dbCookies = inlineCookies
+        ? null
+        : await readUserSourceCookies(ctx.user.id, canonicalUrl).catch(() => null);
+      const effectiveCookies =
+        inlineCookies ?? dbCookies ?? resolvePlatformEnvCookies(canonicalUrl).cookiesText;
+
+      const inspectSignal = AbortSignal.timeout(8_000);
+      const resolvedUrl = await resolveShortMediaUrl(canonicalUrl, {
+        cookiesText: effectiveCookies,
+        aiMock: e.AI_MOCK,
+        signal: inspectSignal,
+        onLog: pushLog,
+      }).catch(() => canonicalUrl);
+
       const meta = await probeLinkMeta({
         url: resolvedUrl,
         cookiesText: effectiveCookies,
         aiMock: e.AI_MOCK,
+        signal: inspectSignal,
         onLog: pushLog,
-      });
+      }).catch(() => ({
+        platform: detectLinkPlatform(resolvedUrl),
+        title: null,
+        durationSeconds: null,
+      }));
+
       return NextResponse.json(
         {
           url: resolvedUrl,
@@ -105,23 +116,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Immediate non-blocking download initiation (<150ms):
+    // Short-link expansion, DB cookie resolution, metadata probing & yt-dlp/fallbacks
+    // all run asynchronously in background inside startLinkSourceDownload.
     const maxLenMin = isUnlimitedAdmin(ctx.user)
       ? Math.max(ctx.wallet.maxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
       : ctx.wallet.maxLenMin;
     const record = await startLinkSourceDownload({
       userId: ctx.user.id,
-      url: resolvedUrl,
+      url: canonicalUrl,
       maxLenMin,
       cookiesText: inlineCookies,
-      dbCookiesText: dbCookies,
       aiMock: e.AI_MOCK,
-      initialLogs: logs,
     });
+    const initialLogs = record.logs ?? [
+      {
+        ts: new Date().toISOString(),
+        level: "info" as const,
+        step: "init",
+        detail: "Queued extraction...",
+      },
+    ];
 
     return NextResponse.json(
       {
+        sourceId: record.sourceId,
+        status: "downloading",
         resolvedUrl: record.url,
-        logs: record.logs ?? logs,
+        logs: initialLogs,
         source: {
           sourceId: record.sourceId,
           status: record.status,
@@ -135,7 +157,7 @@ export async function POST(request: NextRequest) {
           errorCode: record.errorCode,
           errorReason: record.errorReason ?? null,
           errorMessage: record.errorMessage,
-          logs: record.logs ?? logs,
+          logs: initialLogs,
         },
       },
       { status: 202, headers: { "Cache-Control": "no-store" } },

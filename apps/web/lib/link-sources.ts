@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ApiError } from "@alice/core/errors";
 import {
+  canonicalizeMediaUrl,
   detectMediaFormat,
   isAllowedSourceUrl,
   sanitizeDiagnosticText,
@@ -23,7 +24,12 @@ import { resolveSafeStoragePath, storage } from "@/lib/storage";
 export const LINK_SOURCE_ID_RE = /^src_[A-Za-z0-9_-]{8,64}$/;
 const SAFE_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-export type LinkSourceStatus = "UPLOADING" | "DOWNLOADING" | "READY" | "FAILED";
+export type LinkSourceStatus =
+  | "UPLOADING"
+  | "DOWNLOADING"
+  | "READY"
+  | "FAILED"
+  | "CANCELLED";
 
 export type LinkSourceRecord = {
   sourceId: string;
@@ -50,6 +56,10 @@ export type LinkSourceRecord = {
 };
 
 const activeDownloadsByUser = new Map<string, number>();
+const activeLinkControllers = new Map<
+  string,
+  { userId: string; controller: AbortController; markCancelled: () => void }
+>();
 const sourceWriteTail = new Map<string, Promise<unknown>>();
 
 function withSourceWriteLock<T>(sourceId: string, fn: () => Promise<T>): Promise<T> {
@@ -173,6 +183,12 @@ export async function deleteLinkSource(userId: string, sourceId: string): Promis
   assertValidSourceId(sourceId);
   if (!SAFE_USER_ID_RE.test(userId)) {
     throw new ApiError("AUTH_REQUIRED", "Invalid user context.");
+  }
+  const active = activeLinkControllers.get(sourceId);
+  if (active && active.userId === userId) {
+    active.markCancelled();
+    active.controller.abort();
+    activeLinkControllers.delete(sourceId);
   }
   await Promise.all([
     storage.removePrefix(path.posix.join("sources", userId, `${sourceId}.`)).catch(() => 0),
@@ -522,13 +538,9 @@ export async function startLinkSourceDownload(opts: {
   const sourceId = `src_${randomToken(10)}`;
   const { metaRel, mediaRel, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
   const now = new Date().toISOString();
+  const canonicalInputUrl = canonicalizeMediaUrl(opts.url);
+  const initialPlatform = detectLinkPlatform(canonicalInputUrl);
   const requestCookies = opts.cookiesText?.trim() || null;
-  const dbCookies = requestCookies
-    ? null
-    : opts.dbCookiesText?.trim() ||
-      (await readUserSourceCookies(opts.userId, opts.url).catch(() => null));
-  const resolvedCookies =
-    requestCookies ?? dbCookies ?? resolvePlatformEnvCookies(opts.url).cookiesText;
 
   const liveLogs: LinkDownloadLogEntry[] = (opts.initialLogs ?? []).slice(-80).map((entry) => ({
     ts: entry.ts || now,
@@ -549,19 +561,12 @@ export async function startLinkSourceDownload(opts: {
     }
   };
 
-  const resolvedUrl = await resolveShortMediaUrl(opts.url, {
-    cookiesText: resolvedCookies,
-    aiMock: opts.aiMock,
-    onLog: pushLogEntry,
-  });
-  const platform = detectLinkPlatform(resolvedUrl);
-
   if (liveLogs.length === 0) {
     pushLogEntry({
       ts: now,
       level: "info",
       step: "init",
-      detail: `Queued ${platform} extraction (${new URL(resolvedUrl).hostname})...`,
+      detail: "Queued extraction...",
     });
   }
 
@@ -570,8 +575,8 @@ export async function startLinkSourceDownload(opts: {
     userId: opts.userId,
     kind: "LINK",
     sourceKind: "VIDEO",
-    url: resolvedUrl,
-    platform,
+    url: canonicalInputUrl,
+    platform: initialPlatform,
     title: null,
     status: "DOWNLOADING",
     durationSeconds: null,
@@ -592,12 +597,24 @@ export async function startLinkSourceDownload(opts: {
   await writeMeta(metaRel, initial);
   activeDownloadsByUser.set(opts.userId, currentActive + 1);
 
+  const controller = new AbortController();
+  let cancelledByUser = false;
+  activeLinkControllers.set(sourceId, {
+    userId: opts.userId,
+    controller,
+    markCancelled: () => {
+      cancelledByUser = true;
+    },
+  });
+
   const runDownload = async () => {
     let settled = false;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const isR2 = storage.driver === "r2";
     const work = isR2 ? await createScopedTempDir("alice-link-dl-") : null;
     const dlOutAbs = work ? path.join(work.dir, `${sourceId}.mp4`) : mediaAbs;
+    let currentUrl = canonicalInputUrl;
+    let currentPlatform = initialPlatform;
 
     const flushLogsSnapshot = async () => {
       await withSourceWriteLock(sourceId, async () => {
@@ -606,6 +623,8 @@ export async function startLinkSourceDownload(opts: {
         if (current.status !== "DOWNLOADING") return;
         await writeMeta(metaRel, {
           ...current,
+          url: currentUrl,
+          platform: currentPlatform,
           logs: [...liveLogs],
           updatedAt: new Date().toISOString(),
         });
@@ -625,13 +644,46 @@ export async function startLinkSourceDownload(opts: {
         flushTimer = setTimeout(() => {
           flushTimer = null;
           void flushLogsSnapshot().catch(() => {});
-        }, 180);
+        }, 150);
       }
     };
 
     try {
+      const dbCookies = requestCookies
+        ? null
+        : opts.dbCookiesText?.trim() ||
+          (await readUserSourceCookies(opts.userId, canonicalInputUrl).catch(() => null));
+      const initialCookies =
+        requestCookies ?? dbCookies ?? resolvePlatformEnvCookies(canonicalInputUrl).cookiesText;
+
+      if (controller.signal.aborted || cancelledByUser) {
+        throw new DOMException("Cancelled", "AbortError");
+      }
+
+      const resolvedUrl = await resolveShortMediaUrl(canonicalInputUrl, {
+        cookiesText: initialCookies,
+        aiMock: opts.aiMock,
+        signal: controller.signal,
+        onLog: onLiveLog,
+      });
+      currentUrl = resolvedUrl;
+      currentPlatform = detectLinkPlatform(resolvedUrl);
+
+      if (resolvedUrl !== canonicalInputUrl) {
+        onLiveLog({
+          ts: new Date().toISOString(),
+          level: "info",
+          step: "redirect",
+          detail: `Resolved ${currentPlatform} URL (${new URL(resolvedUrl).hostname}).`,
+        });
+      }
+
+      if (controller.signal.aborted || cancelledByUser) {
+        throw new DOMException("Cancelled", "AbortError");
+      }
+
       const resolvedDbCookies =
-        requestCookies || resolvedUrl === opts.url
+        requestCookies || resolvedUrl === canonicalInputUrl
           ? dbCookies
           : await readUserSourceCookies(opts.userId, resolvedUrl).catch(() => dbCookies);
       const effectiveProbeCookies =
@@ -644,9 +696,10 @@ export async function startLinkSourceDownload(opts: {
           url: resolvedUrl,
           cookiesText: effectiveProbeCookies,
           aiMock: opts.aiMock,
+          signal: controller.signal,
           onLog: onLiveLog,
         }).catch(() => ({
-          platform,
+          platform: currentPlatform,
           title: null,
           durationSeconds: null,
         })),
@@ -658,9 +711,14 @@ export async function startLinkSourceDownload(opts: {
           cookiesText: requestCookies,
           dbCookiesText: resolvedDbCookies,
           aiMock: opts.aiMock,
+          signal: controller.signal,
           onLog: onLiveLog,
         }),
       ]);
+
+      if (controller.signal.aborted || cancelledByUser) {
+        throw new DOMException("Cancelled", "AbortError");
+      }
 
       const stat = await fs.stat(dlOutAbs);
       if (work) {
@@ -683,6 +741,8 @@ export async function startLinkSourceDownload(opts: {
       await withSourceWriteLock(sourceId, async () => {
         const completed: LinkSourceRecord = {
           ...initial,
+          url: resolvedUrl,
+          platform: currentPlatform,
           title: metaInfo.title ?? null,
           status: "READY",
           durationSeconds: probeResult.durationSeconds,
@@ -704,9 +764,46 @@ export async function startLinkSourceDownload(opts: {
         flushTimer = null;
       }
       await fs.rm(dlOutAbs, { force: true }).catch(() => {});
+      await fs.rm(`${dlOutAbs}.part`, { force: true }).catch(() => {});
       if (work) {
         await storage.remove(mediaRel).catch(() => {});
       }
+
+      const isCancelled =
+        cancelledByUser ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError") ||
+        (err instanceof ApiError && err.code === "JOB_CANCELLED");
+
+      if (isCancelled) {
+        if (!liveLogs.some((l) => l.step === "cancel")) {
+          pushLogEntry({
+            ts: new Date().toISOString(),
+            level: "warn",
+            step: "cancel",
+            detail: "Download cancelled by user.",
+          });
+        }
+        await withSourceWriteLock(sourceId, async () => {
+          const existing = await readLinkSource(opts.userId, sourceId).catch(() => null);
+          if (!existing) return;
+          const cancelled: LinkSourceRecord = {
+            ...existing,
+            url: currentUrl,
+            platform: currentPlatform,
+            status: "CANCELLED",
+            errorCode: "JOB_CANCELLED",
+            errorReason: "CANCELLED",
+            errorMessage: "Link download cancelled.",
+            logs: [...liveLogs],
+            updatedAt: new Date().toISOString(),
+          };
+          await writeMeta(metaRel, cancelled).catch(() => {});
+        });
+        return;
+      }
+
       const apiErr = err instanceof ApiError ? err : null;
       const reason =
         typeof (apiErr?.details as { reason?: unknown } | undefined)?.reason === "string"
@@ -725,6 +822,8 @@ export async function startLinkSourceDownload(opts: {
       await withSourceWriteLock(sourceId, async () => {
         const failed: LinkSourceRecord = {
           ...initial,
+          url: currentUrl,
+          platform: currentPlatform,
           status: "FAILED",
           errorCode: apiErr?.code ?? "LINK_UNREACHABLE",
           errorReason: reason,
@@ -735,6 +834,7 @@ export async function startLinkSourceDownload(opts: {
         await writeMeta(metaRel, failed).catch(() => {});
       });
     } finally {
+      activeLinkControllers.delete(sourceId);
       await work?.cleanup();
       if (flushTimer) {
         clearTimeout(flushTimer);
@@ -752,4 +852,53 @@ export async function startLinkSourceDownload(opts: {
   });
 
   return initial;
+}
+
+export async function cancelLinkSourceDownload(
+  userId: string,
+  sourceId: string,
+): Promise<LinkSourceRecord> {
+  const current = await readLinkSource(userId, sourceId);
+  const { metaRel, mediaRel, mediaAbs } = sourceRelPaths(userId, sourceId);
+
+  const active = activeLinkControllers.get(sourceId);
+  if (active && active.userId === userId) {
+    active.markCancelled();
+    active.controller.abort();
+  }
+
+  await fs.rm(mediaAbs, { force: true }).catch(() => {});
+  await fs.rm(`${mediaAbs}.part`, { force: true }).catch(() => {});
+  await storage.remove(mediaRel).catch(() => {});
+
+  if (current.status === "READY" || current.status === "FAILED" || current.status === "CANCELLED") {
+    return current;
+  }
+
+  return withSourceWriteLock(sourceId, async () => {
+    const latest = await readLinkSource(userId, sourceId).catch(() => current);
+    if (latest.status === "READY" || latest.status === "FAILED" || latest.status === "CANCELLED") {
+      return latest;
+    }
+    const nextLogs: LinkDownloadLogEntry[] = [
+      ...(latest.logs ?? []),
+      {
+        ts: new Date().toISOString(),
+        level: "warn",
+        step: "cancel",
+        detail: "Download cancelled by user.",
+      },
+    ];
+    const updated: LinkSourceRecord = {
+      ...latest,
+      status: "CANCELLED",
+      errorCode: "JOB_CANCELLED",
+      errorReason: "CANCELLED",
+      errorMessage: "Link download cancelled.",
+      logs: nextLogs,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeMeta(metaRel, updated);
+    return updated;
+  });
 }

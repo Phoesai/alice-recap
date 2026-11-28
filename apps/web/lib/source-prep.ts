@@ -19,7 +19,7 @@ import {
 import { prisma } from "@alice/db";
 import { defaultMediaTools, type JobScriptData } from "@alice/pipeline";
 import { env } from "@/lib/env";
-import { getDecryptedUserKeys } from "@/lib/keys";
+import { getDecryptedUserKeys, type UserApiKeys } from "@/lib/keys";
 import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
 import {
   createScopedTempDir,
@@ -241,6 +241,7 @@ export async function startSourcePrep(opts: {
   lang: "my" | "en";
   movieTitle?: string;
   forceRetry?: boolean;
+  ephemeralKeys?: UserApiKeys;
 }): Promise<SourcePrepManifest> {
   const dedupeKey = `${opts.userId}:${opts.sourceId}:${opts.mode}:${opts.lang}`;
   if (!opts.forceRetry) {
@@ -270,6 +271,7 @@ async function startSourcePrepInner(opts: {
   lang: "my" | "en";
   movieTitle?: string;
   forceRetry?: boolean;
+  ephemeralKeys?: UserApiKeys;
 }): Promise<SourcePrepManifest> {
   const source = await readLinkSource(opts.userId, opts.sourceId);
   if (source.status !== "READY") {
@@ -297,7 +299,11 @@ async function startSourcePrepInner(opts: {
   }
 
   const cfg = env();
-  const userKeys = opts.mode === "MANUAL" ? await getDecryptedUserKeys(opts.userId) : undefined;
+  const dbKeys = opts.mode === "MANUAL" ? await getDecryptedUserKeys(opts.userId) : undefined;
+  const userKeys =
+    opts.mode === "MANUAL"
+      ? { ...(dbKeys ?? {}), ...(opts.ephemeralKeys ?? {}) }
+      : undefined;
   const hasByokKeys = Boolean(
     userKeys?.groq || userKeys?.assemblyai || userKeys?.gemini || userKeys?.openrouter,
   );

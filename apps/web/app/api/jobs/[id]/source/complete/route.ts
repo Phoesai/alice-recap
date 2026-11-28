@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
+import { registerEphemeralJobKeys } from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
+import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
 import { toPublicJob } from "@/lib/jobs";
@@ -12,6 +14,7 @@ import { storage } from "@/lib/storage";
 const completeSchema = z.object({
   size: z.number().int().positive(),
   sha256: z.string().trim().max(128).optional(),
+  localByokKeys: localByokKeysSchema.optional(),
 });
 
 export async function POST(
@@ -83,6 +86,11 @@ export async function POST(
 
       return next;
     });
+
+    if (updated.mode === "MANUAL" && body.localByokKeys) {
+      const ephemeral = toEphemeralUserKeys(body.localByokKeys);
+      if (ephemeral) registerEphemeralJobKeys(job.id, ephemeral);
+    }
 
     await enqueuePipelineStart(job.id, "probe");
 

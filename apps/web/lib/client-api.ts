@@ -37,28 +37,52 @@ export async function apiFetch<T>(
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
 
-  if (method !== "GET" && method !== "HEAD") {
-    const csrf = await ensureCsrfToken();
-    if (csrf) headers.set(CSRF_HEADER, csrf);
-    if (init.body && !headers.has("Content-Type") && typeof init.body === "string") {
-      headers.set("Content-Type", "application/json");
+  try {
+    if (method !== "GET" && method !== "HEAD") {
+      const csrf = await ensureCsrfToken();
+      if (csrf) headers.set(CSRF_HEADER, csrf);
+      if (init.body && !headers.has("Content-Type") && typeof init.body === "string") {
+        headers.set("Content-Type", "application/json");
+      }
     }
-  }
 
-  const res = await fetch(path, { ...init, headers, cache: "no-store" });
-  const json = (await res.json().catch(() => ({}))) as T & Partial<ApiErrorPayload>;
+    const res = await fetch(path, { ...init, headers, cache: "no-store" });
+    const json = (await res.json().catch(() => ({}))) as T & Partial<ApiErrorPayload>;
 
-  if (!res.ok) {
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: {
+          error: json.error ?? "Request failed",
+          code: json.code ?? "INTERNAL",
+          details: json.details,
+          ...(Array.isArray(json.logs) ? { logs: json.logs } : {}),
+        },
+      };
+    }
+    return { ok: true, data: json as T };
+  } catch (err) {
+    if (
+      (err instanceof DOMException && err.name === "AbortError") ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      return {
+        ok: false,
+        status: 499,
+        error: {
+          error: "Request cancelled.",
+          code: "ABORTED",
+        },
+      };
+    }
     return {
       ok: false,
-      status: res.status,
+      status: 0,
       error: {
-        error: json.error ?? "Request failed",
-        code: json.code ?? "INTERNAL",
-        details: json.details,
-        ...(Array.isArray(json.logs) ? { logs: json.logs } : {}),
+        error: err instanceof Error ? err.message : "Network connection lost.",
+        code: "NETWORK_ERROR",
       },
     };
   }
-  return { ok: true, data: json as T };
 }

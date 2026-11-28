@@ -35,7 +35,10 @@ function toPublicSource(s: LinkSourceRecord) {
     uploadedRanges: s.uploadedRanges ?? [],
     format: s.format,
     errorCode: s.errorCode,
+    errorReason: s.errorReason ?? null,
     errorMessage: s.errorMessage,
+    logs: s.logs ?? [],
+    createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   };
 }

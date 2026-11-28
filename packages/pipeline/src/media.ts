@@ -2133,10 +2133,26 @@ export async function tryTikTokFallbackDownload(opts: {
 
         if (typeof rawCandidate === "string" && rawCandidate.trim()) {
           candidateStreamUrl = new URL(rawCandidate.trim(), rawApiBase).toString();
+          emitDownloadLog(opts.onLog, "ok", "tiktok-fallback", "TikTok fallback resolver returned media stream URL.");
+        } else {
+          emitDownloadLog(opts.onLog, "warn", "tiktok-fallback", "TikTok fallback resolver returned no stream URL; trying HTML rehydration...");
         }
+      } else {
+        emitDownloadLog(
+          opts.onLog,
+          "warn",
+          "tiktok-fallback",
+          `TikTok fallback resolver returned HTTP ${apiRes.status}; trying HTML rehydration...`,
+        );
       }
     } catch (err) {
       if (opts.signal?.aborted) throw err;
+      emitDownloadLog(
+        opts.onLog,
+        "warn",
+        "tiktok-fallback",
+        `TikTok fallback resolver failed (${err instanceof Error ? sanitizeDiagnosticText(err.message) : "timeout"}); trying HTML rehydration...`,
+      );
     }
   }
 
@@ -2187,12 +2203,19 @@ export async function tryTikTokFallbackDownload(opts: {
           const extracted = extractTikTokStreamFromRehydrationHtml(html);
           if (extracted) {
             candidateStreamUrl = extracted;
+            emitDownloadLog(opts.onLog, "ok", "tiktok-fallback", "Extracted TikTok stream URL from HTML rehydration.");
           }
         }
         break;
       }
     } catch (err) {
       if (opts.signal?.aborted) throw err;
+      emitDownloadLog(
+        opts.onLog,
+        "warn",
+        "tiktok-fallback",
+        `TikTok HTML rehydration failed (${err instanceof Error ? sanitizeDiagnosticText(err.message) : "timeout"}).`,
+      );
     }
   }
 
@@ -2654,6 +2677,7 @@ export const defaultMediaTools: MediaTools = {
         emitDownloadLog(onLog, "info", "proxy", `Using configured platform proxy (${sanitizeDiagnosticText(effectiveProxyUrl)}).`);
       }
 
+      if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
       const platform = detectLinkPlatform(effectiveUrl);
 
       const ytResult = await executeYtDlpWithCookieFallback({
@@ -2671,6 +2695,7 @@ export const defaultMediaTools: MediaTools = {
 
       // TikTok datacenter-IP bypass fallback (tikwm / configurable TIKTOK_FALLBACK_API_URL / mobile page rehydration + Range resume)
       if (!downloaded && platform === "TikTok") {
+        if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
         downloaded = await tryTikTokFallbackDownload({
           url: effectiveUrl,
           outAbsPath,
@@ -2688,6 +2713,7 @@ export const defaultMediaTools: MediaTools = {
 
       // RedNote (Xiaohongshu) server-side HTML/JSON __INITIAL_STATE__ rehydration fallback
       if (!downloaded && platform === "RedNote") {
+        if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
         downloaded = await tryRedNoteFallbackDownload({
           url: effectiveUrl,
           outAbsPath,
@@ -2705,11 +2731,14 @@ export const defaultMediaTools: MediaTools = {
 
       // Step 5 optional Cobalt API fallback when datacenter IP is bot-checked by YouTube/TikTok/FB
       if (!downloaded && process.env.COBALT_API_URL?.trim()) {
+        if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
         try {
           const cobaltBase = process.env.COBALT_API_URL.trim().replace(/\/$/, "");
           if (isSafeExternalHttpUrl(cobaltBase)) {
             emitDownloadLog(onLog, "info", "cobalt", `Trying Cobalt API fallback (${new URL(cobaltBase).hostname})...`);
             await assertSafeResolvedHostname(cobaltBase);
+            const cobaltAbort = AbortSignal.timeout(45_000);
+            const cobaltSignal = signal ? AbortSignal.any([signal, cobaltAbort]) : cobaltAbort;
             const cRes = await fetch(cobaltBase, {
               method: "POST",
               headers: {
@@ -2721,7 +2750,7 @@ export const defaultMediaTools: MediaTools = {
                 videoQuality: "1080",
                 downloadMode: includeVideo ? "auto" : "audio",
               }),
-              signal: AbortSignal.timeout(45_000),
+              signal: cobaltSignal,
             });
             if (cRes.ok) {
               const cData = (await cRes.json()) as { status?: string; url?: string };
@@ -3190,11 +3219,13 @@ export async function probeLinkMeta(opts: {
   url: string;
   cookiesText?: string | null;
   aiMock?: boolean;
+  signal?: AbortSignal;
   onLog?: (entry: LinkDownloadLogEntry) => void;
 }): Promise<LinkMeta> {
   const effectiveUrl = await resolveShortMediaUrl(opts.url, {
     cookiesText: opts.cookiesText,
     aiMock: opts.aiMock,
+    signal: opts.signal,
     onLog: opts.onLog,
   }).catch(() => opts.url);
   const platform = detectLinkPlatform(effectiveUrl);

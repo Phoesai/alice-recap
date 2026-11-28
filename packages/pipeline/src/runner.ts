@@ -117,6 +117,55 @@ export function isNonRetryableError(err: unknown): boolean {
 const activeControllers = new Map<string, AbortController>();
 const recoveryLocks = new Set<string>();
 
+export type EphemeralUserKeys = {
+  groq?: string;
+  assemblyai?: string;
+  gemini?: string;
+  openrouter?: string;
+};
+
+const EPHEMERAL_KEYS_TTL_MS = 60 * 60 * 1000;
+const ephemeralJobKeys = new Map<
+  string,
+  { keys: EphemeralUserKeys; expiresAt: number }
+>();
+
+/**
+ * Registers browser-local BYOK keys strictly in process memory for a single
+ * job execution (never written to the database or storage).
+ */
+export function registerEphemeralJobKeys(
+  jobId: string,
+  keys?: EphemeralUserKeys | null,
+): void {
+  if (!keys) return;
+  const cleaned: EphemeralUserKeys = {
+    ...(keys.groq?.trim() ? { groq: keys.groq.trim() } : {}),
+    ...(keys.assemblyai?.trim() ? { assemblyai: keys.assemblyai.trim() } : {}),
+    ...(keys.gemini?.trim() ? { gemini: keys.gemini.trim() } : {}),
+    ...(keys.openrouter?.trim() ? { openrouter: keys.openrouter.trim() } : {}),
+  };
+  if (Object.keys(cleaned).length === 0) return;
+  ephemeralJobKeys.set(jobId, {
+    keys: cleaned,
+    expiresAt: Date.now() + EPHEMERAL_KEYS_TTL_MS,
+  });
+}
+
+export function getEphemeralJobKeys(jobId: string): EphemeralUserKeys | undefined {
+  const entry = ephemeralJobKeys.get(jobId);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    ephemeralJobKeys.delete(jobId);
+    return undefined;
+  }
+  return entry.keys;
+}
+
+export function clearEphemeralJobKeys(jobId: string): void {
+  ephemeralJobKeys.delete(jobId);
+}
+
 export const STALLED_JOB_THRESHOLD_MS = 45_000;
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 
@@ -166,6 +215,160 @@ export function resolveResumeStageFromJob(
     default:
       return "probe";
   }
+}
+
+export type CheckpointResumePlan = {
+  startStage: PipelineStage;
+  completedCheckpoints: string[];
+  awaitingTranslation?: boolean;
+  awaitingReview?: boolean;
+};
+
+/**
+ * Inspects saved disk/storage & JSON checkpoints on a job (`sourcePath`,
+ * `wavPath`, `sttSegments`, `translatedSegments`, `recapScript`, `dubbingCues`,
+ * `ttsAudioPath`, `captions.ass`) and selects the exact stage to resume from
+ * without re-running already completed stages.
+ */
+export async function resolveCheckpointResumeStage(
+  job: {
+    id: string;
+    mode: string;
+    status: string;
+    stage?: string | null;
+    sourceKind?: string | null;
+    sourcePath?: string | null;
+    sourceSeconds?: number | null;
+    srtPath?: string | null;
+    postKitPath?: string | null;
+    voiceId?: string | null;
+    script?: unknown;
+  },
+  store: typeof defaultStorage = defaultStorage,
+): Promise<CheckpointResumePlan> {
+  const completed: string[] = [];
+  const script = (job.script as JobScriptData | null) ?? {};
+
+  const sourceRel = job.sourcePath ?? `jobs/${job.id}/source.bin`;
+  const sourceStat = job.sourcePath ? await store.stat(sourceRel).catch(() => null) : null;
+  if (!sourceStat || sourceStat.size <= 0) {
+    return { startStage: "probe", completedCheckpoints: completed };
+  }
+  completed.push("sourcePath");
+
+  const wavStat = await store.stat(`jobs/${job.id}/audio.wav`).catch(() => null);
+  if (!wavStat || wavStat.size <= 0) {
+    return { startStage: "extract", completedCheckpoints: completed };
+  }
+  completed.push("wavPath");
+
+  const segments = Array.isArray(script.segments) ? script.segments : [];
+  const sourceSegments = Array.isArray(script.sourceSegments) ? script.sourceSegments : [];
+  const hasStt = sourceSegments.length > 0 || segments.length > 0;
+  if (!hasStt) {
+    return { startStage: "transcribe", completedCheckpoints: completed };
+  }
+  completed.push("sttSegments");
+
+  const hasTranslations = segments.some((s) => Boolean(s.translated?.trim()));
+  if (hasTranslations) {
+    completed.push("translatedSegments");
+  }
+
+  if (job.mode === "MANUAL") {
+    if (!hasTranslations) {
+      return {
+        startStage: "transcribe",
+        completedCheckpoints: completed,
+        awaitingTranslation: true,
+      };
+    }
+    const assStat = await store.stat(`jobs/${job.id}/captions.ass`).catch(() => null);
+    const srtStat = job.srtPath ? await store.stat(job.srtPath).catch(() => null) : null;
+    const postStat = job.postKitPath ? await store.stat(job.postKitPath).catch(() => null) : null;
+    const narStat = await store.stat(`jobs/${job.id}/narration.wav`).catch(() => null);
+    if (narStat && narStat.size > 0) completed.push("ttsAudioPath");
+    if (assStat && assStat.size > 0 && srtStat && srtStat.size > 0 && postStat && postStat.size > 0) {
+      completed.push("captions");
+      return { startStage: "render", completedCheckpoints: completed };
+    }
+    return { startStage: "captions", completedCheckpoints: completed };
+  }
+
+  if (job.mode === "SUBTITLE") {
+    if (!hasTranslations) {
+      return { startStage: "translate", completedCheckpoints: completed };
+    }
+    const assStat = await store.stat(`jobs/${job.id}/captions.ass`).catch(() => null);
+    const srtStat = job.srtPath ? await store.stat(job.srtPath).catch(() => null) : null;
+    const postStat = job.postKitPath ? await store.stat(job.postKitPath).catch(() => null) : null;
+    if (assStat && assStat.size > 0 && srtStat && srtStat.size > 0 && postStat && postStat.size > 0) {
+      completed.push("captions");
+      return { startStage: "render", completedCheckpoints: completed };
+    }
+    return { startStage: "captions", completedCheckpoints: completed };
+  }
+
+  if (job.mode === "DUBBING") {
+    const hasDubbingCues = Array.isArray(script.dubbingCues) && script.dubbingCues.length > 0;
+    if (!hasDubbingCues) {
+      return { startStage: "recap-script", completedCheckpoints: completed };
+    }
+    completed.push("dubbingCues");
+
+    const narStat = await store.stat(`jobs/${job.id}/narration.wav`).catch(() => null);
+    if (!narStat || narStat.size <= 0) {
+      return { startStage: "tts", completedCheckpoints: completed };
+    }
+    completed.push("ttsAudioPath");
+
+    const assStat = await store.stat(`jobs/${job.id}/captions.ass`).catch(() => null);
+    const srtStat = job.srtPath ? await store.stat(job.srtPath).catch(() => null) : null;
+    const postStat = job.postKitPath ? await store.stat(job.postKitPath).catch(() => null) : null;
+    if (assStat && assStat.size > 0 && srtStat && srtStat.size > 0 && postStat && postStat.size > 0) {
+      completed.push("captions");
+      return { startStage: "render", completedCheckpoints: completed };
+    }
+    return { startStage: "captions", completedCheckpoints: completed };
+  }
+
+  // AI & PRO modes
+  const hasRecap = Boolean(script.recap?.keep && script.recap.keep.length > 0);
+  if (hasRecap) {
+    completed.push("recapScript");
+  }
+
+  if (!hasRecap) {
+    if (job.mode === "AI" && !hasTranslations) {
+      return { startStage: "translate", completedCheckpoints: completed };
+    }
+    if (job.mode === "PRO" && !hasTranslations && !hasProDirectLlmKey()) {
+      return { startStage: "translate", completedCheckpoints: completed };
+    }
+    return { startStage: "recap-script", completedCheckpoints: completed };
+  }
+
+  const narStat = await store.stat(`jobs/${job.id}/narration.wav`).catch(() => null);
+  if (!narStat || narStat.size <= 0) {
+    if (!script.reviewed) {
+      return {
+        startStage: "tts",
+        completedCheckpoints: completed,
+        awaitingReview: true,
+      };
+    }
+    return { startStage: "tts", completedCheckpoints: completed };
+  }
+  completed.push("ttsAudioPath");
+
+  const assStat = await store.stat(`jobs/${job.id}/captions.ass`).catch(() => null);
+  const srtStat = job.srtPath ? await store.stat(job.srtPath).catch(() => null) : null;
+  const postStat = job.postKitPath ? await store.stat(job.postKitPath).catch(() => null) : null;
+  if (assStat && assStat.size > 0 && srtStat && srtStat.size > 0 && postStat && postStat.size > 0) {
+    completed.push("captions");
+    return { startStage: "render", completedCheckpoints: completed };
+  }
+  return { startStage: "captions", completedCheckpoints: completed };
 }
 
 function parseTimestampMs(raw: unknown): number | null {
@@ -1170,7 +1373,27 @@ async function executeStageBody(
         if (!job.sourceUrl) {
           throw new ApiError("LINK_UNREACHABLE", "Missing video URL.");
         }
-        resolvedSourcePath = `jobs/${job.id}/source.bin`;
+        resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;
+        const existingStat = await store.stat(resolvedSourcePath).catch(() => null);
+        if (existingStat && existingStat.size > 0 && (job.sourceSeconds ?? 0) > 0) {
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              sourcePath: resolvedSourcePath,
+              progress: cumulativeProgress("probe", 1),
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "probe",
+              status: "RUNNING",
+              level: "info",
+              message: `Reused previously downloaded link media (${Math.round(job.sourceSeconds ?? 0)}s)`,
+            },
+          });
+          return { nextStage: "extract", status: "RUNNING" };
+        }
         const cookiePlatform = detectCookiePlatformForUrl(job.sourceUrl);
         const ephemeralCandidates = [
           `sources/${job.userId}/cookies-${cookiePlatform}.txt`,
@@ -1276,7 +1499,8 @@ async function executeStageBody(
       const srcRel = job.sourcePath ?? `jobs/${job.id}/source.bin`;
       const audioRel = `jobs/${job.id}/audio.wav`;
       const prep = await readJobPrepCache(store, job.id);
-      if (prep?.completedStages?.includes("extract") && (await store.stat(audioRel))) {
+      const existingWavStat = await store.stat(audioRel).catch(() => null);
+      if (existingWavStat && existingWavStat.size > 0) {
         await db.job.update({
           where: { id: job.id },
           data: { progress: cumulativeProgress("extract", 1) },
@@ -1287,7 +1511,9 @@ async function executeStageBody(
             stage: "extract",
             status: "RUNNING",
             level: "info",
-            message: "16 kHz mono audio reused from Step 2 preparation",
+            message: prep?.completedStages?.includes("extract")
+              ? "16 kHz mono audio reused from Step 2 preparation"
+              : "16 kHz mono audio reused from saved checkpoint",
           },
         });
         return { nextStage: "transcribe", status: "RUNNING" };
@@ -1402,11 +1628,16 @@ async function executeStageBody(
       }
 
       const audioBuf = await store.readFile(`jobs/${job.id}/audio.wav`);
-      const userKeys =
+      const ephemeralKeys = getEphemeralJobKeys(job.id);
+      const dbOrMockKeys =
         job.mode === "MANUAL"
           ? opts?.deps?.userKeysResolver
             ? await opts.deps.userKeysResolver(job.userId)
             : await resolveUserKeysFromDb(db, job.userId)
+          : undefined;
+      const userKeys =
+        job.mode === "MANUAL"
+          ? { ...(dbOrMockKeys ?? {}), ...(ephemeralKeys ?? {}) }
           : undefined;
 
       const sttRes = await ai.transcribe(
@@ -1563,11 +1794,16 @@ async function executeStageBody(
             : inferHeuristicMovieContext(cleanTitle, "heuristic");
       }
 
-      const userKeys =
+      const ephemeralKeys = getEphemeralJobKeys(job.id);
+      const dbOrMockKeys =
         job.mode === "MANUAL"
           ? opts?.deps?.userKeysResolver
             ? await opts.deps.userKeysResolver(job.userId)
             : await resolveUserKeysFromDb(db, job.userId)
+          : undefined;
+      const userKeys =
+        job.mode === "MANUAL"
+          ? { ...(dbOrMockKeys ?? {}), ...(ephemeralKeys ?? {}) }
           : undefined;
 
       const trRes = await ai.translate(
@@ -2528,6 +2764,7 @@ export async function runJobPipeline(
     return { status: lastStatus };
   } finally {
     clearJobAbort(jobId);
+    clearEphemeralJobKeys(jobId);
   }
 }
 

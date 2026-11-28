@@ -36,7 +36,7 @@ const runtimeImport = new Function("spec", "return import(spec)") as (spec: stri
 export async function enqueuePipelineStart(
   jobId: string,
   stage: PipelineStage = "probe",
-  opts?: { syncInTest?: boolean },
+  opts?: { syncInTest?: boolean; forceNewJobId?: boolean },
 ): Promise<{ driver: "bullmq" | "inline" }> {
   const redisUrl = env().REDIS_URL;
 
@@ -48,13 +48,16 @@ export async function enqueuePipelineStart(
       const { Queue } = await runtimeImport(bullmqEsm);
       const queue = new Queue("alice-jobs", { connection: { url: redisUrl } });
       try {
+        const bullJobId = opts?.forceNewJobId
+          ? `${stage}:${jobId}:r${Date.now()}`
+          : `${stage}:${jobId}`;
         await queue.add(
           stage,
           { jobId },
           {
             attempts: stage === "probe" ? 1 : 3,
             backoff: { type: "exponential", delay: 5_000 },
-            jobId: `${stage}:${jobId}`,
+            jobId: bullJobId,
             removeOnComplete: 500,
             removeOnFail: 500,
           },

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import {
@@ -18,6 +19,7 @@ const prepareSchema = z.object({
   lang: z.enum(["my", "en"]).default("my"),
   movieTitle: z.string().trim().max(255).optional(),
   retry: z.boolean().optional(),
+  localByokKeys: localByokKeysSchema.optional(),
 });
 
 export async function GET(
@@ -76,6 +78,10 @@ export async function POST(
       lang: parsed.data.lang,
       movieTitle: parsed.data.movieTitle,
       forceRetry: parsed.data.retry,
+      ephemeralKeys:
+        parsed.data.mode === "MANUAL"
+          ? toEphemeralUserKeys(parsed.data.localByokKeys)
+          : undefined,
     });
 
     return NextResponse.json(

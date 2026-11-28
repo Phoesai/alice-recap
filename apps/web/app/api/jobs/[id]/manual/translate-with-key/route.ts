@@ -7,6 +7,7 @@ import { assertValidTransition } from "@alice/core/pipeline";
 import { createAiRegistry } from "@alice/ai";
 import { runJobPipeline, runStage, type JobScriptData } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -17,6 +18,8 @@ export const dynamic = "force-dynamic";
 
 const bodySchema = z.object({
   runWithSavedKey: z.boolean().optional(),
+  runWithLocalKey: z.boolean().optional(),
+  localByokKeys: localByokKeysSchema.optional(),
   style: z.enum(["recap", "literal"]).optional(),
   lang: z.enum(["my", "en"]).optional(),
   voiceId: z.string().trim().min(1).max(64).optional(),
@@ -117,16 +120,21 @@ export async function POST(
     const nextVoiceId =
       body.voiceId === "none" ? null : body.voiceId !== undefined ? body.voiceId : job.voiceId;
 
-    if (body.runWithSavedKey) {
+    if (body.runWithSavedKey || body.runWithLocalKey) {
       await requireNotMaintenance();
       if (job.status !== "AWAITING_TRANSLATION") {
         throw new ApiError("JOB_NOT_READY", "Job is not waiting for translation.");
       }
 
       const aiMock = env().AI_MOCK;
-      const userKeys = await getDecryptedUserKeys(ctx.user.id);
+      const ephemeral = toEphemeralUserKeys(body.localByokKeys);
+      const dbKeys = await getDecryptedUserKeys(ctx.user.id);
+      const userKeys = { ...dbKeys, ...(ephemeral ?? {}) };
       if (!userKeys.gemini && !userKeys.openrouter) {
-        throw new ApiError("GEMINI_KEY_NEEDED", "Add your Gemini key in Settings → My API keys.");
+        throw new ApiError(
+          "GEMINI_KEY_NEEDED",
+          "Add your Gemini API key in the BYOK setup drawer on this browser.",
+        );
       }
 
       const fromLang = job.sourceLang ?? script.sourceLanguage ?? "en";

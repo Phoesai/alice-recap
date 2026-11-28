@@ -36,8 +36,10 @@ export type PublicJob = {
   hasVideo: boolean;
   hasThumb: boolean;
   hasPostKit: boolean;
+  isStalled?: boolean;
   expiresAt: Date | null;
   createdAt: Date;
+  updatedAt?: Date | null;
   startedAt: Date | null;
   finishedAt: Date | null;
 };
@@ -95,9 +97,15 @@ export function toPublicJob(job: {
   postKitPath?: string | null;
   expiresAt: Date | null;
   createdAt: Date;
+  updatedAt?: Date | null;
   startedAt: Date | null;
   finishedAt: Date | null;
 }): PublicJob {
+  const activeStallable = job.status === "QUEUED" || job.status === "RUNNING";
+  const lastTouch =
+    job.updatedAt?.getTime() ?? job.startedAt?.getTime() ?? job.createdAt.getTime();
+  const isStalled = activeStallable && Date.now() - lastTouch >= 45_000;
+
   return {
     id: job.id,
     mode: job.mode,
@@ -128,8 +136,10 @@ export function toPublicJob(job: {
     hasVideo: Boolean(job.outputPath),
     hasThumb: Boolean(job.thumbPath),
     hasPostKit: Boolean(job.postKitPath),
+    isStalled,
     expiresAt: job.expiresAt,
     createdAt: job.createdAt,
+    updatedAt: job.updatedAt ?? job.createdAt,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
   };

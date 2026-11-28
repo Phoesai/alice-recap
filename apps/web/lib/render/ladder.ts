@@ -185,6 +185,7 @@ export async function runRenderLadder(opts: {
   jobId: string;
   csrfToken: string;
   preferServer?: boolean;
+  preferredEngine?: "auto" | "webcodecs" | "wasm" | "server";
   localFile?: File | null;
   mode?: RenderJobMode;
   isLinkIngested?: boolean;
@@ -194,12 +195,13 @@ export async function runRenderLadder(opts: {
 }): Promise<RenderLadderOutcome> {
   const transport = opts.transport ?? createBrowserLadderTransport();
   const attempts: RenderLadderOutcome["attempts"] = [];
+  const forceServer = Boolean(opts.preferServer || opts.preferredEngine === "server");
 
   const preRouting = shouldUseBrowserRender({
     mode: opts.mode,
     isLinkIngested: opts.isLinkIngested,
     hasLocalFile: Boolean(opts.localFile),
-    forceServer: opts.preferServer,
+    forceServer,
     browserRenderEnabled: isBrowserRenderEnabled(),
   });
 
@@ -232,7 +234,7 @@ export async function runRenderLadder(opts: {
     mode: bundle.mode ?? opts.mode,
     isLinkIngested: opts.isLinkIngested || bundle.sourceKind === "LINK",
     hasLocalFile: Boolean(opts.localFile),
-    forceServer: opts.preferServer,
+    forceServer,
     browserRenderEnabled: isBrowserRenderEnabled(),
   });
 
@@ -298,17 +300,19 @@ export async function runRenderLadder(opts: {
         signal: opts.signal,
       };
 
-      // Path 1: browser-hw (WebCodecs H.264 + AAC AudioEncoder)
-      try {
-        opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
-        clientResult = await tryHw(renderInput);
-        attempts.push({ path: "browser-hw", ok: true });
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") throw err;
-        const reason = err instanceof Error ? err.message : "HW render failed";
-        lastFailedPath = "browser-hw";
-        lastReason = reason;
-        attempts.push({ path: "browser-hw", ok: false, reason });
+      // Path 1: browser-hw (WebCodecs H.264 + AAC AudioEncoder) — skipped if user pinned wasm
+      if (opts.preferredEngine !== "wasm") {
+        try {
+          opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
+          clientResult = await tryHw(renderInput);
+          attempts.push({ path: "browser-hw", ok: true });
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          const reason = err instanceof Error ? err.message : "HW render failed";
+          lastFailedPath = "browser-hw";
+          lastReason = reason;
+          attempts.push({ path: "browser-hw", ok: false, reason });
+        }
       }
 
       // Path 2: browser-wasm (self-hosted single-thread ffmpeg.wasm)

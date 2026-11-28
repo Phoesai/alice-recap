@@ -1,7 +1,15 @@
 export const STUDIO_DRAFT_STORAGE_KEY = "alice_studio_draft_v1";
 
 export type StudioStep = 1 | 2 | 3;
-export type RenderOverrideMode = "auto" | "browser" | "server";
+export type RenderOverrideMode = "auto" | "webcodecs" | "wasm" | "server";
+
+export function normalizeRenderOverrideMode(raw: unknown): RenderOverrideMode {
+  if (raw === "webcodecs" || raw === "wasm" || raw === "server" || raw === "auto") {
+    return raw;
+  }
+  if (raw === "browser") return "webcodecs";
+  return "auto";
+}
 
 export interface BurmeseLexiconRule {
   from: string;

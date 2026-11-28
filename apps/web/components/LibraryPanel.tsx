@@ -4,10 +4,25 @@ import { useCallback, useEffect, useState } from "react";
 import { type Locale } from "@alice/core/i18n";
 import { DEFAULT_LOOK, type Look } from "@alice/core/look";
 import { formatRetentionCountdown } from "@alice/core/manual";
+import { readLocalByokKeys } from "@/lib/byok-local";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
-import { IconDownload, IconFilm, IconSliders } from "./Icons";
+import { IconDownload, IconFilm, IconPlay, IconSliders } from "./Icons";
 import { LookEditor } from "./LookEditor";
+
+type SourceItem = {
+  sourceId: string;
+  kind: "LINK" | "UPLOAD";
+  sourceKind: "VIDEO" | "AUDIO";
+  status: string;
+  platform: string;
+  title: string | null;
+  url: string;
+  durationSeconds: number | null;
+  bytes: number | null;
+  errorMessage: string | null;
+  updatedAt: string;
+};
 
 type JobItem = {
   id: string;
@@ -15,6 +30,7 @@ type JobItem = {
   status: string;
   stage: string | null;
   progress: number;
+  isStalled?: boolean;
   sourceName: string | null;
   sourceKind: string;
   sourceSeconds?: number | null;
@@ -34,6 +50,8 @@ type JobItem = {
 export function LibraryPanel({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
   const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [sources, setSources] = useState<SourceItem[]>([]);
+  const [resumingJobId, setResumingJobId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [statusFilter, setStatusFilter] = useState("");
   const [modeFilter, setModeFilter] = useState("");
@@ -58,7 +76,10 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     if (statusFilter) params.set("status", statusFilter);
     if (modeFilter) params.set("mode", modeFilter);
 
-    const res = await apiFetch<{ items: JobItem[] }>(`/api/jobs?${params.toString()}`);
+    const [res, srcRes] = await Promise.all([
+      apiFetch<{ items: JobItem[] }>(`/api/jobs?${params.toString()}`),
+      apiFetch<{ sources: SourceItem[] }>("/api/sources/upload"),
+    ]);
     setLoading(false);
     if (res.ok) {
       setJobs(res.data.items);
@@ -67,7 +88,53 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     } else {
       setErrorText(errMsg(res.error.code, res.error.error));
     }
+    if (srcRes.ok) {
+      setSources(srcRes.data.sources);
+    }
   }, [errMsg, modeFilter, statusFilter]);
+
+  async function handleResumeJob(job: JobItem) {
+    setErrorText(null);
+    setResumingJobId(job.id);
+    const payload =
+      job.mode === "MANUAL" ? { localByokKeys: readLocalByokKeys() } : {};
+    const res = await apiFetch<{ job: JobItem }>(
+      `/api/jobs/${encodeURIComponent(job.id)}/resume`,
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+    setResumingJobId(null);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    await loadJobs();
+  }
+
+  async function handleCancelSource(sourceId: string) {
+    setErrorText(null);
+    const res = await apiFetch(
+      `/api/sources/link/${encodeURIComponent(sourceId)}/cancel`,
+      { method: "POST" },
+    );
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    await loadJobs();
+  }
+
+  async function handleDeleteSource(sourceId: string) {
+    setErrorText(null);
+    const res = await apiFetch(
+      `/api/sources/link/${encodeURIComponent(sourceId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setSources((prev) => prev.filter((s) => s.sourceId !== sourceId));
+  }
 
   useEffect(() => {
     void loadJobs();
@@ -314,6 +381,85 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
         </section>
       ) : null}
 
+      {sources.length > 0 ? (
+        <section className="space-y-3">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/50">
+            {t["library.sourcesTitle"]}
+          </h2>
+          <div className="space-y-2.5">
+            {sources.map((src) => {
+              const badgeClass =
+                src.status === "READY"
+                  ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                  : src.status === "DOWNLOADING" || src.status === "UPLOADING"
+                    ? "border-sky-500/35 bg-sky-500/15 text-sky-200"
+                    : "border-rose-500/35 bg-rose-500/15 text-rose-200";
+              return (
+                <div
+                  key={src.sourceId}
+                  className="studio-card flex flex-wrap items-center gap-3 p-4 text-sm"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-white/80">
+                        {src.platform}
+                      </span>
+                      <span className="max-w-xs truncate font-medium text-white">
+                        {src.title || src.url || src.sourceId}
+                      </span>
+                      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeClass}`}>
+                        {src.status}
+                      </span>
+                      {src.durationSeconds ? (
+                        <span className="text-xs text-white/55">
+                          {Math.round(src.durationSeconds)}s
+                        </span>
+                      ) : null}
+                      {src.bytes ? (
+                        <span className="text-xs text-white/55">
+                          {(src.bytes / (1024 * 1024)).toFixed(1)} MB
+                        </span>
+                      ) : null}
+                    </div>
+                    {src.errorMessage ? (
+                      <p className="text-xs text-rose-300">{src.errorMessage}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {src.status === "READY" ? (
+                      <a
+                        href={`/studio?source=${encodeURIComponent(src.sourceId)}`}
+                        className="studio-btn-primary !px-3 !py-1.5 !text-xs"
+                      >
+                        <IconPlay className="h-3.5 w-3.5" />
+                        {t["library.continueInStudio"]} →
+                      </a>
+                    ) : null}
+                    {src.status === "DOWNLOADING" ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelSource(src.sourceId)}
+                        className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-500/25"
+                      >
+                        {t["studio.linkCancelBtn"]}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSource(src.sourceId)}
+                      className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                    >
+                      {t["common.delete"]}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       {loading ? (
         <p className="text-sm text-white/60">{t["common.loading"]}</p>
       ) : jobs.length === 0 ? (
@@ -375,6 +521,19 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {job.status === "FAILED" || job.status === "CANCELLED" || job.isStalled ? (
+                    <button
+                      type="button"
+                      disabled={resumingJobId === job.id}
+                      onClick={() => void handleResumeJob(job)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                    >
+                      <IconPlay className="h-3.5 w-3.5" />
+                      {resumingJobId === job.id
+                        ? t["studio.resumingJob"]
+                        : t["studio.resumeFromStoppedBtn"]}
+                    </button>
+                  ) : null}
                   {job.status === "AWAITING_REVIEW" ? (
                     <a
                       href={`/studio?job=${encodeURIComponent(job.id)}`}

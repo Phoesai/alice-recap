@@ -14,10 +14,12 @@ import {
 import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
 import {
   RECOVERABLE_STALLED_STATUSES,
+  registerEphemeralJobKeys,
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
 } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
@@ -62,6 +64,7 @@ const createJobSchema = z.object({
   dubbingCues: z.array(dubbingCueSchema).max(5000).optional(),
   movieTitle: z.string().trim().max(255).optional(),
   movieContext: movieContextSchema.optional(),
+  localByokKeys: localByokKeysSchema.optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -365,6 +368,13 @@ export async function POST(request: NextRequest) {
 
       return created;
     });
+
+    if (job.mode === "MANUAL" && body.localByokKeys) {
+      const ephemeral = toEphemeralUserKeys(body.localByokKeys);
+      if (ephemeral) {
+        registerEphemeralJobKeys(job.id, ephemeral);
+      }
+    }
 
     if (prepared && preparedMediaRel && job.sourcePath) {
       await storage.copy(preparedMediaRel, job.sourcePath);

@@ -124,12 +124,14 @@ export async function saveValidatedUserKey(opts: {
   return { set: true, last4: row.last4, lastTestedAt: row.lastTestedAt };
 }
 
-export async function getDecryptedUserKeys(userId: string): Promise<{
+export type UserApiKeys = {
   groq?: string;
   assemblyai?: string;
   gemini?: string;
   openrouter?: string;
-}> {
+};
+
+export async function getDecryptedUserKeys(userId: string): Promise<UserApiKeys> {
   const rows = await prisma.userKey.findMany({ where: { userId } });
   const secret = getEncryptionSecret();
   const out: { groq?: string; assemblyai?: string; gemini?: string; openrouter?: string } = {};
