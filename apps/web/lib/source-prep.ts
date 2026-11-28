@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import {
   createAiRegistry,
@@ -22,8 +21,12 @@ import { defaultMediaTools, type JobScriptData } from "@alice/pipeline";
 import { env } from "@/lib/env";
 import { getDecryptedUserKeys } from "@/lib/keys";
 import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
-import { randomToken } from "@/lib/session";
-import { resolveSafeStoragePath } from "@/lib/storage";
+import {
+  createScopedTempDir,
+  ensureLocalInputFile,
+  resolveSafeStoragePath,
+  storage,
+} from "@/lib/storage";
 
 export type SourcePrepMode = "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
 export type SourcePrepStatus = "IDLE" | "RUNNING" | "READY" | "FAILED";
@@ -105,43 +108,26 @@ function prepPaths(userId: string, sourceId: string, mode?: SourcePrepMode, lang
     mode && lang ? path.posix.join(baseDir, `${sourceId}.${mode}.${lang}.srt`) : null;
 
   return {
-    manifestAbs: resolveSafeStoragePath(manifestRel),
-    wavAbs: resolveSafeStoragePath(wavRel),
-    sttAbs: resolveSafeStoragePath(sttRel),
-    modeLangAbs: modeLangRel ? resolveSafeStoragePath(modeLangRel) : null,
-    srtAbs: srtRel ? resolveSafeStoragePath(srtRel) : null,
+    manifestRel,
+    wavRel,
+    sttRel,
+    modeLangRel,
+    srtRel,
   };
 }
 
-async function writeJsonAtomic(absPath: string, data: unknown): Promise<void> {
-  await fs.mkdir(path.dirname(absPath), { recursive: true });
-  const payload = JSON.stringify(data);
-  const tmp = `${absPath}.${randomToken(4)}.tmp`;
-  await fs.writeFile(tmp, payload, "utf8");
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      await fs.rename(tmp, absPath);
-      return;
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
-        await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
-        continue;
-      }
-      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
-        await fs.writeFile(absPath, payload, "utf8");
-        await fs.rm(tmp, { force: true }).catch(() => {});
-        return;
-      }
-      await fs.rm(tmp, { force: true }).catch(() => {});
-      throw err;
-    }
-  }
+async function writeJsonAtomic(relPath: string, data: unknown): Promise<void> {
+  await storage.writeFile(relPath, JSON.stringify(data), {
+    contentType: "application/json; charset=utf-8",
+  });
 }
 
-async function readJsonSafe<T>(absPath: string | null): Promise<T | null> {
-  if (!absPath) return null;
-  const raw = await fs.readFile(absPath, "utf8").catch(() => null);
+async function readJsonSafe<T>(relPath: string | null): Promise<T | null> {
+  if (!relPath) return null;
+  const raw = await storage
+    .readFile(relPath)
+    .then((b) => b.toString("utf8"))
+    .catch(() => null);
   if (!raw) return null;
   try {
     return JSON.parse(raw) as T;
@@ -191,8 +177,8 @@ export async function readSourcePrep(
   sourceId: string,
 ): Promise<SourcePrepManifest | null> {
   await readLinkSource(userId, sourceId);
-  const { manifestAbs } = prepPaths(userId, sourceId);
-  return readJsonSafe<SourcePrepManifest>(manifestAbs);
+  const { manifestRel } = prepPaths(userId, sourceId);
+  return readJsonSafe<SourcePrepManifest>(manifestRel);
 }
 
 export async function readSourcePrepSrt(
@@ -202,9 +188,12 @@ export async function readSourcePrepSrt(
   const src = await readLinkSource(userId, sourceId);
   const manifest = await readSourcePrep(userId, sourceId);
   if (!manifest?.hasSrt) return null;
-  const { srtAbs } = prepPaths(userId, sourceId, manifest.mode, manifest.lang);
-  if (!srtAbs) return null;
-  const srtText = await fs.readFile(srtAbs, "utf8").catch(() => null);
+  const { srtRel } = prepPaths(userId, sourceId, manifest.mode, manifest.lang);
+  if (!srtRel) return null;
+  const srtText = await storage
+    .readFile(srtRel)
+    .then((b) => b.toString("utf8"))
+    .catch(() => null);
   if (!srtText) return null;
   const baseName = (src.title ?? "subtitles").replace(/\.[^./\\]+$/, "");
   return {
@@ -294,15 +283,15 @@ async function startSourcePrepInner(opts: {
   // If this exact mode+lang prep is already running, return current manifest without charging quota
   const currentRunning = activePrepKeys.get(opts.sourceId);
   if (currentRunning === targetKey && !opts.forceRetry) {
-    const cur = await readJsonSafe<SourcePrepManifest>(paths.manifestAbs);
+    const cur = await readJsonSafe<SourcePrepManifest>(paths.manifestRel);
     if (cur && cur.status === "RUNNING") return cur;
   }
 
   // Return immediately if exact mode+lang checkpoint already succeeded (0 AI cost)
-  if (!opts.forceRetry && paths.modeLangAbs) {
-    const cached = await readJsonSafe<SourcePrepManifest>(paths.modeLangAbs);
+  if (!opts.forceRetry && paths.modeLangRel) {
+    const cached = await readJsonSafe<SourcePrepManifest>(paths.modeLangRel);
     if (cached && cached.status === "READY") {
-      await writeJsonAtomic(paths.manifestAbs, cached);
+      await writeJsonAtomic(paths.manifestRel, cached);
       return cached;
     }
   }
@@ -422,28 +411,30 @@ async function startSourcePrepInner(opts: {
     errorMessage: null,
     updatedAt: new Date().toISOString(),
   };
-  await writeJsonAtomic(paths.manifestAbs, initial);
+  await writeJsonAtomic(paths.manifestRel, initial);
 
   const runAsync = async () => {
     const aiMock = cfg.AI_MOCK;
     const ai = createAiRegistry({ aiMock });
     const signal = controller.signal;
-    const { mediaAbs } = getLinkSourceMediaAbsPath(opts.userId, opts.sourceId);
+    const { mediaRel } = getLinkSourceMediaAbsPath(opts.userId, opts.sourceId);
 
     const state: SourcePrepManifest = { ...initial };
     const saveProgress = async (patch: Partial<SourcePrepManifest>) => {
       Object.assign(state, patch, { updatedAt: new Date().toISOString() });
-      await writeJsonAtomic(paths.manifestAbs, state);
+      await writeJsonAtomic(paths.manifestRel, state);
     };
 
     try {
       if (signal.aborted) return;
 
       // 1. Probe + Extract 16 kHz audio (reused across all modes/langs)
-      const wavStat = await fs.stat(paths.wavAbs).catch(() => null);
-      if (!wavStat?.isFile() || wavStat.size <= 0) {
+      const wavStat = await storage.stat(paths.wavRel).catch(() => null);
+      let materializedMediaAbs: string | null = null;
+      if (!wavStat || wavStat.size <= 0) {
+        materializedMediaAbs = await ensureLocalInputFile(mediaRel);
         const probeRes = await defaultMediaTools.probe({
-          absPath: mediaAbs,
+          absPath: materializedMediaAbs,
           sourceKind: source.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
           durationHintSec: source.durationSeconds,
           maxLenMin: 240,
@@ -454,13 +445,26 @@ async function startSourcePrepInner(opts: {
         state.completedStages = ["probe"];
         await saveProgress({ stage: "extract" });
 
-        await defaultMediaTools.extractAudio({
-          sourceAbsPath: mediaAbs,
-          outAudioAbsPath: paths.wavAbs,
-          sourceKind: source.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
-          aiMock,
-          signal,
-        });
+        const work = storage.driver === "r2" ? await createScopedTempDir("alice-prep-wav-") : null;
+        try {
+          const outAudioAbs = work
+            ? path.join(work.dir, `${opts.sourceId}.wav`)
+            : resolveSafeStoragePath(paths.wavRel);
+          await defaultMediaTools.extractAudio({
+            sourceAbsPath: materializedMediaAbs,
+            outAudioAbsPath: outAudioAbs,
+            sourceKind: source.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
+            aiMock,
+            signal,
+          });
+          if (work) {
+            await storage.writeFileFromPath(paths.wavRel, outAudioAbs, {
+              contentType: "audio/wav",
+            });
+          }
+        } finally {
+          await work?.cleanup();
+        }
       }
       state.completedStages = ["probe", "extract"];
       await saveProgress({ stage: "transcribe" });
@@ -492,9 +496,9 @@ async function startSourcePrepInner(opts: {
       }
 
       // 3. Transcribe (reused from .stt.json across mode/lang changes!)
-      let stt = await readJsonSafe<CachedSttData>(paths.sttAbs);
+      let stt = await readJsonSafe<CachedSttData>(paths.sttRel);
       if (!stt || !Array.isArray(stt.segments) || stt.segments.length === 0) {
-        const audioBuf = await fs.readFile(paths.wavAbs);
+        const audioBuf = await storage.readFile(paths.wavRel);
         const sttRes = await ai.transcribe(
           {
             audio: audioBuf,
@@ -507,7 +511,7 @@ async function startSourcePrepInner(opts: {
           segments: sttRes.segments,
           provider: sttRes.provider,
         };
-        await writeJsonAtomic(paths.sttAbs, stt);
+        await writeJsonAtomic(paths.sttRel, stt);
       }
 
       if (signal.aborted) return;
@@ -521,9 +525,11 @@ async function startSourcePrepInner(opts: {
       };
 
       // Write source-language SRT checkpoint immediately
-      if (paths.srtAbs) {
+      if (paths.srtRel) {
         const rawSrt = segmentsToSrt(stt.segments, stt.language);
-        await fs.writeFile(paths.srtAbs, rawSrt, "utf8");
+        await storage.writeFile(paths.srtRel, rawSrt, {
+          contentType: "application/x-subrip; charset=utf-8",
+        });
         state.hasSrt = true;
       }
 
@@ -541,7 +547,7 @@ async function startSourcePrepInner(opts: {
             sampleCaption: preview.sampleCaption,
             estimatedNarrationSeconds: preview.estimatedNarrationSeconds,
           });
-          if (paths.modeLangAbs) await writeJsonAtomic(paths.modeLangAbs, state);
+          if (paths.modeLangRel) await writeJsonAtomic(paths.modeLangRel, state);
           return;
         }
       }
@@ -588,9 +594,11 @@ async function startSourcePrepInner(opts: {
         };
         state.completedStages = ["probe", "extract", "transcribe", "translate"];
 
-        if (paths.srtAbs) {
+        if (paths.srtRel) {
           const trSrt = segmentsToSrt(trRes.segments, opts.lang);
-          await fs.writeFile(paths.srtAbs, trSrt, "utf8");
+          await storage.writeFile(paths.srtRel, trSrt, {
+            contentType: "application/x-subrip; charset=utf-8",
+          });
           state.hasSrt = true;
         }
       }
@@ -619,9 +627,11 @@ async function startSourcePrepInner(opts: {
         };
         state.dubbingCues = dubbingCues;
 
-        if (paths.srtAbs) {
+        if (paths.srtRel) {
           const dubSrt = segmentsToSrt(dubbedSegs, opts.lang);
-          await fs.writeFile(paths.srtAbs, dubSrt, "utf8");
+          await storage.writeFile(paths.srtRel, dubSrt, {
+            contentType: "application/x-subrip; charset=utf-8",
+          });
           state.hasSrt = true;
         }
         state.completedStages = ["probe", "extract", "transcribe", "recap-script"];
@@ -634,18 +644,20 @@ async function startSourcePrepInner(opts: {
         const sourceSegments = script.segments ?? stt.segments;
         const durationSec = state.durationSeconds ?? 60;
 
-        const keyframes =
-          isPro && source.sourceKind !== "AUDIO" && defaultMediaTools.extractKeyframes
-            ? await defaultMediaTools
-                .extractKeyframes({
-                  sourceAbsPath: mediaAbs,
-                  durationSeconds: durationSec,
-                  maxFrames: 14,
-                  aiMock,
-                  signal,
-                })
-                .catch(() => [])
-            : [];
+        let keyframes: Awaited<ReturnType<NonNullable<typeof defaultMediaTools.extractKeyframes>>> =
+          [];
+        if (isPro && source.sourceKind !== "AUDIO" && defaultMediaTools.extractKeyframes) {
+          const kfMediaAbs = materializedMediaAbs ?? (await ensureLocalInputFile(mediaRel));
+          keyframes = await defaultMediaTools
+            .extractKeyframes({
+              sourceAbsPath: kfMediaAbs,
+              durationSeconds: durationSec,
+              maxFrames: 14,
+              aiMock,
+              signal,
+            })
+            .catch(() => []);
+        }
 
         const rawPlan = await ai.planRecap(
           {
@@ -689,9 +701,11 @@ async function startSourcePrepInner(opts: {
           };
         }
 
-        if (paths.srtAbs) {
+        if (paths.srtRel) {
           const finalSrt = segmentsToSrt(script.segments ?? [], opts.lang);
-          await fs.writeFile(paths.srtAbs, finalSrt, "utf8");
+          await storage.writeFile(paths.srtRel, finalSrt, {
+            contentType: "application/x-subrip; charset=utf-8",
+          });
           state.hasSrt = true;
         }
         state.completedStages = [
@@ -713,8 +727,8 @@ async function startSourcePrepInner(opts: {
         errorCode: null,
         errorMessage: null,
       });
-      if (paths.modeLangAbs) {
-        await writeJsonAtomic(paths.modeLangAbs, state);
+      if (paths.modeLangRel) {
+        await writeJsonAtomic(paths.modeLangRel, state);
       }
     } catch (err) {
       if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
@@ -765,41 +779,35 @@ export async function copySourcePrepToJob(opts: {
   lastPrepSwitchBySource.delete(`${opts.userId}:${opts.sourceId}`);
 
   const paths = prepPaths(opts.userId, opts.sourceId, mode, lang);
-  const jobDirAbs = resolveSafeStoragePath(path.posix.join("jobs", opts.jobId));
-  await fs.mkdir(jobDirAbs, { recursive: true });
+  const jobRelDir = path.posix.join("jobs", opts.jobId);
 
   let hasAudio = false;
-  const wavStat = await fs.stat(paths.wavAbs).catch(() => null);
-  if (wavStat?.isFile() && wavStat.size > 0) {
-    const jobAudioAbs = path.join(jobDirAbs, "audio.wav");
-    try {
-      await fs.rename(paths.wavAbs, jobAudioAbs);
-    } catch {
-      await fs.copyFile(paths.wavAbs, jobAudioAbs);
-    }
+  const wavStat = await storage.stat(paths.wavRel).catch(() => null);
+  if (wavStat && wavStat.size > 0) {
+    await storage.copy(paths.wavRel, path.posix.join(jobRelDir, "audio.wav"));
+    await storage.remove(paths.wavRel).catch(() => {});
     hasAudio = true;
   }
 
   let srtPath: string | null = null;
-  if (paths.srtAbs) {
-    const srtStat = await fs.stat(paths.srtAbs).catch(() => null);
-    if (srtStat?.isFile() && srtStat.size > 0) {
-      const jobSrtRel = path.posix.join("jobs", opts.jobId, "subtitles.srt");
-      const jobSrtAbs = resolveSafeStoragePath(jobSrtRel);
-      await fs.copyFile(paths.srtAbs, jobSrtAbs);
+  if (paths.srtRel) {
+    const srtStat = await storage.stat(paths.srtRel).catch(() => null);
+    if (srtStat && srtStat.size > 0) {
+      const jobSrtRel = path.posix.join(jobRelDir, "subtitles.srt");
+      await storage.copy(paths.srtRel, jobSrtRel);
       srtPath = jobSrtRel;
     }
   }
 
-  const cachedModeLang = await readJsonSafe<SourcePrepManifest>(paths.modeLangAbs);
-  const cachedStt = await readJsonSafe<CachedSttData>(paths.sttAbs);
+  const cachedModeLang = await readJsonSafe<SourcePrepManifest>(paths.modeLangRel);
+  const cachedStt = await readJsonSafe<CachedSttData>(paths.sttRel);
 
   let prepCopied = false;
   let script: JobScriptData | null = null;
 
   if (cachedModeLang?.status === "READY" && cachedModeLang.script) {
     script = cachedModeLang.script;
-    await writeJsonAtomic(path.join(jobDirAbs, "prep.json"), {
+    await writeJsonAtomic(path.posix.join(jobRelDir, "prep.json"), {
       mode,
       lang,
       completedStages: cachedModeLang.completedStages,
@@ -813,7 +821,7 @@ export async function copySourcePrepToJob(opts: {
       sourceLanguage: cachedStt.language,
       segments: cachedStt.segments,
     };
-    await writeJsonAtomic(path.join(jobDirAbs, "prep.json"), {
+    await writeJsonAtomic(path.posix.join(jobRelDir, "prep.json"), {
       mode,
       lang,
       completedStages: hasAudio ? ["probe", "extract", "transcribe"] : ["probe", "transcribe"],
@@ -823,7 +831,7 @@ export async function copySourcePrepToJob(opts: {
     });
     prepCopied = true;
   } else if (hasAudio) {
-    await writeJsonAtomic(path.join(jobDirAbs, "prep.json"), {
+    await writeJsonAtomic(path.posix.join(jobRelDir, "prep.json"), {
       mode,
       lang,
       completedStages: ["probe", "extract"],

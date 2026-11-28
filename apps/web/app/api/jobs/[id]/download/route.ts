@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { detectImageUploadFormat } from "@alice/core/payments";
@@ -7,6 +7,7 @@ import { requireAuth } from "@/lib/auth";
 import { verifyDownloadToken, type DownloadKind } from "@/lib/download-token";
 import { jsonError } from "@/lib/http";
 import { storage } from "@/lib/storage";
+import { streamStorageResponse } from "@/lib/stream-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -73,28 +74,26 @@ export async function GET(
       throw new ApiError("NOT_FOUND", "Artifact not found.");
     }
 
-    const data = await storage.readFile(relPath).catch(() => null);
-    if (!data) {
-      throw new ApiError("NOT_FOUND", "Artifact not found.");
-    }
-
     let meta = MIME_BY_KIND[kind] ?? { mime: "application/octet-stream", ext: "bin" };
     if (kind === "thumb") {
-      const detectedImg = detectImageUploadFormat(data.subarray(0, 16));
-      if (detectedImg === "png") meta = { mime: "image/png", ext: "png" };
-      else if (detectedImg === "webp") meta = { mime: "image/webp", ext: "webp" };
-      else meta = { mime: "image/jpeg", ext: "jpg" };
+      const head = await storage.readRange(relPath, 0, 16).catch(() => null);
+      if (head) {
+        const detectedImg = detectImageUploadFormat(head);
+        if (detectedImg === "png") meta = { mime: "image/png", ext: "png" };
+        else if (detectedImg === "webp") meta = { mime: "image/webp", ext: "webp" };
+        else meta = { mime: "image/jpeg", ext: "jpg" };
+      }
     }
     const baseName = (job.sourceName ?? job.id).replace(/[^a-zA-Z0-9._-]/g, "_");
     const filename = `${baseName}${suffix}.${meta.ext}`;
 
-    return new NextResponse(new Uint8Array(data), {
-      status: 200,
-      headers: {
-        "Content-Type": meta.mime,
-        "Content-Disposition": `attachment; filename="${filename}"`,
-        "Cache-Control": "private, no-store",
-      },
+    return streamStorageResponse({
+      relPath,
+      rangeHeader: request.headers.get("range"),
+      contentType: meta.mime,
+      contentDisposition: `attachment; filename="${filename}"`,
+      cacheControl: "private, no-store",
+      notFoundMessage: "Artifact not found.",
     });
   } catch (err) {
     return jsonError(err);

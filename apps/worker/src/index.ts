@@ -15,6 +15,7 @@ import {
   clearJobAbort,
   cumulativeProgress,
   isNonRetryableError,
+  logActiveStorageDriver,
   PIPELINE_STAGE_ATTEMPTS,
   PIPELINE_STAGES,
   registerJobAbort,
@@ -72,6 +73,7 @@ type Payload = { jobId: string };
 
 async function main() {
   assertWorkerProductionSecrets(process.env);
+  logActiveStorageDriver();
   const connection = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
   const queue = createQueue(REDIS_URL);
 

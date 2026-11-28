@@ -1,11 +1,10 @@
-import fs from "node:fs/promises";
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
-import { resolveSafeStoragePath } from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { verifyDownloadToken, type DownloadKind } from "@/lib/download-token";
 import { jsonError } from "@/lib/http";
+import { streamStorageResponse } from "@/lib/stream-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -59,53 +58,13 @@ export async function GET(
       throw new ApiError("NOT_FOUND", "Media artifact missing.");
     }
 
-    const abs = resolveSafeStoragePath(rel);
-    const stat = await fs.stat(abs).catch(() => null);
-    if (!stat) {
-      throw new ApiError("NOT_FOUND", "Media file not found.");
-    }
-
-    const total = stat.size;
-    const rangeHeader = request.headers.get("range");
-    const mime = MIME_MAP[kind] ?? "application/octet-stream";
-
-    if (rangeHeader && rangeHeader.startsWith("bytes=")) {
-      const [startStr, endStr] = rangeHeader.replace("bytes=", "").split("-");
-      const start = Math.max(0, Number.parseInt(startStr || "0", 10) || 0);
-      const end = Math.min(total - 1, endStr ? Number.parseInt(endStr, 10) : total - 1);
-      if (start <= end && start < total) {
-        const len = end - start + 1;
-        const buf = Buffer.alloc(len);
-        const fh = await fs.open(abs, "r");
-        try {
-          await fh.read(buf, 0, len, start);
-        } finally {
-          await fh.close();
-        }
-        return new NextResponse(new Uint8Array(buf), {
-          status: 206,
-          headers: {
-            "Content-Type": mime,
-            "Content-Length": String(len),
-            "Content-Range": `bytes ${start}-${end}/${total}`,
-            "Accept-Ranges": "bytes",
-            "Cross-Origin-Resource-Policy": "same-origin",
-            "Cache-Control": "private, no-store",
-          },
-        });
-      }
-    }
-
-    const full = await fs.readFile(abs);
-    return new NextResponse(new Uint8Array(full), {
-      status: 200,
-      headers: {
-        "Content-Type": mime,
-        "Content-Length": String(full.byteLength),
-        "Accept-Ranges": "bytes",
-        "Cross-Origin-Resource-Policy": "same-origin",
-        "Cache-Control": "private, no-store",
-      },
+    return streamStorageResponse({
+      relPath: rel,
+      rangeHeader: request.headers.get("range"),
+      contentType: MIME_MAP[kind] ?? "application/octet-stream",
+      cacheControl: "private, no-store",
+      extraHeaders: { "Cross-Origin-Resource-Policy": "same-origin" },
+      notFoundMessage: "Media file not found.",
     });
   } catch (err) {
     return jsonError(err);

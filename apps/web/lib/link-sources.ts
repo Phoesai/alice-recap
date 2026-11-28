@@ -8,6 +8,7 @@ import {
   type LinkDownloadLogEntry,
 } from "@alice/core/upload";
 import {
+  createScopedTempDir,
   detectLinkPlatform,
   defaultMediaTools,
   probeLinkMeta,
@@ -17,7 +18,7 @@ import {
 } from "@alice/pipeline";
 import { randomToken } from "@/lib/session";
 import { readUserSourceCookies } from "@/lib/source-cookies";
-import { resolveSafeStoragePath } from "@/lib/storage";
+import { resolveSafeStoragePath, storage } from "@/lib/storage";
 
 export const LINK_SOURCE_ID_RE = /^src_[A-Za-z0-9_-]{8,64}$/;
 const SAFE_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -114,35 +115,22 @@ export function sourceRelPaths(userId: string, sourceId: string) {
   };
 }
 
-async function writeMeta(metaAbs: string, record: LinkSourceRecord): Promise<void> {
-  await fs.mkdir(path.dirname(metaAbs), { recursive: true });
-  const payload = JSON.stringify(record);
-  const tmp = `${metaAbs}.${randomToken(4)}.tmp`;
-  await fs.writeFile(tmp, payload, "utf8");
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      await fs.rename(tmp, metaAbs);
-      return;
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
-        await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
-        continue;
-      }
-      if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
-        await fs.writeFile(metaAbs, payload, "utf8");
-        await fs.rm(tmp, { force: true }).catch(() => {});
-        return;
-      }
-      await fs.rm(tmp, { force: true }).catch(() => {});
-      throw err;
-    }
-  }
+function sourceChunkPrefix(userId: string, sourceId: string): string {
+  return path.posix.join("sources", userId, ".chunks", sourceId) + "/";
+}
+
+async function writeMeta(metaRel: string, record: LinkSourceRecord): Promise<void> {
+  await storage.writeFile(metaRel, JSON.stringify(record), {
+    contentType: "application/json; charset=utf-8",
+  });
 }
 
 export async function readLinkSource(userId: string, sourceId: string): Promise<LinkSourceRecord> {
-  const { metaAbs, mediaAbs } = sourceRelPaths(userId, sourceId);
-  const raw = await fs.readFile(metaAbs, "utf8").catch(() => null);
+  const { metaRel, mediaRel } = sourceRelPaths(userId, sourceId);
+  const raw = await storage
+    .readFile(metaRel)
+    .then((b) => b.toString("utf8"))
+    .catch(() => null);
   if (!raw) {
     throw new ApiError("NOT_FOUND", "Source not found.");
   }
@@ -159,8 +147,8 @@ export async function readLinkSource(userId: string, sourceId: string): Promise<
     if (Array.isArray(parsed.uploadedRanges)) {
       parsed.receivedBytes = rangesTotalBytes(parsed.uploadedRanges);
     } else {
-      const st = await fs.stat(mediaAbs).catch(() => null);
-      const sz = st?.isFile() ? st.size : 0;
+      const st = await storage.stat(mediaRel).catch(() => null);
+      const sz = st?.size ?? 0;
       parsed.receivedBytes = sz;
       parsed.uploadedRanges = sz > 0 ? [[0, sz]] : [];
     }
@@ -182,46 +170,45 @@ export function getLinkSourceMediaAbsPath(userId: string, sourceId: string): {
 }
 
 export async function deleteLinkSource(userId: string, sourceId: string): Promise<void> {
-  const { metaAbs } = sourceRelPaths(userId, sourceId);
-  const dir = path.dirname(metaAbs);
-  const entries = await fs.readdir(dir).catch(() => []);
-  const prefix = `${sourceId}.`;
-  await Promise.all(
-    entries
-      .filter((name) => name.startsWith(prefix))
-      .map((name) => fs.rm(path.join(dir, name), { force: true }).catch(() => {})),
-  );
+  assertValidSourceId(sourceId);
+  if (!SAFE_USER_ID_RE.test(userId)) {
+    throw new ApiError("AUTH_REQUIRED", "Invalid user context.");
+  }
+  await Promise.all([
+    storage.removePrefix(path.posix.join("sources", userId, `${sourceId}.`)).catch(() => 0),
+    storage.removePrefix(sourceChunkPrefix(userId, sourceId)).catch(() => 0),
+  ]);
 }
 
 async function pruneOldUserLinkSources(userId: string): Promise<void> {
   if (!SAFE_USER_ID_RE.test(userId)) return;
-  const dir = resolveSafeStoragePath(path.posix.join("sources", userId));
-  const entries = await fs.readdir(dir).catch(() => []);
+  const items = await storage.list(path.posix.join("sources", userId) + "/").catch(() => []);
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-  for (const name of entries) {
-    const abs = path.join(dir, name);
-    const stat = await fs.stat(abs).catch(() => null);
-    if (stat && stat.mtimeMs < cutoff) {
-      await fs.rm(abs, { force: true }).catch(() => {});
+  for (const item of items) {
+    if (item.lastModified.getTime() < cutoff) {
+      await storage.remove(item.key).catch(() => {});
     }
   }
 }
 
 export async function listUserSources(userId: string): Promise<LinkSourceRecord[]> {
   if (!SAFE_USER_ID_RE.test(userId)) return [];
-  const dir = resolveSafeStoragePath(path.posix.join("sources", userId));
-  const entries = await fs.readdir(dir).catch(() => []);
+  const prefix = path.posix.join("sources", userId) + "/";
+  const items = await storage.list(prefix).catch(() => []);
+  const seen = new Set<string>();
   const out: LinkSourceRecord[] = [];
-  for (const name of entries) {
-    if (!name.endsWith(".json")) continue;
-    const sourceId = name.slice(0, -5);
-    if (!LINK_SOURCE_ID_RE.test(sourceId)) continue;
+  for (const item of items) {
+    const rest = item.key.slice(prefix.length);
+    if (!rest || rest.includes("/") || !rest.endsWith(".json")) continue;
+    const sourceId = rest.slice(0, -5);
+    if (!LINK_SOURCE_ID_RE.test(sourceId) || seen.has(sourceId)) continue;
+    seen.add(sourceId);
     try {
       const rec = await readLinkSource(userId, sourceId);
       if (rec.status === "READY") {
-        const { mediaAbs } = sourceRelPaths(userId, sourceId);
-        const st = await fs.stat(mediaAbs).catch(() => null);
-        if (!st?.isFile() || st.size <= 0) {
+        const { mediaRel } = sourceRelPaths(userId, sourceId);
+        const st = await storage.stat(mediaRel).catch(() => null);
+        if (!st || st.size <= 0) {
           await deleteLinkSource(userId, sourceId);
           continue;
         }
@@ -254,12 +241,18 @@ export async function initUploadSource(opts: {
       (s.sourceKind ?? "VIDEO") === opts.sourceKind,
   );
   if (match) {
-    const { mediaAbs, metaAbs } = sourceRelPaths(opts.userId, match.sourceId);
-    const st = await fs.stat(mediaAbs).catch(() => null);
-    if (!st?.isFile()) {
-      await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
-      const fh = await fs.open(mediaAbs, "w");
-      await fh.close().catch(() => {});
+    const { mediaRel, mediaAbs, metaRel } = sourceRelPaths(opts.userId, match.sourceId);
+    const st = await storage.stat(mediaRel).catch(() => null);
+    const chunkItems =
+      !st && storage.driver === "r2"
+        ? await storage.list(sourceChunkPrefix(opts.userId, match.sourceId)).catch(() => [])
+        : [];
+    if (!st && chunkItems.length === 0) {
+      if (storage.driver !== "r2") {
+        await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
+        const fh = await fs.open(mediaAbs, "w");
+        await fh.close().catch(() => {});
+      }
       const reset: LinkSourceRecord = {
         ...match,
         status: "UPLOADING",
@@ -268,13 +261,13 @@ export async function initUploadSource(opts: {
         uploadedRanges: [],
         updatedAt: new Date().toISOString(),
       };
-      await writeMeta(metaAbs, reset);
+      await writeMeta(metaRel, reset);
       return reset;
     }
 
     const ranges = Array.isArray(match.uploadedRanges)
       ? match.uploadedRanges
-      : st.size > 0
+      : st && st.size > 0
         ? ([[0, st.size]] as Array<[number, number]>)
         : [];
     const received = rangesTotalBytes(ranges);
@@ -290,7 +283,7 @@ export async function initUploadSource(opts: {
         uploadedRanges: ranges,
         updatedAt: new Date().toISOString(),
       };
-      await writeMeta(metaAbs, ready);
+      await writeMeta(metaRel, ready);
       return ready;
     }
     return {
@@ -301,10 +294,12 @@ export async function initUploadSource(opts: {
   }
 
   const sourceId = `src_${randomToken(10)}`;
-  const { metaAbs, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
-  await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
-  const fh = await fs.open(mediaAbs, "w");
-  await fh.close().catch(() => {});
+  const { metaRel, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
+  if (storage.driver !== "r2") {
+    await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
+    const fh = await fs.open(mediaAbs, "w");
+    await fh.close().catch(() => {});
+  }
 
   const now = new Date().toISOString();
   const initial: LinkSourceRecord = {
@@ -328,7 +323,7 @@ export async function initUploadSource(opts: {
     createdAt: now,
     updatedAt: now,
   };
-  await writeMeta(metaAbs, initial);
+  await writeMeta(metaRel, initial);
   pruneOldUserLinkSources(opts.userId).catch(() => {});
   return initial;
 }
@@ -369,13 +364,28 @@ export async function appendUploadSourceChunk(opts: {
     detectedFormatFromHead = fmt;
   }
 
-  const { mediaAbs, metaAbs } = sourceRelPaths(opts.userId, opts.sourceId);
-  await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
-  const fh = await fs.open(mediaAbs, "r+").catch(async () => fs.open(mediaAbs, "w+"));
-  try {
-    await fh.write(opts.chunk, 0, opts.chunk.length, opts.offset);
-  } finally {
-    await fh.close().catch(() => {});
+  const { mediaRel, mediaAbs, metaRel } = sourceRelPaths(opts.userId, opts.sourceId);
+  const isR2 = storage.driver === "r2";
+  const chunkRel = path.posix.join(
+    "sources",
+    opts.userId,
+    ".chunks",
+    opts.sourceId,
+    `${String(opts.offset).padStart(16, "0")}-${opts.chunk.length}`,
+  );
+
+  if (isR2) {
+    await storage.writeFile(chunkRel, opts.chunk, {
+      contentType: "application/octet-stream",
+    });
+  } else {
+    await fs.mkdir(path.dirname(mediaAbs), { recursive: true });
+    const fh = await fs.open(mediaAbs, "r+").catch(async () => fs.open(mediaAbs, "w+"));
+    try {
+      await fh.write(opts.chunk, 0, opts.chunk.length, opts.offset);
+    } finally {
+      await fh.close().catch(() => {});
+    }
   }
 
   return withSourceWriteLock(opts.sourceId, async () => {
@@ -402,7 +412,54 @@ export async function appendUploadSourceChunk(opts: {
       mergedRanges[0]![1] === total;
 
     let finalFormat = detectedFormatFromHead ?? record.format;
-    if (isDone && !finalFormat) {
+    if (isR2 && isDone) {
+      const contentType = mediaKind === "AUDIO" ? "audio/wav" : "video/mp4";
+      if (opts.offset === 0 && opts.chunk.length === total) {
+        await storage.writeFile(mediaRel, opts.chunk, { contentType });
+        await storage.removePrefix(sourceChunkPrefix(opts.userId, opts.sourceId)).catch(() => 0);
+      } else {
+        const work = await createScopedTempDir("alice-src-assemble-");
+        try {
+          const assembledPath = path.join(work.dir, `${opts.sourceId}.mp4`);
+          const chunkObjs = await storage.list(sourceChunkPrefix(opts.userId, opts.sourceId));
+          const parsedChunks = chunkObjs
+            .map((obj) => {
+              const name = path.posix.basename(obj.key);
+              const off = Number.parseInt(name.split("-")[0] ?? "", 10);
+              return Number.isSafeInteger(off) ? { key: obj.key, offset: off, size: obj.size } : null;
+            })
+            .filter((x): x is { key: string; offset: number; size: number } => Boolean(x))
+            .sort((a, b) => a.offset - b.offset);
+
+          const outFh = await fs.open(assembledPath, "w+");
+          try {
+            for (const part of parsedChunks) {
+              const buf = await storage.readFile(part.key);
+              await outFh.write(buf, 0, buf.length, part.offset);
+            }
+            if (!finalFormat) {
+              const headBuf = Buffer.alloc(64);
+              const { bytesRead } = await outFh.read(headBuf, 0, 64, 0);
+              const fmt = detectMediaFormat(headBuf.subarray(0, bytesRead), mediaKind);
+              if (!fmt) {
+                throw new ApiError(
+                  "SOURCE_UNSUPPORTED",
+                  "This file type is not supported. Use MP4, MOV, MKV or WebM.",
+                );
+              }
+              finalFormat = fmt;
+            }
+          } finally {
+            await outFh.close().catch(() => {});
+          }
+
+          await storage.writeFileFromPath(mediaRel, assembledPath, { contentType });
+          await storage.removePrefix(sourceChunkPrefix(opts.userId, opts.sourceId)).catch(() => 0);
+        } finally {
+          await work.cleanup();
+        }
+      }
+    } else if (!isR2 && isDone && !finalFormat) {
       const headFh = await fs.open(mediaAbs, "r");
       try {
         const headBuf = Buffer.alloc(64);
@@ -430,7 +487,7 @@ export async function appendUploadSourceChunk(opts: {
       updatedAt: new Date().toISOString(),
     };
 
-    await writeMeta(metaAbs, updated);
+    await writeMeta(metaRel, updated);
 
     return {
       conflict: false,
@@ -463,7 +520,7 @@ export async function startLinkSourceDownload(opts: {
   }
 
   const sourceId = `src_${randomToken(10)}`;
-  const { metaAbs, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
+  const { metaRel, mediaRel, mediaAbs } = sourceRelPaths(opts.userId, sourceId);
   const now = new Date().toISOString();
   const requestCookies = opts.cookiesText?.trim() || null;
   const dbCookies = requestCookies
@@ -532,19 +589,22 @@ export async function startLinkSourceDownload(opts: {
     updatedAt: now,
   };
 
-  await writeMeta(metaAbs, initial);
+  await writeMeta(metaRel, initial);
   activeDownloadsByUser.set(opts.userId, currentActive + 1);
 
   const runDownload = async () => {
     let settled = false;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const isR2 = storage.driver === "r2";
+    const work = isR2 ? await createScopedTempDir("alice-link-dl-") : null;
+    const dlOutAbs = work ? path.join(work.dir, `${sourceId}.mp4`) : mediaAbs;
 
     const flushLogsSnapshot = async () => {
       await withSourceWriteLock(sourceId, async () => {
         if (settled) return;
         const current = await readLinkSource(opts.userId, sourceId).catch(() => initial);
         if (current.status !== "DOWNLOADING") return;
-        await writeMeta(metaAbs, {
+        await writeMeta(metaRel, {
           ...current,
           logs: [...liveLogs],
           updatedAt: new Date().toISOString(),
@@ -592,7 +652,7 @@ export async function startLinkSourceDownload(opts: {
         })),
         defaultMediaTools.downloadLink({
           url: resolvedUrl,
-          outAbsPath: mediaAbs,
+          outAbsPath: dlOutAbs,
           maxLenMin: opts.maxLenMin,
           includeVideo: true,
           cookiesText: requestCookies,
@@ -602,7 +662,10 @@ export async function startLinkSourceDownload(opts: {
         }),
       ]);
 
-      const stat = await fs.stat(mediaAbs);
+      const stat = await fs.stat(dlOutAbs);
+      if (work) {
+        await storage.writeFileFromPath(mediaRel, dlOutAbs, { contentType: "video/mp4" });
+      }
       settled = true;
       if (flushTimer) {
         clearTimeout(flushTimer);
@@ -632,7 +695,7 @@ export async function startLinkSourceDownload(opts: {
           logs: [...liveLogs],
           updatedAt: new Date().toISOString(),
         };
-        await writeMeta(metaAbs, completed);
+        await writeMeta(metaRel, completed);
       });
     } catch (err) {
       settled = true;
@@ -640,7 +703,10 @@ export async function startLinkSourceDownload(opts: {
         clearTimeout(flushTimer);
         flushTimer = null;
       }
-      await fs.rm(mediaAbs, { force: true }).catch(() => {});
+      await fs.rm(dlOutAbs, { force: true }).catch(() => {});
+      if (work) {
+        await storage.remove(mediaRel).catch(() => {});
+      }
       const apiErr = err instanceof ApiError ? err : null;
       const reason =
         typeof (apiErr?.details as { reason?: unknown } | undefined)?.reason === "string"
@@ -666,9 +732,10 @@ export async function startLinkSourceDownload(opts: {
           logs: [...liveLogs],
           updatedAt: new Date().toISOString(),
         };
-        await writeMeta(metaAbs, failed).catch(() => {});
+        await writeMeta(metaRel, failed).catch(() => {});
       });
     } finally {
+      await work?.cleanup();
       if (flushTimer) {
         clearTimeout(flushTimer);
         flushTimer = null;

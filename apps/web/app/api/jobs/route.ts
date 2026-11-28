@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
@@ -30,7 +29,7 @@ import { readUserSourceCookies } from "@/lib/source-cookies";
 import { copySourcePrepToJob } from "@/lib/source-prep";
 import { enqueuePipelineStart } from "@/lib/queue";
 import { randomToken } from "@/lib/session";
-import { resolveSafeStoragePath } from "@/lib/storage";
+import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -98,7 +97,7 @@ export async function POST(request: NextRequest) {
     const cfg = env();
 
     let prepared: LinkSourceRecord | null = null;
-    let preparedAbsPath: string | null = null;
+    let preparedMediaRel: string | null = null;
     let preparedBytes: number | null = null;
 
     if (body.preparedSourceId) {
@@ -106,15 +105,15 @@ export async function POST(request: NextRequest) {
       if (prepared.status !== "READY") {
         throw new ApiError("JOB_NOT_READY", "Please wait until the Step 1 video download finishes.");
       }
-      const { mediaAbs } = getLinkSourceMediaAbsPath(ctx.user.id, body.preparedSourceId);
-      const stat = await fs.stat(mediaAbs).catch(() => null);
-      if (!stat?.isFile() || stat.size <= 0) {
+      const { mediaRel } = getLinkSourceMediaAbsPath(ctx.user.id, body.preparedSourceId);
+      const stat = await storage.stat(mediaRel).catch(() => null);
+      if (!stat || stat.size <= 0) {
         throw new ApiError("NOT_FOUND", "Downloaded Step 1 video was not found. Please download again.");
       }
       if (stat.size > maxUploadBytes()) {
         throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
       }
-      preparedAbsPath = mediaAbs;
+      preparedMediaRel = mediaRel;
       preparedBytes = stat.size;
     }
 
@@ -319,14 +318,8 @@ export async function POST(request: NextRequest) {
       return created;
     });
 
-    if (prepared && preparedAbsPath && job.sourcePath) {
-      const targetAbs = resolveSafeStoragePath(job.sourcePath);
-      await fs.mkdir(path.dirname(targetAbs), { recursive: true });
-      try {
-        await fs.rename(preparedAbsPath, targetAbs);
-      } catch {
-        await fs.copyFile(preparedAbsPath, targetAbs);
-      }
+    if (prepared && preparedMediaRel && job.sourcePath) {
+      await storage.copy(preparedMediaRel, job.sourcePath);
       const copied = await copySourcePrepToJob({
         userId: ctx.user.id,
         sourceId: prepared.sourceId,

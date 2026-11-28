@@ -1,3 +1,4 @@
+import path from "node:path";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { decryptApiKey, decryptCookieSecret } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
@@ -38,7 +39,11 @@ import {
 import { prisma as defaultPrisma } from "@alice/db";
 import { defaultMediaTools, type MediaTools } from "./media";
 import { renderServerVideo, renderThumbnailJpeg, splitVideoIntoParts } from "./render-server";
-import { resolveSafeStoragePath, storage as defaultStorage } from "./storage";
+import {
+  createScopedTempDir,
+  resolveSafeStoragePath,
+  storage as defaultStorage,
+} from "./storage";
 import { notifyTelegramJobStage, type TelegramJobRef } from "./telegram";
 
 export const PIPELINE_STAGES = [
@@ -234,6 +239,46 @@ async function readJobPrepCache(
   }
 }
 
+async function materializeInputAbs(
+  store: typeof defaultStorage,
+  relPath: string,
+): Promise<string> {
+  if (store.driver === "r2" && typeof store.ensureLocalFile === "function") {
+    return store.ensureLocalFile(relPath);
+  }
+  return resolveSafeStoragePath(relPath);
+}
+
+async function resolveOptionalPosterAbs(
+  store: typeof defaultStorage,
+  userId: string,
+  posterRel: string,
+): Promise<string | null> {
+  if (!posterRel || !posterRel.startsWith(`posters/${userId}/`) || posterRel.includes("..")) {
+    return null;
+  }
+  if (store.driver === "r2") {
+    const exists = await store.stat(posterRel).catch(() => null);
+    if (!exists) return null;
+    return materializeInputAbs(store, posterRel).catch(() => null);
+  }
+  return resolveSafeStoragePath(posterRel);
+}
+
+async function uploadSplitPartsIfRemote(
+  store: typeof defaultStorage,
+  partsRelDir: string,
+  tmpPartsDir: string,
+  splitParts: RecapSplitPart[],
+): Promise<void> {
+  if (store.driver !== "r2") return;
+  await store.removePrefix(`${partsRelDir}/`).catch(() => 0);
+  for (const part of splitParts) {
+    const localPartAbs = path.join(tmpPartsDir, path.posix.basename(part.path));
+    await store.writeFileFromPath(part.path, localPartAbs, { contentType: "video/mp4" });
+  }
+}
+
 async function synthesizeJobNarration(params: {
   jobId: string;
   mode: string;
@@ -349,13 +394,24 @@ async function synthesizeJobNarration(params: {
 
     let totalSeconds = 0;
     if (media.alignDubbingAudioClips) {
-      const aligned = await media.alignDubbingAudioClips({
-        cues: synthCues,
-        outWavAbsPath: resolveSafeStoragePath(narrationRel),
-        aiMock,
-        signal,
-      });
-      totalSeconds = aligned.totalSeconds;
+      const work = store.driver === "r2" ? await createScopedTempDir("alice-dub-") : null;
+      try {
+        const outWavAbsPath = work
+          ? path.join(work.dir, "narration.wav")
+          : resolveSafeStoragePath(narrationRel);
+        const aligned = await media.alignDubbingAudioClips({
+          cues: synthCues,
+          outWavAbsPath,
+          aiMock,
+          signal,
+        });
+        if (work) {
+          await store.writeFileFromPath(narrationRel, outWavAbsPath, { contentType: "audio/wav" });
+        }
+        totalSeconds = aligned.totalSeconds;
+      } finally {
+        await work?.cleanup();
+      }
     } else if (synthCues.length > 0) {
       await store.writeFile(narrationRel, Buffer.concat(synthCues.map((c) => c.audio)));
       totalSeconds = synthCues.reduce((sum, c) => sum + c.estimatedSec, 0);
@@ -415,12 +471,24 @@ async function synthesizeJobNarration(params: {
         });
       }
 
-      const synced = await media.syncBeatAudioClips({
-        beats,
-        outWavAbsPath: resolveSafeStoragePath(narrationRel),
-        aiMock,
-        signal,
-      });
+      const work = store.driver === "r2" ? await createScopedTempDir("alice-beats-") : null;
+      let synced: Awaited<ReturnType<NonNullable<MediaTools["syncBeatAudioClips"]>>>;
+      try {
+        const outWavAbsPath = work
+          ? path.join(work.dir, "narration.wav")
+          : resolveSafeStoragePath(narrationRel);
+        synced = await media.syncBeatAudioClips({
+          beats,
+          outWavAbsPath,
+          aiMock,
+          signal,
+        });
+        if (work) {
+          await store.writeFileFromPath(narrationRel, outWavAbsPath, { contentType: "audio/wav" });
+        }
+      } finally {
+        await work?.cleanup();
+      }
 
       const nextKeep = script.recap.keep.map((r) => ({ ...r }));
       for (let i = 0; i < orderedEntries.length; i += 1) {
@@ -890,7 +958,6 @@ export async function runStage(
           throw new ApiError("LINK_UNREACHABLE", "Missing video URL.");
         }
         resolvedSourcePath = `jobs/${job.id}/source.bin`;
-        const absOut = resolveSafeStoragePath(resolvedSourcePath);
         const cookiePlatform = detectCookiePlatformForUrl(job.sourceUrl);
         const ephemeralCandidates = [
           `sources/${job.userId}/cookies-${cookiePlatform}.txt`,
@@ -925,18 +992,43 @@ export async function runStage(
           }
         }
 
-        probeResult = await media.downloadLink({
-          url: job.sourceUrl,
-          outAbsPath: absOut,
-          maxLenMin,
-          includeVideo: job.mode !== "MANUAL" || Boolean(job.voiceId),
-          cookiesText: requestCookieOverride,
-          dbCookiesText,
-          aiMock,
-          signal,
-        });
+        const work = store.driver === "r2" ? await createScopedTempDir("alice-link-") : null;
+        try {
+          const absOut = work
+            ? path.join(work.dir, "source.bin")
+            : resolveSafeStoragePath(resolvedSourcePath);
+          probeResult = await media.downloadLink({
+            url: job.sourceUrl,
+            outAbsPath: absOut,
+            maxLenMin,
+            includeVideo: job.mode !== "MANUAL" || Boolean(job.voiceId),
+            cookiesText: requestCookieOverride,
+            dbCookiesText,
+            aiMock,
+            signal,
+          });
+          if (work) {
+            await store.writeFileFromPath(resolvedSourcePath, absOut, {
+              contentType: "video/mp4",
+            });
+          }
+        } finally {
+          await work?.cleanup();
+        }
       } else {
-        const absIn = resolveSafeStoragePath(resolvedSourcePath);
+        let absIn: string;
+        try {
+          absIn = await materializeInputAbs(store, resolvedSourcePath);
+        } catch (err) {
+          const code = (err as { code?: string; statusCode?: number } | null)?.code;
+          if (code === "ENOENT") {
+            throw new ApiError(
+              "UPLOAD_INCOMPLETE",
+              "Uploaded media file was not found on server — please re-upload.",
+            );
+          }
+          throw err;
+        }
         probeResult = await media.probe({
           absPath: absIn,
           sourceKind: job.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
@@ -988,13 +1080,25 @@ export async function runStage(
         return { nextStage: "transcribe", status: "RUNNING" };
       }
 
-      await media.extractAudio({
-        sourceAbsPath: resolveSafeStoragePath(srcRel),
-        outAudioAbsPath: resolveSafeStoragePath(audioRel),
-        sourceKind: job.sourceKind === "AUDIO" ? "AUDIO" : job.sourceKind === "LINK" ? "LINK" : "VIDEO",
-        aiMock,
-        signal,
-      });
+      const sourceAbsPath = await materializeInputAbs(store, srcRel);
+      const work = store.driver === "r2" ? await createScopedTempDir("alice-extract-") : null;
+      try {
+        const outAudioAbsPath = work
+          ? path.join(work.dir, "audio.wav")
+          : resolveSafeStoragePath(audioRel);
+        await media.extractAudio({
+          sourceAbsPath,
+          outAudioAbsPath,
+          sourceKind: job.sourceKind === "AUDIO" ? "AUDIO" : job.sourceKind === "LINK" ? "LINK" : "VIDEO",
+          aiMock,
+          signal,
+        });
+        if (work) {
+          await store.writeFileFromPath(audioRel, outAudioAbsPath, { contentType: "audio/wav" });
+        }
+      } finally {
+        await work?.cleanup();
+      }
 
       await db.job.update({
         where: { id: job.id },
@@ -1479,15 +1583,16 @@ export async function runStage(
       const srcRel = job.sourcePath ?? `jobs/${job.id}/source.bin`;
       const keyframes =
         isPro && job.sourceKind !== "AUDIO" && media.extractKeyframes
-          ? await media
-              .extractKeyframes({
-                sourceAbsPath: resolveSafeStoragePath(srcRel),
+          ? await (async () => {
+              const sourceAbsPath = await materializeInputAbs(store, srcRel);
+              return media.extractKeyframes!({
+                sourceAbsPath,
                 durationSeconds: durationSec,
                 maxFrames: 14,
                 aiMock,
                 signal,
-              })
-              .catch(() => [])
+              });
+            })().catch(() => [])
           : [];
 
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
@@ -1965,10 +2070,7 @@ export async function runStage(
         job.mode === "DUBBING" && look.originalAudio === "duck" ? "0.063" : undefined;
       const dims = resolveEffectiveRenderDimensions(look);
       const posterRel = look.fbPoster?.bgImagePath?.trim() ?? "";
-      const posterBgAbsPath =
-        posterRel.startsWith(`posters/${job.userId}/`) && !posterRel.includes("..")
-          ? resolveSafeStoragePath(posterRel)
-          : null;
+      const posterBgAbsPath = await resolveOptionalPosterAbs(store, job.userId, posterRel);
       const recapClips =
         job.mode === "PRO" && currentScript.recap?.keep?.length
           ? getOrderedRecapClips(currentScript.recap, job.sourceSeconds ?? undefined)
@@ -2019,63 +2121,90 @@ export async function runStage(
       const outRel = `jobs/${job.id}/output.mp4`;
       const thumbRel = `jobs/${job.id}/thumb.jpg`;
 
-      const rendered = await renderServerVideo({
-        sourceAbsPath: resolveSafeStoragePath(srcRel),
-        narrationAbsPath: hasNarration ? resolveSafeStoragePath(narrationRel) : null,
-        assAbsPath: resolveSafeStoragePath(assRel),
-        assSegments: subSegments,
-        lang: job.lang,
-        outVideoAbsPath: resolveSafeStoragePath(outRel),
-        look,
-        dims,
-        durationSeconds: estimatedOutputDuration,
-        sourceVideoSeconds: job.sourceSeconds ?? undefined,
-        narrationSeconds: currentScript.narrationSeconds ?? undefined,
-        recapClips,
-        posterBgAbsPath,
-        sourceDuckVolume,
-        aiMock,
-        signal,
-      });
-
-      if (rendered.clipCutFallback) {
-        await db.jobEvent.create({
-          data: {
-            jobId: job.id,
-            stage: "render",
-            status: "RUNNING",
-            level: "warn",
-            message: "PRO clip extraction failed — fell back to full timeline render",
-          },
-        });
-      }
-
+      const sourceAbsPath = await materializeInputAbs(store, srcRel);
+      const narrationAbsPath = hasNarration ? await materializeInputAbs(store, narrationRel) : null;
+      const assAbsPath = await materializeInputAbs(store, assRel);
       const partsRelDir = `jobs/${job.id}/parts`;
-      const splitParts = await splitVideoIntoParts({
-        inputAbsPath: resolveSafeStoragePath(outRel),
-        outDirAbsPath: resolveSafeStoragePath(partsRelDir),
-        relDir: partsRelDir,
-        durationSeconds: rendered.seconds,
-        segmentSeconds: 60,
-        aiMock,
-        signal,
-      });
 
-      const thumbSeekSec = recapClips?.[0]
-        ? Number(((recapClips[0].start + recapClips[0].end) / 2).toFixed(2))
-        : 0.5;
+      const work = store.driver === "r2" ? await createScopedTempDir("alice-render-") : null;
+      let rendered: Awaited<ReturnType<typeof renderServerVideo>>;
+      let splitParts: RecapSplitPart[];
+      try {
+        const outVideoAbsPath = work
+          ? path.join(work.dir, "output.mp4")
+          : resolveSafeStoragePath(outRel);
+        const partsDirAbsPath = work
+          ? path.join(work.dir, "parts")
+          : resolveSafeStoragePath(partsRelDir);
+        const outThumbAbsPath = work
+          ? path.join(work.dir, "thumb.jpg")
+          : resolveSafeStoragePath(thumbRel);
 
-      await renderThumbnailJpeg({
-        sourceAbsPath: resolveSafeStoragePath(srcRel),
-        outThumbAbsPath: resolveSafeStoragePath(thumbRel),
-        seekSeconds: thumbSeekSec,
-        coverBgAbsPath:
-          look.layout === "fb_poster_bg" && look.fbPoster.bgMode === "ai_cover"
-            ? posterBgAbsPath
-            : null,
-        aiMock,
-        signal,
-      });
+        rendered = await renderServerVideo({
+          sourceAbsPath,
+          narrationAbsPath,
+          assAbsPath,
+          assSegments: subSegments,
+          lang: job.lang,
+          outVideoAbsPath,
+          look,
+          dims,
+          durationSeconds: estimatedOutputDuration,
+          sourceVideoSeconds: job.sourceSeconds ?? undefined,
+          narrationSeconds: currentScript.narrationSeconds ?? undefined,
+          recapClips,
+          posterBgAbsPath,
+          sourceDuckVolume,
+          aiMock,
+          signal,
+        });
+
+        if (rendered.clipCutFallback) {
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "render",
+              status: "RUNNING",
+              level: "warn",
+              message: "PRO clip extraction failed — fell back to full timeline render",
+            },
+          });
+        }
+
+        splitParts = await splitVideoIntoParts({
+          inputAbsPath: outVideoAbsPath,
+          outDirAbsPath: partsDirAbsPath,
+          relDir: partsRelDir,
+          durationSeconds: rendered.seconds,
+          segmentSeconds: 60,
+          aiMock,
+          signal,
+        });
+
+        const thumbSeekSec = recapClips?.[0]
+          ? Number(((recapClips[0].start + recapClips[0].end) / 2).toFixed(2))
+          : 0.5;
+
+        await renderThumbnailJpeg({
+          sourceAbsPath,
+          outThumbAbsPath,
+          seekSeconds: thumbSeekSec,
+          coverBgAbsPath:
+            look.layout === "fb_poster_bg" && look.fbPoster.bgMode === "ai_cover"
+              ? posterBgAbsPath
+              : null,
+          aiMock,
+          signal,
+        });
+
+        if (work) {
+          await store.writeFileFromPath(outRel, outVideoAbsPath, { contentType: "video/mp4" });
+          await uploadSplitPartsIfRemote(store, partsRelDir, partsDirAbsPath, splitParts);
+          await store.writeFileFromPath(thumbRel, outThumbAbsPath, { contentType: "image/jpeg" });
+        }
+      } finally {
+        await work?.cleanup();
+      }
 
       const finalScript: JobScriptData = {
         ...currentScript,
@@ -2210,10 +2339,7 @@ export async function rerenderJobWithLook(
   const segments = currentScript.segments ?? [];
   const dims = resolveEffectiveRenderDimensions(nextLook);
   const nextPosterRel = nextLook.fbPoster?.bgImagePath?.trim() ?? "";
-  const nextPosterBgAbsPath =
-    nextPosterRel.startsWith(`posters/${job.userId}/`) && !nextPosterRel.includes("..")
-      ? resolveSafeStoragePath(nextPosterRel)
-      : null;
+  const nextPosterBgAbsPath = await resolveOptionalPosterAbs(store, job.userId, nextPosterRel);
 
   const srtRel = `jobs/${job.id}/subtitles.srt`;
   const assRel = `jobs/${job.id}/captions.ass`;
@@ -2379,49 +2505,75 @@ export async function rerenderJobWithLook(
     const thumbRel = `jobs/${job.id}/thumb.jpg`;
     const recapClips = recapClipsForAss;
 
-    const rendered = await renderServerVideo({
-      sourceAbsPath: resolveSafeStoragePath(srcRel),
-      narrationAbsPath: hasNarration ? resolveSafeStoragePath(narrationRel) : null,
-      assAbsPath: resolveSafeStoragePath(assRel),
-      assSegments: subSegments,
-      lang: nextLang,
-      outVideoAbsPath: resolveSafeStoragePath(outRel),
-      look: nextLook,
-      dims,
-      durationSeconds: totalAssDuration,
-      sourceVideoSeconds: job.sourceSeconds ?? undefined,
-      narrationSeconds: updatedScript.narrationSeconds ?? undefined,
-      recapClips,
-      posterBgAbsPath: nextPosterBgAbsPath,
-      sourceDuckVolume,
-      aiMock,
-    });
-
+    const sourceAbsPath = await materializeInputAbs(store, srcRel);
+    const narrationAbsPath = hasNarration ? await materializeInputAbs(store, narrationRel) : null;
+    const assAbsPath = await materializeInputAbs(store, assRel);
     const partsRelDir = `jobs/${job.id}/parts`;
-    const splitParts = await splitVideoIntoParts({
-      inputAbsPath: resolveSafeStoragePath(outRel),
-      outDirAbsPath: resolveSafeStoragePath(partsRelDir),
-      relDir: partsRelDir,
-      durationSeconds: rendered.seconds,
-      segmentSeconds: 60,
-      aiMock,
-    });
-    updatedScript = { ...updatedScript, splitParts };
 
-    const thumbSeekSec = recapClips?.[0]
-      ? Number(((recapClips[0].start + recapClips[0].end) / 2).toFixed(2))
-      : 0.5;
+    const work = store.driver === "r2" ? await createScopedTempDir("alice-rerender-") : null;
+    let rendered: Awaited<ReturnType<typeof renderServerVideo>>;
+    try {
+      const outVideoAbsPath = work
+        ? path.join(work.dir, "output.mp4")
+        : resolveSafeStoragePath(outRel);
+      const partsDirAbsPath = work
+        ? path.join(work.dir, "parts")
+        : resolveSafeStoragePath(partsRelDir);
+      const outThumbAbsPath = work
+        ? path.join(work.dir, "thumb.jpg")
+        : resolveSafeStoragePath(thumbRel);
 
-    await renderThumbnailJpeg({
-      sourceAbsPath: resolveSafeStoragePath(srcRel),
-      outThumbAbsPath: resolveSafeStoragePath(thumbRel),
-      seekSeconds: thumbSeekSec,
-      coverBgAbsPath:
-        nextLook.layout === "fb_poster_bg" && nextLook.fbPoster.bgMode === "ai_cover"
-          ? nextPosterBgAbsPath
-          : null,
-      aiMock,
-    });
+      rendered = await renderServerVideo({
+        sourceAbsPath,
+        narrationAbsPath,
+        assAbsPath,
+        assSegments: subSegments,
+        lang: nextLang,
+        outVideoAbsPath,
+        look: nextLook,
+        dims,
+        durationSeconds: totalAssDuration,
+        sourceVideoSeconds: job.sourceSeconds ?? undefined,
+        narrationSeconds: updatedScript.narrationSeconds ?? undefined,
+        recapClips,
+        posterBgAbsPath: nextPosterBgAbsPath,
+        sourceDuckVolume,
+        aiMock,
+      });
+
+      const splitParts = await splitVideoIntoParts({
+        inputAbsPath: outVideoAbsPath,
+        outDirAbsPath: partsDirAbsPath,
+        relDir: partsRelDir,
+        durationSeconds: rendered.seconds,
+        segmentSeconds: 60,
+        aiMock,
+      });
+      updatedScript = { ...updatedScript, splitParts };
+
+      const thumbSeekSec = recapClips?.[0]
+        ? Number(((recapClips[0].start + recapClips[0].end) / 2).toFixed(2))
+        : 0.5;
+
+      await renderThumbnailJpeg({
+        sourceAbsPath,
+        outThumbAbsPath,
+        seekSeconds: thumbSeekSec,
+        coverBgAbsPath:
+          nextLook.layout === "fb_poster_bg" && nextLook.fbPoster.bgMode === "ai_cover"
+            ? nextPosterBgAbsPath
+            : null,
+        aiMock,
+      });
+
+      if (work) {
+        await store.writeFileFromPath(outRel, outVideoAbsPath, { contentType: "video/mp4" });
+        await uploadSplitPartsIfRemote(store, partsRelDir, partsDirAbsPath, splitParts);
+        await store.writeFileFromPath(thumbRel, outThumbAbsPath, { contentType: "image/jpeg" });
+      }
+    } finally {
+      await work?.cleanup();
+    }
 
     outputPath = outRel;
     outputBytes = BigInt(rendered.bytes);

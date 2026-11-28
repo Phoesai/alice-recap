@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
@@ -17,7 +17,11 @@ import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 import { enqueuePipelineStart } from "@/lib/queue";
-import { storage } from "@/lib/storage";
+import {
+  createScopedTempDir,
+  ensureLocalInputFile,
+  storage,
+} from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +32,14 @@ const completeSchema = z.object({
   durationSeconds: z.number().positive().max(36000).optional(),
   thumbBase64: z.string().max(2_800_000).optional(),
 });
+
+async function maybeMaterialize(relPath: string | null | undefined): Promise<string | null> {
+  if (!relPath) return null;
+  if (storage.driver !== "r2") return resolveSafeStoragePath(relPath);
+  const exists = await storage.stat(relPath).catch(() => null);
+  if (!exists) return null;
+  return ensureLocalInputFile(relPath).catch(() => null);
+}
 
 export async function POST(
   request: NextRequest,
@@ -49,18 +61,22 @@ export async function POST(
     }
 
     const browserRel = `jobs/${job.id}/output.browser.mp4`;
-    const browserAbs = resolveSafeStoragePath(browserRel);
+    const browserLocalPath =
+      storage.driver === "r2"
+        ? (await ensureLocalInputFile(browserRel).catch(() => null)) ??
+          resolveSafeStoragePath(browserRel)
+        : resolveSafeStoragePath(browserRel);
     const aiMock = env().AI_MOCK;
 
     const verified = await verifyBrowserRenderedMp4({
-      absPath: browserAbs,
+      absPath: browserLocalPath,
       expectedBytes: body.bytes,
       expectedSha256: body.sha256,
       aiMock,
     });
 
     if (!verified.ok) {
-      await fs.rm(browserAbs, { force: true }).catch(() => {});
+      await storage.remove(browserRel).catch(() => {});
 
       await prisma.jobEvent.create({
         data: {
@@ -88,58 +104,97 @@ export async function POST(
     }
 
     const finalRel = `jobs/${job.id}/output.mp4`;
-    const finalAbs = resolveSafeStoragePath(finalRel);
-    await fs.rename(browserAbs, finalAbs);
+    const isR2 = storage.driver === "r2";
+    const work = isR2 ? await createScopedTempDir("alice-brc-") : null;
 
+    let splitParts;
     const thumbRel = `jobs/${job.id}/thumb.jpg`;
-    const thumbAbs = resolveSafeStoragePath(thumbRel);
-    const parsedLook = lookSchema.safeParse(job.look).data;
-    const aiCoverRel =
-      parsedLook?.layout === "fb_poster_bg" &&
-      parsedLook.fbPoster.bgMode === "ai_cover" &&
-      parsedLook.fbPoster.bgImagePath?.startsWith(`posters/${job.userId}/`) &&
-      !parsedLook.fbPoster.bgImagePath.includes("..")
-        ? parsedLook.fbPoster.bgImagePath
-        : null;
-    let wroteThumb = false;
-    if (aiCoverRel) {
-      await renderThumbnailJpeg({
-        sourceAbsPath: job.sourcePath ? resolveSafeStoragePath(job.sourcePath) : null,
-        outThumbAbsPath: thumbAbs,
-        coverBgAbsPath: resolveSafeStoragePath(aiCoverRel),
-        aiMock,
-      });
-      wroteThumb = true;
-    }
-    if (!wroteThumb && body.thumbBase64) {
-      const cleaned = body.thumbBase64.replace(/^data:image\/jpeg;base64,/, "");
-      const thumbBuf = Buffer.from(cleaned, "base64");
-      if (thumbBuf.length >= 2 && thumbBuf[0] === 0xff && thumbBuf[1] === 0xd8) {
-        await storage.writeFile(thumbRel, thumbBuf);
-        wroteThumb = true;
-      }
-    }
-    if (!wroteThumb) {
-      const srcAbs = job.sourcePath ? resolveSafeStoragePath(job.sourcePath) : null;
-      await renderThumbnailJpeg({
-        sourceAbsPath: srcAbs,
-        outThumbAbsPath: thumbAbs,
-        aiMock,
-      });
-    }
-
+    const partsRelDir = `jobs/${job.id}/parts`;
     const engine = body.engine ?? "browser-hw";
     const renderPath = engine === "browser-wasm" ? "browser-wasm" : "browser-hw";
     const outDurationSec = body.durationSeconds ?? job.sourceSeconds ?? 30;
-    const partsRelDir = `jobs/${job.id}/parts`;
-    const splitParts = await splitVideoIntoParts({
-      inputAbsPath: finalAbs,
-      outDirAbsPath: resolveSafeStoragePath(partsRelDir),
-      relDir: partsRelDir,
-      durationSeconds: outDurationSec,
-      segmentSeconds: 60,
-      aiMock,
-    });
+
+    try {
+      await storage.copy(browserRel, finalRel);
+      await storage.remove(browserRel).catch(() => {});
+
+      const parsedLook = lookSchema.safeParse(job.look).data;
+      const aiCoverRel =
+        parsedLook?.layout === "fb_poster_bg" &&
+        parsedLook.fbPoster.bgMode === "ai_cover" &&
+        parsedLook.fbPoster.bgImagePath?.startsWith(`posters/${job.userId}/`) &&
+        !parsedLook.fbPoster.bgImagePath.includes("..")
+          ? parsedLook.fbPoster.bgImagePath
+          : null;
+
+      const srcAbs = await maybeMaterialize(job.sourcePath);
+      const thumbAbs = work ? path.join(work.dir, "thumb.jpg") : resolveSafeStoragePath(thumbRel);
+
+      let wroteThumb = false;
+      if (aiCoverRel) {
+        const coverAbs = await maybeMaterialize(aiCoverRel);
+        await renderThumbnailJpeg({
+          sourceAbsPath: srcAbs,
+          outThumbAbsPath: thumbAbs,
+          coverBgAbsPath: coverAbs,
+          aiMock,
+        });
+        if (work) {
+          await storage.writeFileFromPath(thumbRel, thumbAbs, { contentType: "image/jpeg" });
+        }
+        wroteThumb = true;
+      }
+
+      if (!wroteThumb && body.thumbBase64) {
+        const cleaned = body.thumbBase64.replace(/^data:image\/jpeg;base64,/, "");
+        const thumbBuf = Buffer.from(cleaned, "base64");
+        if (thumbBuf.length >= 2 && thumbBuf[0] === 0xff && thumbBuf[1] === 0xd8) {
+          await storage.writeFile(thumbRel, thumbBuf, { contentType: "image/jpeg" });
+          wroteThumb = true;
+        }
+      }
+
+      if (!wroteThumb) {
+        await renderThumbnailJpeg({
+          sourceAbsPath: srcAbs,
+          outThumbAbsPath: thumbAbs,
+          aiMock,
+        });
+        if (work) {
+          await storage.writeFileFromPath(thumbRel, thumbAbs, { contentType: "image/jpeg" });
+        }
+      }
+
+      const splitInputAbs = isR2
+        ? await ensureLocalInputFile(finalRel)
+        : resolveSafeStoragePath(finalRel);
+      const partsDirAbs = work
+        ? path.join(work.dir, "parts")
+        : resolveSafeStoragePath(partsRelDir);
+
+      splitParts = await splitVideoIntoParts({
+        inputAbsPath: splitInputAbs,
+        outDirAbsPath: partsDirAbs,
+        relDir: partsRelDir,
+        durationSeconds: outDurationSec,
+        segmentSeconds: 60,
+        aiMock,
+      });
+
+      if (work) {
+        await storage.removePrefix(`${partsRelDir}/`).catch(() => 0);
+        for (const part of splitParts) {
+          await storage.writeFileFromPath(
+            part.path,
+            path.join(partsDirAbs, path.posix.basename(part.path)),
+            { contentType: "video/mp4" },
+          );
+        }
+      }
+    } finally {
+      await work?.cleanup();
+    }
+
     const nextScript: JobScriptData = {
       ...((job.script as JobScriptData | null) ?? {}),
       splitParts,

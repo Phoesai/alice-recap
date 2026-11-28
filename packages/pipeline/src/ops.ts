@@ -31,6 +31,16 @@ async function measureDirBytes(dir: string): Promise<number> {
 }
 
 export async function getStorageDiskStats(): Promise<DiskUsageSummary> {
+  if (defaultStorage.driver === "r2") {
+    const items = await defaultStorage.list("").catch(() => []);
+    const storageBytes = items.reduce((sum, item) => sum + item.size, 0);
+    return computeDiskUsageSummary({
+      storageBytes,
+      freeBytes: 0,
+      totalBytes: 0,
+    });
+  }
+
   const root = resolveStorageRoot();
   await fs.mkdir(root, { recursive: true }).catch(() => {});
   const storageBytes = await measureDirBytes(root);
@@ -89,11 +99,120 @@ async function readJsonFileSafe<T>(absPath: string): Promise<T | null> {
   }
 }
 
+async function sweepOrphanedSourcesR2(opts: {
+  db: typeof defaultPrisma;
+  cutoffMs: number;
+  dryRun: boolean;
+}): Promise<{ filesDeleted: number; bytesReclaimed: number }> {
+  const activeJobs = await opts.db.job
+    .findMany({
+      where: { status: { in: [...ACTIVE_JOB_STATUSES] } },
+      take: 5000,
+    })
+    .catch(() => []);
+
+  const protectedRelPaths = new Set<string>();
+  const protectedSourceKeys = new Set<string>();
+  for (const job of activeJobs) {
+    if (!job.sourcePath) continue;
+    const norm = job.sourcePath.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!norm.startsWith("sources/")) continue;
+    protectedRelPaths.add(norm);
+    const parts = norm.split("/");
+    const maybeUser = parts[1];
+    const maybeFile = parts[2];
+    const m = maybeFile?.match(SOURCE_GROUP_RE);
+    if (maybeUser && m?.[1]) {
+      protectedSourceKeys.add(`${maybeUser}:${m[1]}`);
+    }
+  }
+
+  const objects = await defaultStorage.list("sources/").catch(() => []);
+  const groups = new Map<string, Array<{ key: string; size: number; mtimeMs: number; fileName: string; userId: string }>>();
+  const stray: Array<{ key: string; size: number; mtimeMs: number }> = [];
+
+  for (const obj of objects) {
+    const rel = obj.key.replace(/^\/+/, "");
+    const parts = rel.split("/");
+    if (parts.length === 3 && parts[0] === "sources") {
+      const userId = parts[1]!;
+      const fileName = parts[2]!;
+      const match = fileName.match(SOURCE_GROUP_RE);
+      if (match?.[1]) {
+        const groupKey = `${userId}:${match[1]}`;
+        const list = groups.get(groupKey) ?? [];
+        list.push({
+          key: rel,
+          size: obj.size,
+          mtimeMs: obj.lastModified.getTime(),
+          fileName,
+          userId,
+        });
+        groups.set(groupKey, list);
+        continue;
+      }
+    }
+    stray.push({ key: rel, size: obj.size, mtimeMs: obj.lastModified.getTime() });
+  }
+
+  let filesDeleted = 0;
+  let bytesReclaimed = 0;
+
+  for (const [groupKey, items] of groups) {
+    if (protectedSourceKeys.has(groupKey)) continue;
+    if (items.some((it) => protectedRelPaths.has(it.key) || it.mtimeMs > opts.cutoffMs)) continue;
+
+    const sourceId = groupKey.split(":")[1]!;
+    const metaItem = items.find((it) => it.fileName === `${sourceId}.json`);
+    if (metaItem) {
+      const raw = await defaultStorage
+        .readFile(metaItem.key)
+        .then((b) => JSON.parse(b.toString("utf8")) as { status?: string })
+        .catch(() => null);
+      if (raw?.status === "UPLOADING" || raw?.status === "DOWNLOADING") continue;
+    }
+
+    const prepItem = items.find((it) => it.fileName === `${sourceId}.prep.json`);
+    if (prepItem) {
+      const raw = await defaultStorage
+        .readFile(prepItem.key)
+        .then((b) => JSON.parse(b.toString("utf8")) as { status?: string })
+        .catch(() => null);
+      if (raw?.status === "RUNNING") continue;
+    }
+
+    for (const item of items) {
+      filesDeleted += 1;
+      bytesReclaimed += item.size;
+      if (!opts.dryRun) {
+        await defaultStorage.remove(item.key);
+      }
+    }
+  }
+
+  for (const item of stray) {
+    if (protectedRelPaths.has(item.key)) continue;
+    if (item.mtimeMs <= opts.cutoffMs) {
+      filesDeleted += 1;
+      bytesReclaimed += item.size;
+      if (!opts.dryRun) {
+        await defaultStorage.remove(item.key);
+      }
+    }
+  }
+
+  return { filesDeleted, bytesReclaimed };
+}
+
 async function sweepOrphanedSources(opts: {
   db: typeof defaultPrisma;
   cutoffMs: number;
   dryRun: boolean;
 }): Promise<{ filesDeleted: number; bytesReclaimed: number }> {
+  if (defaultStorage.driver === "r2") {
+    return sweepOrphanedSourcesR2(opts);
+  }
+
   let sourcesRootAbs: string;
   try {
     sourcesRootAbs = resolveSafeStoragePath("sources");
@@ -426,11 +545,12 @@ export async function runRetentionSweep(opts?: {
         if (!dryRun) await store.remove(rel);
       }
 
-      const partsAbsDir = resolveSafeStoragePath(`jobs/${job.id}/parts`);
-      const partsSize = await measureDirBytes(partsAbsDir);
+      const partsPrefix = `jobs/${job.id}/parts/`;
+      const partsList = await store.list(partsPrefix).catch(() => []);
+      const partsSize = partsList.reduce((sum, item) => sum + item.size, 0);
       freedBytes += partsSize;
       if (!dryRun && partsSize > 0) {
-        await fs.rm(partsAbsDir, { recursive: true, force: true }).catch(() => {});
+        await store.removePrefix(partsPrefix).catch(() => {});
       }
 
       if (!dryRun) {
@@ -523,9 +643,8 @@ export async function runRetentionSweep(opts?: {
       take: 1000,
     });
     for (const ej of expiredAll) {
-      const jobDirBytes = await measureDirBytes(resolveSafeStoragePath(`jobs/${ej.id}`)).catch(
-        () => 0,
-      );
+      const items = await store.list(`jobs/${ej.id}/`).catch(() => []);
+      const jobDirBytes = items.reduce((sum, item) => sum + item.size, 0);
       if (jobDirBytes > 0) {
         freedBytes += jobDirBytes;
         await store.removeJobDir(ej.id);

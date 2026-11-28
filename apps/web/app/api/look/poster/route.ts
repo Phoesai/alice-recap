@@ -1,8 +1,7 @@
-import fs from "node:fs/promises";
 import { NextResponse, type NextRequest } from "next/server";
 import { ApiError } from "@alice/core/errors";
 import { detectImageUploadFormat, MAX_PROOF_BYTES } from "@alice/core/payments";
-import { resolveSafeStoragePath, storage } from "@alice/pipeline";
+import { storage } from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
@@ -25,8 +24,7 @@ export async function GET(request: NextRequest) {
       throw new ApiError("NOT_FOUND", "Poster image not found.");
     }
 
-    const absPath = resolveSafeStoragePath(rel);
-    const bytes = await fs.readFile(absPath).catch(() => null);
+    const bytes = await storage.readFile(rel).catch(() => null);
     if (!bytes) {
       throw new ApiError("NOT_FOUND", "Poster image not found.");
     }

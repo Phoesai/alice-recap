@@ -1,5 +1,3 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
@@ -8,7 +6,7 @@ import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { maxUploadBytes } from "@/lib/jobs";
-import { resolveSafeStoragePath } from "@/lib/storage";
+import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -64,9 +62,7 @@ async function handleFallbackSourceVideo(
     }
 
     const sourceRel = `jobs/${job.id}/source.bin`;
-    const absPath = resolveSafeStoragePath(sourceRel);
-    await fs.mkdir(path.dirname(absPath), { recursive: true });
-    await fs.writeFile(absPath, buf);
+    await storage.writeFile(sourceRel, buf, { contentType: "video/mp4" });
 
     await prisma.job.update({
       where: { id: job.id },

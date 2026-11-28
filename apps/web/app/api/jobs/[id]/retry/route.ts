@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { checkJobAdmission, creditsForJob, isUnlimitedAdmin } from "@alice/core/credit";
@@ -10,7 +9,7 @@ import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { ACTIVE_JOB_STATUSES, toPublicJob } from "@/lib/jobs";
 import { enqueuePipelineStart } from "@/lib/queue";
-import { resolveSafeStoragePath } from "@/lib/storage";
+import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -39,9 +38,8 @@ export async function POST(
         throw new ApiError("UPLOAD_INCOMPLETE", "Source media is no longer available to retry.");
       }
       if (!cfg.AI_MOCK) {
-        const abs = resolveSafeStoragePath(job.sourcePath);
-        const st = await fs.stat(abs).catch(() => null);
-        if (!st?.isFile() || st.size <= 0) {
+        const st = await storage.stat(job.sourcePath).catch(() => null);
+        if (!st || st.size <= 0) {
           throw new ApiError(
             "UPLOAD_INCOMPLETE",
             "Uploaded media file was not found on server — please start a new upload.",

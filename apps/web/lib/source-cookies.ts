@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { decryptCookieSecret, encryptCookieSecret } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
@@ -14,7 +13,7 @@ import {
 import { prisma } from "@alice/db";
 import { getEnvCookiesSummary } from "@alice/pipeline";
 import { env } from "@/lib/env";
-import { resolveSafeStoragePath } from "@/lib/storage";
+import { storage } from "@/lib/storage";
 
 const SAFE_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_COOKIE_TEXT_BYTES = 64 * 1024;
@@ -49,8 +48,10 @@ function getEphemeralCookieRelPath(
 }
 
 async function readEphemeralFile(rel: string): Promise<string | null> {
-  const abs = resolveSafeStoragePath(rel);
-  const raw = await fs.readFile(abs, "utf8").catch(() => null);
+  const raw = await storage
+    .readFile(rel)
+    .then((b) => b.toString("utf8"))
+    .catch(() => null);
   return raw?.trim() ? raw.trim() : null;
 }
 
@@ -133,21 +134,13 @@ export async function saveUserSourceCookies(
         },
       });
       // Remove any temporary session override for this platform so DB stays canonical
-      await fs
-        .rm(resolveSafeStoragePath(getEphemeralCookieRelPath(userId, platform)), {
-          force: true,
-        })
-        .catch(() => {});
+      await storage.remove(getEphemeralCookieRelPath(userId, platform)).catch(() => {});
     }
-    await fs
-      .rm(resolveSafeStoragePath(getEphemeralCookieRelPath(userId)), { force: true })
-      .catch(() => {});
+    await storage.remove(getEphemeralCookieRelPath(userId)).catch(() => {});
   } else {
     for (const [platform, normalized] of entries) {
       const rel = getEphemeralCookieRelPath(userId, platform);
-      const abs = resolveSafeStoragePath(rel);
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, normalized, { encoding: "utf8", mode: 0o600 });
+      await storage.writeFile(rel, normalized, { contentType: "text/plain; charset=utf-8" });
     }
   }
 
@@ -248,22 +241,24 @@ export async function hasUserSourceCookies(
 
   // Also include non-empty temporary session files
   for (const platform of MEDIA_COOKIE_PLATFORMS) {
-    const abs = resolveSafeStoragePath(getEphemeralCookieRelPath(userId, platform));
-    const st = await fs.stat(abs).catch(() => null);
-    if (st?.isFile() && st.size > 0) {
+    const st = await storage
+      .stat(getEphemeralCookieRelPath(userId, platform))
+      .catch(() => null);
+    if (st && st.size > 0) {
       if ((SPECIFIC_COOKIE_PLATFORMS as readonly string[]).includes(platform)) {
         savedPlatforms[platform as SpecificCookiePlatform] = true;
       } else {
         hasGeneral = true;
       }
-      if (st.mtimeMs > latestMs) latestMs = st.mtimeMs;
+      const mtimeMs = st.lastModified?.getTime() ?? Date.now();
+      if (mtimeMs > latestMs) latestMs = mtimeMs;
     }
   }
-  const legacyAbs = resolveSafeStoragePath(getEphemeralCookieRelPath(userId));
-  const legacySt = await fs.stat(legacyAbs).catch(() => null);
-  if (legacySt?.isFile() && legacySt.size > 0) {
+  const legacySt = await storage.stat(getEphemeralCookieRelPath(userId)).catch(() => null);
+  if (legacySt && legacySt.size > 0) {
     hasGeneral = true;
-    if (legacySt.mtimeMs > latestMs) latestMs = legacySt.mtimeMs;
+    const mtimeMs = legacySt.lastModified?.getTime() ?? Date.now();
+    if (mtimeMs > latestMs) latestMs = mtimeMs;
   }
 
   const hasCookies =
@@ -286,17 +281,9 @@ export async function clearUserSourceCookies(
   if (platform === "all") {
     await prisma.userMediaCookie.deleteMany({ where: { userId } }).catch(() => {});
     await Promise.all([
-      fs
-        .rm(resolveSafeStoragePath(getEphemeralCookieRelPath(userId)), {
-          force: true,
-        })
-        .catch(() => {}),
+      storage.remove(getEphemeralCookieRelPath(userId)).catch(() => {}),
       ...MEDIA_COOKIE_PLATFORMS.map((p) =>
-        fs
-          .rm(resolveSafeStoragePath(getEphemeralCookieRelPath(userId, p)), {
-            force: true,
-          })
-          .catch(() => {}),
+        storage.remove(getEphemeralCookieRelPath(userId, p)).catch(() => {}),
       ),
     ]);
     return;
@@ -305,9 +292,5 @@ export async function clearUserSourceCookies(
   await prisma.userMediaCookie
     .deleteMany({ where: { userId, platform } })
     .catch(() => {});
-  await fs
-    .rm(resolveSafeStoragePath(getEphemeralCookieRelPath(userId, platform)), {
-      force: true,
-    })
-    .catch(() => {});
+  await storage.remove(getEphemeralCookieRelPath(userId, platform)).catch(() => {});
 }

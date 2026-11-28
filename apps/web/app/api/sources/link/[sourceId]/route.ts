@@ -1,6 +1,3 @@
-import fs from "node:fs/promises";
-import fsSync from "node:fs";
-import { Readable } from "node:stream";
 import { NextResponse, type NextRequest } from "next/server";
 import { ApiError } from "@alice/core/errors";
 import { requireAuth } from "@/lib/auth";
@@ -11,6 +8,7 @@ import {
   getLinkSourceMediaAbsPath,
   readLinkSource,
 } from "@/lib/link-sources";
+import { streamStorageResponse } from "@/lib/stream-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -27,52 +25,15 @@ export async function GET(
       if (record.status !== "READY") {
         throw new ApiError("NOT_FOUND", "Downloaded preview is not ready yet.");
       }
-      const { mediaAbs } = getLinkSourceMediaAbsPath(ctx.user.id, sourceId);
-      const stat = await fs.stat(mediaAbs).catch(() => null);
-      if (!stat?.isFile()) {
-        throw new ApiError("NOT_FOUND", "Source file not found.");
-      }
-
-      const total = stat.size;
+      const { mediaRel } = getLinkSourceMediaAbsPath(ctx.user.id, sourceId);
       const mime = record.format === "wav" ? "audio/wav" : "video/mp4";
-      const rangeHeader = request.headers.get("range");
-
-      if (rangeHeader && /^bytes=\d+-\d*$/.test(rangeHeader)) {
-        const [startRaw, endRaw] = rangeHeader.replace("bytes=", "").split("-");
-        const start = Math.max(0, Number.parseInt(startRaw ?? "0", 10) || 0);
-        const requestedEnd = endRaw
-          ? Number.parseInt(endRaw, 10)
-          : Math.min(total - 1, start + 2 * 1024 * 1024 - 1);
-        const end = Math.min(total - 1, Math.max(start, requestedEnd));
-        const chunkLen = end - start + 1;
-        const fh = await fs.open(mediaAbs, "r");
-        try {
-          const buf = Buffer.allocUnsafe(chunkLen);
-          await fh.read(buf, 0, chunkLen, start);
-          return new NextResponse(new Uint8Array(buf), {
-            status: 206,
-            headers: {
-              "Content-Type": mime,
-              "Content-Range": `bytes ${start}-${end}/${total}`,
-              "Accept-Ranges": "bytes",
-              "Content-Length": String(chunkLen),
-              "Cache-Control": "private, max-age=300",
-            },
-          });
-        } finally {
-          await fh.close().catch(() => {});
-        }
-      }
-
-      const webStream = Readable.toWeb(fsSync.createReadStream(mediaAbs)) as ReadableStream;
-      return new NextResponse(webStream, {
-        status: 200,
-        headers: {
-          "Content-Type": mime,
-          "Accept-Ranges": "bytes",
-          "Content-Length": String(total),
-          "Cache-Control": "private, max-age=300",
-        },
+      return streamStorageResponse({
+        relPath: mediaRel,
+        rangeHeader: request.headers.get("range"),
+        contentType: mime,
+        cacheControl: "private, max-age=300",
+        notFoundMessage: "Source file not found.",
+        defaultOpenEndedRangeBytes: 2 * 1024 * 1024,
       });
     }
 

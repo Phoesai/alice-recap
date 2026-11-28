@@ -1,3 +1,4 @@
+export * from "./r2-client";
 export * from "./storage";
 export * from "./media";
 export * from "./render-server";

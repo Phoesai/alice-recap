@@ -5,6 +5,7 @@ import type { RecapSplitPart } from "@alice/core/pipeline";
 import { requireAuth } from "@/lib/auth";
 import { createDownloadToken, type DownloadKind } from "@/lib/download-token";
 import { jsonError } from "@/lib/http";
+import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,8 @@ export async function GET(
     }
 
     let partNum: number | undefined;
+    let artifactRel: string | null = null;
+    let artifactSuffix = "";
     if (kindRaw === "part") {
       const parsedPart = Number.parseInt(partParam ?? "", 10);
       if (!Number.isInteger(parsedPart) || parsedPart < 1) {
@@ -45,6 +48,8 @@ export async function GET(
         throw new ApiError("JOB_NOT_READY", "Requested split part is not ready.");
       }
       partNum = parsedPart;
+      artifactRel = found.path;
+      artifactSuffix = `.part${parsedPart}`;
     } else {
       const pathByKind: Partial<Record<DownloadKind, string | null>> = {
         srt: job.srtPath,
@@ -52,7 +57,8 @@ export async function GET(
         thumb: job.thumbPath,
         postkit: job.postKitPath,
       };
-      if (!pathByKind[kindRaw]) {
+      artifactRel = pathByKind[kindRaw] ?? null;
+      if (!artifactRel) {
         throw new ApiError("JOB_NOT_READY", "Requested artifact is not ready yet.");
       }
     }
@@ -70,8 +76,30 @@ export async function GET(
         ? `/api/jobs/${encodeURIComponent(job.id)}/download?kind=part&part=${partNum}&token=${encodeURIComponent(token)}`
         : `/api/jobs/${encodeURIComponent(job.id)}/download?kind=${kindRaw}&token=${encodeURIComponent(token)}`;
 
+    const extByKind: Record<string, string> = {
+      srt: "srt",
+      video: "mp4",
+      thumb: "jpg",
+      postkit: "txt",
+      part: "mp4",
+    };
+    const baseName = (job.sourceName ?? job.id).replace(/[^a-zA-Z0-9._-]/g, "_");
+    const signedUrl = artifactRel
+      ? await storage
+          .getSignedDownloadUrl(artifactRel, {
+            expiresInSeconds: 30 * 60,
+            filename: `${baseName}${artifactSuffix}.${extByKind[kindRaw] ?? "bin"}`,
+          })
+          .catch(() => null)
+      : null;
+
     return NextResponse.json(
-      { url, expiresAt: expiresAt.toISOString() },
+      {
+        url,
+        expiresAt: expiresAt.toISOString(),
+        ...(signedUrl ? { signedUrl } : {}),
+        storageDriver: storage.driver,
+      },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
