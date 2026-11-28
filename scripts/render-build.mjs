@@ -365,6 +365,13 @@ async function main() {
       },
     });
   }
+
+  if (!argv.has("--skip-worker-build") && process.env.SKIP_WORKER_BUILD !== "1") {
+    console.log("[render-build] Building @alice/worker bundle...");
+    runStep(pnpmCmd, ["--filter", "@alice/worker", "build"], {
+      cwd: repoRoot,
+    });
+  }
 }
 
 const isEntrypoint =

@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { getActiveStorageDriver } from "@alice/pipeline";
+import { getActiveStorageDriver, isInlineQueueMode } from "@alice/pipeline";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 type DbState = "up" | "down" | "skipped";
 type StorageDriverState = "r2" | "local" | "misconfigured";
+type QueueModeState = "redis" | "inline";
 
 async function checkDb(): Promise<DbState> {
   if (!process.env.DATABASE_URL) return "skipped";
@@ -33,6 +34,8 @@ export async function GET() {
     Promise.resolve(checkStorageDriver()),
   ]);
 
+  const queueMode: QueueModeState = isInlineQueueMode(process.env) ? "inline" : "redis";
+
   return NextResponse.json(
     {
       ok: db !== "down" && storageDriver !== "misconfigured",
@@ -41,6 +44,7 @@ export async function GET() {
       db,
       aiMock: process.env.AI_MOCK !== "false",
       storageDriver,
+      queueMode,
       uptimeSeconds: Math.round(process.uptime()),
       latencyMs: Date.now() - startedAt,
     },

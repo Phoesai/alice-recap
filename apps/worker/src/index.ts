@@ -29,7 +29,11 @@ import { prisma } from "@alice/db";
 import { createQueue, jobOptionsFor, QUEUE_NAME } from "./queue";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
-const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 2);
+const rawConcurrency = Number(
+  process.env.WORKER_CONCURRENCY ?? process.env.CONCURRENCY ?? 2,
+);
+const CONCURRENCY =
+  Number.isFinite(rawConcurrency) && rawConcurrency >= 1 ? Math.floor(rawConcurrency) : 1;
 const RETENTION_CRON_MS = 15 * 60 * 1000;
 const LEDGER_CRON_MS = 60 * 60 * 1000;
 

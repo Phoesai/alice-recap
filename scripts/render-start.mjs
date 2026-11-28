@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   findExistingYtDlp,
   installOrUpdateYtDlp,
@@ -16,7 +17,11 @@ const INSECURE_DEFAULT_SECRETS = new Set([
   "change-me-32-bytes-base64-0123456789ab",
 ]);
 
-function assertProductionSecrets(rawEnv = process.env) {
+export const WORKER_BACKOFF_MS = [2_000, 5_000, 10_000, 30_000];
+export const WORKER_STABLE_UPTIME_MS = 60_000;
+export const SHUTDOWN_FORCE_KILL_MS = 8_000;
+
+export function assertProductionSecrets(rawEnv = process.env) {
   if (rawEnv.NODE_ENV !== "production") return;
 
   const issues = [];
@@ -46,27 +51,364 @@ function assertProductionSecrets(rawEnv = process.env) {
   }
 }
 
-assertProductionSecrets(process.env);
+export function shouldSpawnEmbeddedWorker(env = process.env) {
+  if (!env.REDIS_URL?.trim()) {
+    return { spawn: false, reason: "no_redis" };
+  }
+  if (String(env.DISABLE_EMBEDDED_WORKER ?? "").trim().toLowerCase() === "true") {
+    return { spawn: false, reason: "disabled" };
+  }
+  return { spawn: true, reason: "enabled" };
+}
 
-const repoRoot = process.cwd();
-const port = process.env.PORT?.trim() || "3000";
-const storageRoot = process.env.STORAGE_ROOT?.trim() || path.join(repoRoot, ".storage");
+export function parseHeapMb(raw, fallback) {
+  const n = Number.parseInt(String(raw ?? ""), 10);
+  return Number.isFinite(n) && n >= 128 ? n : fallback;
+}
 
-prependPathDirs(process.env, [
-  ...(process.env.YTDLP_BIN_DIR?.trim() ? [path.resolve(process.env.YTDLP_BIN_DIR.trim())] : []),
-  path.join(repoRoot, "bin"),
-  path.join(os.homedir(), ".local", "bin"),
-  path.dirname(process.execPath),
-]);
+export function buildWorkerEnv(baseEnv = process.env, storageRoot) {
+  const resolvedStorageRoot =
+    storageRoot ?? (baseEnv.STORAGE_ROOT?.trim() || path.join(process.cwd(), ".storage"));
+  const concurrency =
+    baseEnv.CONCURRENCY?.trim() || baseEnv.WORKER_CONCURRENCY?.trim() || "1";
 
-async function ensureYtDlpAtStartup() {
-  if (["1", "true", "yes"].includes(String(process.env.YTDLP_SKIP_STARTUP_UPDATE ?? "").trim().toLowerCase())) {
+  let nodeOptions = baseEnv.NODE_OPTIONS?.trim() ?? "";
+  if (!nodeOptions) {
+    const customWorkerMb = baseEnv.NODE_WORKER_MAX_OLD_SPACE_MB?.trim();
+    const parsedMb = customWorkerMb ? Number.parseInt(customWorkerMb, 10) : Number.NaN;
+    const heapMb = Number.isFinite(parsedMb) && parsedMb >= 128 ? parsedMb : 256;
+    nodeOptions = `--max-old-space-size=${heapMb}`;
+  }
+
+  return {
+    ...baseEnv,
+    STORAGE_ROOT: resolvedStorageRoot,
+    CONCURRENCY: baseEnv.CONCURRENCY?.trim() || concurrency,
+    WORKER_CONCURRENCY: baseEnv.WORKER_CONCURRENCY?.trim() || concurrency,
+    NODE_OPTIONS: nodeOptions,
+  };
+}
+
+export function resolveWorkerSpawnSpec(repoRoot, existsSyncFn = fs.existsSync) {
+  const workerCwd = path.join(repoRoot, "apps", "worker");
+  const distEntry = path.join(workerCwd, "dist", "index.mjs");
+  if (existsSyncFn(distEntry)) {
+    return {
+      cwd: workerCwd,
+      args: ["dist/index.mjs"],
+      compiled: true,
+    };
+  }
+  return {
+    cwd: workerCwd,
+    args: ["--import", "tsx", "src/index.ts"],
+    compiled: false,
+  };
+}
+
+export function pipePrefixedStream(stream, prefix, writeLine) {
+  if (!stream || typeof stream.on !== "function") return;
+  let buffer = "";
+  const flushLine = (line) => {
+    writeLine(`${prefix} ${line}\n`);
+  };
+  stream.on("data", (chunk) => {
+    buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      flushLine(line);
+    }
+  });
+  stream.on("end", () => {
+    if (buffer.length > 0) {
+      flushLine(buffer);
+      buffer = "";
+    }
+  });
+}
+
+export function createSupervisor({
+  repoRoot = process.cwd(),
+  env = process.env,
+  port = env.PORT?.trim() || "3000",
+  storageRoot = env.STORAGE_ROOT?.trim() || path.join(repoRoot, ".storage"),
+  execPath = process.execPath,
+  spawnFn = spawn,
+  existsSyncFn = fs.existsSync,
+  totalMemBytes = os.totalmem(),
+  logger = console,
+  stdoutWrite = (chunk) => process.stdout.write(chunk),
+  stderrWrite = (chunk) => process.stderr.write(chunk),
+  nowFn = () => Date.now(),
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+  backoffMs = WORKER_BACKOFF_MS,
+  stableUptimeMs = WORKER_STABLE_UPTIME_MS,
+  forceKillMs = SHUTDOWN_FORCE_KILL_MS,
+  onFatalExit = (code) => process.exit(code),
+} = {}) {
+  const hasAtLeast2GbRam = totalMemBytes >= 1.5 * 1024 * 1024 * 1024;
+  // Sized for >= 2 GB Render standard tier; falls back to 256 MB on <= 1.5 GB hosts.
+  const webMaxOldSpaceMb = parseHeapMb(
+    env.NODE_WEB_MAX_OLD_SPACE_MB,
+    hasAtLeast2GbRam ? 768 : 256,
+  );
+
+  let shuttingDown = false;
+  let shutdownPromise = null;
+  let forceKillTimer = null;
+  let restartTimer = null;
+  let stableTimer = null;
+  let crashCount = 0;
+
+  let webState = null;
+  let workerState = null;
+
+  function activeProcesses() {
+    const list = [];
+    if (webState && !webState.exited) list.push(webState);
+    if (workerState && !workerState.exited) list.push(workerState);
+    return list;
+  }
+
+  let resolveShutdownPromise = null;
+  let shutdownExitCode = 0;
+
+  function completeShutdown() {
+    if (forceKillTimer) {
+      clearTimeoutFn(forceKillTimer);
+      forceKillTimer = null;
+    }
+    const resolve = resolveShutdownPromise;
+    resolveShutdownPromise = null;
+    onFatalExit(shutdownExitCode);
+    resolve?.();
+  }
+
+  function maybeFinishShutdown() {
+    if (!shuttingDown) return;
+    if (activeProcesses().length === 0) {
+      completeShutdown();
+    }
+  }
+
+  function shutdown(signal = "SIGTERM", exitCode = 0) {
+    if (shuttingDown && shutdownPromise) {
+      return shutdownPromise;
+    }
+    shuttingDown = true;
+    shutdownExitCode = exitCode;
+
+    if (restartTimer) {
+      clearTimeoutFn(restartTimer);
+      restartTimer = null;
+    }
+    if (stableTimer) {
+      clearTimeoutFn(stableTimer);
+      stableTimer = null;
+    }
+
+    const targets = activeProcesses();
+    if (targets.length === 0) {
+      onFatalExit(shutdownExitCode);
+      shutdownPromise = Promise.resolve();
+      return shutdownPromise;
+    }
+
+    logger.log(`[render-start] Received ${signal} — shutting down ${targets.length} process(es)...`);
+
+    shutdownPromise = new Promise((resolve) => {
+      resolveShutdownPromise = resolve;
+    });
+
+    for (const proc of targets) {
+      try {
+        if (!proc.child.killed) {
+          proc.child.kill(signal);
+        }
+      } catch {
+        // ignore if child already exited
+      }
+    }
+
+    forceKillTimer = setTimeoutFn(() => {
+      forceKillTimer = null;
+      for (const proc of activeProcesses()) {
+        logger.error(
+          `[render-start] Process "${proc.name}" did not exit within ${forceKillMs}ms — sending SIGKILL...`,
+        );
+        try {
+          proc.child.kill("SIGKILL");
+        } catch {
+          // ignore if child already exited
+        }
+      }
+      completeShutdown();
+    }, forceKillMs);
+    forceKillTimer.unref?.();
+
+    return shutdownPromise;
+  }
+
+  function startWorker() {
+    if (shuttingDown) return null;
+
+    const spec = resolveWorkerSpawnSpec(repoRoot, existsSyncFn);
+    const workerEnv = buildWorkerEnv(env, storageRoot);
+    const workerChild = spawnFn(execPath, spec.args, {
+      cwd: spec.cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: workerEnv,
+    });
+
+    pipePrefixedStream(workerChild.stdout, "[worker]", stdoutWrite);
+    pipePrefixedStream(workerChild.stderr, "[worker]", stderrWrite);
+
+    const startedAt = nowFn();
+    const state = { name: "worker", child: workerChild, exited: false };
+    workerState = state;
+
+    if (stableTimer) {
+      clearTimeoutFn(stableTimer);
+    }
+    stableTimer = setTimeoutFn(() => {
+      crashCount = 0;
+    }, stableUptimeMs);
+    stableTimer.unref?.();
+
+    let handledTermination = false;
+    const handleWorkerDown = (code, signal) => {
+      if (handledTermination) return;
+      handledTermination = true;
+
+      if (stableTimer) {
+        clearTimeoutFn(stableTimer);
+        stableTimer = null;
+      }
+
+      state.exited = true;
+      if (workerState === state) {
+        workerState = null;
+      }
+
+      if (shuttingDown) {
+        maybeFinishShutdown();
+        return;
+      }
+
+      const uptimeMs = Math.max(0, nowFn() - startedAt);
+      if (uptimeMs >= stableUptimeMs) {
+        crashCount = 0;
+      }
+
+      const delayMs = backoffMs[Math.min(crashCount, backoffMs.length - 1)];
+      crashCount += 1;
+
+      logger.error(
+        `[render-start] Worker exited (code=${code ?? "null"}, signal=${signal ?? "none"}, uptime=${uptimeMs}ms). Restarting in ${delayMs}ms (attempt ${crashCount})...`,
+      );
+
+      restartTimer = setTimeoutFn(() => {
+        restartTimer = null;
+        if (!shuttingDown) {
+          startWorker();
+        }
+      }, delayMs);
+    };
+
+    workerChild.on("exit", (code, signal) => {
+      handleWorkerDown(code, signal);
+    });
+
+    workerChild.on("error", (err) => {
+      logger.error(
+        `[render-start] Worker spawn error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      handleWorkerDown(1, null);
+    });
+
+    return workerChild;
+  }
+
+  function start() {
+    const webChild = spawnFn(
+      execPath,
+      [
+        `--max-old-space-size=${webMaxOldSpaceMb}`,
+        "node_modules/next/dist/bin/next",
+        "start",
+        "-H",
+        "0.0.0.0",
+        "-p",
+        port,
+      ],
+      {
+        cwd: path.join(repoRoot, "apps", "web"),
+        stdio: "inherit",
+        env: {
+          ...env,
+          PORT: port,
+          HOSTNAME: "0.0.0.0",
+          STORAGE_ROOT: storageRoot,
+        },
+      },
+    );
+
+    webState = { name: "web", child: webChild, exited: false };
+
+    webChild.on("exit", (code, signal) => {
+      if (webState) webState.exited = true;
+      if (shuttingDown) {
+        maybeFinishShutdown();
+        return;
+      }
+      logger.error(
+        `[render-start] Web server exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "none"}).`,
+      );
+      void shutdown("SIGTERM", code ?? 1);
+    });
+
+    const workerMode = shouldSpawnEmbeddedWorker(env);
+    if (workerMode.spawn) {
+      logger.log("[render-start] REDIS_URL detected — starting @alice/worker alongside web server.");
+      startWorker();
+    } else if (workerMode.reason === "disabled") {
+      logger.log("[render-start] DISABLE_EMBEDDED_WORKER=true — running web server only.");
+    } else {
+      logger.log("[render-start] REDIS_URL not set — running web server only (inline queue mode).");
+    }
+
+    return {
+      web: webChild,
+      get worker() {
+        return workerState?.child ?? null;
+      },
+      workerMode,
+    };
+  }
+
+  return {
+    start,
+    shutdown,
+    getState: () => ({
+      shuttingDown,
+      crashCount,
+      webRunning: Boolean(webState && !webState.exited),
+      workerRunning: Boolean(workerState && !workerState.exited),
+      restartScheduled: Boolean(restartTimer),
+    }),
+  };
+}
+
+async function ensureYtDlpAtStartup({ repoRoot, env }) {
+  if (["1", "true", "yes"].includes(String(env.YTDLP_SKIP_STARTUP_UPDATE ?? "").trim().toLowerCase())) {
     return;
   }
 
-  const existing = findExistingYtDlp({ repoRoot, env: process.env });
+  const existing = findExistingYtDlp({ repoRoot, env });
   const forceUpdate = ["1", "true", "yes"].includes(
-    String(process.env.YTDLP_FORCE_STARTUP_UPDATE ?? "").trim().toLowerCase(),
+    String(env.YTDLP_FORCE_STARTUP_UPDATE ?? "").trim().toLowerCase(),
   );
 
   if (!existing || forceUpdate) {
@@ -77,7 +419,7 @@ async function ensureYtDlpAtStartup() {
     );
     await installOrUpdateYtDlp({
       repoRoot,
-      env: process.env,
+      env,
       timeoutMs: 15_000,
     }).catch((err) => {
       console.warn(
@@ -90,7 +432,7 @@ async function ensureYtDlpAtStartup() {
 
   console.log(`[render-start] yt-dlp ready (${existing.version} at ${existing.binPath})`);
 
-  const maxAgeHoursRaw = Number(process.env.YTDLP_STARTUP_MAX_AGE_HOURS ?? 6);
+  const maxAgeHoursRaw = Number(env.YTDLP_STARTUP_MAX_AGE_HOURS ?? 6);
   const maxAgeMs =
     Number.isFinite(maxAgeHoursRaw) && maxAgeHoursRaw >= 0 ? maxAgeHoursRaw * 3_600_000 : 6 * 3_600_000;
   try {
@@ -100,7 +442,7 @@ async function ensureYtDlpAtStartup() {
         console.log("[render-start] Scheduling background atomic yt-dlp update...");
         void installOrUpdateYtDlp({
           repoRoot,
-          env: process.env,
+          env,
           timeoutMs: 30_000,
         }).catch((err) => {
           console.warn(
@@ -115,135 +457,85 @@ async function ensureYtDlpAtStartup() {
   }
 }
 
-await ensureYtDlpAtStartup();
+export async function main() {
+  assertProductionSecrets(process.env);
 
-fs.mkdirSync(storageRoot, { recursive: true });
+  const repoRoot = process.cwd();
+  const port = process.env.PORT?.trim() || "3000";
+  const storageRoot = process.env.STORAGE_ROOT?.trim() || path.join(repoRoot, ".storage");
 
-if (process.env.DATABASE_URL?.trim()) {
-  try {
-    const prismaBin = path.join(repoRoot, "node_modules", ".bin", "prisma");
-    if (fs.existsSync(prismaBin)) {
-      console.log("[render-start] Syncing Prisma database schema...");
-      const pushRes = spawnSync(
-        prismaBin,
-        ["db", "push", "--schema", "packages/db/prisma/schema.prisma", "--skip-generate"],
+  prependPathDirs(process.env, [
+    ...(process.env.YTDLP_BIN_DIR?.trim() ? [path.resolve(process.env.YTDLP_BIN_DIR.trim())] : []),
+    path.join(repoRoot, "bin"),
+    path.join(os.homedir(), ".local", "bin"),
+    path.dirname(process.execPath),
+  ]);
+
+  await ensureYtDlpAtStartup({ repoRoot, env: process.env });
+
+  fs.mkdirSync(storageRoot, { recursive: true });
+
+  if (process.env.DATABASE_URL?.trim()) {
+    try {
+      const prismaBin = path.join(repoRoot, "node_modules", ".bin", "prisma");
+      if (fs.existsSync(prismaBin)) {
+        console.log("[render-start] Syncing Prisma database schema...");
+        const pushRes = spawnSync(
+          prismaBin,
+          ["db", "push", "--schema", "packages/db/prisma/schema.prisma", "--skip-generate"],
+          {
+            cwd: repoRoot,
+            stdio: "inherit",
+            env: process.env,
+            timeout: 30_000,
+          },
+        );
+        if (pushRes.status !== 0) {
+          console.warn(`[render-start] prisma db push exited with code ${pushRes.status ?? 1} (continuing startup)`);
+        }
+      }
+      console.log("[render-start] Syncing database plans & configured admin accounts...");
+      const seedRes = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "packages/db/src/seed.ts"],
         {
           cwd: repoRoot,
           stdio: "inherit",
           env: process.env,
-          timeout: 30_000,
+          timeout: 20_000,
         },
       );
-      if (pushRes.status !== 0) {
-        console.warn(`[render-start] prisma db push exited with code ${pushRes.status ?? 1} (continuing startup)`);
+      if (seedRes.status !== 0) {
+        console.warn(`[render-start] Seed exited with code ${seedRes.status ?? 1} (continuing startup)`);
       }
-    }
-    console.log("[render-start] Syncing database plans & configured admin accounts...");
-    const seedRes = spawnSync(
-      process.execPath,
-      ["--import", "tsx", "packages/db/src/seed.ts"],
-      {
-        cwd: repoRoot,
-        stdio: "inherit",
-        env: process.env,
-        timeout: 20_000,
-      },
-    );
-    if (seedRes.status !== 0) {
-      console.warn(`[render-start] Seed exited with code ${seedRes.status ?? 1} (continuing startup)`);
-    }
-  } catch (err) {
-    console.warn("[render-start] Seed skipped:", err);
-  }
-}
-
-const children = [];
-let shuttingDown = false;
-
-function shutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  for (const child of children) {
-    if (!child.killed) {
-      child.kill(signal);
+    } catch (err) {
+      console.warn("[render-start] Seed skipped:", err);
     }
   }
-}
 
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));
-
-const hasAtLeast2GbRam = os.totalmem() >= 1.5 * 1024 * 1024 * 1024;
-const parseHeapMb = (raw, fallback) => {
-  const n = Number.parseInt(String(raw ?? ""), 10);
-  return Number.isFinite(n) && n >= 128 ? n : fallback;
-};
-// Sized for >= 2 GB Render standard tier (768 MB web + 512 MB worker, leaving headroom for FFmpeg);
-// falls back to 256/160 on <= 1.5 GB hosts.
-const webMaxOldSpaceMb = parseHeapMb(
-  process.env.NODE_WEB_MAX_OLD_SPACE_MB,
-  hasAtLeast2GbRam ? 768 : 256,
-);
-const workerMaxOldSpaceMb = parseHeapMb(
-  process.env.NODE_WORKER_MAX_OLD_SPACE_MB,
-  hasAtLeast2GbRam ? 512 : 160,
-);
-
-const webProc = spawn(
-  process.execPath,
-  [
-    `--max-old-space-size=${webMaxOldSpaceMb}`,
-    "node_modules/next/dist/bin/next",
-    "start",
-    "-H",
-    "0.0.0.0",
-    "-p",
+  const supervisor = createSupervisor({
+    repoRoot,
+    env: process.env,
     port,
-  ],
-  {
-    cwd: path.join(repoRoot, "apps/web"),
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      PORT: port,
-      HOSTNAME: "0.0.0.0",
-      STORAGE_ROOT: storageRoot,
-    },
-  },
-);
-children.push(webProc);
-
-webProc.on("exit", (code) => {
-  if (!shuttingDown) {
-    console.error(`[render-start] web exited with code ${code ?? 1}`);
-    shutdown("SIGTERM");
-    process.exit(code ?? 1);
-  }
-});
-
-if (process.env.REDIS_URL?.trim()) {
-  console.log("[render-start] REDIS_URL detected — starting @alice/worker in same container");
-  const workerProc = spawn(
-    process.execPath,
-    [`--max-old-space-size=${workerMaxOldSpaceMb}`, "--import", "tsx", "src/index.ts"],
-    {
-      cwd: path.join(repoRoot, "apps/worker"),
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        STORAGE_ROOT: storageRoot,
-      },
-    },
-  );
-  children.push(workerProc);
-
-  workerProc.on("exit", (code) => {
-    if (!shuttingDown) {
-      console.error(`[render-start] worker exited with code ${code ?? 1}`);
-      shutdown("SIGTERM");
-      process.exit(code ?? 1);
-    }
+    storageRoot,
   });
-} else {
-  console.log("[render-start] REDIS_URL empty — running web with inline pipeline");
+
+  process.on("SIGTERM", () => {
+    void supervisor.shutdown("SIGTERM", 0);
+  });
+  process.on("SIGINT", () => {
+    void supervisor.shutdown("SIGINT", 0);
+  });
+
+  supervisor.start();
+}
+
+const isEntrypoint =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isEntrypoint) {
+  main().catch((err) => {
+    console.error("[render-start] Fatal error:", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 }
