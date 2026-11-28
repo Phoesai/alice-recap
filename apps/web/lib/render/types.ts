@@ -1,0 +1,30 @@
+import type { Look } from "@alice/core/look";
+import type { DubbingCue, RecapKeepRange, RecapPlan, TranscriptSegment } from "@alice/core/pipeline";
+import type { RenderJobMode } from "@alice/core/render";
+
+export type BrowserRenderInput = {
+  videoUrl: string;
+  audioUrl: string | null;
+  assUrl?: string | null;
+  srtUrl?: string | null;
+  mode?: RenderJobMode;
+  lang?: "my" | "en" | string;
+  segments: TranscriptSegment[];
+  recap?: RecapPlan | null;
+  recapClips?: RecapKeepRange[] | null;
+  dubbingCues?: DubbingCue[] | null;
+  look: Look;
+  width: number;
+  height: number;
+  durationSeconds: number;
+  sourceVideoSeconds?: number;
+  onProgress?: (pct: number, detail: string) => void;
+  signal?: AbortSignal;
+};
+
+export type BrowserRenderResult = {
+  blob: Blob;
+  thumbBase64: string;
+  durationSeconds: number;
+  engine: "browser-hw" | "browser-wasm";
+};

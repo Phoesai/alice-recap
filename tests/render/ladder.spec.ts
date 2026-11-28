@@ -205,7 +205,12 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     expect(rangeRes.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
   });
 
-  it("routes straight to Server FFmpeg by default (flag unset or false) without calling browser-hw or browser-wasm", async () => {
+  it("enables Cloud-First browser render by default and routes straight to Server FFmpeg when disabled or link-ingested", async () => {
+    // Cloud-First Blueprint v2: browser-first ladder is enabled by default when env flag is unset
+    expect(isExperimentalBrowserRenderEnabled()).toBe(true);
+
+    // Explicit "false" routes straight to Server FFmpeg without touching client renderers
+    process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = "false";
     expect(isExperimentalBrowserRenderEnabled()).toBe(false);
     expect(await isWebCodecsSupported(720, 1280)).toBe(false);
 
@@ -229,19 +234,19 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     jobIds.push(jobId);
 
     const fetchSourceBundle = vi.fn(async () => {
-      throw new Error("Should not fetch source bundle when browser render is disabled");
+      throw new Error("Should not fetch source bundle when server-routed directly");
     });
     const tryBrowserHw = vi.fn(async () => {
-      throw new Error("Should not invoke browser-hw when browser render is disabled");
+      throw new Error("Should not invoke browser-hw when server-routed directly");
     });
     const tryBrowserWasm = vi.fn(async () => {
-      throw new Error("Should not invoke browser-wasm when browser render is disabled");
+      throw new Error("Should not invoke browser-wasm when server-routed directly");
     });
     const uploadBrowserOutput = vi.fn(async () => {
-      throw new Error("Should not upload browser output when browser render is disabled");
+      throw new Error("Should not upload browser output when server-routed directly");
     });
     const completeBrowserRender = vi.fn(async () => {
-      throw new Error("Should not complete browser render when browser render is disabled");
+      throw new Error("Should not complete browser render when server-routed directly");
     });
     const statusUpdates: string[] = [];
 
@@ -289,13 +294,15 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     expect(dbDone?.status).toBe("DONE");
     expect(dbDone?.renderPath).toBe("server");
 
-    // Explicit "false" also routes directly to Server FFmpeg without touching client renderers
-    process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = "false";
-    expect(isExperimentalBrowserRenderEnabled()).toBe(false);
+    // Re-enable Cloud-First default and verify link-ingested jobs & explicit preferServer skip client
+    delete process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER;
+    expect(isExperimentalBrowserRenderEnabled()).toBe(true);
+
     const triggerServerFallback = vi.fn(async () => ({ ok: true }));
-    const falseFlagOutcome = await runRenderLadder({
-      jobId: "job_flag_false",
+    const linkOutcome = await runRenderLadder({
+      jobId: "job_link_default",
       csrfToken: CSRF,
+      isLinkIngested: true,
       transport: {
         fetchSourceBundle,
         tryBrowserHw,
@@ -305,14 +312,36 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
         triggerServerFallback,
       },
     });
-    expect(falseFlagOutcome).toEqual({
+    expect(linkOutcome).toEqual({
       path: "server",
       status: "QUEUED_SERVER_RENDER",
       attempts: [{ path: "server", ok: true }],
     });
     expect(triggerServerFallback).toHaveBeenCalledWith(
-      "job_flag_false",
-      "SERVER_FFMPEG_DEFAULT_V1",
+      "job_link_default",
+      "LINK_INGESTED_SERVER_DEFAULT",
+      "unknown",
+      CSRF,
+      undefined,
+    );
+
+    const preferServerOutcome = await runRenderLadder({
+      jobId: "job_user_server",
+      csrfToken: CSRF,
+      preferServer: true,
+      transport: {
+        fetchSourceBundle,
+        tryBrowserHw,
+        tryBrowserWasm,
+        uploadBrowserOutput,
+        completeBrowserRender,
+        triggerServerFallback,
+      },
+    });
+    expect(preferServerOutcome.path).toBe("server");
+    expect(triggerServerFallback).toHaveBeenCalledWith(
+      "job_user_server",
+      "USER_SELECTED_SERVER",
       "unknown",
       CSRF,
       undefined,

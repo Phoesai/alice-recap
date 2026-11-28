@@ -42,6 +42,7 @@ const createJobSchema = z.object({
   sourceSeconds: z.number().positive().max(86_400).optional(),
   sourceUrl: z.string().trim().url().max(2048).optional(),
   preparedSourceId: z.string().regex(LINK_SOURCE_ID_RE).optional(),
+  hasLocalBrowserFile: z.boolean().optional(),
   lang: z.enum(["my", "en"]).default("my"),
   sourceLang: z.string().trim().min(2).max(16).optional(),
   voiceId: z.string().trim().max(120).optional(),
@@ -237,11 +238,13 @@ export async function POST(request: NextRequest) {
         body.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
           ? body.dubbingCues
           : undefined;
+      const clientLocalVideo = Boolean(body.hasLocalBrowserFile);
       const initialScriptData =
-        cleanMovieTitle || body.movieContext || initialDubbingCues
+        cleanMovieTitle || body.movieContext || initialDubbingCues || clientLocalVideo
           ? {
               ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
               ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+              ...(clientLocalVideo ? { clientLocalVideo: true } : {}),
               ...(initialDubbingCues
                 ? {
                     dubbingCues: initialDubbingCues,
@@ -347,6 +350,7 @@ export async function POST(request: NextRequest) {
               ...copied.script,
               ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
               ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+              ...(body.hasLocalBrowserFile ? { clientLocalVideo: true } : {}),
               ...overriddenDubbing,
             }
           : undefined;

@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { type Locale } from "@alice/core/i18n";
 import { DEFAULT_LOOK, type Look } from "@alice/core/look";
-import { apiFetch } from "@/lib/client-api";
+import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
+import { getLocalVideoFileForJob, hasLocalVideoFileForJob } from "@/lib/local-video-store";
+import { runRenderLadder } from "@/lib/render/ladder";
 import { IconCheck, IconDownload, IconKey, IconSparkles } from "./Icons";
 
 type QuoteRes = {
@@ -38,6 +40,8 @@ type ManualJobItem = {
   voiceId: string | null;
   sourceKind: string;
   sourceName: string | null;
+  sourceUrl?: string | null;
+  renderPath?: string | null;
   look: unknown;
   hasSrt: boolean;
   hasVideo: boolean;
@@ -57,6 +61,11 @@ export function ManualWorkspace({
   const [quote, setQuote] = useState<QuoteRes | null>(null);
   const [usage, setUsage] = useState<UsageRes | null>(null);
   const [jobs, setJobs] = useState<ManualJobItem[]>([]);
+  const [localVideoJobs, setLocalVideoJobs] = useState<Record<string, boolean>>({});
+  const [renderStatusByJob, setRenderStatusByJob] = useState<
+    Record<string, { label: string; pct: number }>
+  >({});
+  const renderingJobsRef = useRef<Set<string>>(new Set());
   const [selectedJobId, setSelectedJobId] = useState<string>(initialJobId ?? "");
   const [targetLang, setTargetLang] = useState<"my" | "en">("my");
   const [voices, setVoices] = useState<VoiceOption[]>([]);
@@ -118,27 +127,93 @@ export function ManualWorkspace({
   );
 
   useEffect(() => {
+    let active = true;
+    void (async () => {
+      const nextMap: Record<string, boolean> = {};
+      for (const j of jobs) {
+        nextMap[j.id] = await hasLocalVideoFileForJob(j.id).catch(() => false);
+      }
+      if (active) setLocalVideoJobs(nextMap);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [jobs]);
+
+  useEffect(() => {
     if (!selectedJob) return;
     if (selectedJob.lang === "my" || selectedJob.lang === "en") {
       setTargetLang(selectedJob.lang);
     }
     setSelectedVoiceId(selectedJob.voiceId ?? "none");
-    if (selectedJob.sourceKind !== "AUDIO" && selectedJob.sourceKind !== "LINK") {
+    const hasLocal = Boolean(localVideoJobs[selectedJob.id]);
+    if (
+      (selectedJob.sourceKind !== "AUDIO" && selectedJob.sourceKind !== "LINK") ||
+      hasLocal
+    ) {
       setWantsRenderVideo(Boolean(selectedJob.voiceId));
     } else {
       setWantsRenderVideo(false);
     }
-  }, [selectedJob?.id]);
+  }, [selectedJob?.id, localVideoJobs]);
 
-  // Poll while any Manual job is running translation/TTS/render in background
+  // Poll while any Manual job is running translation/TTS/render or awaiting browser render
   useEffect(() => {
-    const hasRunning = jobs.some((j) => j.status === "RUNNING" || j.status === "QUEUED");
+    const hasRunning = jobs.some(
+      (j) =>
+        j.status === "RUNNING" ||
+        j.status === "QUEUED" ||
+        j.status === "AWAITING_BROWSER_RENDER",
+    );
     if (!hasRunning) return;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void loadData();
     }, 3000);
     return () => clearInterval(timer);
+  }, [jobs, loadData]);
+
+  useEffect(() => {
+    for (const job of jobs) {
+      if (
+        job.status === "AWAITING_BROWSER_RENDER" &&
+        job.renderPath !== "server" &&
+        !renderingJobsRef.current.has(job.id)
+      ) {
+        renderingJobsRef.current.add(job.id);
+        void (async () => {
+          try {
+            const csrf = await ensureCsrfToken();
+            const localFile = await getLocalVideoFileForJob(job.id);
+            const isLinkIngested =
+              job.sourceKind === "LINK" || /^https?:\/\//i.test(job.sourceUrl ?? "");
+            await runRenderLadder({
+              jobId: job.id,
+              csrfToken: csrf,
+              localFile,
+              mode: "MANUAL",
+              isLinkIngested,
+              onStatus: (msg, pct) => {
+                setRenderStatusByJob((prev) => ({
+                  ...prev,
+                  [job.id]: { label: msg, pct: pct ?? 50 },
+                }));
+              },
+            });
+          } catch (err) {
+            setRenderStatusByJob((prev) => ({
+              ...prev,
+              [job.id]: {
+                label: err instanceof Error ? err.message : "Render fallback triggered",
+                pct: 90,
+              },
+            }));
+          } finally {
+            await loadData();
+          }
+        })();
+      }
+    }
   }, [jobs, loadData]);
 
   async function refreshQuote(secStr: string) {
@@ -229,6 +304,7 @@ export function ManualWorkspace({
     setErrorText(null);
     setInfoText(null);
     setBusy(true);
+    const hasLocal = Boolean(localVideoJobs[job.id]);
     const res = await apiFetch<{ job: ManualJobItem }>(
       `/api/jobs/${encodeURIComponent(job.id)}/rerender`,
       {
@@ -237,7 +313,8 @@ export function ManualWorkspace({
           look: (job.look as Look) || DEFAULT_LOOK,
           lang: targetLang,
           voiceId: selectedVoiceId === "none" ? undefined : selectedVoiceId,
-          async: true,
+          browserRerender: hasLocal,
+          async: !hasLocal,
         }),
       },
     );
@@ -246,7 +323,8 @@ export function ManualWorkspace({
       setErrorText(errMsg(res.error.code, res.error.error));
       return;
     }
-    setInfoText(t["job.status.RUNNING"]);
+    renderingJobsRef.current.delete(job.id);
+    setInfoText(hasLocal ? t["job.status.AWAITING_BROWSER_RENDER"] : t["job.status.RUNNING"]);
     await loadData();
   }
 
@@ -262,9 +340,16 @@ export function ManualWorkspace({
   }
 
   const awaitingJobs = jobs.filter((j) => j.status === "AWAITING_TRANSLATION");
-  const runningJobs = jobs.filter((j) => j.status === "RUNNING" || j.status === "QUEUED");
+  const runningJobs = jobs.filter(
+    (j) =>
+      j.status === "RUNNING" ||
+      j.status === "QUEUED" ||
+      j.status === "AWAITING_BROWSER_RENDER",
+  );
   const canRenderVideoOnSelected = Boolean(
-    selectedJob && selectedJob.sourceKind !== "AUDIO" && selectedJob.sourceKind !== "LINK",
+    selectedJob &&
+      ((selectedJob.sourceKind !== "AUDIO" && selectedJob.sourceKind !== "LINK") ||
+        localVideoJobs[selectedJob.id]),
   );
 
   return (
@@ -374,25 +459,34 @@ export function ManualWorkspace({
         </section>
       </div>
 
-      {/* Running jobs progress banner */}
+      {/* Running / browser-rendering jobs progress banner */}
       {runningJobs.length > 0 ? (
         <section className="studio-card space-y-2.5 border-amber-500/40 p-5">
-          {runningJobs.map((job) => (
-            <div key={job.id} className="space-y-1.5 text-xs">
-              <div className="flex items-center justify-between text-amber-200">
-                <span className="font-medium">{job.sourceName ?? job.id}</span>
-                <span className="tabular-nums">
-                  {job.stage ? translate(locale, `studio.stage.${job.stage}`) : t["job.status.RUNNING"]} · {job.progress}%
-                </span>
+          {runningJobs.map((job) => {
+            const clientRender = renderStatusByJob[job.id];
+            const pct = clientRender?.pct ?? job.progress;
+            return (
+              <div key={job.id} className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between text-amber-200">
+                  <span className="font-medium">{job.sourceName ?? job.id}</span>
+                  <span className="tabular-nums">
+                    {clientRender
+                      ? clientRender.label
+                      : job.stage
+                        ? translate(locale, `studio.stage.${job.stage}`)
+                        : t["job.status.RUNNING"]}{" "}
+                    · {pct}%
+                  </span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all"
-                  style={{ width: `${job.progress}%` }}
-                />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </section>
       ) : null}
 
@@ -583,7 +677,7 @@ export function ManualWorkspace({
                         <IconDownload className="h-3.5 w-3.5" />
                         {t["studio.downloadVideo"]}
                       </button>
-                    ) : job.sourceKind !== "AUDIO" && job.sourceKind !== "LINK" ? (
+                    ) : (job.sourceKind !== "AUDIO" && job.sourceKind !== "LINK") || localVideoJobs[job.id] ? (
                       <button
                         type="button"
                         disabled={busy}

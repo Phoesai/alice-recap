@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
-import { resolveRenderDimensions } from "@alice/core/render";
+import { getOrderedRecapClips, type DubbingCue, type RecapPlan } from "@alice/core/pipeline";
+import { resolveEffectiveRenderDimensions } from "@alice/core/render";
 import { requireAuth } from "@/lib/auth";
 import { createDownloadToken } from "@/lib/download-token";
 import { jsonError } from "@/lib/http";
@@ -53,11 +54,24 @@ export async function GET(
       : null;
 
     const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
-    const dimensions = resolveRenderDimensions(look.ratio, look.quality);
+    const dimensions = resolveEffectiveRenderDimensions(look);
+    const script = (job.script as {
+      recap?: RecapPlan | null;
+      dubbingCues?: DubbingCue[] | null;
+      narrationSeconds?: number;
+      segments?: unknown[];
+    } | null) ?? null;
+
+    const recapClips =
+      job.mode === "PRO" && script?.recap?.keep?.length
+        ? getOrderedRecapClips(script.recap, job.sourceSeconds ?? undefined)
+        : null;
+
+    const hasServerVideo = Boolean(job.sourcePath && job.sourceKind !== "AUDIO");
 
     return NextResponse.json(
       {
-        videoUrl: job.sourcePath
+        videoUrl: hasServerVideo
           ? `${base}?kind=source&token=${encodeURIComponent(sourceToken.token)}`
           : null,
         audioUrl: narrationToken
@@ -69,10 +83,16 @@ export async function GET(
         srtUrl: srtToken
           ? `${base}?kind=srt&token=${encodeURIComponent(srtToken.token)}`
           : null,
+        mode: job.mode,
+        sourceKind: job.sourceKind,
+        lang: job.lang,
         look,
         dimensions,
-        durationSeconds: job.sourceSeconds ?? 30,
-        script: job.script ?? null,
+        durationSeconds: script?.narrationSeconds ?? job.sourceSeconds ?? 30,
+        sourceSeconds: job.sourceSeconds ?? null,
+        recapClips,
+        dubbingCues: script?.dubbingCues ?? null,
+        script,
         expiresAt: sourceToken.expiresAt.toISOString(),
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },

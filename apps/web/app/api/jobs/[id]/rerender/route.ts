@@ -17,6 +17,7 @@ const rerenderSchema = z.object({
   look: lookSchema,
   voiceId: z.string().trim().max(64).optional(),
   lang: z.enum(["my", "en"]).optional(),
+  browserRerender: z.boolean().optional(),
   async: z.boolean().optional(),
 });
 
@@ -79,6 +80,7 @@ export async function POST(
             look: parsedLook,
             voiceId: body.voiceId === "none" ? undefined : body.voiceId,
             lang: body.lang,
+            browserRerender: body.browserRerender,
             deps: {
               db: prisma,
               aiMock: env().AI_MOCK,
@@ -116,6 +118,7 @@ export async function POST(
       look: parsedLook,
       voiceId: body.voiceId,
       lang: body.lang,
+      browserRerender: body.browserRerender,
       deps: {
         db: prisma,
         aiMock: env().AI_MOCK,

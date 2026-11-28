@@ -1,7 +1,12 @@
 import type { Look } from "@alice/core/look";
-import type { TranscriptSegment } from "@alice/core/pipeline";
-import { renderWithBrowserWebCodecs, type BrowserRenderInput, type BrowserRenderResult } from "./browser-hw";
+import type { DubbingCue, RecapKeepRange, RecapPlan, TranscriptSegment } from "@alice/core/pipeline";
+import {
+  shouldUseBrowserRender,
+  type RenderJobMode,
+} from "@alice/core/render";
+import { renderWithBrowserWebCodecs } from "./browser-hw";
 import { renderWithBrowserWasm } from "./browser-wasm";
+import type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
 export type RenderPathName = "browser-hw" | "browser-wasm" | "server";
 
@@ -18,15 +23,30 @@ export async function computeSha256Hex(buf: ArrayBuffer): Promise<string> {
     .join("");
 }
 
+export type SourceBundlePayload = {
+  videoUrl: string | null;
+  audioUrl: string | null;
+  assUrl?: string | null;
+  srtUrl?: string | null;
+  mode?: RenderJobMode;
+  sourceKind?: string;
+  lang?: string;
+  look: Look;
+  dimensions: { width: number; height: number };
+  durationSeconds: number;
+  sourceSeconds?: number | null;
+  recapClips?: RecapKeepRange[] | null;
+  dubbingCues?: DubbingCue[] | null;
+  script?: {
+    segments?: TranscriptSegment[];
+    recap?: RecapPlan | null;
+    dubbingCues?: DubbingCue[] | null;
+    narrationSeconds?: number;
+  } | null;
+};
+
 export type LadderTransport = {
-  fetchSourceBundle: (jobId: string, signal?: AbortSignal) => Promise<{
-    videoUrl: string;
-    audioUrl: string | null;
-    look: Look;
-    dimensions: { width: number; height: number };
-    durationSeconds: number;
-    script?: { segments?: TranscriptSegment[] } | null;
-  }>;
+  fetchSourceBundle: (jobId: string, signal?: AbortSignal) => Promise<SourceBundlePayload>;
   tryBrowserHw?: (input: BrowserRenderInput) => Promise<BrowserRenderResult>;
   tryBrowserWasm?: (input: BrowserRenderInput) => Promise<BrowserRenderResult>;
   uploadBrowserOutput: (
@@ -47,6 +67,12 @@ export type LadderTransport = {
     csrfToken: string,
     signal?: AbortSignal,
   ) => Promise<{ ok: boolean; fallbackTriggered?: boolean }>;
+  uploadFallbackVideo?: (
+    jobId: string,
+    file: Blob,
+    csrfToken: string,
+    signal?: AbortSignal,
+  ) => Promise<{ ok: boolean }>;
   triggerServerFallback: (
     jobId: string,
     reason: string,
@@ -102,6 +128,20 @@ export function createBrowserLadderTransport(fetchImpl: typeof fetch = fetch): L
       return { ok: true };
     },
 
+    async uploadFallbackVideo(jobId, file, csrfToken, signal) {
+      const res = await fetchImpl(`/api/jobs/${encodeURIComponent(jobId)}/render/source-video`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "x-csrf-token": csrfToken,
+        },
+        body: file,
+        signal,
+      });
+      return { ok: res.ok };
+    },
+
     async triggerServerFallback(jobId, reason, failedPath, csrfToken, signal) {
       const res = await fetchImpl(`/api/jobs/${encodeURIComponent(jobId)}/render/fallback`, {
         method: "POST",
@@ -121,26 +161,33 @@ export function createBrowserLadderTransport(fetchImpl: typeof fetch = fetch): L
 }
 
 /**
- * Explicit opt-in flag for experimental client-side rendering paths (`browser-hw` / `browser-wasm`).
- * Disabled by default in v1.0 because `browser-wasm` is an unimplemented stub and `browser-hw`
- * drops audio during WebCodecs muxing. Server FFmpeg handles rendering directly unless set to `"true"`.
+ * v2 Cloud-First Blueprint:
+ * Browser-first 3-tier rendering (`browser-hw -> browser-wasm -> server`) is
+ * enabled by default. Set `NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER="false"`
+ * only to force server-only rendering globally.
  */
+export function isBrowserRenderEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER !== "false";
+}
+
+/** Backwards-compatible alias kept for callers/tests. */
 export function isExperimentalBrowserRenderEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true";
+  return isBrowserRenderEnabled();
 }
 
 /**
- * Render ladder:
- *   - Default (v1.0): routes directly to Server FFmpeg via `/render/fallback`.
- *   - When `NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true"` (and !preferServer):
- *     1) browser-hw (WebCodecs + Canvas)
- *     2) browser-wasm (self-hosted single-thread ffmpeg.wasm)
- *     3) server (FFmpeg render queue via /render/fallback)
+ * 3-tier Cloud-First render ladder across SUBTITLE, AI, PRO, MANUAL, and DUBBING:
+ *   1) browser-hw (WebCodecs H.264 + AAC AudioEncoder + Canvas)
+ *   2) browser-wasm (self-hosted single-thread ffmpeg.wasm)
+ *   3) server (FFmpeg render queue via /render/fallback — automatic fallback or link-ingested jobs)
  */
 export async function runRenderLadder(opts: {
   jobId: string;
   csrfToken: string;
   preferServer?: boolean;
+  localFile?: File | null;
+  mode?: RenderJobMode;
+  isLinkIngested?: boolean;
   onStatus?: (msg: string, pct?: number) => void;
   signal?: AbortSignal;
   transport?: LadderTransport;
@@ -148,15 +195,30 @@ export async function runRenderLadder(opts: {
   const transport = opts.transport ?? createBrowserLadderTransport();
   const attempts: RenderLadderOutcome["attempts"] = [];
 
-  if (opts.preferServer || !isExperimentalBrowserRenderEnabled()) {
-    const reason = opts.preferServer ? "USER_SELECTED_SERVER" : "SERVER_FFMPEG_DEFAULT_V1";
+  const preRouting = shouldUseBrowserRender({
+    mode: opts.mode,
+    isLinkIngested: opts.isLinkIngested,
+    hasLocalFile: Boolean(opts.localFile),
+    forceServer: opts.preferServer,
+    browserRenderEnabled: isBrowserRenderEnabled(),
+  });
+
+  if (!preRouting.browserFirst) {
     opts.onStatus?.(
-      opts.preferServer
+      preRouting.reason === "USER_SELECTED_SERVER"
         ? "Switching directly to server render..."
-        : "Rendering on server (FFmpeg)...",
+        : preRouting.reason === "LINK_INGESTED_SERVER_DEFAULT"
+          ? "Link-ingested job — rendering on server (FFmpeg)..."
+          : "Rendering on server (FFmpeg)...",
       90,
     );
-    await transport.triggerServerFallback(opts.jobId, reason, "unknown", opts.csrfToken, opts.signal);
+    await transport.triggerServerFallback(
+      opts.jobId,
+      preRouting.reason,
+      "unknown",
+      opts.csrfToken,
+      opts.signal,
+    );
     attempts.push({ path: "server", ok: true });
     return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
   }
@@ -165,97 +227,174 @@ export async function runRenderLadder(opts: {
   const tryWasm = transport.tryBrowserWasm ?? renderWithBrowserWasm;
 
   const bundle = await transport.fetchSourceBundle(opts.jobId, opts.signal);
-  const renderInput: BrowserRenderInput = {
-    videoUrl: bundle.videoUrl,
-    audioUrl: bundle.audioUrl,
-    segments: bundle.script?.segments ?? [],
-    look: bundle.look,
-    width: bundle.dimensions.width,
-    height: bundle.dimensions.height,
-    durationSeconds: bundle.durationSeconds,
-    onProgress: (pct, detail) => opts.onStatus?.(detail, pct),
-    signal: opts.signal,
-  };
 
-  let clientResult: BrowserRenderResult | null = null;
-  let lastFailedPath: "browser-hw" | "browser-wasm" = "browser-hw";
-  let lastReason = "BROWSER_UNAVAILABLE";
+  const postRouting = shouldUseBrowserRender({
+    mode: bundle.mode ?? opts.mode,
+    isLinkIngested: opts.isLinkIngested || bundle.sourceKind === "LINK",
+    hasLocalFile: Boolean(opts.localFile),
+    forceServer: opts.preferServer,
+    browserRenderEnabled: isBrowserRenderEnabled(),
+  });
 
-  // Path 1: browser-hw
-  try {
-    opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
-    clientResult = await tryHw(renderInput);
-    attempts.push({ path: "browser-hw", ok: true });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    const reason = err instanceof Error ? err.message : "HW render failed";
-    lastFailedPath = "browser-hw";
-    lastReason = reason;
-    attempts.push({ path: "browser-hw", ok: false, reason });
-  }
-
-  // Path 2: browser-wasm
-  if (!clientResult) {
-    try {
-      opts.onStatus?.("Path 2/3: Trying browser WASM renderer...", 25);
-      clientResult = await tryWasm(renderInput);
-      attempts.push({ path: "browser-wasm", ok: true });
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      const reason = err instanceof Error ? err.message : "WASM render failed";
-      lastFailedPath = "browser-wasm";
-      lastReason = reason;
-      attempts.push({ path: "browser-wasm", ok: false, reason });
-    }
-  }
-
-  // Upload & verify client result; auto-fallback to server if server rejects verification
-  if (clientResult) {
-    opts.onStatus?.("Uploading rendered MP4...", 92);
-    const arrayBuf = await clientResult.blob.arrayBuffer();
-    const clientSha = await computeSha256Hex(arrayBuf);
-    const uploaded = await transport.uploadBrowserOutput(
+  if (!postRouting.browserFirst) {
+    opts.onStatus?.("Link-ingested job — rendering on server (FFmpeg)...", 90);
+    await transport.triggerServerFallback(
       opts.jobId,
-      clientResult.blob,
+      postRouting.reason,
+      "unknown",
       opts.csrfToken,
       opts.signal,
     );
-
-    const completed = await transport.completeBrowserRender(
-      opts.jobId,
-      {
-        bytes: uploaded.bytes,
-        sha256: uploaded.sha256 || clientSha,
-        engine: clientResult.engine,
-        durationSeconds: clientResult.durationSeconds,
-        thumbBase64: clientResult.thumbBase64 || undefined,
-      },
-      opts.csrfToken,
-      opts.signal,
-    );
-
-    if (completed.ok) {
-      opts.onStatus?.("Done!", 100);
-      return { path: clientResult.engine, status: "DONE", attempts };
-    }
-
-    attempts.push({
-      path: "server",
-      ok: true,
-      reason: "Server rejected browser MP4; auto-fallback active",
-    });
+    attempts.push({ path: "server", ok: true });
     return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
   }
 
-  // Path 3: Server fallback
-  opts.onStatus?.("Path 3/3: Switching to server render...", 88);
-  await transport.triggerServerFallback(
-    opts.jobId,
-    lastReason.slice(0, 180),
-    lastFailedPath,
-    opts.csrfToken,
-    opts.signal,
-  );
-  attempts.push({ path: "server", ok: true });
-  return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+  let localObjectUrl: string | null = null;
+  if (opts.localFile && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    localObjectUrl = URL.createObjectURL(opts.localFile);
+  }
+
+  try {
+    const effectiveVideoUrl = localObjectUrl ?? bundle.videoUrl ?? "";
+    const resolvedMode = bundle.mode ?? opts.mode;
+    const recapPlan = bundle.script?.recap ?? null;
+    const recapClips = bundle.recapClips ?? null;
+    const dubbingCues = bundle.dubbingCues ?? bundle.script?.dubbingCues ?? null;
+    const effectiveOutputDuration =
+      resolvedMode === "PRO" && recapClips && recapClips.length > 0
+        ? recapClips.reduce(
+            (sum, c) => sum + Math.max(0.5, c.targetSeconds ?? c.end - c.start),
+            0,
+          )
+        : bundle.script?.narrationSeconds ?? bundle.durationSeconds;
+
+    let clientResult: BrowserRenderResult | null = null;
+    let lastFailedPath: "browser-hw" | "browser-wasm" = "browser-hw";
+    let lastReason = "BROWSER_UNAVAILABLE";
+
+    if (!effectiveVideoUrl) {
+      lastFailedPath = "unknown" as "browser-hw";
+      lastReason = "NO_BROWSER_VIDEO_SOURCE";
+      attempts.push({ path: "browser-hw", ok: false, reason: lastReason });
+      attempts.push({ path: "browser-wasm", ok: false, reason: lastReason });
+    } else {
+      const renderInput: BrowserRenderInput = {
+        videoUrl: effectiveVideoUrl,
+        audioUrl: bundle.audioUrl,
+        assUrl: bundle.assUrl,
+        srtUrl: bundle.srtUrl,
+        mode: resolvedMode,
+        lang: bundle.lang,
+        segments: bundle.script?.segments ?? [],
+        recap: recapPlan,
+        recapClips,
+        dubbingCues,
+        look: bundle.look,
+        width: bundle.dimensions.width,
+        height: bundle.dimensions.height,
+        durationSeconds: effectiveOutputDuration,
+        sourceVideoSeconds: bundle.sourceSeconds ?? bundle.durationSeconds,
+        onProgress: (pct, detail) => opts.onStatus?.(detail, pct),
+        signal: opts.signal,
+      };
+
+      // Path 1: browser-hw (WebCodecs H.264 + AAC AudioEncoder)
+      try {
+        opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
+        clientResult = await tryHw(renderInput);
+        attempts.push({ path: "browser-hw", ok: true });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        const reason = err instanceof Error ? err.message : "HW render failed";
+        lastFailedPath = "browser-hw";
+        lastReason = reason;
+        attempts.push({ path: "browser-hw", ok: false, reason });
+      }
+
+      // Path 2: browser-wasm (self-hosted single-thread ffmpeg.wasm)
+      if (!clientResult) {
+        try {
+          opts.onStatus?.("Path 2/3: Trying browser WASM renderer...", 25);
+          clientResult = await tryWasm(renderInput);
+          attempts.push({ path: "browser-wasm", ok: true });
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          const reason = err instanceof Error ? err.message : "WASM render failed";
+          lastFailedPath = "browser-wasm";
+          lastReason = reason;
+          attempts.push({ path: "browser-wasm", ok: false, reason });
+        }
+      }
+    }
+
+    // Upload & verify client result; auto-fallback to server if server rejects verification
+    if (clientResult) {
+      opts.onStatus?.("Uploading rendered MP4...", 92);
+      const arrayBuf = await clientResult.blob.arrayBuffer();
+      const clientSha = await computeSha256Hex(arrayBuf);
+      const uploaded = await transport.uploadBrowserOutput(
+        opts.jobId,
+        clientResult.blob,
+        opts.csrfToken,
+        opts.signal,
+      );
+
+      const completed = await transport.completeBrowserRender(
+        opts.jobId,
+        {
+          bytes: uploaded.bytes,
+          sha256: uploaded.sha256 || clientSha,
+          engine: clientResult.engine,
+          durationSeconds: clientResult.durationSeconds,
+          thumbBase64: clientResult.thumbBase64 || undefined,
+        },
+        opts.csrfToken,
+        opts.signal,
+      );
+
+      if (completed.ok) {
+        opts.onStatus?.("Done!", 100);
+        return { path: clientResult.engine, status: "DONE", attempts };
+      }
+
+      if (!bundle.videoUrl && opts.localFile && transport.uploadFallbackVideo) {
+        await transport
+          .uploadFallbackVideo(opts.jobId, opts.localFile, opts.csrfToken, opts.signal)
+          .catch(() => {});
+      }
+
+      attempts.push({
+        path: "server",
+        ok: true,
+        reason: "Server rejected browser MP4; auto-fallback active",
+      });
+      return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+    }
+
+    // Path 3: Server fallback — if only audio was uploaded earlier and local video exists,
+    // send local video to server only as a last resort before server FFmpeg runs.
+    if (!bundle.videoUrl && opts.localFile && transport.uploadFallbackVideo) {
+      opts.onStatus?.("Uploading local video for server fallback...", 84);
+      await transport
+        .uploadFallbackVideo(opts.jobId, opts.localFile, opts.csrfToken, opts.signal)
+        .catch(() => {});
+    }
+
+    opts.onStatus?.("Path 3/3: Switching to server render...", 88);
+    await transport.triggerServerFallback(
+      opts.jobId,
+      lastReason.slice(0, 180),
+      lastFailedPath === "browser-hw" || lastFailedPath === "browser-wasm"
+        ? lastFailedPath
+        : "unknown",
+      opts.csrfToken,
+      opts.signal,
+    );
+    attempts.push({ path: "server", ok: true });
+    return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+  } finally {
+    if (localObjectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(localObjectUrl);
+    }
+  }
 }

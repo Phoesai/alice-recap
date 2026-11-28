@@ -1,42 +1,62 @@
 import { ApiError } from "@alice/core/errors";
 import type { Look } from "@alice/core/look";
-import type { TranscriptSegment } from "@alice/core/pipeline";
-import { resolveFontFamily } from "@alice/core/render";
-import { muxMp4, type EncodedVideoSample } from "./mp4-muxer-lite";
+import {
+  mapOutputTimeToSourceTime,
+  resolveAudioMixPlan,
+  resolveFontFamily,
+  resolveRecapTimelinePlan,
+} from "@alice/core/render";
+import {
+  muxMp4,
+  type EncodedAudioSample,
+  type EncodedVideoSample,
+} from "./mp4-muxer-lite";
+import type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
-export type BrowserRenderInput = {
-  videoUrl: string;
-  audioUrl: string | null;
-  segments: TranscriptSegment[];
-  look: Look;
-  width: number;
-  height: number;
-  durationSeconds: number;
-  onProgress?: (pct: number, detail: string) => void;
-  signal?: AbortSignal;
-};
+export type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
-export type BrowserRenderResult = {
-  blob: Blob;
-  thumbBase64: string;
-  durationSeconds: number;
-  engine: "browser-hw" | "browser-wasm";
-};
-
-/**
- * v1.0 Gate: Client-side WebCodecs rendering is disabled by default because
- * `renderWithBrowserWebCodecs` only encodes video frames (mp4-muxer-lite has no
- * audio track muxed from `input.audioUrl`, dropping narration/original audio).
- * Preserved intact for v1.2+ behind `NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true"`.
- */
-function isExperimentalBrowserRenderEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER === "true";
+function isBrowserRenderEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER !== "false";
 }
 
-export async function isWebCodecsSupported(width: number, height: number): Promise<boolean> {
-  if (!isExperimentalBrowserRenderEnabled()) return false;
+async function resolveSupportedAacConfig(): Promise<{
+  sampleRate: number;
+  numberOfChannels: number;
+  bitrate: number;
+} | null> {
+  if (typeof AudioEncoder !== "function" || typeof AudioData !== "function") {
+    return null;
+  }
+  for (const sampleRate of [48_000, 44_100]) {
+    try {
+      const cfg = {
+        codec: "mp4a.40.2",
+        sampleRate,
+        numberOfChannels: 2,
+        bitrate: 128_000,
+      };
+      const res = await AudioEncoder.isConfigSupported(cfg);
+      if (res.supported) return { sampleRate, numberOfChannels: 2, bitrate: 128_000 };
+    } catch {
+      // try next sample rate
+    }
+  }
+  return null;
+}
+
+export async function isWebCodecsSupported(
+  width: number,
+  height: number,
+  opts?: { needsAudio?: boolean },
+): Promise<boolean> {
+  if (!isBrowserRenderEnabled()) return false;
   if (typeof window === "undefined") return false;
   if (typeof VideoEncoder !== "function" || typeof VideoFrame !== "function") return false;
+
+  if (opts?.needsAudio !== false) {
+    const aacCfg = await resolveSupportedAacConfig();
+    if (!aacCfg) return false;
+  }
 
   try {
     const res = await VideoEncoder.isConfigSupported({
@@ -84,14 +104,184 @@ async function waitWhileTabHidden(signal?: AbortSignal): Promise<void> {
   });
 }
 
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawVideoFrameWithLook(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  width: number,
+  height: number,
+  look: Look,
+) {
+  const vw = video.videoWidth || width;
+  const vh = video.videoHeight || height;
+  const zoom = Math.max(1, Math.min(1.5, look.zoom || 1));
+
+  ctx.fillStyle = "#080b12";
+  ctx.fillRect(0, 0, width, height);
+
+  const drawTransformed = (
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+    clipRect?: { x: number; y: number; w: number; h: number },
+  ) => {
+    ctx.save();
+    if (clipRect) {
+      ctx.beginPath();
+      ctx.rect(clipRect.x, clipRect.y, clipRect.w, clipRect.h);
+      ctx.clip();
+    }
+    const cx = dx + dw / 2;
+    const cy = dy + dh / 2;
+    ctx.translate(cx, cy);
+    if (look.mirror) ctx.scale(-zoom, zoom);
+    else ctx.scale(zoom, zoom);
+    ctx.drawImage(video, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+  };
+
+  if (look.layout === "fb_poster_bg") {
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, "#111827");
+    grad.addColorStop(0.5, "#05070c");
+    grad.addColorStop(1, "#111827");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    if (look.fbPoster.bgMode === "auto_blur") {
+      ctx.save();
+      const bgScale = Math.max(width / vw, height / vh);
+      const bw = vw * bgScale;
+      const bh = vh * bgScale;
+      ctx.filter = `blur(${Math.max(4, Math.min(24, look.fbPoster.bgBlur || 12))}px) brightness(${Math.max(0.25, 1 - (look.fbPoster.bgDim || 0.4))})`;
+      ctx.drawImage(video, (width - bw) / 2, (height - bh) / 2, bw, bh);
+      ctx.restore();
+    }
+
+    const stripH = Math.max(2, Math.floor((width * 9) / 16) & ~1);
+    const stripY = Math.round((height - stripH) / 2);
+    const stripScale = Math.max(width / vw, stripH / vh);
+    const sw = vw * stripScale;
+    const sh = vh * stripScale;
+    drawTransformed((width - sw) / 2, stripY + (stripH - sh) / 2, sw, sh, {
+      x: 0,
+      y: stripY,
+      w: width,
+      h: stripH,
+    });
+
+    const fontFamily = resolveFontFamily(look.fontId);
+    if (look.fbPoster.hookLine1.trim()) {
+      const hSize = Math.max(24, Math.round((width / 720) * 38));
+      ctx.save();
+      ctx.font = `800 ${hSize}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#000000";
+      ctx.fillStyle = "#FACC15";
+      ctx.strokeText(look.fbPoster.hookLine1.trim(), width / 2, height * 0.12, width - 56);
+      ctx.fillText(look.fbPoster.hookLine1.trim(), width / 2, height * 0.12, width - 56);
+      ctx.restore();
+    }
+    if (look.fbPoster.hookLine2.trim()) {
+      const pSize = Math.max(24, Math.round((width / 720) * 36));
+      ctx.save();
+      ctx.font = `800 ${pSize}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.fillStyle = "#EF4444";
+      ctx.strokeText(look.fbPoster.hookLine2.trim(), width / 2, height * 0.21, width - 56);
+      ctx.fillText(look.fbPoster.hookLine2.trim(), width / 2, height * 0.21, width - 56);
+      ctx.restore();
+    }
+    if (look.fbPoster.titleTag.trim()) {
+      const tSize = Math.max(18, Math.round((width / 720) * 24));
+      ctx.save();
+      ctx.font = `700 ${tSize}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#000000";
+      ctx.fillStyle = "#FDE047";
+      ctx.strokeText(look.fbPoster.titleTag.trim(), width / 2, stripY - 18, width - 64);
+      ctx.fillText(look.fbPoster.titleTag.trim(), width / 2, stripY - 18, width - 64);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (look.frameBg === "blur_fill") {
+    ctx.save();
+    const bgScale = Math.max(width / vw, height / vh);
+    const bw = vw * bgScale;
+    const bh = vh * bgScale;
+    ctx.filter = `blur(${Math.max(4, Math.min(28, look.blurStrength || 14))}px) brightness(${Math.max(0.3, 1 - (look.frameDim || 0.38))})`;
+    ctx.drawImage(video, (width - bw) / 2, (height - bh) / 2, bw, bh);
+    ctx.restore();
+
+    const fgScale = Math.min(width / vw, height / vh);
+    const dw = vw * fgScale;
+    const dh = vh * fgScale;
+    drawTransformed((width - dw) / 2, (height - dh) / 2, dw, dh);
+    return;
+  }
+
+  const scale = Math.max(width / vw, height / vh);
+  const dw = vw * scale;
+  const dh = vh * scale;
+  drawTransformed((width - dw) / 2, (height - dh) / 2, dw, dh);
+}
+
 function drawCaptionFrame(
   ctx: CanvasRenderingContext2D,
   text: string,
   width: number,
   height: number,
   look: Look,
+  outTimeSec: number,
+  totalSec: number,
 ) {
-  if (look.watermark) {
+  const fontFamily = resolveFontFamily(look.fontId);
+
+  if (look.logo.enabled) {
+    const logoText = look.logo.text.trim() || "ALICE Recap";
+    const logoSize = Math.max(16, Math.round((Math.min(width, height) / 720) * 20));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.15, Math.min(1, look.logo.opacity));
+    ctx.font = `700 ${logoSize}px "${fontFamily}", sans-serif`;
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeStyle = "rgba(0,0,0,0.85)";
+    ctx.lineWidth = 3;
+    const isRight = look.logo.corner === "tr" || look.logo.corner === "br";
+    const isBottom = look.logo.corner === "bl" || look.logo.corner === "br";
+    ctx.textAlign = isRight ? "right" : "left";
+    const lx = isRight ? width - 24 : 24;
+    const ly = isBottom ? height - 28 : 34;
+    ctx.strokeText(logoText, lx, ly);
+    ctx.fillText(logoText, lx, ly);
+    ctx.restore();
+  } else if (look.watermark) {
     ctx.save();
     ctx.font = "600 18px sans-serif";
     ctx.fillStyle = "rgba(255,255,255,0.68)";
@@ -100,25 +290,72 @@ function drawCaptionFrame(
     ctx.restore();
   }
 
-  if (!text.trim()) return;
-  const fontFamily = resolveFontFamily(look.fontId);
-  const px = Math.round((height / 720) * 32 * (look.captionStyle.size / 100));
+  if (look.introText.trim() && outTimeSec <= 2.5) {
+    ctx.save();
+    const px = Math.round((height / 720) * 26);
+    ctx.font = `700 ${px}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#000000";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeText(look.introText.trim(), width / 2, height * 0.1, width - 48);
+    ctx.fillText(look.introText.trim(), width / 2, height * 0.1, width - 48);
+    ctx.restore();
+  }
+
+  if (look.outroText.trim() && totalSec > 2.5 && outTimeSec >= totalSec - 2.5) {
+    ctx.save();
+    const px = Math.round((height / 720) * 26);
+    ctx.font = `700 ${px}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#000000";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeText(look.outroText.trim(), width / 2, height * 0.5, width - 48);
+    ctx.fillText(look.outroText.trim(), width / 2, height * 0.5, width - 48);
+    ctx.restore();
+  }
+
+  if (look.subtitleLang === "none" || !text.trim()) return;
+
+  const isPosterBg = look.layout === "fb_poster_bg";
+  const basePx = isPosterBg
+    ? Math.round((width / 720) * 30 * (look.captionStyle.size / 100))
+    : Math.round((height / 720) * 32 * (look.captionStyle.size / 100));
+  const weight = look.captionStyle.bold === false ? "500" : "700";
+
   ctx.save();
-  ctx.font = `700 ${px}px "${fontFamily}", "Noto Sans Myanmar", "Noto Sans Thai", sans-serif`;
+  ctx.font = `${weight} ${basePx}px "${fontFamily}", "Noto Sans Myanmar", "Noto Sans Thai", sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
   const y =
-    look.captionStyle.position === "top"
-      ? height * 0.14
-      : look.captionStyle.position === "middle"
-        ? height * 0.5
-        : height * 0.84;
+    typeof look.captionStyle.verticalPct === "number" && Number.isFinite(look.captionStyle.verticalPct)
+      ? height * (Math.max(8, Math.min(92, look.captionStyle.verticalPct)) / 100)
+      : look.captionStyle.position === "top"
+        ? height * 0.14
+        : look.captionStyle.position === "middle"
+          ? height * 0.5
+          : isPosterBg
+            ? height * 0.76
+            : height * 0.84;
 
   const formatted = look.captionStyle.uppercase ? text.toUpperCase() : text;
   const lines = formatted.split("\n").slice(0, look.captionStyle.maxLines);
+
+  if (look.captionStyle.boxBg && lines.length > 0) {
+    const maxLineW = Math.min(
+      width - 36,
+      Math.max(...lines.map((l) => ctx.measureText(l).width)) + 28,
+    );
+    const boxH = lines.length * (basePx * 1.25) + 14;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.56)";
+    drawRoundedRect(ctx, (width - maxLineW) / 2, y - basePx * 0.68, maxLineW, boxH, 10);
+    ctx.fill();
+  }
+
   lines.forEach((line, idx) => {
-    const lineY = y + idx * (px * 1.25);
+    const lineY = y + idx * (basePx * 1.25);
     if (look.captionStyle.strokeWidth > 0) {
       ctx.lineWidth = Math.max(2, look.captionStyle.strokeWidth * 1.5);
       ctx.strokeStyle = look.captionStyle.strokeColor;
@@ -130,18 +367,221 @@ function drawCaptionFrame(
   ctx.restore();
 }
 
+async function decodeAndMixAudioToAacSamples(opts: {
+  input: BrowserRenderInput;
+  timeline: ReturnType<typeof resolveRecapTimelinePlan>;
+  aacCfg: { sampleRate: number; numberOfChannels: number; bitrate: number };
+}): Promise<EncodedAudioSample[]> {
+  const { input, timeline, aacCfg } = opts;
+  const mix = resolveAudioMixPlan({
+    mode: input.mode,
+    look: input.look,
+    hasSourceAudio: true,
+    hasNarration: Boolean(input.audioUrl),
+  });
+
+  if (mix.sourceGain <= 0 && mix.narrationGain <= 0) {
+    return [];
+  }
+
+  if (typeof OfflineAudioContext === "undefined") {
+    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "OfflineAudioContext unavailable");
+  }
+
+  const totalSamples = Math.max(
+    aacCfg.sampleRate,
+    Math.ceil(timeline.totalDurationSec * aacCfg.sampleRate),
+  );
+  const offline = new OfflineAudioContext(
+    aacCfg.numberOfChannels,
+    totalSamples,
+    aacCfg.sampleRate,
+  );
+
+  let hasAnyScheduledAudio = false;
+
+  if (mix.narrationGain > 0 && input.audioUrl) {
+    const narRes = await fetch(input.audioUrl, {
+      credentials: "same-origin",
+      signal: input.signal,
+    });
+    if (!narRes.ok) {
+      throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Could not fetch narration audio track");
+    }
+    const narBuf = await narRes.arrayBuffer();
+    const decodedNar = await offline.decodeAudioData(narBuf);
+    const narSrc = offline.createBufferSource();
+    narSrc.buffer = decodedNar;
+    const narGain = offline.createGain();
+    narGain.gain.value = mix.narrationGain;
+    narSrc.connect(narGain);
+    narGain.connect(offline.destination);
+    narSrc.start(0);
+    hasAnyScheduledAudio = true;
+  }
+
+  if (mix.sourceGain > 0 && input.videoUrl) {
+    let decodedVideoAudio: AudioBuffer | null = null;
+    try {
+      const vidRes = await fetch(input.videoUrl, {
+        credentials: "same-origin",
+        signal: input.signal,
+      });
+      if (vidRes.ok) {
+        const cl = Number(vidRes.headers.get("content-length") || "0");
+        // Protect browser heap from multi-hundred-MB full decode if file is huge
+        if (cl > 350 * 1024 * 1024) {
+          throw new ApiError(
+            "RENDER_UNSUPPORTED_BROWSER",
+            "Video too large for in-memory WebAudio decode — trying next render tier",
+          );
+        }
+        const vidBuf = await vidRes.arrayBuffer();
+        if (vidBuf.byteLength > 350 * 1024 * 1024) {
+          throw new ApiError(
+            "RENDER_UNSUPPORTED_BROWSER",
+            "Video too large for in-memory WebAudio decode — trying next render tier",
+          );
+        }
+        decodedVideoAudio = await offline.decodeAudioData(vidBuf).catch(() => null);
+      }
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      decodedVideoAudio = null;
+    }
+
+    if (decodedVideoAudio) {
+      const srcGainNode = offline.createGain();
+      srcGainNode.gain.value = mix.sourceGain;
+      srcGainNode.connect(offline.destination);
+
+      if (timeline.isClipped) {
+        for (const clip of timeline.clips) {
+          if (clip.srcStart >= decodedVideoAudio.duration) continue;
+          const availDur = Math.min(
+            clip.srcEnd - clip.srcStart,
+            decodedVideoAudio.duration - clip.srcStart,
+          );
+          if (availDur <= 0.05) continue;
+          const segSrc = offline.createBufferSource();
+          segSrc.buffer = decodedVideoAudio;
+          segSrc.playbackRate.value = clip.speed;
+          segSrc.connect(srcGainNode);
+          segSrc.start(clip.outStart, clip.srcStart, availDur);
+          hasAnyScheduledAudio = true;
+        }
+      } else {
+        const srcNode = offline.createBufferSource();
+        srcNode.buffer = decodedVideoAudio;
+        srcNode.playbackRate.value = Math.max(0.5, Math.min(2, input.look.speed || 1));
+        srcNode.connect(srcGainNode);
+        srcNode.start(0);
+        hasAnyScheduledAudio = true;
+      }
+    } else if (!hasAnyScheduledAudio && mix.narrationGain <= 0) {
+      // If source video has no audio track (silent clip) and no narration is needed, return empty audio
+      return [];
+    }
+  }
+
+  if (!hasAnyScheduledAudio) return [];
+
+  const rendered = await offline.startRendering();
+  const encodedAudio: EncodedAudioSample[] = [];
+  let audioErr: unknown = null;
+
+  const aEncoder = new AudioEncoder({
+    output: (chunk, meta) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      const ascConfig = meta?.decoderConfig?.description
+        ? new Uint8Array(meta.decoderConfig.description as ArrayBuffer)
+        : undefined;
+      encodedAudio.push({
+        data,
+        timestampUs: chunk.timestamp,
+        durationUs: chunk.duration ?? Math.round((1024 / aacCfg.sampleRate) * 1_000_000),
+        ascConfig,
+      });
+    },
+    error: (err) => {
+      audioErr = err;
+    },
+  });
+
+  aEncoder.configure({
+    codec: "mp4a.40.2",
+    sampleRate: aacCfg.sampleRate,
+    numberOfChannels: aacCfg.numberOfChannels,
+    bitrate: aacCfg.bitrate,
+  });
+
+  try {
+    const ch0 = rendered.getChannelData(0);
+    const ch1 = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : ch0;
+    const frameChunk = 1024;
+    for (let offset = 0; offset < rendered.length; offset += frameChunk) {
+      if (input.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+      if (audioErr) throw new ApiError("RENDER_OOM", "Browser AAC encoder error");
+
+      const count = Math.min(frameChunk, rendered.length - offset);
+      const planar = new Float32Array(count * 2);
+      planar.set(ch0.subarray(offset, offset + count), 0);
+      planar.set(ch1.subarray(offset, offset + count), count);
+
+      const audioData = new AudioData({
+        format: "f32-planar",
+        sampleRate: aacCfg.sampleRate,
+        numberOfFrames: count,
+        numberOfChannels: 2,
+        timestamp: Math.round((offset / aacCfg.sampleRate) * 1_000_000),
+        data: planar,
+      });
+      try {
+        aEncoder.encode(audioData);
+      } finally {
+        audioData.close();
+      }
+      if (aEncoder.encodeQueueSize > 16) {
+        await aEncoder.flush();
+      }
+    }
+    await aEncoder.flush();
+  } finally {
+    if (aEncoder.state !== "closed") aEncoder.close();
+  }
+
+  return encodedAudio;
+}
+
 export async function renderWithBrowserWebCodecs(
   input: BrowserRenderInput,
 ): Promise<BrowserRenderResult> {
-  if (!isExperimentalBrowserRenderEnabled()) {
+  if (!isBrowserRenderEnabled()) {
     throw new ApiError(
       "RENDER_UNSUPPORTED_BROWSER",
-      "Experimental browser WebCodecs rendering is disabled for v1.0",
+      "Browser WebCodecs rendering is disabled",
     );
   }
-  const supported = await isWebCodecsSupported(input.width, input.height);
+
+  const mixPlan = resolveAudioMixPlan({
+    mode: input.mode,
+    look: input.look,
+    hasSourceAudio: true,
+    hasNarration: Boolean(input.audioUrl),
+  });
+  const needsAudio = mixPlan.sourceGain > 0 || mixPlan.narrationGain > 0;
+  const supported = await isWebCodecsSupported(input.width, input.height, { needsAudio });
   if (!supported) {
-    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "WebCodecs H.264 encoder unavailable");
+    throw new ApiError(
+      "RENDER_UNSUPPORTED_BROWSER",
+      "WebCodecs H.264/AAC encoder unavailable",
+    );
+  }
+
+  if (!input.videoUrl) {
+    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Missing source video URL for browser render");
   }
 
   const video = document.createElement("video");
@@ -175,9 +615,34 @@ export async function renderWithBrowserWebCodecs(
     throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "2D Canvas context unavailable");
   }
 
+  const videoDur =
+    Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration
+      : input.sourceVideoSeconds ?? input.durationSeconds;
+
+  const timeline = resolveRecapTimelinePlan({
+    mode: input.mode,
+    durationSeconds: input.durationSeconds || videoDur,
+    sourceVideoSeconds: input.sourceVideoSeconds ?? videoDur,
+    look: input.look,
+    recap: input.recap,
+    recapClips: input.recapClips,
+  });
+
+  const aacCfg = needsAudio ? await resolveSupportedAacConfig() : null;
+  let encodedAudio: EncodedAudioSample[] = [];
+  if (needsAudio && aacCfg) {
+    input.onProgress?.(12, "Mixing aligned audio track in browser...");
+    encodedAudio = await decodeAndMixAudioToAacSamples({
+      input,
+      timeline,
+      aacCfg,
+    });
+  }
+
   const fps = 24;
-  const totalSec = Math.max(1, Math.min(input.durationSeconds, video.duration || input.durationSeconds));
-  const totalFrames = Math.max(24, Math.min(7200, Math.round(totalSec * fps)));
+  const totalSec = Math.max(1, timeline.totalDurationSec);
+  const totalFrames = Math.max(24, Math.min(28_800, Math.round(totalSec * fps)));
   const frameDurUs = Math.round(1_000_000 / fps);
 
   const encodedVideo: EncodedVideoSample[] = [];
@@ -220,28 +685,33 @@ export async function renderWithBrowserWebCodecs(
       if (encoderError) throw new ApiError("RENDER_OOM", "Browser hardware encoder error");
       await waitWhileTabHidden(input.signal);
 
-      const t = i / fps;
+      const outTimeSec = i / fps;
+      const mapped = mapOutputTimeToSourceTime(timeline, outTimeSec);
+
       if (Number.isFinite(video.duration) && video.duration > 0) {
-        video.currentTime = Math.min(video.duration - 0.01, t % video.duration);
-        await new Promise<void>((r) => {
-          video.addEventListener("seeked", () => r(), { once: true });
-          setTimeout(r, 80);
-        });
+        const targetSeek = Math.min(video.duration - 0.01, Math.max(0, mapped.srcTimeSec));
+        if (Math.abs(video.currentTime - targetSeek) > 0.005) {
+          video.currentTime = targetSeek;
+          await new Promise<void>((r) => {
+            video.addEventListener("seeked", () => r(), { once: true });
+            setTimeout(r, 150);
+          });
+        }
       }
 
-      ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 0, input.width, input.height);
+      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look);
 
-      const vw = video.videoWidth || input.width;
-      const vh = video.videoHeight || input.height;
-      const scale = Math.max(input.width / vw, input.height / vh);
-      const dw = vw * scale;
-      const dh = vh * scale;
-      ctx.drawImage(video, (input.width - dw) / 2, (input.height - dh) / 2, dw, dh);
-
-      const activeSeg = input.segments.find((s) => t >= s.start && t <= s.end);
+      const activeSeg = input.segments.find((s) => outTimeSec >= s.start && outTimeSec <= s.end);
       const caption = activeSeg ? activeSeg.translated ?? activeSeg.text : "";
-      drawCaptionFrame(ctx, caption, input.width, input.height, input.look);
+      drawCaptionFrame(
+        ctx,
+        caption,
+        input.width,
+        input.height,
+        input.look,
+        outTimeSec,
+        totalSec,
+      );
 
       if (i === Math.min(12, Math.floor(totalFrames / 4))) {
         thumbBase64 = canvas.toDataURL("image/jpeg", 0.85);
@@ -258,7 +728,10 @@ export async function renderWithBrowserWebCodecs(
         await encoder.flush();
       }
       if (i % 12 === 0) {
-        input.onProgress?.(Math.round((i / totalFrames) * 85), `Encoding frame ${i}/${totalFrames}`);
+        input.onProgress?.(
+          15 + Math.round((i / totalFrames) * 72),
+          `Encoding frame ${i}/${totalFrames}`,
+        );
       }
     }
 
@@ -276,11 +749,14 @@ export async function renderWithBrowserWebCodecs(
     video.src = "";
   }
 
-  input.onProgress?.(92, "Muxing MP4 container");
+  input.onProgress?.(92, "Muxing MP4 container (video + audio)");
   const mp4Bytes = muxMp4({
     width: input.width,
     height: input.height,
     videoSamples: encodedVideo,
+    audioSamples: encodedAudio,
+    audioSampleRate: aacCfg?.sampleRate,
+    audioChannels: aacCfg?.numberOfChannels,
   });
 
   return {

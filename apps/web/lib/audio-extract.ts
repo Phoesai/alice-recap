@@ -1,8 +1,14 @@
+import { extractAudio16kMonoWithFfmpegWasm } from "./render/ffmpeg-wasm";
+
 /**
- * Browser-side audio-only extractor (plan §8.4).
- * Decodes media locally and downsamples to 16 kHz mono 16-bit PCM WAV with zero
- * external CDN downloads (100% compatible with strict `'self'` CSP).
- * Falls back cleanly to full-video upload when a browser cannot decode the audio.
+ * Browser-side audio-only extractor (Cloud-First Blueprint v2).
+ *
+ * Strategy:
+ *   1) Try self-hosted single-thread `ffmpeg.wasm` (`-vn -ac 1 -ar 16000 -f wav`)
+ *      when available (`window.__ALICE_FFMPEG_WASM__` or `/vendor/ffmpeg/ffmpeg-core.js`).
+ *   2) Fall back to native browser Web Audio (`AudioContext` + `OfflineAudioContext`)
+ *      downsampling to 16 kHz mono 16-bit PCM WAV with zero external CDN downloads.
+ *   3) Return `null` cleanly if neither can decode (caller falls back to chunked video upload).
  */
 
 export function encodeWavPcm16(samples: Float32Array, sampleRate = 16_000): Uint8Array {
@@ -127,17 +133,32 @@ export async function captureVideoThumbnailDataUrl(file: File): Promise<string |
   });
 }
 
-export async function extractAudioOnlyWav(file: File): Promise<Blob | null> {
+export async function extractAudioOnlyWavWithInfo(
+  file: File,
+  opts?: { signal?: AbortSignal; preferWasm?: boolean },
+): Promise<{ blob: Blob; engine: "ffmpeg-wasm" | "webaudio" } | null> {
   if (typeof window === "undefined") return null;
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+  if (opts?.preferWasm !== false) {
+    const wasmWav = await extractAudio16kMonoWithFfmpegWasm(file, opts?.signal);
+    if (wasmWav && wasmWav.size > 44) {
+      return { blob: wasmWav, engine: "ffmpeg-wasm" };
+    }
+  }
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx || typeof OfflineAudioContext === "undefined") return null;
 
-  // Guard against allocating excessive ArrayBuffers for giant videos in-browser
+  // Guard against allocating excessive ArrayBuffers when decoding full files via Web Audio
   if (file.size > 350 * 1024 * 1024) return null;
 
   const ctx = new AudioCtx();
   try {
     const buf = await file.arrayBuffer();
+    if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const decoded = await ctx.decodeAudioData(buf);
     const targetRate = 16_000;
     const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
@@ -150,10 +171,22 @@ export async function extractAudioOnlyWav(file: File): Promise<Blob | null> {
     const wavBytes = encodeWavPcm16(rendered.getChannelData(0), targetRate);
     const copy = new Uint8Array(wavBytes.byteLength);
     copy.set(wavBytes);
-    return new Blob([copy.buffer], { type: "audio/wav" });
-  } catch {
+    return {
+      blob: new Blob([copy.buffer], { type: "audio/wav" }),
+      engine: "webaudio",
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
     return null;
   } finally {
     await ctx.close().catch(() => {});
   }
+}
+
+export async function extractAudioOnlyWav(
+  file: File,
+  opts?: { signal?: AbortSignal; preferWasm?: boolean },
+): Promise<Blob | null> {
+  const res = await extractAudioOnlyWavWithInfo(file, opts);
+  return res ? res.blob : null;
 }

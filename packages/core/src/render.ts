@@ -1,5 +1,12 @@
 import type { Look, VoiceGenre } from "./look";
-import { maxCharsPerLine, type TranscriptSegment, wrapSubtitleLines } from "./pipeline";
+import {
+  getOrderedRecapClips,
+  maxCharsPerLine,
+  type RecapKeepRange,
+  type RecapPlan,
+  type TranscriptSegment,
+  wrapSubtitleLines,
+} from "./pipeline";
 import { splitSubtitleCue, splitSubtitleCues, type SubtitleLang } from "./subtitle-split";
 
 function toSubtitleSplitLang(lang: string): SubtitleLang {
@@ -1387,3 +1394,377 @@ export function generatePostKit(params: {
   ];
   return `TITLES\n${titles.join("\n")}\n\nDESCRIPTION\n${description}\n\nHASHTAGS\n${tags.join(" ")}\n`;
 }
+
+export type RenderJobMode = "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
+
+export type TimelineClipSegment = {
+  index: number;
+  srcStart: number;
+  srcEnd: number;
+  outStart: number;
+  outEnd: number;
+  targetSeconds: number;
+  speed: number;
+};
+
+export type RecapTimelinePlan = {
+  isClipped: boolean;
+  totalDurationSec: number;
+  clips: TimelineClipSegment[];
+};
+
+/**
+ * Resolves exact source-to-output timeline mapping shared by browser WebCodecs,
+ * ffmpeg.wasm, and server FFmpeg rendering. Supports PRO `recapClips` timestamps
+ * in ordered cut-and-concat sequence as well as continuous single-timeline modes.
+ */
+export function resolveRecapTimelinePlan(params: {
+  mode?: RenderJobMode | string;
+  durationSeconds: number;
+  sourceVideoSeconds?: number;
+  look: Look;
+  recap?: RecapPlan | null;
+  recapClips?: readonly RecapKeepRange[] | null;
+}): RecapTimelinePlan {
+  const rawClips =
+    params.recapClips && params.recapClips.length > 0
+      ? [...params.recapClips]
+      : params.mode === "PRO" && params.recap?.keep?.length
+        ? getOrderedRecapClips(params.recap, params.sourceVideoSeconds)
+        : [];
+
+  if (params.mode === "PRO" && rawClips.length > 0) {
+    const clips: TimelineClipSegment[] = [];
+    let cursor = 0;
+    for (let i = 0; i < rawClips.length; i += 1) {
+      const c = rawClips[i]!;
+      const srcStart = Math.max(0, Number(c.start.toFixed(3)));
+      const srcEnd = Math.max(srcStart + 0.25, Number(c.end.toFixed(3)));
+      const origDur = Math.max(0.25, srcEnd - srcStart);
+      const targetSeconds = Number(
+        Math.max(
+          0.5,
+          c.targetSeconds && c.targetSeconds > 0 ? c.targetSeconds : origDur,
+        ).toFixed(3),
+      );
+      const speed = Number(Math.max(0.5, Math.min(2.5, origDur / targetSeconds)).toFixed(4));
+      const outStart = Number(cursor.toFixed(3));
+      const outEnd = Number((cursor + targetSeconds).toFixed(3));
+      clips.push({
+        index: i,
+        srcStart,
+        srcEnd,
+        outStart,
+        outEnd,
+        targetSeconds,
+        speed,
+      });
+      cursor = outEnd;
+    }
+    return {
+      isClipped: true,
+      totalDurationSec: Number(Math.max(0.5, cursor).toFixed(3)),
+      clips,
+    };
+  }
+
+  const speed = Math.max(0.5, Math.min(2, params.look.speed || 1));
+  const safeOutDur = Math.max(1, Number((params.durationSeconds || 30).toFixed(3)));
+  const srcDur = Math.max(
+    1,
+    Number((params.sourceVideoSeconds ?? safeOutDur * speed).toFixed(3)),
+  );
+  return {
+    isClipped: false,
+    totalDurationSec: safeOutDur,
+    clips: [
+      {
+        index: 0,
+        srcStart: 0,
+        srcEnd: srcDur,
+        outStart: 0,
+        outEnd: safeOutDur,
+        targetSeconds: safeOutDur,
+        speed,
+      },
+    ],
+  };
+}
+
+/**
+ * Maps an output timestamp `outTimeSec` onto the corresponding source video timestamp
+ * across ordered PRO `recapClips` (or continuous single-timeline video).
+ */
+export function mapOutputTimeToSourceTime(
+  plan: RecapTimelinePlan,
+  outTimeSec: number,
+): { srcTimeSec: number; clipIndex: number } {
+  const t = Math.max(0, Number.isFinite(outTimeSec) ? outTimeSec : 0);
+  if (plan.clips.length === 0) {
+    return { srcTimeSec: t, clipIndex: 0 };
+  }
+
+  for (const clip of plan.clips) {
+    if (t <= clip.outEnd || clip.index === plan.clips.length - 1) {
+      const localOut = Math.max(0, Math.min(clip.targetSeconds, t - clip.outStart));
+      const rawSrc = clip.srcStart + localOut * clip.speed;
+      const clampedSrc = Math.max(clip.srcStart, Math.min(clip.srcEnd - 0.01, rawSrc));
+      return {
+        srcTimeSec: Number(clampedSrc.toFixed(4)),
+        clipIndex: clip.index,
+      };
+    }
+  }
+
+  const last = plan.clips[plan.clips.length - 1]!;
+  return { srcTimeSec: last.srcEnd, clipIndex: last.index };
+}
+
+export type AudioMixPlan = {
+  originalAudioMode: Look["originalAudio"];
+  sourceGain: number;
+  narrationGain: number;
+  bgmGain: number;
+  autoDuckBgm: boolean;
+  sourceDuckVolume?: string;
+};
+
+/**
+ * Resolves consistent audio mixing gains across browser WebAudio/AudioEncoder,
+ * ffmpeg.wasm, and server FFmpeg. DUBBING honors `duckOriginalAudio` with
+ * `-24 dB` (`0.063`) ducking so multi-speaker aligned tracks stay clear.
+ */
+export function resolveAudioMixPlan(params: {
+  mode?: RenderJobMode | string;
+  look: Look;
+  hasSourceAudio: boolean;
+  hasNarration: boolean;
+}): AudioMixPlan {
+  const { mode, look, hasSourceAudio, hasNarration } = params;
+  const effectiveOriginalAudio: Look["originalAudio"] =
+    mode === "DUBBING"
+      ? look.dubbingVoices?.duckOriginalAudio === false
+        ? "mute"
+        : "duck"
+      : look.originalAudio;
+
+  const bgmGain =
+    look.bgm.preset !== "none" && look.bgm.volume > 0
+      ? Number(Math.max(0.02, Math.min(1, look.bgm.volume)).toFixed(2))
+      : 0;
+  const autoDuckBgm = hasNarration && bgmGain > 0 && look.bgm.autoDuck !== false;
+
+  let sourceGain = 0;
+  if (hasSourceAudio && effectiveOriginalAudio !== "mute") {
+    if (!hasNarration && bgmGain === 0) {
+      sourceGain = 1.0;
+    } else if (effectiveOriginalAudio === "duck") {
+      sourceGain = mode === "DUBBING" ? 0.063 : 0.2;
+    } else {
+      sourceGain = 0.85;
+    }
+  }
+
+  return {
+    originalAudioMode: effectiveOriginalAudio,
+    sourceGain,
+    narrationGain: hasNarration ? 1.0 : 0,
+    bgmGain,
+    autoDuckBgm,
+    sourceDuckVolume: mode === "DUBBING" && effectiveOriginalAudio === "duck" ? "0.063" : undefined,
+  };
+}
+
+export type BrowserRenderRoutingDecision = {
+  browserFirst: boolean;
+  reason:
+    | "CLOUD_FIRST_BROWSER_LADDER"
+    | "USER_SELECTED_SERVER"
+    | "BROWSER_RENDER_DISABLED"
+    | "LINK_INGESTED_SERVER_DEFAULT";
+};
+
+/**
+ * v2 Cloud-First render routing policy:
+ * Never forces `preferServer: true` for PRO or DUBBING. Runs the 3-tier
+ * browser-first ladder across SUBTITLE, AI, PRO, MANUAL, and DUBBING whenever
+ * a local browser file exists (or non-link job), reserving server FFmpeg strictly
+ * as an automatic fallback or for link-ingested jobs without a local file.
+ */
+export function shouldUseBrowserRender(params: {
+  mode?: RenderJobMode | string;
+  isLinkIngested?: boolean;
+  hasLocalFile?: boolean;
+  forceServer?: boolean;
+  browserRenderEnabled?: boolean;
+}): BrowserRenderRoutingDecision {
+  if (params.forceServer) {
+    return { browserFirst: false, reason: "USER_SELECTED_SERVER" };
+  }
+  if (params.browserRenderEnabled === false) {
+    return { browserFirst: false, reason: "BROWSER_RENDER_DISABLED" };
+  }
+  if (params.isLinkIngested && !params.hasLocalFile) {
+    return { browserFirst: false, reason: "LINK_INGESTED_SERVER_DEFAULT" };
+  }
+  return { browserFirst: true, reason: "CLOUD_FIRST_BROWSER_LADDER" };
+}
+
+/**
+ * Builds single-thread `ffmpeg.wasm` arguments supporting SUBTITLE, AI, PRO
+ * (`recapClips` timestamps trim+concat), MANUAL, and DUBBING (aligned multi-speaker
+ * `narration.wav` + `-24 dB` source audio ducking).
+ */
+export function buildBrowserFfmpegWasmArgs(params: {
+  inputName: string;
+  narrationName?: string | null;
+  assName?: string | null;
+  outputName: string;
+  mode?: RenderJobMode | string;
+  look: Look;
+  dims: { width: number; height: number };
+  durationSeconds: number;
+  sourceVideoSeconds?: number;
+  recap?: RecapPlan | null;
+  recapClips?: readonly RecapKeepRange[] | null;
+  hasSourceAudio?: boolean;
+  includeSubtitles?: boolean;
+}): string[] {
+  const hasNarration = Boolean(params.narrationName);
+  const hasSourceAudio = params.hasSourceAudio !== false;
+  const timeline = resolveRecapTimelinePlan({
+    mode: params.mode,
+    durationSeconds: params.durationSeconds,
+    sourceVideoSeconds: params.sourceVideoSeconds,
+    look: params.look,
+    recap: params.recap,
+    recapClips: params.recapClips,
+  });
+  const mix = resolveAudioMixPlan({
+    mode: params.mode,
+    look: params.look,
+    hasSourceAudio,
+    hasNarration,
+  });
+
+  const args: string[] = ["-y", "-i", params.inputName];
+  if (params.narrationName) {
+    args.push("-i", params.narrationName);
+  }
+
+  const w = params.dims.width;
+  const h = params.dims.height;
+  const baseScale =
+    params.look.frameBg === "crop"
+      ? `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`
+      : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black`;
+  const mirrorStep = params.look.mirror ? ",hflip" : "";
+  const assStep =
+    params.includeSubtitles !== false && params.assName
+      ? `,ass=${params.assName}`
+      : "";
+
+  const filters: string[] = [];
+  let videoLabel = "[vo]";
+  let audioLabel: string | null = null;
+  const keepSourceAudio = mix.sourceGain > 0 && hasSourceAudio;
+
+  if (timeline.isClipped && timeline.clips.length > 0) {
+    const vPads: string[] = [];
+    const aPads: string[] = [];
+
+    for (let i = 0; i < timeline.clips.length; i += 1) {
+      const clip = timeline.clips[i]!;
+      const ptsMul = (1 / clip.speed).toFixed(4);
+      const vp = `[vc${i}]`;
+      filters.push(
+        `[0:v]trim=start=${clip.srcStart.toFixed(3)}:end=${clip.srcEnd.toFixed(3)},setpts=${ptsMul}*(PTS-STARTPTS),${baseScale}${mirrorStep},setsar=1,fps=24${vp}`,
+      );
+      vPads.push(vp);
+
+      if (keepSourceAudio) {
+        const ap = `[ac${i}]`;
+        filters.push(
+          `[0:a]atrim=start=${clip.srcStart.toFixed(3)}:end=${clip.srcEnd.toFixed(3)},asetpts=PTS-STARTPTS,aresample=44100${ap}`,
+        );
+        aPads.push(ap);
+      }
+    }
+
+    if (keepSourceAudio) {
+      const pairInputs = vPads.map((vp, idx) => `${vp}${aPads[idx]}`).join("");
+      filters.push(`${pairInputs}concat=n=${timeline.clips.length}:v=1:a=1[vcat][acat]`);
+      if (assStep) {
+        filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
+      } else {
+        filters.push(`[vcat]format=yuv420p[vo]`);
+      }
+      if (hasNarration) {
+        filters.push(`[acat]volume=${mix.sourceGain}[asrc]`);
+        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[anar]`);
+        filters.push(`[asrc][anar]amix=inputs=2:duration=longest:dropout_transition=2[ao]`);
+        audioLabel = "[ao]";
+      } else {
+        filters.push(`[acat]volume=${mix.sourceGain}[ao]`);
+        audioLabel = "[ao]";
+      }
+    } else {
+      filters.push(`${vPads.join("")}concat=n=${timeline.clips.length}:v=1:a=0[vcat]`);
+      if (assStep) {
+        filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
+      } else {
+        filters.push(`[vcat]format=yuv420p[vo]`);
+      }
+      if (hasNarration) {
+        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[ao]`);
+        audioLabel = "[ao]";
+      }
+    }
+  } else {
+    const speedStep =
+      Math.abs((params.look.speed || 1) - 1) > 0.01
+        ? `,setpts=${(1 / params.look.speed).toFixed(3)}*PTS`
+        : "";
+    filters.push(
+      `[0:v]${baseScale}${mirrorStep}${speedStep}${assStep},fps=24,format=yuv420p[vo]`,
+    );
+
+    if (keepSourceAudio && hasNarration) {
+      filters.push(`[0:a]volume=${mix.sourceGain},aresample=44100[asrc]`);
+      filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[anar]`);
+      filters.push(`[asrc][anar]amix=inputs=2:duration=first:dropout_transition=2[ao]`);
+      audioLabel = "[ao]";
+    } else if (hasNarration) {
+      filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[ao]`);
+      audioLabel = "[ao]";
+    } else if (keepSourceAudio) {
+      filters.push(`[0:a]volume=${mix.sourceGain},aresample=44100[ao]`);
+      audioLabel = "[ao]";
+    }
+  }
+
+  args.push("-filter_complex", filters.join(";"), "-map", videoLabel);
+  if (audioLabel) {
+    args.push("-map", audioLabel, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k");
+  } else {
+    args.push("-an");
+  }
+
+  args.push(
+    "-threads",
+    "1",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-crf",
+    resolveEncodeCrf(params.look.quality, true),
+    "-pix_fmt",
+    "yuv420p",
+    "-movflags",
+    "+faststart",
+    params.outputName,
+  );
+  return args;
+}
+

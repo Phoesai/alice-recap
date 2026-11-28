@@ -208,6 +208,7 @@ export type JobScriptData = {
   narrationSeconds?: number;
   reviewed?: boolean;
   manualAutoRender?: boolean;
+  clientLocalVideo?: boolean;
   splitParts?: RecapSplitPart[];
   telegram?: TelegramJobRef;
 };
@@ -1729,7 +1730,38 @@ export async function runStage(
       const postKitRel = `jobs/${job.id}/postkit.txt`;
       await store.writeFile(postKitRel, postKitText);
 
+      const hasClientLocalVideo = Boolean(currentScript.clientLocalVideo);
+      const isLinkJob =
+        job.sourceKind === "LINK" || /^https?:\/\//i.test(job.sourceUrl ?? "");
+
       if (job.mode === "SUBTITLE" || job.mode === "DUBBING") {
+        if (hasClientLocalVideo && !isLinkJob && !currentScript.telegram?.autoServerRender) {
+          assertValidTransition("RUNNING", "AWAITING_BROWSER_RENDER");
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              status: "AWAITING_BROWSER_RENDER",
+              stage: "render",
+              progress: cumulativeProgress("captions", 1),
+              srtPath: srtRel,
+              postKitPath: postKitRel,
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "captions",
+              status: "AWAITING_BROWSER_RENDER",
+              level: "info",
+              message:
+                job.mode === "DUBBING"
+                  ? "Multi-speaker dubbing & subtitles ready — awaiting browser or server render"
+                  : "Subtitles ready — awaiting browser or server render",
+            },
+          });
+          return { nextStage: null, status: "AWAITING_BROWSER_RENDER" };
+        }
+
         const hasSourceVideo =
           job.sourceKind !== "AUDIO" &&
           Boolean(job.sourcePath) &&
@@ -1776,10 +1808,11 @@ export async function runStage(
       }
 
       if (job.mode === "MANUAL") {
+        const hasServerMedia =
+          Boolean(job.sourcePath) && Boolean(await store.stat(job.sourcePath!));
         const wantsVideoRender =
           Boolean(currentScript.manualAutoRender) &&
-          Boolean(job.sourcePath) &&
-          Boolean(await store.stat(job.sourcePath!));
+          (hasClientLocalVideo || (job.sourceKind !== "AUDIO" && hasServerMedia));
 
         if (wantsVideoRender) {
           let nextScript = currentScript;
@@ -1800,6 +1833,35 @@ export async function runStage(
             });
             nextScript = ttsOut.script;
           }
+
+          if (hasClientLocalVideo && !isLinkJob && !currentScript.telegram?.autoServerRender) {
+            assertValidTransition("RUNNING", "AWAITING_BROWSER_RENDER");
+            await db.job.update({
+              where: { id: job.id },
+              data: {
+                status: "AWAITING_BROWSER_RENDER",
+                stage: "render",
+                progress: cumulativeProgress("captions", 1),
+                srtPath: srtRel,
+                postKitPath: postKitRel,
+                script: nextScript as object,
+              },
+            });
+            await db.jobEvent.create({
+              data: {
+                jobId: job.id,
+                stage: "captions",
+                status: "AWAITING_BROWSER_RENDER",
+                level: "info",
+                message:
+                  job.voiceId && job.voiceId !== "none"
+                    ? "Manual translation & voice ready — awaiting browser or server render"
+                    : "Manual subtitles ready — awaiting browser or server render",
+              },
+            });
+            return { nextStage: null, status: "AWAITING_BROWSER_RENDER" };
+          }
+
           await db.job.update({
             where: { id: job.id },
             data: {
@@ -2115,6 +2177,7 @@ export async function rerenderJobWithLook(
     look: Look;
     voiceId?: string;
     lang?: string;
+    browserRerender?: boolean;
     deps?: PipelineDeps;
   },
 ) {
@@ -2166,10 +2229,12 @@ export async function rerenderJobWithLook(
   let updatedScript: JobScriptData = currentScript;
 
   const hasSavedSource = Boolean(job.sourcePath && (await store.stat(job.sourcePath)));
+  const hasSavedVideo = Boolean(hasSavedSource && job.sourceKind !== "AUDIO");
+  const canBrowserRerender = Boolean(opts.browserRerender && currentScript.clientLocalVideo);
 
   if (job.mode === "AI" || job.mode === "PRO" || job.mode === "DUBBING") {
     const srcRel = job.sourcePath;
-    if (!srcRel || !hasSavedSource) {
+    if ((!srcRel || !hasSavedVideo) && !canBrowserRerender) {
       throw new ApiError(
         "RERENDER_UNAVAILABLE",
         "There is no saved source media to re-render this video.",
@@ -2304,7 +2369,9 @@ export async function rerenderJobWithLook(
     }),
   );
 
-  if (job.mode === "AI" || job.mode === "PRO" || job.mode === "DUBBING" || hasSavedSource) {
+  let nextStatus: "DONE" | "AWAITING_BROWSER_RENDER" = "DONE";
+
+  if (hasSavedVideo) {
     const srcRel = job.sourcePath!;
     const narrationRel = `jobs/${job.id}/narration.wav`;
     const hasNarration = Boolean(await store.stat(narrationRel));
@@ -2363,12 +2430,18 @@ export async function rerenderJobWithLook(
     thumbPath = thumbRel;
     renderPath = "server";
     engine = "ffmpeg-server";
+  } else if (canBrowserRerender) {
+    nextStatus = "AWAITING_BROWSER_RENDER";
+    renderPath = null;
+    engine = null;
   }
 
   const updated = await db.$transaction(async (tx) => {
     const row = await tx.job.update({
       where: { id: job.id },
       data: {
+        status: nextStatus,
+        stage: "render",
         lang: nextLang,
         voiceId: nextVoiceId,
         fontId: nextLook.fontId,
@@ -2390,9 +2463,12 @@ export async function rerenderJobWithLook(
       data: {
         jobId: job.id,
         stage: "render",
-        status: "DONE",
+        status: nextStatus,
         level: "info",
-        message: `Re-rendered Look (${nextLook.ratio}, ${nextLook.quality}, ${nextLook.fontId})`,
+        message:
+          nextStatus === "AWAITING_BROWSER_RENDER"
+            ? `Updated Look (${nextLook.ratio}, ${nextLook.quality}, ${nextLook.fontId}) — awaiting browser re-render`
+            : `Re-rendered Look (${nextLook.ratio}, ${nextLook.quality}, ${nextLook.fontId})`,
         meta: { rerender: true, ratio: nextLook.ratio, quality: nextLook.quality },
       },
     });

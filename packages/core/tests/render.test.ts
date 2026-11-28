@@ -5,17 +5,22 @@ import {
   VOICES_CATALOG,
   buildAudioMixFilter,
   buildBgmLavfiSpec,
+  buildBrowserFfmpegWasmArgs,
   buildClipExtractFfmpegArgs,
   buildFinalConcatFfmpegArgs,
   buildSegmentSplitFfmpegArgs,
   buildServerFfmpegFilter,
   generatePostKit,
+  mapOutputTimeToSourceTime,
+  resolveAudioMixPlan,
   resolveClipExtractDimensions,
   resolveEffectiveRenderDimensions,
   resolveFontFamily,
+  resolveRecapTimelinePlan,
   resolveRenderDimensions,
   resolveVoiceConfig,
   segmentsToAss,
+  shouldUseBrowserRender,
 } from "@alice/core/render";
 
 describe("@alice/core/render", () => {
@@ -445,5 +450,101 @@ describe("@alice/core/render", () => {
     expect(concatFc.indexOf("boxblur=18:3")).toBeLessThan(
       concatFc.indexOf("ass='/tmp/captions.ass'"),
     );
+  });
+
+  it("plans PRO recapClips timelines, DUBBING -24 dB audio mix, browser-first routing, and ffmpeg.wasm args", () => {
+    const proPlan = resolveRecapTimelinePlan({
+      mode: "PRO",
+      durationSeconds: 18,
+      sourceVideoSeconds: 90,
+      look: DEFAULT_LOOK,
+      recapClips: [
+        { start: 10, end: 18, targetSeconds: 8, narration: "Opening" },
+        { start: 50, end: 60, targetSeconds: 10, narration: "Climax" },
+      ],
+    });
+    expect(proPlan.isClipped).toBe(true);
+    expect(proPlan.totalDurationSec).toBe(18);
+    expect(proPlan.clips).toHaveLength(2);
+    expect(mapOutputTimeToSourceTime(proPlan, 4)).toEqual({ srcTimeSec: 14, clipIndex: 0 });
+    expect(mapOutputTimeToSourceTime(proPlan, 12)).toEqual({ srcTimeSec: 54, clipIndex: 1 });
+
+    const dubMix = resolveAudioMixPlan({
+      mode: "DUBBING",
+      look: {
+        ...DEFAULT_LOOK,
+        dubbingVoices: { ...DEFAULT_LOOK.dubbingVoices, duckOriginalAudio: true },
+      },
+      hasSourceAudio: true,
+      hasNarration: true,
+    });
+    expect(dubMix.sourceGain).toBe(0.063);
+    expect(dubMix.narrationGain).toBe(1);
+    expect(dubMix.sourceDuckVolume).toBe("0.063");
+
+    const dubMuteMix = resolveAudioMixPlan({
+      mode: "DUBBING",
+      look: {
+        ...DEFAULT_LOOK,
+        dubbingVoices: { ...DEFAULT_LOOK.dubbingVoices, duckOriginalAudio: false },
+      },
+      hasSourceAudio: true,
+      hasNarration: true,
+    });
+    expect(dubMuteMix.sourceGain).toBe(0);
+    expect(dubMuteMix.originalAudioMode).toBe("mute");
+
+    for (const mode of ["SUBTITLE", "AI", "PRO", "MANUAL", "DUBBING"] as const) {
+      const decision = shouldUseBrowserRender({
+        mode,
+        hasLocalFile: true,
+        isLinkIngested: false,
+      });
+      expect(decision.browserFirst).toBe(true);
+    }
+    expect(
+      shouldUseBrowserRender({
+        mode: "PRO",
+        isLinkIngested: true,
+        hasLocalFile: false,
+      }).reason,
+    ).toBe("LINK_INGESTED_SERVER_DEFAULT");
+
+    const proWasmArgs = buildBrowserFfmpegWasmArgs({
+      inputName: "input.mp4",
+      narrationName: "narration.wav",
+      assName: "captions.ass",
+      outputName: "output.mp4",
+      mode: "PRO",
+      look: { ...DEFAULT_LOOK, originalAudio: "duck", mirror: true },
+      dims: { width: 720, height: 1280 },
+      durationSeconds: 18,
+      sourceVideoSeconds: 90,
+      recapClips: [
+        { start: 10, end: 18, targetSeconds: 8 },
+        { start: 50, end: 60, targetSeconds: 10 },
+      ],
+    });
+    const proFc = proWasmArgs[proWasmArgs.indexOf("-filter_complex") + 1] ?? "";
+    expect(proFc).toContain("trim=start=10.000:end=18.000");
+    expect(proFc).toContain("trim=start=50.000:end=60.000");
+    expect(proFc).toContain("concat=n=2:v=1:a=1");
+    expect(proFc).toContain("hflip");
+    expect(proFc).toContain("ass=captions.ass");
+
+    const dubWasmArgs = buildBrowserFfmpegWasmArgs({
+      inputName: "input.mp4",
+      narrationName: "narration.wav",
+      assName: "captions.ass",
+      outputName: "output.mp4",
+      mode: "DUBBING",
+      look: DEFAULT_LOOK,
+      dims: { width: 720, height: 1280 },
+      durationSeconds: 30,
+      sourceVideoSeconds: 30,
+    });
+    const dubFc = dubWasmArgs[dubWasmArgs.indexOf("-filter_complex") + 1] ?? "";
+    expect(dubFc).toContain("volume=0.063");
+    expect(dubFc).toContain("[asrc][anar]amix=inputs=2");
   });
 });
