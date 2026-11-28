@@ -119,6 +119,9 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
           <a href="/splitter" className={navLinkClass("/splitter")}>
             {t["nav.splitter"]}
           </a>
+          <a href="/thumbnail" className={navLinkClass("/thumbnail")}>
+            {t["nav.thumbnail"]}
+          </a>
           <a href="/plans" className={navLinkClass("/plans")}>
             {t["nav.plans"]}
           </a>
@@ -233,6 +236,9 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
             </a>
             <a href="/splitter" onClick={() => setMobileOpen(false)} className={navLinkClass("/splitter")}>
               {t["nav.splitter"]}
+            </a>
+            <a href="/thumbnail" onClick={() => setMobileOpen(false)} className={navLinkClass("/thumbnail")}>
+              {t["nav.thumbnail"]}
             </a>
             <a href="/plans" onClick={() => setMobileOpen(false)} className={navLinkClass("/plans")}>
               {t["nav.plans"]}
