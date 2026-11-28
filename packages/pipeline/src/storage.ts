@@ -649,6 +649,16 @@ export const storage = {
     return r2.presignGetUrl(cleaned, opts);
   },
 
+  async getSignedUploadUrl(
+    relPath: string,
+    opts?: { expiresInSeconds?: number },
+  ): Promise<string | null> {
+    const cleaned = normalizeStorageRelPath(relPath);
+    const { r2 } = getStorageRuntime();
+    if (!r2) return null;
+    return r2.presignPutUrl(cleaned, opts);
+  },
+
   async ensureLocalFile(relPath: string): Promise<string> {
     return ensureLocalInputFile(relPath);
   },

@@ -794,4 +794,21 @@ export class R2Client {
       responseContentType: opts?.contentType,
     });
   }
+
+  presignPutUrl(
+    relPath: string,
+    opts?: { expiresInSeconds?: number },
+  ): string {
+    const key = this.toBucketKey(relPath);
+    return presignAwsV4Url({
+      method: "PUT",
+      endpoint: this.config.endpoint,
+      bucket: this.config.bucket,
+      objectKey: key,
+      accessKeyId: this.config.accessKeyId,
+      secretAccessKey: this.config.secretAccessKey,
+      region: this.config.region,
+      expiresInSeconds: opts?.expiresInSeconds ?? 1800,
+    });
+  }
 }

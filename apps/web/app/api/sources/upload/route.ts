@@ -7,7 +7,7 @@ import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { maxUploadBytes } from "@/lib/jobs";
-import { initUploadSource, listUserSources, type LinkSourceRecord } from "@/lib/link-sources";
+import { initUploadSource, listUserSources, toPublicSourceRecord } from "@/lib/link-sources";
 
 export const dynamic = "force-dynamic";
 
@@ -19,36 +19,12 @@ const initUploadSchema = z.object({
   durationSeconds: z.number().positive().max(86_400).optional(),
 });
 
-function toPublicSource(s: LinkSourceRecord) {
-  return {
-    sourceId: s.sourceId,
-    kind: s.kind ?? "LINK",
-    sourceKind: s.sourceKind ?? "VIDEO",
-    status: s.status,
-    platform: s.platform,
-    title: s.title,
-    url: s.url,
-    durationSeconds: s.durationSeconds,
-    bytes: s.bytes,
-    totalBytes: s.totalBytes ?? s.bytes,
-    receivedBytes: s.receivedBytes ?? s.bytes ?? 0,
-    uploadedRanges: s.uploadedRanges ?? [],
-    format: s.format,
-    errorCode: s.errorCode,
-    errorReason: s.errorReason ?? null,
-    errorMessage: s.errorMessage,
-    logs: s.logs ?? [],
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-  };
-}
-
 export async function GET(request: NextRequest) {
   try {
     const ctx = await requireAuth(request);
     const items = await listUserSources(ctx.user.id);
     return NextResponse.json(
-      { sources: items.map(toPublicSource) },
+      { sources: items.map(toPublicSourceRecord) },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
@@ -92,7 +68,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(
       {
-        source: toPublicSource(record),
+        source: toPublicSourceRecord(record),
         chunkSize: FAST_UPLOAD_CHUNK_SIZE,
       },
       { status: 201, headers: { "Cache-Control": "no-store" } },

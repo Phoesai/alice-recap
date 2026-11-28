@@ -42,6 +42,19 @@ describe("security headers (plan §15.1 / N8)", () => {
     expect(csp).toContain("'nonce-abc123=='");
     expect(csp).not.toContain("'unsafe-eval'");
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(csp).toContain("https://*.r2.cloudflarestorage.com");
+  });
+
+  it("allows configured R2_ENDPOINT origin in CSP connect-src", () => {
+    const prev = process.env.R2_ENDPOINT;
+    process.env.R2_ENDPOINT = "https://custom-r2.example.com";
+    try {
+      const csp = buildContentSecurityPolicy({ isDev: false });
+      expect(csp).toContain("connect-src 'self' blob: data: https://*.r2.cloudflarestorage.com https://custom-r2.example.com");
+    } finally {
+      if (prev === undefined) delete process.env.R2_ENDPOINT;
+      else process.env.R2_ENDPOINT = prev;
+    }
   });
 });
 

@@ -55,6 +55,52 @@ export type LinkSourceRecord = {
   updatedAt: string;
 };
 
+export type PublicSourceRecord = {
+  sourceId: string;
+  kind: "LINK" | "UPLOAD";
+  sourceKind: "VIDEO" | "AUDIO";
+  status: LinkSourceStatus;
+  platform: LinkMeta["platform"] | "Upload";
+  title: string | null;
+  url: string;
+  durationSeconds: number | null;
+  bytes: number | null;
+  totalBytes: number | null;
+  receivedBytes: number;
+  uploadedRanges: Array<[number, number]>;
+  format: string | null;
+  errorCode: string | null;
+  errorReason: string | null;
+  errorMessage: string | null;
+  logs: LinkDownloadLogEntry[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function toPublicSourceRecord(s: LinkSourceRecord): PublicSourceRecord {
+  return {
+    sourceId: s.sourceId,
+    kind: s.kind ?? "LINK",
+    sourceKind: s.sourceKind ?? "VIDEO",
+    status: s.status,
+    platform: s.platform,
+    title: s.title,
+    url: s.url,
+    durationSeconds: s.durationSeconds,
+    bytes: s.bytes,
+    totalBytes: s.totalBytes ?? s.bytes,
+    receivedBytes: s.receivedBytes ?? s.bytes ?? 0,
+    uploadedRanges: s.uploadedRanges ?? [],
+    format: s.format,
+    errorCode: s.errorCode,
+    errorReason: s.errorReason ?? null,
+    errorMessage: s.errorMessage,
+    logs: s.logs ?? [],
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+  };
+}
+
 const activeDownloadsByUser = new Map<string, number>();
 const activeLinkControllers = new Map<
   string,
@@ -281,26 +327,51 @@ export async function initUploadSource(opts: {
       return reset;
     }
 
-    const ranges = Array.isArray(match.uploadedRanges)
+    const ranges = Array.isArray(match.uploadedRanges) && match.uploadedRanges.length > 0
       ? match.uploadedRanges
       : st && st.size > 0
         ? ([[0, st.size]] as Array<[number, number]>)
         : [];
     const received = rangesTotalBytes(ranges);
     const complete =
-      ranges.length === 1 && ranges[0]![0] === 0 && ranges[0]![1] === opts.size;
+      Boolean(st && st.size === opts.size) &&
+      ranges.length === 1 &&
+      ranges[0]![0] === 0 &&
+      ranges[0]![1] === opts.size;
 
     if (complete && match.status !== "READY") {
-      const ready: LinkSourceRecord = {
+      const mediaKind = match.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO";
+      let verifiedFormat = match.format;
+      if (!verifiedFormat) {
+        const headBuf = await storage.readRange(mediaRel, 0, 64).catch(() => Buffer.alloc(0));
+        verifiedFormat = detectMediaFormat(headBuf, mediaKind);
+      }
+      if (verifiedFormat) {
+        const ready: LinkSourceRecord = {
+          ...match,
+          status: "READY",
+          bytes: opts.size,
+          receivedBytes: opts.size,
+          uploadedRanges: ranges,
+          format: verifiedFormat,
+          updatedAt: new Date().toISOString(),
+        };
+        await writeMeta(metaRel, ready);
+        return ready;
+      }
+      // Corrupt/unverified object sitting at mediaRel — reset cleanly so fresh upload proceeds
+      await storage.remove(mediaRel).catch(() => {});
+      const resetUnverified: LinkSourceRecord = {
         ...match,
-        status: "READY",
-        bytes: opts.size,
-        receivedBytes: opts.size,
-        uploadedRanges: ranges,
+        status: "UPLOADING",
+        bytes: null,
+        receivedBytes: 0,
+        uploadedRanges: [],
+        format: null,
         updatedAt: new Date().toISOString(),
       };
-      await writeMeta(metaRel, ready);
-      return ready;
+      await writeMeta(metaRel, resetUnverified);
+      return resetUnverified;
     }
     return {
       ...match,
@@ -896,6 +967,74 @@ export async function cancelLinkSourceDownload(
       errorReason: "CANCELLED",
       errorMessage: "Link download cancelled.",
       logs: nextLogs,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeMeta(metaRel, updated);
+    return updated;
+  });
+}
+
+export async function completeDirectUploadSource(opts: {
+  userId: string;
+  sourceId: string;
+  maxUploadBytes: number;
+}): Promise<LinkSourceRecord> {
+  const initialRecord = await readLinkSource(opts.userId, opts.sourceId);
+  if (initialRecord.kind !== "UPLOAD") {
+    throw new ApiError("JOB_NOT_READY", "This source is not a file upload.");
+  }
+  if (initialRecord.status === "READY") {
+    return initialRecord;
+  }
+  if (initialRecord.status !== "UPLOADING") {
+    throw new ApiError("JOB_NOT_READY", "This source upload cannot be completed.");
+  }
+
+  const { mediaRel, metaRel } = sourceRelPaths(opts.userId, opts.sourceId);
+  const st = await storage.stat(mediaRel).catch(() => null);
+  if (!st || st.size <= 0) {
+    throw new ApiError(
+      "UPLOAD_INCOMPLETE",
+      "Uploaded file was not found in cloud storage. Please retry.",
+    );
+  }
+  if (st.size > opts.maxUploadBytes) {
+    await deleteLinkSource(opts.userId, opts.sourceId).catch(() => {});
+    throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
+  }
+  if (initialRecord.totalBytes && st.size !== initialRecord.totalBytes) {
+    throw new ApiError(
+      "UPLOAD_INCOMPLETE",
+      "Uploaded file size does not match declared size. Please retry.",
+    );
+  }
+
+  const mediaKind = initialRecord.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO";
+  const headBuf = await storage.readRange(mediaRel, 0, 64).catch(() => Buffer.alloc(0));
+  const detectedFormat = detectMediaFormat(headBuf, mediaKind);
+  if (!detectedFormat) {
+    await deleteLinkSource(opts.userId, opts.sourceId).catch(() => {});
+    throw new ApiError(
+      "SOURCE_UNSUPPORTED",
+      mediaKind === "AUDIO"
+        ? "This audio file type is not supported. Use WAV, MP3, OGG or AAC."
+        : "This file type is not supported. Use MP4, MOV, MKV or WebM.",
+    );
+  }
+
+  return withSourceWriteLock(opts.sourceId, async () => {
+    const latest = await readLinkSource(opts.userId, opts.sourceId);
+    if (latest.status === "READY") return latest;
+    const updated: LinkSourceRecord = {
+      ...latest,
+      status: "READY",
+      bytes: st.size,
+      receivedBytes: st.size,
+      uploadedRanges: [[0, st.size]],
+      format: detectedFormat,
+      errorCode: null,
+      errorReason: null,
+      errorMessage: null,
       updatedAt: new Date().toISOString(),
     };
     await writeMeta(metaRel, updated);

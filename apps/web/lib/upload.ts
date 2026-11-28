@@ -80,6 +80,101 @@ export type ResumableUploadParams = {
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const CHUNK_TIMEOUT_MS = 90_000;
+const DIRECT_PUT_TIMEOUT_MS = 30 * 60_000;
+
+function inferUploadContentType(
+  fileName: string,
+  payloadType: string | undefined,
+  sourceKind: "VIDEO" | "AUDIO",
+): string {
+  const cleaned = (payloadType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (cleaned && cleaned !== "application/octet-stream") {
+    return cleaned;
+  }
+  const dot = fileName.lastIndexOf(".");
+  const ext = dot >= 0 ? fileName.slice(dot).toLowerCase() : "";
+  if (sourceKind === "AUDIO") {
+    if (ext === ".mp3") return "audio/mpeg";
+    if (ext === ".m4a") return "audio/mp4";
+    if (ext === ".ogg") return "audio/ogg";
+    if (ext === ".aac") return "audio/aac";
+    return "audio/wav";
+  }
+  if (ext === ".mov") return "video/quicktime";
+  if (ext === ".mkv") return "video/x-matroska";
+  if (ext === ".webm") return "video/webm";
+  if (ext === ".avi") return "video/x-msvideo";
+  if (ext === ".flv") return "video/x-flv";
+  return "video/mp4";
+}
+
+async function putPresignedBlobWithXhr(params: {
+  url: string;
+  contentType: string;
+  payload: Blob;
+  signal?: AbortSignal;
+  onProgress?: (loadedBytes: number) => void;
+}): Promise<{ status: number; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", params.url, true);
+    xhr.timeout = DIRECT_PUT_TIMEOUT_MS;
+    // Direct R2 presigned PUT uses query-string SigV4 — never send session cookies cross-origin.
+    xhr.withCredentials = false;
+    if (params.contentType) {
+      xhr.setRequestHeader("Content-Type", params.contentType);
+    }
+
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      xhr.abort();
+      reject(new DOMException("Upload aborted", "AbortError"));
+    };
+
+    if (params.signal) {
+      if (params.signal.aborted) {
+        onAbort();
+        return;
+      }
+      params.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const cleanup = () => {
+      params.signal?.removeEventListener("abort", onAbort);
+    };
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && params.onProgress) {
+        params.onProgress(ev.loaded);
+      }
+    };
+
+    xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ status: xhr.status, bodyText: xhr.responseText ?? "" });
+    };
+
+    xhr.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Network or CORS error during direct R2 PUT"));
+    };
+
+    xhr.ontimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Direct R2 PUT timed out"));
+    };
+
+    xhr.send(params.payload);
+  });
+}
 
 async function uploadChunkWithXhr(params: {
   url: string;
@@ -502,6 +597,200 @@ export async function uploadSourcePrepared(params: {
   };
 
   const csrf = await csrfToken();
+  const contentType = inferUploadContentType(
+    params.sourceMeta.name,
+    params.payload.type,
+    params.sourceKind,
+  );
+
+  // Try direct browser-to-R2 presigned PUT first when R2 is enabled.
+  // Falls back cleanly to chunked server upload when STORAGE_DRIVER !== "r2" or direct R2 PUT is unavailable.
+  const presignRes = await fetchFn("/api/sources/upload/presign", {
+    method: "POST",
+    signal: params.signal,
+    headers: {
+      "Content-Type": "application/json",
+      [CSRF_HEADER]: csrf,
+    },
+    body: JSON.stringify({
+      fileName: params.sourceMeta.name,
+      size: total,
+      contentType,
+      lastModified: params.sourceMeta.lastModified,
+      sourceKind: params.sourceKind,
+      durationSeconds: params.durationSeconds,
+    }),
+  }).catch((err) => {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    if (err instanceof Error && err.name === "AbortError") throw err;
+    return null;
+  });
+
+  if (presignRes && presignRes.status !== 404 && presignRes.status !== 501) {
+    const presignJson = (await presignRes.json().catch(() => ({}))) as {
+      directUpload?: boolean;
+      alreadyReady?: boolean;
+      source?: PreparedUploadSource;
+      uploadUrl?: string | null;
+      headers?: Record<string, string>;
+      completeUrl?: string;
+      code?: string;
+      error?: string;
+      details?: Record<string, unknown>;
+    };
+
+    if (!presignRes.ok) {
+      throw new UploadClientError(
+        presignJson.code ?? "INTERNAL",
+        presignJson.error ?? "Failed to prepare file upload.",
+        presignRes.status,
+        presignJson.details,
+      );
+    }
+
+    if (presignJson.directUpload && presignJson.source) {
+      const presignedSource = presignJson.source;
+      params.onSourceInit?.(presignedSource);
+
+      if (presignJson.alreadyReady || presignedSource.status === "READY") {
+        params.onProgress?.({
+          sourceId: presignedSource.sourceId,
+          received: total,
+          total,
+          percent: 100,
+        });
+        return presignedSource;
+      }
+
+      if (presignJson.uploadUrl) {
+        params.onProgress?.({
+          sourceId: presignedSource.sourceId,
+          received: 0,
+          total,
+          percent: 0,
+        });
+
+        const putContentType = presignJson.headers?.["Content-Type"] ?? contentType;
+        let putSucceeded = false;
+        let directTransportFailed = false;
+
+        for (let attempt = 0; attempt <= 3; attempt += 1) {
+          if (params.signal?.aborted) {
+            throw new DOMException("Upload aborted", "AbortError");
+          }
+          let putStatus = 0;
+          let putNetworkErr: unknown = null;
+
+          try {
+            if (params.fetchImpl || typeof XMLHttpRequest === "undefined") {
+              const putRes = await fetchFn(presignJson.uploadUrl, {
+                method: "PUT",
+                signal: params.signal,
+                headers: putContentType ? { "Content-Type": putContentType } : undefined,
+                body: params.payload,
+              });
+              putStatus = putRes.status;
+              if (putRes.ok) {
+                params.onProgress?.({
+                  sourceId: presignedSource.sourceId,
+                  received: total,
+                  total,
+                  percent: 100,
+                });
+              }
+            } else {
+              const xhrRes = await putPresignedBlobWithXhr({
+                url: presignJson.uploadUrl,
+                contentType: putContentType,
+                payload: params.payload,
+                signal: params.signal,
+                onProgress: (loadedBytes) => {
+                  const clamped = Math.min(total, Math.max(0, loadedBytes));
+                  params.onProgress?.({
+                    sourceId: presignedSource.sourceId,
+                    received: clamped,
+                    total,
+                    percent: total > 0 ? Math.min(99, Math.round((clamped / total) * 100)) : 0,
+                  });
+                },
+              });
+              putStatus = xhrRes.status;
+            }
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") throw err;
+            if (err instanceof Error && err.name === "AbortError") throw err;
+            putNetworkErr = err;
+          }
+
+          if (putNetworkErr === null && putStatus >= 200 && putStatus < 300) {
+            putSucceeded = true;
+            break;
+          }
+
+          const transientPut =
+            putNetworkErr === null && (putStatus >= 500 || putStatus === 408 || putStatus === 429);
+          if (transientPut && attempt < 3) {
+            params.onProgress?.({
+              sourceId: presignedSource.sourceId,
+              received: 0,
+              total,
+              percent: 0,
+              retrying: true,
+            });
+            await sleep(Math.min(8000, 800 * 2 ** attempt));
+            continue;
+          }
+
+          directTransportFailed = true;
+          break;
+        }
+
+        if (putSucceeded) {
+          const completeCsrf = await csrfToken();
+          const completeEndpoint =
+            presignJson.completeUrl ??
+            `/api/sources/upload/${encodeURIComponent(presignedSource.sourceId)}/complete`;
+          const completeRes = await fetchFn(completeEndpoint, {
+            method: "POST",
+            signal: params.signal,
+            headers: {
+              "Content-Type": "application/json",
+              [CSRF_HEADER]: completeCsrf,
+            },
+            body: JSON.stringify({}),
+          });
+          const completeJson = (await completeRes.json().catch(() => ({}))) as {
+            source?: PreparedUploadSource;
+            code?: string;
+            error?: string;
+            details?: Record<string, unknown>;
+          };
+          if (!completeRes.ok || !completeJson.source) {
+            throw new UploadClientError(
+              completeJson.code ?? "UPLOAD_INCOMPLETE",
+              completeJson.error ?? "Failed to verify uploaded file.",
+              completeRes.status,
+              completeJson.details,
+            );
+          }
+          params.onProgress?.({
+            sourceId: completeJson.source.sourceId,
+            received: total,
+            total,
+            percent: 100,
+          });
+          return completeJson.source;
+        }
+
+        if (directTransportFailed) {
+          console.warn(
+            "[upload] direct R2 presigned PUT unavailable; falling back to chunked server upload",
+          );
+        }
+      }
+    }
+  }
+
   const initRes = await fetchFn("/api/sources/upload", {
     method: "POST",
     signal: params.signal,
