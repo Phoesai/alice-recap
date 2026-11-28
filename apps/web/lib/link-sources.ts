@@ -1,7 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ApiError } from "@alice/core/errors";
-import { detectMediaFormat, isAllowedSourceUrl } from "@alice/core/upload";
+import {
+  detectMediaFormat,
+  isAllowedSourceUrl,
+  sanitizeDiagnosticText,
+  type LinkDownloadLogEntry,
+} from "@alice/core/upload";
 import {
   detectLinkPlatform,
   defaultMediaTools,
@@ -36,7 +41,9 @@ export type LinkSourceRecord = {
   lastModified?: number | null;
   format: string | null;
   errorCode: string | null;
+  errorReason?: string | null;
   errorMessage: string | null;
+  logs?: LinkDownloadLogEntry[];
   createdAt: string;
   updatedAt: string;
 };
@@ -441,6 +448,7 @@ export async function startLinkSourceDownload(opts: {
   cookiesText?: string | null;
   dbCookiesText?: string | null;
   aiMock: boolean;
+  initialLogs?: LinkDownloadLogEntry[];
 }): Promise<LinkSourceRecord> {
   if (!isAllowedSourceUrl(opts.url)) {
     throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
@@ -464,11 +472,41 @@ export async function startLinkSourceDownload(opts: {
       (await readUserSourceCookies(opts.userId, opts.url).catch(() => null));
   const resolvedCookies =
     requestCookies ?? dbCookies ?? resolvePlatformEnvCookies(opts.url).cookiesText;
+
+  const liveLogs: LinkDownloadLogEntry[] = (opts.initialLogs ?? []).slice(-80).map((entry) => ({
+    ts: entry.ts || now,
+    level: entry.level,
+    step: entry.step,
+    detail: sanitizeDiagnosticText(entry.detail),
+  }));
+
+  const pushLogEntry = (entry: LinkDownloadLogEntry) => {
+    liveLogs.push({
+      ts: entry.ts || new Date().toISOString(),
+      level: entry.level,
+      step: entry.step,
+      detail: sanitizeDiagnosticText(entry.detail),
+    });
+    if (liveLogs.length > 120) {
+      liveLogs.splice(0, liveLogs.length - 120);
+    }
+  };
+
   const resolvedUrl = await resolveShortMediaUrl(opts.url, {
     cookiesText: resolvedCookies,
     aiMock: opts.aiMock,
+    onLog: pushLogEntry,
   });
   const platform = detectLinkPlatform(resolvedUrl);
+
+  if (liveLogs.length === 0) {
+    pushLogEntry({
+      ts: now,
+      level: "info",
+      step: "init",
+      detail: `Queued ${platform} extraction (${new URL(resolvedUrl).hostname})...`,
+    });
+  }
 
   const initial: LinkSourceRecord = {
     sourceId,
@@ -487,7 +525,9 @@ export async function startLinkSourceDownload(opts: {
     lastModified: null,
     format: null,
     errorCode: null,
+    errorReason: null,
     errorMessage: null,
+    logs: [...liveLogs],
     createdAt: now,
     updatedAt: now,
   };
@@ -496,6 +536,39 @@ export async function startLinkSourceDownload(opts: {
   activeDownloadsByUser.set(opts.userId, currentActive + 1);
 
   const runDownload = async () => {
+    let settled = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flushLogsSnapshot = async () => {
+      await withSourceWriteLock(sourceId, async () => {
+        if (settled) return;
+        const current = await readLinkSource(opts.userId, sourceId).catch(() => initial);
+        if (current.status !== "DOWNLOADING") return;
+        await writeMeta(metaAbs, {
+          ...current,
+          logs: [...liveLogs],
+          updatedAt: new Date().toISOString(),
+        });
+      });
+    };
+
+    const onLiveLog = (entry: LinkDownloadLogEntry) => {
+      pushLogEntry(entry);
+      if (settled) return;
+      if (entry.level === "warn" || entry.level === "error" || entry.level === "ok") {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        void flushLogsSnapshot().catch(() => {});
+      } else if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          void flushLogsSnapshot().catch(() => {});
+        }, 180);
+      }
+    };
+
     try {
       const resolvedDbCookies =
         requestCookies || resolvedUrl === opts.url
@@ -511,6 +584,7 @@ export async function startLinkSourceDownload(opts: {
           url: resolvedUrl,
           cookiesText: effectiveProbeCookies,
           aiMock: opts.aiMock,
+          onLog: onLiveLog,
         }).catch(() => ({
           platform,
           title: null,
@@ -524,36 +598,81 @@ export async function startLinkSourceDownload(opts: {
           cookiesText: requestCookies,
           dbCookiesText: resolvedDbCookies,
           aiMock: opts.aiMock,
+          onLog: onLiveLog,
         }),
       ]);
 
       const stat = await fs.stat(mediaAbs);
-      const completed: LinkSourceRecord = {
-        ...initial,
-        title: metaInfo.title ?? null,
-        status: "READY",
-        durationSeconds: probeResult.durationSeconds,
-        bytes: stat.size,
-        totalBytes: stat.size,
-        receivedBytes: stat.size,
-        uploadedRanges: [[0, stat.size]],
-        format: probeResult.format,
-        updatedAt: new Date().toISOString(),
-      };
-      await writeMeta(metaAbs, completed);
+      settled = true;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!liveLogs.some((l) => l.step === "ready")) {
+        pushLogEntry({
+          ts: new Date().toISOString(),
+          level: "ok",
+          step: "ready",
+          detail: `Download ready: ${(stat.size / (1024 * 1024)).toFixed(2)} MB · ${Math.round(probeResult.durationSeconds)}s (${probeResult.format}).`,
+        });
+      }
+
+      await withSourceWriteLock(sourceId, async () => {
+        const completed: LinkSourceRecord = {
+          ...initial,
+          title: metaInfo.title ?? null,
+          status: "READY",
+          durationSeconds: probeResult.durationSeconds,
+          bytes: stat.size,
+          totalBytes: stat.size,
+          receivedBytes: stat.size,
+          uploadedRanges: [[0, stat.size]],
+          format: probeResult.format,
+          errorReason: null,
+          logs: [...liveLogs],
+          updatedAt: new Date().toISOString(),
+        };
+        await writeMeta(metaAbs, completed);
+      });
     } catch (err) {
+      settled = true;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       await fs.rm(mediaAbs, { force: true }).catch(() => {});
       const apiErr = err instanceof ApiError ? err : null;
-      const failed: LinkSourceRecord = {
-        ...initial,
-        status: "FAILED",
-        errorCode: apiErr?.code ?? "LINK_UNREACHABLE",
-        errorMessage:
-          apiErr?.message ?? "Could not download this video link. Try uploading the file instead.",
-        updatedAt: new Date().toISOString(),
-      };
-      await writeMeta(metaAbs, failed).catch(() => {});
+      const reason =
+        typeof (apiErr?.details as { reason?: unknown } | undefined)?.reason === "string"
+          ? String((apiErr?.details as { reason?: unknown }).reason)
+          : null;
+      const errMessage =
+        apiErr?.message ?? "Could not download this video link. Try uploading the file instead.";
+      if (liveLogs[liveLogs.length - 1]?.level !== "error") {
+        pushLogEntry({
+          ts: new Date().toISOString(),
+          level: "error",
+          step: "error",
+          detail: reason ? `[${reason}] ${errMessage}` : errMessage,
+        });
+      }
+      await withSourceWriteLock(sourceId, async () => {
+        const failed: LinkSourceRecord = {
+          ...initial,
+          status: "FAILED",
+          errorCode: apiErr?.code ?? "LINK_UNREACHABLE",
+          errorReason: reason,
+          errorMessage: sanitizeDiagnosticText(errMessage),
+          logs: [...liveLogs],
+          updatedAt: new Date().toISOString(),
+        };
+        await writeMeta(metaAbs, failed).catch(() => {});
+      });
     } finally {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       const prev = activeDownloadsByUser.get(opts.userId) ?? 1;
       if (prev <= 1) activeDownloadsByUser.delete(opts.userId);
       else activeDownloadsByUser.set(opts.userId, prev - 1);

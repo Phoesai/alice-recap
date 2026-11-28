@@ -78,6 +78,7 @@ export async function GET(
 
     return NextResponse.json(
       {
+        logs: record.logs ?? [],
         source: {
           sourceId: record.sourceId,
           status: record.status,
@@ -89,7 +90,9 @@ export async function GET(
           bytes: record.bytes,
           format: record.format,
           errorCode: record.errorCode,
+          errorReason: record.errorReason ?? null,
           errorMessage: record.errorMessage,
+          logs: record.logs ?? [],
         },
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },

@@ -1,11 +1,13 @@
 "use client";
 
+import { type LinkDownloadLogEntry } from "@alice/core/upload";
 import { CSRF_COOKIE, CSRF_HEADER } from "@/lib/session";
 
 export type ApiErrorPayload = {
   error: string;
   code: string;
   details?: Record<string, unknown>;
+  logs?: LinkDownloadLogEntry[];
 };
 
 export function readBrowserCookie(name: string): string | null {
@@ -54,6 +56,7 @@ export async function apiFetch<T>(
         error: json.error ?? "Request failed",
         code: json.code ?? "INTERNAL",
         details: json.details,
+        ...(Array.isArray(json.logs) ? { logs: json.logs } : {}),
       },
     };
   }

@@ -278,5 +278,86 @@ describe("Step 1 Video Link Inspection, Pre-Download, Preview & IDOR", () => {
       }),
     );
     expect(ssrfRes.status).toBe(422);
+    const ssrfJson = (await ssrfRes.json()) as {
+      logs?: Array<{ level: string; step: string; detail: string }>;
+    };
+    expect(Array.isArray(ssrfJson.logs)).toBe(true);
+    expect((ssrfJson.logs ?? []).some((l) => l.level === "error")).toBe(true);
+  });
+
+  it("streams structured sanitized logs during link download polling and on failure", async () => {
+    const u = await mkSession("link-logs@example.com", 20);
+    const headers = {
+      "Content-Type": "application/json",
+      Cookie: `${SESSION_COOKIE}=${u.sid}; ${CSRF_COOKIE}=${CSRF}`,
+      [CSRF_HEADER]: CSRF,
+    };
+
+    // Inspect returns telemetry logs without leaking cookies
+    const inspectRes = await linkPOST(
+      new NextRequest("http://localhost:3000/api/sources/link", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          action: "inspect",
+          cookiesText: "SAPISID=super_secret_sapisid_999",
+        }),
+      }),
+    );
+    expect(inspectRes.status).toBe(200);
+    const inspectData = (await inspectRes.json()) as {
+      logs?: Array<{ ts: string; level: string; step: string; detail: string }>;
+    };
+    expect(Array.isArray(inspectData.logs)).toBe(true);
+    expect(JSON.stringify(inspectData.logs)).not.toContain("super_secret_sapisid_999");
+
+    // Trigger mocked IP-blocked failure and verify FAILED state + logs
+    const failRes = await linkPOST(
+      new NextRequest("http://localhost:3000/api/sources/link", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          url: "https://www.youtube.com/watch?v=ip-blocked",
+          action: "download",
+          cookiesText: "SAPISID=secret_should_never_appear_in_logs",
+        }),
+      }),
+    );
+    expect(failRes.status).toBe(202);
+    const { source: initialFailSrc } = (await failRes.json()) as {
+      source: { sourceId: string };
+    };
+
+    let failedBody: {
+      logs?: Array<{ ts: string; level: string; step: string; detail: string }>;
+      source: {
+        status: string;
+        errorCode: string | null;
+        errorMessage: string | null;
+        logs?: Array<{ ts: string; level: string; step: string; detail: string }>;
+      };
+    } | null = null;
+
+    for (let i = 0; i < 30; i += 1) {
+      const poll = await linkSourceGET(
+        new NextRequest(`http://localhost:3000/api/sources/link/${initialFailSrc.sourceId}`, {
+          headers,
+        }),
+        { params: Promise.resolve({ sourceId: initialFailSrc.sourceId }) },
+      );
+      const body = (await poll.json()) as typeof failedBody;
+      if (body?.source.status === "FAILED") {
+        failedBody = body;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    expect(failedBody?.source.status).toBe("FAILED");
+    expect(failedBody?.source.errorCode).toBe("LINK_IP_BLOCKED");
+    expect(Array.isArray(failedBody?.logs)).toBe(true);
+    expect((failedBody?.logs ?? []).some((l) => l.level === "error")).toBe(true);
+    expect(JSON.stringify(failedBody)).not.toContain("secret_should_never_appear_in_logs");
   });
 });

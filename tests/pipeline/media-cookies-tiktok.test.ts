@@ -7,18 +7,24 @@ import { ApiError } from "@alice/core/errors";
 import {
   detectCookiePlatformForUrl,
   detectCookiePlatformFromText,
+  sanitizeDiagnosticText,
   splitCookiesByPlatform,
+  type LinkDownloadLogEntry,
 } from "@alice/core/upload";
 import {
   buildYtDlpAttempts,
+  classifyLinkDownloadError,
+  classifyLinkErrorReason,
   decodeEnvCookiesB64,
   executeYtDlpWithCookieFallback,
   getEnvCookiesSummary,
+  isAllowedRedNoteStreamUrl,
   isAllowedTikTokStreamUrl,
   resolveEffectiveMediaCookies,
   resolvePlatformEnvCookies,
   resolvePlatformProxyUrl,
   shouldRetryCookielessPublic,
+  tryRedNoteFallbackDownload,
   tryTikTokFallbackDownload,
 } from "@alice/pipeline";
 
@@ -276,7 +282,7 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
     ).rejects.toBeInstanceOf(ApiError);
   });
 
-  it("includes --force-ipv4 and --socket-timeout 30 across all yt-dlp attempts and retries cookieless on 403", async () => {
+  it("enforces YouTube tv_embedded -> ios,android_vr -> cookies cascade and robust flags across yt-dlp attempts", async () => {
     for (const url of [
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
       "https://www.tiktok.com/@creator/video/7400004",
@@ -290,9 +296,17 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
       });
       for (const args of attempts) {
         expect(args).toContain("--force-ipv4");
+        expect(args).toContain("--no-check-certificates");
+        expect(args).toContain("--geo-bypass");
         const timeoutIdx = args.indexOf("--socket-timeout");
         expect(timeoutIdx).toBeGreaterThan(-1);
         expect(args[timeoutIdx + 1]).toBe("30");
+        const retriesIdx = args.indexOf("--retries");
+        expect(retriesIdx).toBeGreaterThan(-1);
+        expect(args[retriesIdx + 1]).toBe("10");
+        const fragRetriesIdx = args.indexOf("--fragment-retries");
+        expect(fragRetriesIdx).toBeGreaterThan(-1);
+        expect(args[fragRetriesIdx + 1]).toBe("10");
       }
     }
 
@@ -325,27 +339,48 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
       "tiktok:api_hostname=api22-normal-c-useast2a.tiktokv.com,api16-normal-c-useast1a.tiktokv.com",
     );
 
-    // Cookieless retry on YouTube bot-check
+    // YouTube waterfall: (1) cookieless tv_embedded -> (2) cookieless ios,android_vr -> (3) cookie mweb,tv_embedded -> (4) cookie web
+    const ytAttemptsWithCookies = buildYtDlpAttempts({
+      url: "https://www.youtube.com/watch?v=abc123",
+      outAbsPath: "/tmp/yt-cascade.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/yt-cookies.txt",
+    });
+    expect(ytAttemptsWithCookies.length).toBe(4);
+    expect(ytAttemptsWithCookies[0]).toContain("youtube:player_client=tv_embedded");
+    expect(ytAttemptsWithCookies[0]).not.toContain("--cookies");
+    expect(ytAttemptsWithCookies[1]).toContain("youtube:player_client=ios,android_vr");
+    expect(ytAttemptsWithCookies[1]).not.toContain("--cookies");
+    expect(ytAttemptsWithCookies[2]).toContain("youtube:player_client=mweb,tv_embedded");
+    expect(ytAttemptsWithCookies[2]).toContain("--cookies");
+    expect(ytAttemptsWithCookies[3]).toContain("youtube:player_client=web");
+    expect(ytAttemptsWithCookies[3]).toContain("--cookies");
+
     const ytCalls: string[][] = [];
+    const ytLogs: LinkDownloadLogEntry[] = [];
     const ytResult = await executeYtDlpWithCookieFallback({
       url: "https://www.youtube.com/watch?v=abc123",
       outAbsPath: "/tmp/yt-bot.mp4",
       includeVideo: true,
-      cookiesPath: "/tmp/stale-yt-cookies.txt",
+      cookiesPath: "/tmp/yt-cookies.txt",
+      onLog: (entry) => ytLogs.push(entry),
       execImpl: async (_file, args) => {
         ytCalls.push(args);
-        if (args.includes("--cookies")) {
-          const err = new Error("bot check") as Error & { stderr?: string };
-          err.stderr = "ERROR: [youtube] Sign in to confirm you're not a bot (HTTP 403)";
+        if (!args.includes("--cookies")) {
+          const err = new Error("po token required") as Error & { stderr?: string };
+          err.stderr = "WARNING: [youtube] GVS PO Token required for tv_embedded/ios";
           throw err;
         }
       },
     });
     expect(ytResult.downloaded).toBe(true);
-    expect(ytResult.usedCookielessFallback).toBe(true);
-    expect(ytCalls.length).toBe(3);
-    expect(ytCalls[2]).not.toContain("--cookies");
-    expect(ytCalls[2]).toContain("youtube:player_client=android_vr,android,ios,mweb");
+    expect(ytCalls.length).toBe(3); // tv_embedded -> ios,android_vr -> mweb,tv_embedded (cookies)
+    expect(ytCalls[0]).toContain("youtube:player_client=tv_embedded");
+    expect(ytCalls[1]).toContain("youtube:player_client=ios,android_vr");
+    expect(ytCalls[2]).toContain("youtube:player_client=mweb,tv_embedded");
+    expect(ytCalls[2]).toContain("--cookies");
+    expect(ytLogs.some((l) => l.detail.includes("tv_embedded") && l.detail.includes("cookieless"))).toBe(true);
+    expect(ytLogs.some((l) => l.detail.includes("PO_TOKEN_REQUIRED"))).toBe(true);
 
     // Do not retry cookieless if yt-dlp binary itself is missing (ENOENT) or no cookies were used
     expect(
@@ -364,5 +399,271 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
         isEnoentErr: true,
       }),
     ).toBe(false);
+  });
+
+  it("classifies exact yt-dlp stderr failures without collapsing to one generic IP-block message", () => {
+    const cases: Array<{ stderr: string; reason: string; code: string }> = [
+      {
+        stderr: "ERROR: [youtube] Sign in to confirm you're not a bot",
+        reason: "BOT_CHECK",
+        code: "LINK_IP_BLOCKED",
+      },
+      {
+        stderr: "WARNING: [youtube] GVS PO Token required for ios client",
+        reason: "PO_TOKEN_REQUIRED",
+        code: "LINK_IP_BLOCKED",
+      },
+      {
+        stderr: "ERROR: [youtube] Sign in to confirm your age. This video may be inappropriate for some users.",
+        reason: "AGE_RESTRICTED",
+        code: "LINK_IP_BLOCKED",
+      },
+      {
+        stderr: "ERROR: Requested format is not available. Only images are available.",
+        reason: "FORMAT_UNAVAILABLE",
+        code: "LINK_UNREACHABLE",
+      },
+      {
+        stderr: "ERROR: Video unavailable. The uploader has not made this video available in your country.",
+        reason: "GEO_BLOCKED",
+        code: "LINK_IP_BLOCKED",
+      },
+      {
+        stderr: "ERROR: Unable to download webpage: The read operation timed out (ETIMEDOUT)",
+        reason: "NETWORK_TIMEOUT",
+        code: "LINK_UNREACHABLE",
+      },
+    ];
+
+    const seenMessages = new Set<string>();
+    for (const c of cases) {
+      expect(classifyLinkErrorReason(c.stderr)).toBe(c.reason);
+      const apiErr = classifyLinkDownloadError({
+        url: "https://www.youtube.com/watch?v=test123",
+        stderr: c.stderr,
+        hasCookies: false,
+      });
+      expect(apiErr.code).toBe(c.code);
+      expect((apiErr.details as { reason?: string }).reason).toBe(c.reason);
+      seenMessages.add(apiErr.message);
+    }
+    expect(seenMessages.size).toBe(cases.length);
+  });
+
+  it("resumes stalled/truncated TikTok streams via HTTP Range with Referer/Origin/Chrome headers and ffprobe verification", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-tt-resume-"));
+    tempDirs.push(tmpDir);
+    const outPath = path.join(tmpDir, "resumed.mp4");
+    const fullMp4 = fakeMp4Buffer(4096);
+    const firstHalf = fullMp4.subarray(0, 2048);
+    const secondHalf = fullMp4.subarray(2048);
+
+    const streamRequests: Array<{ headers: Record<string, string> }> = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://www.tikwm.com/api/") {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: { hdplay: "https://v16.tiktokcdn.com/video/stalled.mp4" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "https://v16.tiktokcdn.com/video/stalled.mp4") {
+        const hdrs: Record<string, string> = {};
+        new Headers(init?.headers).forEach((v, k) => {
+          hdrs[k.toLowerCase()] = v;
+        });
+        streamRequests.push({ headers: hdrs });
+
+        const range = hdrs["range"];
+        if (!range) {
+          // Simulate premature stream drop after delivering first 2048 bytes of 4096
+          return new Response(new Uint8Array(firstHalf), {
+            status: 200,
+            headers: {
+              "content-type": "video/mp4",
+              "content-length": String(fullMp4.byteLength),
+            },
+          });
+        }
+        expect(range).toBe("bytes=2048-");
+        return new Response(new Uint8Array(secondHalf), {
+          status: 206,
+          headers: {
+            "content-type": "video/mp4",
+            "content-range": `bytes 2048-4095/${fullMp4.byteLength}`,
+            "content-length": String(secondHalf.byteLength),
+          },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    let probeCalled = false;
+    const ok = await tryTikTokFallbackDownload({
+      url: "https://www.tiktok.com/@creator/video/7400099",
+      outAbsPath: outPath,
+      includeVideo: true,
+      fetchImpl,
+      probeImpl: async (absPath) => {
+        probeCalled = true;
+        const buf = await fs.readFile(absPath);
+        return buf.subarray(4, 8).toString("ascii") === "ftyp" && buf.byteLength === fullMp4.byteLength;
+      },
+    });
+
+    expect(ok).toBe(true);
+    expect(probeCalled).toBe(true);
+    expect(streamRequests.length).toBe(2);
+    expect(streamRequests[0]!.headers["referer"]).toBe("https://www.tiktok.com/");
+    expect(streamRequests[0]!.headers["origin"]).toBe("https://www.tiktok.com");
+    expect(streamRequests[0]!.headers["user-agent"]).toContain("Chrome/");
+    expect(streamRequests[0]!.headers["accept"]).toBe("*/*");
+    expect((await fs.readFile(outPath)).equals(fullMp4)).toBe(true);
+
+    // Reject corrupt MP4 if ffprobe integrity check returns false
+    const corruptOut = path.join(tmpDir, "corrupt.mp4");
+    const okCorrupt = await tryTikTokFallbackDownload({
+      url: "https://www.tiktok.com/@creator/video/7400100",
+      outAbsPath: corruptOut,
+      includeVideo: true,
+      fetchImpl: (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "https://www.tikwm.com/api/") {
+          return new Response(
+            JSON.stringify({ code: 0, data: { hdplay: "https://v16.tiktokcdn.com/video/bad.mp4" } }),
+            { status: 200 },
+          );
+        }
+        return new Response(new Uint8Array(fullMp4), { status: 200 });
+      }) as typeof fetch,
+      probeImpl: async () => false,
+    });
+    expect(okCorrupt).toBe(false);
+  });
+
+  it("builds Bilibili yt-dlp args with Referer header, 720p MP4 merge, and SESSDATA cookies", () => {
+    const attempts = buildYtDlpAttempts({
+      url: "https://www.bilibili.com/video/BV1xx411c7mD",
+      outAbsPath: "/tmp/bili.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/bili-sessdata.txt",
+    });
+    expect(attempts.length).toBeGreaterThanOrEqual(1);
+    const args = attempts[0]!;
+    expect(args).toContain("--add-header");
+    expect(args).toContain("Referer:https://www.bilibili.com/");
+    expect(args).toContain("--referer");
+    expect(args).toContain("https://www.bilibili.com/");
+    expect(args).toContain("--user-agent");
+    expect(args).toContain("--cookies");
+    expect(args).toContain("/tmp/bili-sessdata.txt");
+    const fmtIdx = args.indexOf("-f");
+    expect(fmtIdx).toBeGreaterThan(-1);
+    expect(args[fmtIdx + 1]).toBe("bv*[height<=720]+ba/b[height<=720]/b");
+    expect(args).toContain("--merge-output-format");
+    expect(args).toContain("mp4");
+  });
+
+  it("extracts RedNote MP4 via window.__INITIAL_STATE__ (originVideoKey & h264) fallback with Referer headers", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-xhs-fb-"));
+    tempDirs.push(tmpDir);
+    const mp4 = fakeMp4Buffer(3072);
+
+    // Case A: originVideoKey with JS undefined tokens
+    const outKey = path.join(tmpDir, "xhs-key.mp4");
+    const cdnHeadersSeen: Record<string, string> = {};
+    const okKey = await tryRedNoteFallbackDownload({
+      url: "https://www.xiaohongshu.com/explore/66abc123",
+      outAbsPath: outKey,
+      cookiesText: "a1=xhs_a1_val; web_session=xhs_ws_val",
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "https://www.xiaohongshu.com/explore/66abc123") {
+          return new Response(
+            `<html><script>window.__INITIAL_STATE__={"note":{"video":{"consumer":{"originVideoKey":"sns/2026/demo.mp4"}}},"extra":undefined};</script></html>`,
+            { status: 200, headers: { "content-type": "text/html" } },
+          );
+        }
+        if (url === "https://sns-video-bd.xhscdn.com/sns/2026/demo.mp4") {
+          new Headers(init?.headers).forEach((v, k) => {
+            cdnHeadersSeen[k.toLowerCase()] = v;
+          });
+          return new Response(new Uint8Array(mp4), {
+            status: 200,
+            headers: { "content-length": String(mp4.byteLength) },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+    });
+    expect(okKey).toBe(true);
+    expect(cdnHeadersSeen["referer"]).toBe("https://www.xiaohongshu.com/");
+    expect(cdnHeadersSeen["origin"]).toBe("https://www.xiaohongshu.com");
+    expect(cdnHeadersSeen["cookie"]).toContain("a1=xhs_a1_val");
+    expect((await fs.readFile(outKey)).equals(mp4)).toBe(true);
+
+    // Case B: h264 masterUrl extraction
+    const outH264 = path.join(tmpDir, "xhs-h264.mp4");
+    const okH264 = await tryRedNoteFallbackDownload({
+      url: "https://www.xiaohongshu.com/explore/66def456",
+      outAbsPath: outH264,
+      fetchImpl: (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "https://www.xiaohongshu.com/explore/66def456") {
+          return new Response(
+            `<html><script>window.__INITIAL_STATE__={"note":{"video":{"media":{"stream":{"h264":[{"masterUrl":"http:\\u002F\\u002Fsns-video-hw.xhscdn.com\\u002Fstream\\u002Fclip.mp4"}]}}}}};</script></html>`,
+            { status: 200 },
+          );
+        }
+        if (url === "https://sns-video-hw.xhscdn.com/stream/clip.mp4") {
+          return new Response(new Uint8Array(mp4), { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+    });
+    expect(okH264).toBe(true);
+
+    // SSRF guard blocks private/untrusted RedNote stream URLs
+    expect(isAllowedRedNoteStreamUrl("http://127.0.0.1/video.mp4")).toBe(false);
+    expect(isAllowedRedNoteStreamUrl("https://evil.example.com/clip.mp4")).toBe(false);
+    expect(isAllowedRedNoteStreamUrl("https://sns-video-bd.xhscdn.com/a/b.mp4")).toBe(true);
+  });
+
+  it("redacts proxy credentials, cookie headers, cookie tokens, and temp cookie paths in logs", async () => {
+    const raw =
+      "Proxy http://alice:super_secret_pw@proxy.example.com:8080 failed with --cookies /tmp/alice-yt-cookies-999.txt " +
+      "Cookie: SESSDATA=secret_bili; a1=secret_xhs; web_session=secret_ws Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret";
+
+    const clean = sanitizeDiagnosticText(raw);
+    expect(clean).not.toContain("super_secret_pw");
+    expect(clean).not.toContain("alice:super_secret_pw");
+    expect(clean).not.toContain("secret_bili");
+    expect(clean).not.toContain("secret_xhs");
+    expect(clean).not.toContain("secret_ws");
+    expect(clean).not.toContain("eyJhbGciOiJIUzI1NiJ9.secret");
+    expect(clean).not.toContain("alice-yt-cookies-999.txt");
+    expect(clean).toContain("[REDACTED]");
+    expect(clean).toContain("[cookies-file]");
+
+    const emitted: LinkDownloadLogEntry[] = [];
+    await executeYtDlpWithCookieFallback({
+      url: "https://www.bilibili.com/video/BV1xx411c7mD",
+      outAbsPath: "/tmp/bili-log-test.mp4",
+      cookiesPath: "/tmp/alice-yt-cookies-secret123.txt",
+      onLog: (entry) => emitted.push(entry),
+      execImpl: async () => {
+        const err = new Error("fail") as Error & { stderr?: string };
+        err.stderr =
+          "ERROR: http://user:topsecret99@proxy.test:8080 returned 403 for SESSDATA=raw_sess_token";
+        throw err;
+      },
+    });
+    const serialized = JSON.stringify(emitted);
+    expect(serialized).not.toContain("topsecret99");
+    expect(serialized).not.toContain("raw_sess_token");
+    expect(serialized).not.toContain("alice-yt-cookies-secret123.txt");
   });
 });

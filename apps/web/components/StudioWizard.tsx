@@ -23,6 +23,7 @@ import {
   type MovieContext,
 } from "@alice/core/pipeline";
 import { resolveVoiceProsody, SPEECH_SPEED_PRESETS } from "@alice/core/render";
+import { type LinkDownloadLogEntry } from "@alice/core/upload";
 import {
   captureVideoThumbnailDataUrl,
   extractAudioOnlyWav,
@@ -142,7 +143,9 @@ type PreparedSource = {
   receivedBytes?: number | null;
   format: string | null;
   errorCode: string | null;
+  errorReason?: string | null;
   errorMessage: string | null;
+  logs?: LinkDownloadLogEntry[];
 };
 
 type SourcePrepState = {
@@ -185,6 +188,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     platform: string;
     title: string | null;
   } | null>(null);
+  const [linkLogs, setLinkLogs] = useState<LinkDownloadLogEntry[]>([]);
+  const [linkLogsOpen, setLinkLogsOpen] = useState(false);
+  const [linkLogsCopied, setLinkLogsCopied] = useState(false);
+  const linkLogsViewportRef = useRef<HTMLDivElement | null>(null);
   const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
   const [cookieText, setCookieText] = useState("");
   const [cookieSaved, setCookieSaved] = useState(false);
@@ -486,6 +493,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
             );
           if (!picked) return;
           setPreparedSource(picked);
+          if (Array.isArray(picked.logs) && picked.logs.length > 0) {
+            setLinkLogs(picked.logs);
+          }
           setSourceTab(picked.kind === "UPLOAD" ? "file" : "link");
           if (picked.durationSeconds) setProbedDuration(picked.durationSeconds);
           setDraftRestored(true);
@@ -621,7 +631,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (!preparedSource || preparedSource.status !== "DOWNLOADING") return;
 
     const timer = setInterval(() => {
-      void apiFetch<{ source: PreparedSource }>(
+      void apiFetch<{ source: PreparedSource; logs?: LinkDownloadLogEntry[] }>(
         `/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`,
       ).then((res) => {
         if (!res.ok) {
@@ -631,6 +641,10 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           return;
         }
         const src = res.data.source;
+        const incomingLogs = src.logs ?? res.data.logs;
+        if (Array.isArray(incomingLogs)) {
+          setLinkLogs(incomingLogs);
+        }
         setPreparedSource(src);
         const expandedUrl = src.resolvedUrl ?? src.url;
         if (expandedUrl && expandedUrl.startsWith("http")) {
@@ -644,6 +658,7 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           }
           setInfoText(t["studio.linkDownloadedReady"]);
         } else if (src.status === "FAILED") {
+          setLinkLogsOpen(true);
           setErrorText(
             formatApiError(
               src.errorCode ?? "LINK_UNREACHABLE",
@@ -652,11 +667,23 @@ export function StudioWizard({ locale }: { locale: Locale }) {
           );
         }
       });
-    }, 2000);
+    }, 1000);
 
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preparedSource?.sourceId, preparedSource?.status, recoverFromStaleDraftSource]);
+
+  useEffect(() => {
+    if (preparedSource?.status === "FAILED") {
+      setLinkLogsOpen(true);
+    }
+  }, [preparedSource?.status]);
+
+  useEffect(() => {
+    if (linkLogsOpen && linkLogsViewportRef.current) {
+      linkLogsViewportRef.current.scrollTop = linkLogsViewportRef.current.scrollHeight;
+    }
+  }, [linkLogs, linkLogsOpen]);
 
   const triggerSourcePrep = useCallback(
     async (
@@ -1270,6 +1297,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setLinkUrl("");
     setLinkInspect(null);
     setLinkInspecting(false);
+    setLinkLogs([]);
+    setLinkLogsOpen(false);
+    setLinkLogsCopied(false);
     setPreparedSource(null);
     setSourcePrep(null);
     setDubbingCues([]);
@@ -1450,12 +1480,15 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     setErrorText(null);
     setInfoText(null);
     setLinkInspecting(true);
+    setLinkLogs([]);
+    setLinkLogsCopied(false);
     const inlineCookies = cookieText.trim();
     const res = await apiFetch<{
       url: string;
       resolvedUrl?: string;
       platform: string;
       title: string | null;
+      logs?: LinkDownloadLogEntry[];
     }>("/api/sources/link", {
       method: "POST",
       body: JSON.stringify({
@@ -1466,8 +1499,15 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     });
     setLinkInspecting(false);
     if (!res.ok) {
+      if (Array.isArray(res.error.logs) && res.error.logs.length > 0) {
+        setLinkLogs(res.error.logs);
+        setLinkLogsOpen(true);
+      }
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
+    }
+    if (Array.isArray(res.data.logs)) {
+      setLinkLogs(res.data.logs);
     }
     const expandedUrl = res.data.resolvedUrl ?? res.data.url;
     if (expandedUrl && expandedUrl !== clean) {
@@ -1489,21 +1529,31 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     if (!targetUrl) return;
     setErrorText(null);
     setInfoText(null);
+    setLinkLogsCopied(false);
     const inlineCookies = cookieText.trim();
-    const res = await apiFetch<{ resolvedUrl?: string; source: PreparedSource }>(
-      "/api/sources/link",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          url: targetUrl,
-          action: "download",
-          ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
-        }),
-      },
-    );
+    const res = await apiFetch<{
+      resolvedUrl?: string;
+      logs?: LinkDownloadLogEntry[];
+      source: PreparedSource;
+    }>("/api/sources/link", {
+      method: "POST",
+      body: JSON.stringify({
+        url: targetUrl,
+        action: "download",
+        ...(inlineCookies ? { cookiesText: inlineCookies } : {}),
+      }),
+    });
     if (!res.ok) {
+      if (Array.isArray(res.error.logs) && res.error.logs.length > 0) {
+        setLinkLogs(res.error.logs);
+      }
+      setLinkLogsOpen(true);
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
+    }
+    const initialLogs = res.data.source.logs ?? res.data.logs;
+    if (Array.isArray(initialLogs)) {
+      setLinkLogs(initialLogs);
     }
     const expandedUrl =
       res.data.resolvedUrl ?? res.data.source.resolvedUrl ?? res.data.source.url;
@@ -1515,6 +1565,23 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     }
     setLinkInspect(null);
     setPreparedSource(res.data.source);
+  }
+
+  async function handleCopyLinkLogs() {
+    if (linkLogs.length === 0) return;
+    const text = linkLogs
+      .map((entry) => {
+        const hhmmss = entry.ts.slice(11, 19) || entry.ts;
+        return `[${hhmmss}] [${entry.level.toUpperCase()}] [${entry.step}] ${entry.detail}`;
+      })
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setLinkLogsCopied(true);
+      setTimeout(() => setLinkLogsCopied(false), 2500);
+    } catch {
+      // ignore clipboard denial in non-HTTPS contexts
+    }
   }
 
   async function handleClearPreparedSource() {
@@ -1539,6 +1606,9 @@ export function StudioWizard({ locale }: { locale: Locale }) {
     dubbingCuesSourceRef.current = null;
     lastPrepKeyRef.current = null;
     setLinkInspect(null);
+    setLinkLogs([]);
+    setLinkLogsOpen(false);
+    setLinkLogsCopied(false);
     setErrorText(null);
     setInfoText(null);
   }
@@ -2915,6 +2985,11 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                         <IconDownload className="h-4 w-4 animate-bounce text-rose-400" />
                         {t["studio.linkDownloading"]} ({preparedSource.platform})
                       </span>
+                      {linkLogs.length > 0 ? (
+                        <span className="truncate font-mono text-[11px] text-rose-200/80">
+                          {linkLogs[linkLogs.length - 1]?.detail}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="h-2 overflow-hidden rounded-full bg-white/10">
                       <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-500" />
@@ -2955,15 +3030,22 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                 {/* Step 1 Download Error */}
                 {preparedSource?.status === "FAILED" ? (
                   <div className="studio-subcard space-y-2 border-rose-500/45 bg-rose-500/10 p-3.5 text-xs text-rose-200">
-                    <p className="flex items-center gap-2 font-medium">
-                      <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
-                      <span>
-                        {formatApiError(
-                          preparedSource.errorCode ?? "LINK_UNREACHABLE",
-                          preparedSource.errorMessage ?? t.errors.LINK_UNREACHABLE,
-                        )}
-                      </span>
-                    </p>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <p className="flex items-center gap-2 font-medium">
+                        <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
+                        <span>
+                          {formatApiError(
+                            preparedSource.errorCode ?? "LINK_UNREACHABLE",
+                            preparedSource.errorMessage ?? t.errors.LINK_UNREACHABLE,
+                          )}
+                        </span>
+                      </p>
+                      {preparedSource.errorReason ? (
+                        <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                          {preparedSource.errorReason}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -2980,6 +3062,69 @@ export function StudioWizard({ locale }: { locale: Locale }) {
                         {t["studio.sourceFileTab"]}
                       </button>
                     </div>
+                  </div>
+                ) : null}
+
+                {/* Step 1 Live Terminal Extraction & Download Logs (auto-expanded on error, toggleable anytime) */}
+                {(linkLogs.length > 0 ||
+                  preparedSource?.status === "DOWNLOADING" ||
+                  preparedSource?.status === "FAILED") ? (
+                  <div className="studio-subcard overflow-hidden border-white/10 bg-black/55 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setLinkLogsOpen((v) => !v)}
+                        className="flex items-center gap-2 text-left font-medium text-white/85 hover:text-white"
+                      >
+                        <span className="font-mono text-[11px] text-emerald-400">&gt;_</span>
+                        <span>{t["studio.linkLogsTitle"]}</span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white/70">
+                          {linkLogs.length}
+                        </span>
+                        <span className="text-[11px] text-white/50">
+                          ({linkLogsOpen ? t["studio.linkLogsHide"] : t["studio.linkLogsShow"]})
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={linkLogs.length === 0}
+                        onClick={() => void handleCopyLinkLogs()}
+                        className="studio-btn-secondary !px-2.5 !py-1 !text-[11px] disabled:opacity-40"
+                      >
+                        {linkLogsCopied ? t["studio.linkLogsCopied"] : t["studio.linkLogsCopy"]}
+                      </button>
+                    </div>
+                    {linkLogsOpen ? (
+                      <div
+                        ref={linkLogsViewportRef}
+                        className="max-h-56 space-y-1 overflow-y-auto bg-black/75 p-3 font-mono text-[11px] leading-relaxed"
+                      >
+                        {linkLogs.length === 0 ? (
+                          <div className="text-white/45">{t["studio.linkLogsEmpty"]}</div>
+                        ) : (
+                          linkLogs.map((entry, idx) => {
+                            const hhmmss = entry.ts.slice(11, 19) || entry.ts;
+                            const levelCls =
+                              entry.level === "error"
+                                ? "text-rose-300"
+                                : entry.level === "warn"
+                                  ? "text-amber-300"
+                                  : entry.level === "ok"
+                                    ? "text-emerald-300"
+                                    : "text-sky-300";
+                            return (
+                              <div key={`${entry.ts}-${idx}`} className="flex items-start gap-2 break-words">
+                                <span className="shrink-0 text-white/40">[{hhmmss}]</span>
+                                <span className={`shrink-0 font-semibold ${levelCls}`}>
+                                  [{entry.step}]
+                                </span>
+                                <span className="min-w-0 flex-1 text-white/85">{entry.detail}</span>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

@@ -1,8 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
-import { ApiError } from "@alice/core/errors";
-import { isAllowedSourceUrl } from "@alice/core/upload";
+import { ApiError, toApiErrorBody } from "@alice/core/errors";
+import {
+  isAllowedSourceUrl,
+  sanitizeDiagnosticText,
+  type LinkDownloadLogEntry,
+} from "@alice/core/upload";
 import {
   probeLinkMeta,
   resolvePlatformEnvCookies,
@@ -28,6 +32,19 @@ const linkRequestSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  const logs: LinkDownloadLogEntry[] = [];
+  const pushLog = (entry: LinkDownloadLogEntry) => {
+    logs.push({
+      ts: entry.ts || new Date().toISOString(),
+      level: entry.level,
+      step: entry.step,
+      detail: sanitizeDiagnosticText(entry.detail),
+    });
+    if (logs.length > 60) {
+      logs.splice(0, logs.length - 60);
+    }
+  };
+
   try {
     verifyCsrf(request);
     const ctx = await requireAuth(request);
@@ -40,6 +57,12 @@ export async function POST(request: NextRequest) {
 
     const { url, action } = parsed.data;
     if (!isAllowedSourceUrl(url)) {
+      pushLog({
+        ts: new Date().toISOString(),
+        level: "error",
+        step: "validate",
+        detail: "Rejected URL outside supported video platforms.",
+      });
       throw new ApiError(
         "LINK_UNREACHABLE",
         "Could not read that link. Try a YouTube, TikTok, Instagram, Facebook, Bilibili, or RedNote video link.",
@@ -58,6 +81,7 @@ export async function POST(request: NextRequest) {
     const resolvedUrl = await resolveShortMediaUrl(url, {
       cookiesText: effectiveCookies,
       aiMock: e.AI_MOCK,
+      onLog: pushLog,
     });
 
     if (action === "inspect") {
@@ -65,6 +89,7 @@ export async function POST(request: NextRequest) {
         url: resolvedUrl,
         cookiesText: effectiveCookies,
         aiMock: e.AI_MOCK,
+        onLog: pushLog,
       });
       return NextResponse.json(
         {
@@ -74,6 +99,7 @@ export async function POST(request: NextRequest) {
           platform: meta.platform,
           title: meta.title,
           durationSeconds: meta.durationSeconds,
+          logs,
         },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
@@ -89,11 +115,13 @@ export async function POST(request: NextRequest) {
       cookiesText: inlineCookies,
       dbCookiesText: dbCookies,
       aiMock: e.AI_MOCK,
+      initialLogs: logs,
     });
 
     return NextResponse.json(
       {
         resolvedUrl: record.url,
+        logs: record.logs ?? logs,
         source: {
           sourceId: record.sourceId,
           status: record.status,
@@ -105,12 +133,27 @@ export async function POST(request: NextRequest) {
           bytes: record.bytes,
           format: record.format,
           errorCode: record.errorCode,
+          errorReason: record.errorReason ?? null,
           errorMessage: record.errorMessage,
+          logs: record.logs ?? logs,
         },
       },
       { status: 202, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
+    if (logs.length > 0) {
+      const { body, status } = toApiErrorBody(err);
+      logs.push({
+        ts: new Date().toISOString(),
+        level: "error",
+        step: "error",
+        detail: sanitizeDiagnosticText(body.error),
+      });
+      return NextResponse.json(
+        { ...body, logs },
+        { status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     return jsonError(err);
   }
 }

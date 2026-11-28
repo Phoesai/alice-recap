@@ -19,8 +19,13 @@ import {
   isSafeExternalHttpUrl,
   isShortMediaUrl,
   normalizeCookiePayloadForPlatform,
+  sanitizeDiagnosticText,
+  type LinkDownloadLogEntry,
+  type LinkDownloadLogLevel,
   type SpecificCookiePlatform,
 } from "@alice/core/upload";
+
+export type { LinkDownloadLogEntry, LinkDownloadLogLevel };
 
 const execFileAsync = promisify(execFile);
 
@@ -55,6 +60,7 @@ export interface MediaTools {
     dbCookiesText?: string | null;
     aiMock: boolean;
     signal?: AbortSignal;
+    onLog?: (entry: LinkDownloadLogEntry) => void;
   }): Promise<ProbeResult>;
   extractAudio(opts: {
     sourceAbsPath: string;
@@ -223,35 +229,44 @@ const MAX_SHORT_LINK_HOPS = 5;
 const DEFAULT_SHORT_LINK_TIMEOUT_MS = 8000;
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 
-export function resolveLinkHeaders(url: string): { referer?: string; userAgent?: string } {
+export function resolveLinkHeaders(url: string): {
+  referer?: string;
+  origin?: string;
+  userAgent?: string;
+} {
   const platform = detectLinkPlatform(url);
   if (platform === "Bilibili") {
     return {
       referer: "https://www.bilibili.com/",
+      origin: "https://www.bilibili.com",
       userAgent: DEFAULT_BROWSER_USER_AGENT,
     };
   }
   if (platform === "RedNote") {
     return {
       referer: "https://www.xiaohongshu.com/",
+      origin: "https://www.xiaohongshu.com",
       userAgent: DEFAULT_BROWSER_USER_AGENT,
     };
   }
   if (platform === "TikTok") {
     return {
       referer: "https://www.tiktok.com/",
+      origin: "https://www.tiktok.com",
       userAgent: DEFAULT_BROWSER_USER_AGENT,
     };
   }
   if (platform === "Facebook") {
     return {
       referer: "https://www.facebook.com/",
+      origin: "https://www.facebook.com",
       userAgent: DEFAULT_BROWSER_USER_AGENT,
     };
   }
   if (platform === "Instagram") {
     return {
       referer: "https://www.instagram.com/",
+      origin: "https://www.instagram.com",
       userAgent: DEFAULT_BROWSER_USER_AGENT,
     };
   }
@@ -290,7 +305,27 @@ export type ResolveShortMediaUrlOptions = {
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   lookupImpl?: (hostname: string) => Promise<string[]>;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
 };
+
+export function emitDownloadLog(
+  onLog: ((entry: LinkDownloadLogEntry) => void) | undefined,
+  level: LinkDownloadLogLevel,
+  step: string,
+  detail: string,
+): void {
+  if (!onLog) return;
+  try {
+    onLog({
+      ts: new Date().toISOString(),
+      level,
+      step,
+      detail: sanitizeDiagnosticText(detail),
+    });
+  } catch {
+    // telemetry callback errors must never break downloads
+  }
+}
 
 export const DEFAULT_TIKTOK_FALLBACK_API_URL = "https://www.tikwm.com/api/";
 const MAX_TIKTOK_FALLBACK_BYTES = 500 * 1024 * 1024;
@@ -307,6 +342,14 @@ const TIKTOK_STREAM_ALLOWED_ROOTS = [
   "ibyteimg.com",
   "muscdn.com",
   "tikwm.com",
+  "akamaized.net",
+  "cloudfront.net",
+] as const;
+
+const REDNOTE_STREAM_ALLOWED_ROOTS = [
+  "xhscdn.com",
+  "xiaohongshu.com",
+  "xhslink.com",
   "akamaized.net",
   "cloudfront.net",
 ] as const;
@@ -709,7 +752,8 @@ export async function resolveShortMediaUrl(
     return canonicalizeMediaUrl(rawUrl);
   }
 
-  const fetchFn = options.fetchImpl ?? fetch;
+  emitDownloadLog(options.onLog, "info", "resolve", `Expanding short link (${new URL(rawUrl).hostname})...`);
+
   const shouldCheckDns = !options.fetchImpl || Boolean(options.lookupImpl);
   const effectiveProxyUrl = options.fetchImpl
     ? null
@@ -797,7 +841,9 @@ export async function resolveShortMediaUrl(
           "Short link redirected outside allowed video platforms.",
         );
       }
-      return canonicalizeMediaUrl(currentUrl);
+      const canonical = canonicalizeMediaUrl(currentUrl);
+      emitDownloadLog(options.onLog, "ok", "resolve", `Expanded to ${new URL(canonical).hostname} (${hops} hop${hops > 1 ? "s" : ""})`);
+      return canonical;
     }
 
     if (hops > 0) {
@@ -834,6 +880,60 @@ export async function resolveShortMediaUrl(
   }
 }
 
+export type LinkErrorReason =
+  | "BOT_CHECK"
+  | "PO_TOKEN_REQUIRED"
+  | "AGE_RESTRICTED"
+  | "FORMAT_UNAVAILABLE"
+  | "GEO_BLOCKED"
+  | "NETWORK_TIMEOUT"
+  | "AUTH_REQUIRED"
+  | "UNSUPPORTED_URL"
+  | "BINARY_MISSING"
+  | "UNKNOWN";
+
+export function classifyLinkErrorReason(stderr: string, isEnoentErr = false): LinkErrorReason {
+  if (isEnoentErr) return "BINARY_MISSING";
+  const text = stderr ?? "";
+  if (/po[_\s-]?token|gvs\s*po|proof of origin|requires a po token/i.test(text)) {
+    return "PO_TOKEN_REQUIRED";
+  }
+  if (/age[- ]restricted|confirm your age|sign in to confirm your age|inappropriate for some users/i.test(text)) {
+    return "AGE_RESTRICTED";
+  }
+  if (
+    /not available in your country|geo[- ]?(?:block|restrict)|uploader has not made this video available|blocked in your country|area.?limit/i.test(
+      text,
+    )
+  ) {
+    return "GEO_BLOCKED";
+  }
+  if (/requested format is not available|no video formats|only images are available|formats? (?:are )?not available/i.test(text)) {
+    return "FORMAT_UNAVAILABLE";
+  }
+  if (
+    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|socket hang up|read timed out|connection reset|unable to download webpage|tls|ssl|stream stalled/i.test(
+      text,
+    )
+  ) {
+    return "NETWORK_TIMEOUT";
+  }
+  if (
+    /not a bot|confirm you'?re not a bot|captcha|anti-?bot|waf|403|429|412|forbidden|blocked|access denied|http error 403/i.test(
+      text,
+    )
+  ) {
+    return "BOT_CHECK";
+  }
+  if (/sign in|login required|requires login|cookies|private video|members[- ]only|need login|10103/i.test(text)) {
+    return "AUTH_REQUIRED";
+  }
+  if (/unsupported url|unable to extract|extractor error|video unavailable|has been removed|does not exist/i.test(text)) {
+    return "UNSUPPORTED_URL";
+  }
+  return "UNKNOWN";
+}
+
 export function classifyLinkDownloadError(opts: {
   url: string;
   stderr: string;
@@ -842,83 +942,126 @@ export function classifyLinkDownloadError(opts: {
 }): ApiError {
   const platform = detectLinkPlatform(opts.url);
   const stderr = opts.stderr ?? "";
+  const reason = classifyLinkErrorReason(stderr, opts.isEnoentErr);
+  const details = { reason, platform };
 
-  if (opts.isEnoentErr) {
+  if (reason === "BINARY_MISSING") {
     return new ApiError(
       "LINK_UNREACHABLE",
       "Video link downloader (yt-dlp) is unavailable on this server — please upload the MP4 file directly via 'Upload file'.",
+      details,
     );
   }
 
-  const isAuthOrBotBlock =
-    /429|403|412|sign in|login required|cookies|bot|blocked|captcha|verify|security|anti-?bot|waf|access denied|http error 403/i.test(
-      stderr,
+  if (reason === "PO_TOKEN_REQUIRED") {
+    return new ApiError(
+      "LINK_IP_BLOCKED",
+      "YouTube requested a PO Token (GVS proof-of-origin) from this server IP — add fresh YouTube cookies in 'Browse & Login / Cookies', configure COBALT_API_URL, or upload the MP4 via 'Upload file'.",
+      details,
     );
-  const isUnsupportedOrExtractorFail =
-    /unsupported url|no video formats|unable to extract|extractor error|video unavailable|not available/i.test(
-      stderr,
+  }
+
+  if (reason === "AGE_RESTRICTED") {
+    return new ApiError(
+      "LINK_IP_BLOCKED",
+      `This ${platform === "Other" ? "video" : `${platform} video`} is age-restricted and requires signed-in session cookies in 'Browse & Login / Cookies', or upload the MP4 directly via 'Upload file'.`,
+      details,
     );
+  }
+
+  if (reason === "GEO_BLOCKED") {
+    return new ApiError(
+      "LINK_IP_BLOCKED",
+      `This ${platform === "Other" ? "video" : `${platform} video`} is geo-blocked in the server's region — configure a regional proxy or upload the MP4 directly via 'Upload file'.`,
+      details,
+    );
+  }
+
+  if (reason === "FORMAT_UNAVAILABLE") {
+    return new ApiError(
+      "LINK_UNREACHABLE",
+      `No downloadable video/audio format was returned by ${platform === "Other" ? "this link" : platform} (photo post, live stream, or restricted stream) — upload the MP4 directly via 'Upload file'.`,
+      details,
+    );
+  }
+
+  if (reason === "NETWORK_TIMEOUT") {
+    return new ApiError(
+      "LINK_UNREACHABLE",
+      `Connection to ${platform === "Other" ? "the video host" : platform} timed out or stalled mid-stream — click Retry or upload the MP4 directly via 'Upload file'.`,
+      details,
+    );
+  }
 
   if (platform === "RedNote") {
     if (!opts.hasCookies) {
       return new ApiError(
-        isAuthOrBotBlock ? "LINK_IP_BLOCKED" : "LINK_UNREACHABLE",
+        reason === "BOT_CHECK" ? "LINK_IP_BLOCKED" : "LINK_UNREACHABLE",
         "RedNote requires session cookies — open 'Browse & Login / Cookies' above and paste your Cookie header or upload cookies.txt.",
+        details,
       );
     }
-    if (isAuthOrBotBlock) {
+    if (reason === "BOT_CHECK") {
       return new ApiError(
         "LINK_IP_BLOCKED",
-        "RedNote is blocking our server's datacenter IP — download the video on your device and upload the MP4 file directly via 'Upload file'.",
+        "RedNote blocked this request (anti-bot / 403) — refresh your a1/web_session cookies in 'Browse & Login / Cookies' or upload the MP4 directly via 'Upload file'.",
+        details,
       );
     }
     return new ApiError(
       "LINK_UNREACHABLE",
-      "Could not extract that RedNote video — refresh your RedNote cookies in 'Browse & Login / Cookies' or upload the MP4 file directly via 'Upload file'.",
+      "Could not extract that RedNote video — refresh your RedNote cookies in 'Browse & Login / Cookies' or upload the MP4 directly via 'Upload file'.",
+      details,
     );
   }
 
   if (platform === "TikTok") {
-    if (isAuthOrBotBlock || isUnsupportedOrExtractorFail || stderr.trim().length > 0) {
-      return new ApiError(
-        "LINK_IP_BLOCKED",
-        "TikTok is blocking our server's cloud/datacenter IP — download the video on your device and upload the MP4 file directly via 'Upload file'.",
-      );
-    }
-  }
-
-  if (platform === "Bilibili") {
-    if (!opts.hasCookies && isAuthOrBotBlock) {
-      return new ApiError(
-        "LINK_IP_BLOCKED",
-        "Bilibili blocked this request or requires login — open 'Browse & Login / Cookies' above and paste your Cookie header, or upload the MP4 file directly via 'Upload file'.",
-      );
-    }
-    if (isAuthOrBotBlock) {
-      return new ApiError(
-        "LINK_IP_BLOCKED",
-        "Bilibili is blocking our server IP — download the video on your device and upload the MP4 file directly via 'Upload file'.",
-      );
-    }
-  }
-
-  if (isAuthOrBotBlock) {
     return new ApiError(
       "LINK_IP_BLOCKED",
-      `${platform === "Other" ? "This site" : platform} blocked our server's IP or requires sign-in — add session cookies via 'Browse & Login / Cookies' or upload the MP4 file directly via 'Upload file'.`,
+      reason === "BOT_CHECK"
+        ? "TikTok rejected this request (anti-bot / 403) on the server IP — refresh TikTok cookies in 'Browse & Login / Cookies' or upload the MP4 directly via 'Upload file'."
+        : "TikTok could not be downloaded cleanly from this server — upload the MP4 directly via 'Upload file'.",
+      details,
     );
   }
 
-  if (isUnsupportedOrExtractorFail) {
+  if (platform === "Bilibili") {
+    if (!opts.hasCookies && (reason === "BOT_CHECK" || reason === "AUTH_REQUIRED")) {
+      return new ApiError(
+        "LINK_IP_BLOCKED",
+        "Bilibili blocked this request or requires SESSDATA cookies — open 'Browse & Login / Cookies' above and paste your Cookie header, or upload the MP4 directly via 'Upload file'.",
+        details,
+      );
+    }
+    if (reason === "BOT_CHECK") {
+      return new ApiError(
+        "LINK_IP_BLOCKED",
+        "Bilibili triggered an anti-bot check (403/412) on this server IP — refresh your SESSDATA cookie or upload the MP4 directly via 'Upload file'.",
+        details,
+      );
+    }
+  }
+
+  if (reason === "BOT_CHECK" || reason === "AUTH_REQUIRED") {
+    return new ApiError(
+      "LINK_IP_BLOCKED",
+      `${platform === "Other" ? "This site" : platform} triggered a bot-check or sign-in gate (${reason}) — add fresh cookies in 'Browse & Login / Cookies' or upload the MP4 directly via 'Upload file'.`,
+      details,
+    );
+  }
+
+  if (reason === "UNSUPPORTED_URL") {
     return new ApiError(
       "LINK_UNREACHABLE",
-      `Could not extract video from this ${platform === "Other" ? "" : `${platform} `}link — paste the full canonical video URL or upload the MP4 file directly via 'Upload file'.`,
+      `Could not extract video from this ${platform === "Other" ? "" : `${platform} `}link — paste the full canonical video URL or upload the MP4 directly via 'Upload file'.`,
+      details,
     );
   }
 
   return new ApiError(
     "LINK_UNREACHABLE",
-    `Could not download that ${platform === "Other" ? "" : `${platform} `}link. Please upload the MP4 file directly via 'Upload file'.`,
+    `Could not download that ${platform === "Other" ? "" : `${platform} `}link (${reason}). Please upload the MP4 directly via 'Upload file'.`,
+    details,
   );
 }
 
@@ -933,77 +1076,120 @@ export function buildYtDlpAttempts(opts: {
   cookiesPath?: string | null;
   proxy?: string | null;
 }): string[][] {
-  const baseFormatArgs = opts.includeVideo
-    ? [
-        "-f",
-        "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
-        "--merge-output-format",
-        "mp4",
-      ]
-    : ["-f", "bestaudio/best"];
+  const platform = detectLinkPlatform(opts.url);
 
-  const extraAuthArgs: string[] = [];
-  if (opts.cookiesPath?.trim()) {
-    extraAuthArgs.push("--cookies", opts.cookiesPath.trim());
-  }
+  const baseFormatArgs =
+    platform === "Bilibili"
+      ? opts.includeVideo
+        ? ["-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4"]
+        : ["-f", "bestaudio/best"]
+      : opts.includeVideo
+        ? [
+            "-f",
+            "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
+            "--merge-output-format",
+            "mp4",
+          ]
+        : ["-f", "bestaudio/best"];
+
+  const sharedNetworkArgs = [
+    "--force-ipv4",
+    "--no-check-certificates",
+    "--geo-bypass",
+    "--retries",
+    "10",
+    "--fragment-retries",
+    "10",
+    "--socket-timeout",
+    "30",
+    "--no-playlist",
+  ];
+
+  const proxyAndHeaderArgs: string[] = [];
   if (opts.proxy?.trim()) {
-    extraAuthArgs.push("--proxy", opts.proxy.trim());
+    proxyAndHeaderArgs.push("--proxy", opts.proxy.trim());
   }
 
   const headers = resolveLinkHeaders(opts.url);
   if (headers.referer) {
-    extraAuthArgs.push("--referer", headers.referer);
+    proxyAndHeaderArgs.push("--referer", headers.referer);
+    proxyAndHeaderArgs.push("--add-header", `Referer:${headers.referer}`);
   }
   if (headers.userAgent) {
-    extraAuthArgs.push("--user-agent", headers.userAgent);
+    proxyAndHeaderArgs.push("--user-agent", headers.userAgent);
   }
 
-  const platform = detectLinkPlatform(opts.url);
+  const cookieArgs: string[] = opts.cookiesPath?.trim()
+    ? ["--cookies", opts.cookiesPath.trim()]
+    : [];
+
   const commonTail = ["--max-filesize", "1G", "-o", opts.outAbsPath, "--", opts.url];
 
+  // YouTube multi-client waterfall:
+  // (1) cookieless tv_embedded -> (2) cookieless ios,android_vr ->
+  // (3) cookie-auth mweb,tv_embedded -> (4) cookie-auth web
   if (platform === "YouTube") {
-    return [
+    const attempts: string[][] = [
       [
-        "--force-ipv4",
-        "--socket-timeout",
-        "30",
-        "--no-playlist",
-        "--geo-bypass",
+        ...sharedNetworkArgs,
         "--js-runtimes",
         "node",
         "--extractor-args",
-        "youtube:player_client=android_vr,android,ios,mweb",
-        ...extraAuthArgs,
+        "youtube:player_client=tv_embedded",
+        ...proxyAndHeaderArgs,
         ...baseFormatArgs,
         ...commonTail,
       ],
       [
-        "--force-ipv4",
-        "--socket-timeout",
-        "30",
-        "--no-playlist",
-        "--geo-bypass",
+        ...sharedNetworkArgs,
         "--js-runtimes",
         "node",
-        "--impersonate",
-        "chrome",
         "--extractor-args",
-        "youtube:player_client=tv_embedded,web_safari,web",
-        ...extraAuthArgs,
+        "youtube:player_client=ios,android_vr",
+        ...proxyAndHeaderArgs,
         ...baseFormatArgs,
         ...commonTail,
       ],
     ];
+
+    if (cookieArgs.length > 0) {
+      attempts.push(
+        [
+          ...sharedNetworkArgs,
+          "--js-runtimes",
+          "node",
+          "--extractor-args",
+          "youtube:player_client=mweb,tv_embedded",
+          ...cookieArgs,
+          ...proxyAndHeaderArgs,
+          ...baseFormatArgs,
+          ...commonTail,
+        ],
+        [
+          ...sharedNetworkArgs,
+          "--js-runtimes",
+          "node",
+          "--impersonate",
+          "chrome",
+          "--extractor-args",
+          "youtube:player_client=web",
+          ...cookieArgs,
+          ...proxyAndHeaderArgs,
+          ...baseFormatArgs,
+          ...commonTail,
+        ],
+      );
+    }
+
+    return attempts;
   }
+
+  const extraAuthArgs = [...cookieArgs, ...proxyAndHeaderArgs];
 
   if (platform === "TikTok") {
     return [
       [
-        "--force-ipv4",
-        "--socket-timeout",
-        "30",
-        "--no-playlist",
-        "--geo-bypass",
+        ...sharedNetworkArgs,
         "--impersonate",
         "chrome",
         "--extractor-args",
@@ -1013,11 +1199,7 @@ export function buildYtDlpAttempts(opts: {
         ...commonTail,
       ],
       [
-        "--force-ipv4",
-        "--socket-timeout",
-        "30",
-        "--no-playlist",
-        "--geo-bypass",
+        ...sharedNetworkArgs,
         "--impersonate",
         "chrome",
         ...extraAuthArgs,
@@ -1025,11 +1207,7 @@ export function buildYtDlpAttempts(opts: {
         ...commonTail,
       ],
       [
-        "--force-ipv4",
-        "--socket-timeout",
-        "30",
-        "--no-playlist",
-        "--geo-bypass",
+        ...sharedNetworkArgs,
         ...extraAuthArgs,
         ...baseFormatArgs,
         ...commonTail,
@@ -1039,11 +1217,7 @@ export function buildYtDlpAttempts(opts: {
 
   return [
     [
-      "--force-ipv4",
-      "--socket-timeout",
-      "30",
-      "--no-playlist",
-      "--geo-bypass",
+      ...sharedNetworkArgs,
       "--impersonate",
       "chrome",
       ...extraAuthArgs,
@@ -1051,11 +1225,7 @@ export function buildYtDlpAttempts(opts: {
       ...commonTail,
     ],
     [
-      "--force-ipv4",
-      "--socket-timeout",
-      "30",
-      "--no-playlist",
-      "--geo-bypass",
+      ...sharedNetworkArgs,
       ...extraAuthArgs,
       ...baseFormatArgs,
       ...commonTail,
@@ -1070,6 +1240,9 @@ export function shouldRetryCookielessPublic(opts: {
   isEnoentErr: boolean;
 }): boolean {
   if (!opts.hasCookies || opts.isEnoentErr) return false;
+  const platform = detectLinkPlatform(opts.url);
+  // YouTube cascade already executes cookieless tv_embedded + ios,android_vr first
+  if (platform === "YouTube") return false;
   const msg = opts.stderr.toLowerCase();
   if (
     /403|forbidden|bot|not a bot|sign in|login|cookie|captcha|verify|blocked|unauthorized|invalid|expired|429|412|unable to extract/i.test(
@@ -1078,8 +1251,20 @@ export function shouldRetryCookielessPublic(opts: {
   ) {
     return true;
   }
-  const platform = detectLinkPlatform(opts.url);
-  return platform === "TikTok" || platform === "YouTube";
+  return platform === "TikTok";
+}
+
+function describeYtDlpAttempt(url: string, args: string[], index: number, total: number): string {
+  const platform = detectLinkPlatform(url);
+  const hasCookies = args.includes("--cookies");
+  const eaIdx = args.indexOf("--extractor-args");
+  const extractorArg = eaIdx >= 0 ? args[eaIdx + 1] ?? "" : "";
+  const clientMatch = /player_client=([^\s]+)/.exec(extractorArg);
+  if (platform === "YouTube" && clientMatch) {
+    return `[${index + 1}/${total}] Trying YouTube client=${clientMatch[1]} (${hasCookies ? "with cookies" : "cookieless"})...`;
+  }
+  const hasImpersonate = args.includes("--impersonate");
+  return `[${index + 1}/${total}] Trying ${platform} yt-dlp${hasImpersonate ? " (--impersonate chrome)" : ""}${hasCookies ? " (with cookies)" : " (cookieless)"}...`;
 }
 
 export async function executeYtDlpWithCookieFallback(opts: {
@@ -1089,6 +1274,7 @@ export async function executeYtDlpWithCookieFallback(opts: {
   cookiesPath?: string | null;
   proxy?: string | null;
   signal?: AbortSignal;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
   execImpl?: (
     file: string,
     args: string[],
@@ -1120,23 +1306,49 @@ export async function executeYtDlpWithCookieFallback(opts: {
     proxy: opts.proxy,
   });
 
-  for (const args of primaryAttempts) {
+  for (let i = 0; i < primaryAttempts.length; i += 1) {
+    const args = primaryAttempts[i]!;
+    emitDownloadLog(
+      opts.onLog,
+      "info",
+      "yt-dlp",
+      describeYtDlpAttempt(opts.url, args, i, primaryAttempts.length),
+    );
     try {
       await execFn("yt-dlp", args, { timeout: 600_000, signal: opts.signal });
       downloaded = true;
+      emitDownloadLog(opts.onLog, "ok", "yt-dlp", `Downloaded media stream on attempt ${i + 1}/${primaryAttempts.length}.`);
       break;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
       lastErr = err;
-      if (typeof err === "object" && err !== null && "stderr" in err) {
-        const s = String((err as { stderr?: string }).stderr ?? "");
-        stderrParts.push(s);
-        diagnosticParts.push(s);
+      const stderrText =
+        typeof err === "object" && err !== null && "stderr" in err
+          ? String((err as { stderr?: string }).stderr ?? "")
+          : "";
+      if (stderrText) {
+        stderrParts.push(stderrText);
+        diagnosticParts.push(stderrText);
       }
       if (err instanceof Error && err.message) {
         diagnosticParts.push(err.message);
       }
-      if (isEnoent(err)) {
+      const errIsEnoent = isEnoent(err);
+      const reason = classifyLinkErrorReason(stderrText || (err instanceof Error ? err.message : ""), errIsEnoent);
+      const lastLine =
+        stderrText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(-1)[0] ||
+        (err instanceof Error ? err.message : "yt-dlp attempt failed");
+      emitDownloadLog(
+        opts.onLog,
+        "warn",
+        "yt-dlp",
+        `Attempt ${i + 1}/${primaryAttempts.length} failed (${reason}): ${lastLine}`,
+      );
+      if (errIsEnoent) {
         sawEnoent = true;
         break;
       }
@@ -1159,19 +1371,46 @@ export async function executeYtDlpWithCookieFallback(opts: {
       cookiesPath: null,
       proxy: opts.proxy,
     });
-    for (const args of publicAttempts) {
+    for (let i = 0; i < publicAttempts.length; i += 1) {
+      const args = publicAttempts[i]!;
+      emitDownloadLog(
+        opts.onLog,
+        "info",
+        "yt-dlp-public",
+        describeYtDlpAttempt(opts.url, args, i, publicAttempts.length),
+      );
       try {
         await execFn("yt-dlp", args, { timeout: 600_000, signal: opts.signal });
         downloaded = true;
         usedCookielessFallback = true;
+        emitDownloadLog(opts.onLog, "ok", "yt-dlp-public", "Cookieless fallback download succeeded.");
         break;
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") throw err;
         lastErr = err;
-        if (typeof err === "object" && err !== null && "stderr" in err) {
-          stderrParts.push(String((err as { stderr?: string }).stderr ?? ""));
+        const stderrText =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String((err as { stderr?: string }).stderr ?? "")
+            : "";
+        if (stderrText) {
+          stderrParts.push(stderrText);
         }
-        if (isEnoent(err)) break;
+        const errIsEnoent = isEnoent(err);
+        const reason = classifyLinkErrorReason(stderrText, errIsEnoent);
+        const lastLine =
+          stderrText
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .slice(-1)[0] ||
+          (err instanceof Error ? err.message : "yt-dlp cookieless fallback failed");
+        emitDownloadLog(
+          opts.onLog,
+          "warn",
+          "yt-dlp-public",
+          `Cookieless attempt ${i + 1}/${publicAttempts.length} failed (${reason}): ${lastLine}`,
+        );
+        if (errIsEnoent) break;
       }
     }
   }
@@ -1254,6 +1493,360 @@ function extractTikTokStreamFromRehydrationHtml(html: string): string | null {
   return unescapeTikTokJsonUrl(addrMatch[1]);
 }
 
+function parseContentRangeHeader(header: string | null): {
+  start: number;
+  end: number | null;
+  total: number | null;
+} | null {
+  if (!header) return null;
+  const match = /^bytes\s+(\d+)-(\d+|\*)\/(\d+|\*)$/i.exec(header.trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = match[2] === "*" ? null : Number(match[2]);
+  const total = match[3] === "*" ? null : Number(match[3]);
+  if (!Number.isFinite(start)) return null;
+  return {
+    start,
+    end: end !== null && Number.isFinite(end) ? end : null,
+    total: total !== null && Number.isFinite(total) ? total : null,
+  };
+}
+
+async function verifyDownloadedStreamWithFfprobe(
+  absPath: string,
+  includeVideo: boolean | undefined,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", absPath],
+      { timeout: 20_000, signal },
+    );
+    const parsed = JSON.parse(stdout) as {
+      format?: { duration?: string; format_name?: string };
+      streams?: Array<{ codec_type?: string }>;
+    };
+    const streams = parsed.streams ?? [];
+    const hasAudio = streams.some((s) => s.codec_type === "audio");
+    const hasVideo = streams.some((s) => s.codec_type === "video");
+    const dur = Number(parsed.format?.duration);
+    if (!Number.isFinite(dur) || dur <= 0) return false;
+    if (includeVideo !== false && !hasVideo && !hasAudio) return false;
+    return true;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return false;
+  }
+}
+
+export type StreamDownloadResumeOptions = {
+  streamUrl: string;
+  outAbsPath: string;
+  headers: Record<string, string>;
+  includeVideo?: boolean;
+  maxBytes?: number;
+  maxAttempts?: number;
+  stallTimeoutMs?: number;
+  streamTimeoutMs?: number;
+  label?: string;
+  validateStreamUrl: (targetUrl: string) => boolean;
+  unsafeMessage?: string;
+  proxyUrl?: string | null;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  lookupImpl?: (hostname: string) => Promise<string[]>;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
+  verifyWithFfprobe?: boolean;
+  probeImpl?: (absPath: string, signal?: AbortSignal) => Promise<boolean>;
+};
+
+export async function downloadStreamWithRangeResume(
+  opts: StreamDownloadResumeOptions,
+): Promise<boolean> {
+  const shouldCheckDns = !opts.fetchImpl || Boolean(opts.lookupImpl);
+  const maxBytes = opts.maxBytes ?? MAX_TIKTOK_FALLBACK_BYTES;
+  const maxAttempts = Math.max(1, Math.min(5, opts.maxAttempts ?? 3));
+  const stallTimeoutMs = Math.max(250, Math.min(60_000, opts.stallTimeoutMs ?? 15_000));
+  const streamTimeoutMs = Math.max(2_000, Math.min(180_000, opts.streamTimeoutMs ?? 60_000));
+  const label = opts.label ?? "CDN stream";
+
+  let currentStreamUrl = opts.streamUrl;
+  const partPath = `${opts.outAbsPath}.part-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
+
+  let receivedBytes = 0;
+  let expectedTotalBytes: number | null = null;
+  let lastLoggedPct = -25;
+
+  const overallAbort = AbortSignal.timeout(streamTimeoutMs);
+  const overallSignal = opts.signal
+    ? AbortSignal.any([opts.signal, overallAbort])
+    : overallAbort;
+
+  try {
+    let fh = await fs.open(partPath, "w+");
+    try {
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        if (overallSignal.aborted) {
+          throw overallSignal.reason ?? new DOMException("Aborted", "AbortError");
+        }
+
+        let res: Response | null = null;
+        let attemptAbortController = new AbortController();
+        let attemptSignal = AbortSignal.any([overallSignal, attemptAbortController.signal]);
+
+        for (let hop = 0; hop <= 3; hop += 1) {
+          await assertSafeResolvedHostname(currentStreamUrl, opts.lookupImpl, shouldCheckDns);
+          if (!opts.validateStreamUrl(currentStreamUrl)) {
+            throw new ApiError("LINK_UNREACHABLE", opts.unsafeMessage ?? "Blocked unsafe media stream URL.");
+          }
+
+          const reqHeaders: Record<string, string> = {
+            Accept: "*/*",
+            "Accept-Language": "en-US,en;q=0.9",
+            ...opts.headers,
+          };
+          if (receivedBytes > 0) {
+            reqHeaders.Range = `bytes=${receivedBytes}-`;
+            emitDownloadLog(
+              opts.onLog,
+              "info",
+              "stream-resume",
+              `Resuming ${label} at ${receivedBytes} bytes via HTTP Range (attempt ${attempt}/${maxAttempts})...`,
+            );
+          } else {
+            emitDownloadLog(
+              opts.onLog,
+              "info",
+              "stream",
+              `Downloading ${label} (attempt ${attempt}/${maxAttempts})...`,
+            );
+          }
+
+          res = await fetchWithOptionalProxy(
+            currentStreamUrl,
+            {
+              method: "GET",
+              redirect: "manual",
+              headers: reqHeaders,
+              signal: attemptSignal,
+            },
+            { proxyUrl: opts.proxyUrl, fetchImpl: opts.fetchImpl },
+          );
+
+          if (REDIRECT_STATUS_CODES.has(res.status)) {
+            await res.body?.cancel?.().catch(() => {});
+            const loc = res.headers.get("location")?.trim();
+            if (!loc) return false;
+            currentStreamUrl = new URL(loc, currentStreamUrl).toString();
+            res = null;
+            continue;
+          }
+          break;
+        }
+
+        if (!res) return false;
+
+        if (res.status === 416 && receivedBytes > 1024) {
+          await res.body?.cancel?.().catch(() => {});
+          if (expectedTotalBytes !== null && receivedBytes >= expectedTotalBytes) {
+            break;
+          }
+          receivedBytes = 0;
+          await fh.truncate(0);
+          continue;
+        }
+
+        if (!res.ok) {
+          const status = res.status;
+          await res.body?.cancel?.().catch(() => {});
+          const retriable = status === 408 || status === 429 || status >= 500;
+          emitDownloadLog(opts.onLog, "warn", "stream", `${label} HTTP ${status} on attempt ${attempt}/${maxAttempts}`);
+          if (retriable && attempt < maxAttempts) {
+            continue;
+          }
+          return false;
+        }
+
+        if (res.status === 206) {
+          const cr = parseContentRangeHeader(res.headers.get("content-range"));
+          if (cr?.total !== null && cr?.total !== undefined) {
+            expectedTotalBytes = cr.total;
+          }
+          if (cr && cr.start !== receivedBytes) {
+            receivedBytes = 0;
+            await fh.truncate(0);
+          }
+        } else {
+          // 200 OK (either initial attempt or server ignored Range)
+          if (receivedBytes > 0) {
+            receivedBytes = 0;
+            await fh.truncate(0);
+          }
+          const clHeader = res.headers.get("content-length");
+          if (clHeader) {
+            const cl = Number(clHeader);
+            if (Number.isFinite(cl) && cl > 0) {
+              expectedTotalBytes = cl;
+            }
+          }
+        }
+
+        if (expectedTotalBytes !== null && expectedTotalBytes > maxBytes) {
+          await res.body?.cancel?.().catch(() => {});
+          throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+        }
+
+        let attemptStalledOrFailed = false;
+        let stallTimer: ReturnType<typeof setTimeout> | null = null;
+        const armStallWatchdog = () => {
+          if (stallTimer) clearTimeout(stallTimer);
+          stallTimer = setTimeout(() => {
+            attemptAbortController.abort(new Error("STREAM_STALL_TIMEOUT"));
+          }, stallTimeoutMs);
+        };
+
+        try {
+          if (res.body && typeof res.body.getReader === "function") {
+            const reader = res.body.getReader();
+            try {
+              while (true) {
+                armStallWatchdog();
+                const { done, value } = await reader.read();
+                if (stallTimer) {
+                  clearTimeout(stallTimer);
+                  stallTimer = null;
+                }
+                if (done) break;
+                if (!value || value.byteLength === 0) continue;
+
+                const buf = Buffer.from(value);
+                if (receivedBytes + buf.byteLength > maxBytes) {
+                  await reader.cancel().catch(() => {});
+                  throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+                }
+                await fh.write(buf, 0, buf.byteLength, receivedBytes);
+                receivedBytes += buf.byteLength;
+
+                if (expectedTotalBytes && expectedTotalBytes > 0) {
+                  const pct = Math.min(100, Math.round((receivedBytes / expectedTotalBytes) * 100));
+                  if (pct - lastLoggedPct >= 25 || pct === 100) {
+                    lastLoggedPct = pct;
+                    emitDownloadLog(
+                      opts.onLog,
+                      "info",
+                      "stream",
+                      `${label} ${pct}% (${(receivedBytes / (1024 * 1024)).toFixed(1)} MB)...`,
+                    );
+                  }
+                }
+              }
+            } finally {
+              if (stallTimer) {
+                clearTimeout(stallTimer);
+                stallTimer = null;
+              }
+            }
+          } else {
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (receivedBytes + buf.byteLength > maxBytes) {
+              throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+            }
+            if (buf.byteLength > 0) {
+              await fh.write(buf, 0, buf.byteLength, receivedBytes);
+              receivedBytes += buf.byteLength;
+            }
+          }
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+          if (opts.signal?.aborted) throw err;
+          attemptStalledOrFailed = true;
+          const msg = err instanceof Error ? err.message : String(err);
+          emitDownloadLog(
+            opts.onLog,
+            "warn",
+            "stream",
+            `${label} interrupted at ${receivedBytes} bytes (${msg})`,
+          );
+        }
+
+        if (
+          !attemptStalledOrFailed &&
+          receivedBytes > 1024 &&
+          (expectedTotalBytes === null || receivedBytes >= expectedTotalBytes)
+        ) {
+          break;
+        }
+
+        if (attempt < maxAttempts) {
+          if (!attemptStalledOrFailed && expectedTotalBytes !== null && receivedBytes < expectedTotalBytes) {
+            emitDownloadLog(
+              opts.onLog,
+              "warn",
+              "stream",
+              `${label} truncated at ${receivedBytes}/${expectedTotalBytes} bytes — resuming with Range`,
+            );
+          }
+          continue;
+        }
+
+        if (attemptStalledOrFailed || receivedBytes <= 1024 || (expectedTotalBytes !== null && receivedBytes < expectedTotalBytes)) {
+          return false;
+        }
+      }
+    } finally {
+      await fh.close().catch(() => {});
+    }
+
+    const stat = await fs.stat(partPath).catch(() => null);
+    if (!stat || stat.size <= 1024) {
+      return false;
+    }
+
+    const head = Buffer.alloc(64);
+    const checkFh = await fs.open(partPath, "r");
+    let headBytes = 0;
+    try {
+      ({ bytesRead: headBytes } = await checkFh.read(head, 0, 64, 0));
+    } finally {
+      await checkFh.close();
+    }
+
+    const mediaKind = opts.includeVideo === false ? "AUDIO" : "VIDEO";
+    const detected = detectMediaFormat(head.subarray(0, headBytes), mediaKind);
+    if (!detected) {
+      emitDownloadLog(opts.onLog, "warn", "stream-verify", `${label} failed container header validation (missing ftyp/media magic bytes).`);
+      return false;
+    }
+
+    if (opts.probeImpl) {
+      const ok = await opts.probeImpl(partPath, opts.signal);
+      if (!ok) {
+        emitDownloadLog(opts.onLog, "warn", "stream-verify", `${label} failed ffprobe integrity check.`);
+        return false;
+      }
+    } else if (opts.verifyWithFfprobe) {
+      const ok = await verifyDownloadedStreamWithFfprobe(partPath, opts.includeVideo, opts.signal);
+      if (!ok) {
+        emitDownloadLog(opts.onLog, "warn", "stream-verify", `${label} failed ffprobe duration/stream check.`);
+        return false;
+      }
+    }
+
+    await fs.rename(partPath, opts.outAbsPath);
+    emitDownloadLog(
+      opts.onLog,
+      "ok",
+      "stream",
+      `${label} complete (${(stat.size / (1024 * 1024)).toFixed(2)} MB · ${detected})`,
+    );
+    return true;
+  } finally {
+    await fs.rm(partPath, { force: true }).catch(() => {});
+  }
+}
+
 export async function tryTikTokFallbackDownload(opts: {
   url: string;
   outAbsPath: string;
@@ -1262,10 +1855,14 @@ export async function tryTikTokFallbackDownload(opts: {
   proxyUrl?: string | null;
   fallbackApiUrl?: string | null;
   timeoutMs?: number;
+  stallTimeoutMs?: number;
   maxBytes?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   lookupImpl?: (hostname: string) => Promise<string[]>;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
+  verifyWithFfprobe?: boolean;
+  probeImpl?: (absPath: string, signal?: AbortSignal) => Promise<boolean>;
 }): Promise<boolean> {
   const rawApiBase = (
     opts.fallbackApiUrl ??
@@ -1276,13 +1873,14 @@ export async function tryTikTokFallbackDownload(opts: {
   const proxyUrl = opts.fetchImpl ? null : opts.proxyUrl ?? resolvePlatformProxyUrl(opts.url);
   const maxBytes = opts.maxBytes ?? MAX_TIKTOK_FALLBACK_BYTES;
   const apiTimeoutMs = Math.min(20_000, Math.max(1000, opts.timeoutMs ?? 15_000));
-  const streamTimeoutMs = Math.min(120_000, Math.max(2000, opts.timeoutMs ?? 45_000));
+  const streamTimeoutMs = Math.min(180_000, Math.max(2000, opts.timeoutMs ?? 60_000));
   const extraAllowedHosts: string[] = [];
 
   let candidateStreamUrl: string | null = null;
 
   if (rawApiBase && isSafeExternalHttpUrl(rawApiBase)) {
     try {
+      emitDownloadLog(opts.onLog, "info", "tiktok-fallback", "Querying TikTok fallback resolver...");
       await assertSafeResolvedHostname(rawApiBase, opts.lookupImpl, shouldCheckDns);
       extraAllowedHosts.push(new URL(rawApiBase).hostname.toLowerCase());
 
@@ -1299,6 +1897,8 @@ export async function tryTikTokFallbackDownload(opts: {
             Accept: "application/json",
             "Content-Type": "application/x-www-form-urlencoded",
             "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+            Referer: "https://www.tiktok.com/",
+            Origin: "https://www.tiktok.com",
           },
           body: `url=${encodeURIComponent(opts.url)}&hd=1`,
           signal: combinedSignal,
@@ -1333,6 +1933,7 @@ export async function tryTikTokFallbackDownload(opts: {
   // Fallback B: public TikTok page rehydration extraction
   if (!candidateStreamUrl) {
     try {
+      emitDownloadLog(opts.onLog, "info", "tiktok-fallback", "Extracting TikTok stream via HTML rehydration...");
       let pageUrl = opts.url;
       const cookieHeader = buildCookieHeaderFromText(opts.cookiesText);
       const pageAbort = AbortSignal.timeout(apiTimeoutMs);
@@ -1351,6 +1952,8 @@ export async function tryTikTokFallbackDownload(opts: {
               "User-Agent": DEFAULT_BROWSER_USER_AGENT,
               "Accept-Language": "en-US,en;q=0.9",
               Referer: "https://www.tiktok.com/",
+              Origin: "https://www.tiktok.com",
+              Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
               ...(cookieHeader ? { Cookie: cookieHeader } : {}),
             },
             signal: combinedSignal,
@@ -1391,94 +1994,265 @@ export async function tryTikTokFallbackDownload(opts: {
     throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe TikTok stream URL.");
   }
 
-  let currentStreamUrl = candidateStreamUrl;
-  const streamAbort = AbortSignal.timeout(streamTimeoutMs);
-  const combinedSignal = opts.signal
-    ? AbortSignal.any([opts.signal, streamAbort])
-    : streamAbort;
+  return downloadStreamWithRangeResume({
+    streamUrl: candidateStreamUrl,
+    outAbsPath: opts.outAbsPath,
+    headers: {
+      "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+      Referer: "https://www.tiktok.com/",
+      Origin: "https://www.tiktok.com",
+      Accept: "*/*",
+    },
+    includeVideo: opts.includeVideo,
+    maxBytes,
+    maxAttempts: 3,
+    stallTimeoutMs: opts.stallTimeoutMs ?? 15_000,
+    streamTimeoutMs,
+    label: "TikTok CDN stream",
+    validateStreamUrl: (u) => isAllowedTikTokStreamUrl(u, extraAllowedHosts),
+    unsafeMessage: "Blocked unsafe TikTok stream redirect.",
+    proxyUrl,
+    signal: opts.signal,
+    fetchImpl: opts.fetchImpl,
+    lookupImpl: opts.lookupImpl,
+    onLog: opts.onLog,
+    verifyWithFfprobe: opts.verifyWithFfprobe,
+    probeImpl: opts.probeImpl,
+  });
+}
 
-  for (let hop = 0; hop <= 3; hop += 1) {
-    await assertSafeResolvedHostname(currentStreamUrl, opts.lookupImpl, shouldCheckDns);
-    if (!isAllowedTikTokStreamUrl(currentStreamUrl, extraAllowedHosts)) {
-      throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe TikTok stream redirect.");
+export function isAllowedRedNoteStreamUrl(rawUrl: string): boolean {
+  if (!isSafeExternalHttpUrl(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "");
+    if (!host || isPrivateOrReservedHost(host)) return false;
+    return REDNOTE_STREAM_ALLOWED_ROOTS.some((root) => host === root || host.endsWith(`.${root}`));
+  } catch {
+    return false;
+  }
+}
+
+function normalizeExtractedMediaUrl(raw: string): string {
+  const unescaped = unescapeTikTokJsonUrl(raw);
+  if (unescaped.startsWith("//")) return `https:${unescaped}`;
+  if (unescaped.startsWith("http://")) return `https://${unescaped.slice("http://".length)}`;
+  return unescaped;
+}
+
+function findRedNoteStreamInState(node: unknown, depth = 0): {
+  streamUrl: string | null;
+  originVideoKey: string | null;
+} {
+  if (depth > 14 || !node || typeof node !== "object") {
+    return { streamUrl: null, originVideoKey: null };
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findRedNoteStreamInState(item, depth + 1);
+      if (found.streamUrl || found.originVideoKey) return found;
     }
+    return { streamUrl: null, originVideoKey: null };
+  }
+  const obj = node as Record<string, unknown>;
 
-    const res = await fetchWithOptionalProxy(
-      currentStreamUrl,
-      {
-        method: "GET",
-        redirect: "manual",
-        headers: {
-          "User-Agent": DEFAULT_BROWSER_USER_AGENT,
-          Referer: "https://www.tiktok.com/",
-        },
-        signal: combinedSignal,
-      },
-      { proxyUrl, fetchImpl: opts.fetchImpl },
-    );
-
-    if (REDIRECT_STATUS_CODES.has(res.status)) {
-      await res.body?.cancel?.().catch(() => {});
-      const loc = res.headers.get("location")?.trim();
-      if (!loc) return false;
-      currentStreamUrl = new URL(loc, currentStreamUrl).toString();
-      continue;
-    }
-
-    if (!res.ok) {
-      await res.body?.cancel?.().catch(() => {});
-      return false;
-    }
-
-    const contentLengthHeader = res.headers.get("content-length");
-    if (contentLengthHeader) {
-      const expectedLen = Number(contentLengthHeader);
-      if (Number.isFinite(expectedLen) && expectedLen > maxBytes) {
-        await res.body?.cancel?.().catch(() => {});
-        throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
-      }
-    }
-
-    let finalBuf: Buffer;
-    if (res.body && typeof res.body.getReader === "function") {
-      const reader = res.body.getReader();
-      const chunks: Buffer[] = [];
-      let totalBytes = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+  // Check video.media.stream.h264 / h265
+  const h264 = obj.h264;
+  if (Array.isArray(h264)) {
+    for (const entry of h264) {
+      if (entry && typeof entry === "object") {
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.masterUrl === "string" && rec.masterUrl.trim()) {
+          return { streamUrl: normalizeExtractedMediaUrl(rec.masterUrl), originVideoKey: null };
         }
-        chunks.push(Buffer.from(value));
-      }
-      finalBuf = Buffer.concat(chunks);
-    } else {
-      finalBuf = Buffer.from(await res.arrayBuffer());
-      if (finalBuf.byteLength > maxBytes) {
-        throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Fallback video stream exceeds size limit.");
+        if (Array.isArray(rec.backupUrls) && typeof rec.backupUrls[0] === "string") {
+          return { streamUrl: normalizeExtractedMediaUrl(rec.backupUrls[0]), originVideoKey: null };
+        }
       }
     }
-
-    if (finalBuf.byteLength <= 1024) {
-      return false;
-    }
-
-    const mediaKind = opts.includeVideo === false ? "AUDIO" : "VIDEO";
-    const detected = detectMediaFormat(finalBuf.subarray(0, 64), mediaKind);
-    if (!detected) {
-      return false;
-    }
-
-    await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
-    await fs.writeFile(opts.outAbsPath, finalBuf);
-    return true;
   }
 
-  return false;
+  if (typeof obj.originVideoKey === "string" && obj.originVideoKey.trim()) {
+    const cleanKey = unescapeTikTokJsonUrl(obj.originVideoKey).replace(/^\/+/, "");
+    return {
+      streamUrl: `https://sns-video-bd.xhscdn.com/${cleanKey}`,
+      originVideoKey: cleanKey,
+    };
+  }
+
+  for (const val of Object.values(obj)) {
+    const found = findRedNoteStreamInState(val, depth + 1);
+    if (found.streamUrl || found.originVideoKey) return found;
+  }
+  return { streamUrl: null, originVideoKey: null };
+}
+
+export function extractRedNoteStreamFromHtml(html: string): {
+  streamUrl: string | null;
+  originVideoKey: string | null;
+} {
+  const stateMatch =
+    /window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/i.exec(html);
+
+  const payload = stateMatch?.[1] ?? html;
+  if (stateMatch?.[1]) {
+    try {
+      const sanitizedJson = stateMatch[1].replace(/:\s*undefined\b/g, ": null");
+      const parsed = JSON.parse(sanitizedJson) as unknown;
+      const fromJson = findRedNoteStreamInState(parsed);
+      if (fromJson.streamUrl) return fromJson;
+    } catch {
+      // fall through to regex extraction
+    }
+  }
+
+  const masterMatch = /"masterUrl"\s*:\s*"(https?:(?:\\?\/\\?\/|\\u002[fF]\\u002[fF]|\/\/)[^"]+)"/i.exec(
+    payload,
+  );
+  if (masterMatch?.[1]) {
+    return {
+      streamUrl: normalizeExtractedMediaUrl(masterMatch[1]),
+      originVideoKey: null,
+    };
+  }
+
+  const keyMatch = /"originVideoKey"\s*:\s*"([^"]+)"/i.exec(payload);
+  if (keyMatch?.[1]) {
+    const cleanKey = unescapeTikTokJsonUrl(keyMatch[1]).replace(/^\/+/, "");
+    return {
+      streamUrl: `https://sns-video-bd.xhscdn.com/${cleanKey}`,
+      originVideoKey: cleanKey,
+    };
+  }
+
+  return { streamUrl: null, originVideoKey: null };
+}
+
+export async function tryRedNoteFallbackDownload(opts: {
+  url: string;
+  outAbsPath: string;
+  includeVideo?: boolean;
+  cookiesText?: string | null;
+  proxyUrl?: string | null;
+  timeoutMs?: number;
+  stallTimeoutMs?: number;
+  maxBytes?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  lookupImpl?: (hostname: string) => Promise<string[]>;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
+  verifyWithFfprobe?: boolean;
+  probeImpl?: (absPath: string, signal?: AbortSignal) => Promise<boolean>;
+}): Promise<boolean> {
+  const shouldCheckDns = !opts.fetchImpl || Boolean(opts.lookupImpl);
+  const proxyUrl = opts.fetchImpl ? null : opts.proxyUrl ?? resolvePlatformProxyUrl(opts.url);
+  const maxBytes = opts.maxBytes ?? MAX_TIKTOK_FALLBACK_BYTES;
+  const pageTimeoutMs = Math.min(20_000, Math.max(1000, opts.timeoutMs ?? 15_000));
+  const streamTimeoutMs = Math.min(180_000, Math.max(2000, opts.timeoutMs ?? 60_000));
+  const cookieHeader = buildCookieHeaderFromText(opts.cookiesText);
+
+  emitDownloadLog(
+    opts.onLog,
+    "info",
+    "rednote-fallback",
+    "Fetching RedNote HTML to rehydrate window.__INITIAL_STATE__...",
+  );
+
+  let candidateStreamUrl: string | null = null;
+  try {
+    let pageUrl = opts.url;
+    const pageAbort = AbortSignal.timeout(pageTimeoutMs);
+    const combinedSignal = opts.signal
+      ? AbortSignal.any([opts.signal, pageAbort])
+      : pageAbort;
+
+    for (let hop = 0; hop <= 4; hop += 1) {
+      await assertSafeResolvedHostname(pageUrl, opts.lookupImpl, shouldCheckDns);
+      const pageRes = await fetchWithOptionalProxy(
+        pageUrl,
+        {
+          method: "GET",
+          redirect: "manual",
+          headers: {
+            "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+            Referer: "https://www.xiaohongshu.com/",
+            Origin: "https://www.xiaohongshu.com",
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+            ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          },
+          signal: combinedSignal,
+        },
+        { proxyUrl, fetchImpl: opts.fetchImpl },
+      );
+
+      if (REDIRECT_STATUS_CODES.has(pageRes.status)) {
+        await pageRes.body?.cancel?.().catch(() => {});
+        const loc = pageRes.headers.get("location")?.trim();
+        if (!loc) break;
+        const nextUrl = new URL(loc, pageUrl).toString();
+        await assertSafeResolvedHostname(nextUrl, opts.lookupImpl, shouldCheckDns);
+        if (!isAllowedSourceUrl(nextUrl)) break;
+        pageUrl = nextUrl;
+        continue;
+      }
+
+      if (pageRes.ok) {
+        const html = (await pageRes.text()).slice(0, 2_000_000);
+        const extracted = extractRedNoteStreamFromHtml(html);
+        if (extracted.streamUrl) {
+          candidateStreamUrl = extracted.streamUrl;
+          emitDownloadLog(
+            opts.onLog,
+            "ok",
+            "rednote-fallback",
+            extracted.originVideoKey
+              ? `Extracted RedNote originVideoKey -> ${new URL(candidateStreamUrl).hostname}`
+              : `Extracted RedNote h264 stream -> ${new URL(candidateStreamUrl).hostname}`,
+          );
+        }
+      }
+      break;
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (opts.signal?.aborted) throw err;
+  }
+
+  if (!candidateStreamUrl) {
+    emitDownloadLog(opts.onLog, "warn", "rednote-fallback", "No MP4 stream found in RedNote HTML __INITIAL_STATE__.");
+    return false;
+  }
+
+  if (!isAllowedRedNoteStreamUrl(candidateStreamUrl)) {
+    throw new ApiError("LINK_UNREACHABLE", "Blocked unsafe RedNote stream URL.");
+  }
+
+  return downloadStreamWithRangeResume({
+    streamUrl: candidateStreamUrl,
+    outAbsPath: opts.outAbsPath,
+    headers: {
+      "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+      Referer: "https://www.xiaohongshu.com/",
+      Origin: "https://www.xiaohongshu.com",
+      Accept: "*/*",
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    },
+    includeVideo: opts.includeVideo,
+    maxBytes,
+    maxAttempts: 3,
+    stallTimeoutMs: opts.stallTimeoutMs ?? 15_000,
+    streamTimeoutMs,
+    label: "RedNote CDN stream",
+    validateStreamUrl: isAllowedRedNoteStreamUrl,
+    unsafeMessage: "Blocked unsafe RedNote stream redirect.",
+    proxyUrl,
+    signal: opts.signal,
+    fetchImpl: opts.fetchImpl,
+    lookupImpl: opts.lookupImpl,
+    onLog: opts.onLog,
+    verifyWithFfprobe: opts.verifyWithFfprobe,
+    probeImpl: opts.probeImpl,
+  });
 }
 
 export const defaultMediaTools: MediaTools = {
@@ -1598,8 +2372,10 @@ export const defaultMediaTools: MediaTools = {
     dbCookiesText,
     aiMock,
     signal,
+    onLog,
   }) {
     if (!isAllowedSourceUrl(url)) {
+      emitDownloadLog(onLog, "error", "validate", "Rejected disallowed source URL.");
       throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
     }
 
@@ -1607,11 +2383,13 @@ export const defaultMediaTools: MediaTools = {
 
     if (aiMock) {
       if (/ip-blocked|blocked\.test|forbidden/i.test(url)) {
+        emitDownloadLog(onLog, "error", "mock", "Simulated server IP block for test URL.");
         throw new ApiError(
           "LINK_IP_BLOCKED",
           "This site blocks our server from downloading it. Please upload the file.",
         );
       }
+      emitDownloadLog(onLog, "ok", "mock", "Mock mode: generated silent WAV preview stub (60s).");
       const stub = buildSilentWavStub(60);
       await fs.writeFile(outAbsPath, stub);
       return { durationSeconds: 60, hasAudio: true, hasVideo: Boolean(includeVideo), format: "wav" };
@@ -1627,6 +2405,15 @@ export const defaultMediaTools: MediaTools = {
         requestCookiesText: cookiesText,
         dbCookiesText,
       });
+
+      emitDownloadLog(
+        onLog,
+        "info",
+        "cookies",
+        resolvedCookies.source === "none"
+          ? "No platform cookies configured (cookieless mode)."
+          : `Cookie source active: ${resolvedCookies.source}.`,
+      );
 
       if (resolvedCookies.cookiesText) {
         tempCookieFile = path.join(
@@ -1649,9 +2436,15 @@ export const defaultMediaTools: MediaTools = {
         proxyUrl,
         aiMock,
         signal,
+        onLog,
       });
 
       const effectiveProxyUrl = resolvePlatformProxyUrl(effectiveUrl) ?? proxyUrl;
+      if (effectiveProxyUrl) {
+        emitDownloadLog(onLog, "info", "proxy", `Using configured platform proxy (${sanitizeDiagnosticText(effectiveProxyUrl)}).`);
+      }
+
+      const platform = detectLinkPlatform(effectiveUrl);
 
       const ytResult = await executeYtDlpWithCookieFallback({
         url: effectiveUrl,
@@ -1660,13 +2453,14 @@ export const defaultMediaTools: MediaTools = {
         cookiesPath: resolvedCookiesPath,
         proxy: effectiveProxyUrl,
         signal,
+        onLog,
       });
       stderrParts.push(...ytResult.stderrParts);
       const lastErr: unknown = ytResult.lastErr;
       let downloaded = ytResult.downloaded;
 
-      // TikTok datacenter-IP bypass fallback (tikwm / configurable TIKTOK_FALLBACK_API_URL / mobile page rehydration)
-      if (!downloaded && detectLinkPlatform(effectiveUrl) === "TikTok") {
+      // TikTok datacenter-IP bypass fallback (tikwm / configurable TIKTOK_FALLBACK_API_URL / mobile page rehydration + Range resume)
+      if (!downloaded && platform === "TikTok") {
         downloaded = await tryTikTokFallbackDownload({
           url: effectiveUrl,
           outAbsPath,
@@ -1674,17 +2468,37 @@ export const defaultMediaTools: MediaTools = {
           cookiesText: resolvedCookies.cookiesText,
           proxyUrl: effectiveProxyUrl,
           signal,
+          onLog,
+          verifyWithFfprobe: true,
         }).catch((err) => {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
           return false;
         });
       }
 
-      // Optional Cobalt API fallback when datacenter IP is bot-checked by YouTube/TikTok/FB
+      // RedNote (Xiaohongshu) server-side HTML/JSON __INITIAL_STATE__ rehydration fallback
+      if (!downloaded && platform === "RedNote") {
+        downloaded = await tryRedNoteFallbackDownload({
+          url: effectiveUrl,
+          outAbsPath,
+          includeVideo,
+          cookiesText: resolvedCookies.cookiesText,
+          proxyUrl: effectiveProxyUrl,
+          signal,
+          onLog,
+          verifyWithFfprobe: true,
+        }).catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          return false;
+        });
+      }
+
+      // Step 5 optional Cobalt API fallback when datacenter IP is bot-checked by YouTube/TikTok/FB
       if (!downloaded && process.env.COBALT_API_URL?.trim()) {
         try {
           const cobaltBase = process.env.COBALT_API_URL.trim().replace(/\/$/, "");
           if (isSafeExternalHttpUrl(cobaltBase)) {
+            emitDownloadLog(onLog, "info", "cobalt", `Trying Cobalt API fallback (${new URL(cobaltBase).hostname})...`);
             await assertSafeResolvedHostname(cobaltBase);
             const cRes = await fetch(cobaltBase, {
               method: "POST",
@@ -1702,20 +2516,33 @@ export const defaultMediaTools: MediaTools = {
             if (cRes.ok) {
               const cData = (await cRes.json()) as { status?: string; url?: string };
               if (cData.url && isSafeExternalHttpUrl(cData.url)) {
-                await assertSafeResolvedHostname(cData.url);
-                const dl = await fetch(cData.url, { signal });
-                if (dl.ok && dl.body) {
-                  const buf = Buffer.from(await dl.arrayBuffer());
-                  if (buf.byteLength > 1024 && buf.byteLength <= MAX_TIKTOK_FALLBACK_BYTES) {
-                    await fs.writeFile(outAbsPath, buf);
-                    downloaded = true;
-                  }
-                }
+                downloaded = await downloadStreamWithRangeResume({
+                  streamUrl: cData.url,
+                  outAbsPath,
+                  headers: {
+                    "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+                    Accept: "*/*",
+                  },
+                  includeVideo,
+                  maxBytes: MAX_TIKTOK_FALLBACK_BYTES,
+                  maxAttempts: 3,
+                  label: "Cobalt stream",
+                  validateStreamUrl: isSafeExternalHttpUrl,
+                  signal,
+                  onLog,
+                  verifyWithFfprobe: true,
+                });
               }
             }
           }
-        } catch {
-          // fall through to lastErr handling
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          emitDownloadLog(
+            onLog,
+            "warn",
+            "cobalt",
+            `Cobalt fallback failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
       }
 
@@ -1735,15 +2562,26 @@ export const defaultMediaTools: MediaTools = {
         }
       }
 
-      return await defaultMediaTools.probe({
+      emitDownloadLog(onLog, "info", "probe", "Verifying downloaded container, audio track, and duration via ffprobe...");
+      const probeResult = await defaultMediaTools.probe({
         absPath: outAbsPath,
         sourceKind: includeVideo ? "VIDEO" : "AUDIO",
         maxLenMin,
         aiMock,
         signal,
       });
+      emitDownloadLog(
+        onLog,
+        "ok",
+        "probe",
+        `Verified media ready: ${Math.round(probeResult.durationSeconds)}s (${probeResult.format}).`,
+      );
+      return probeResult;
     } catch (err) {
-      if (err instanceof ApiError) throw err;
+      if (err instanceof ApiError) {
+        emitDownloadLog(onLog, "error", "error", err.message);
+        throw err;
+      }
       if (err instanceof DOMException && err.name === "AbortError") throw err;
 
       const combinedStderr = [
@@ -1765,12 +2603,15 @@ export const defaultMediaTools: MediaTools = {
         return { durationSeconds: 60, hasAudio: true, hasVideo: Boolean(includeVideo), format: "wav" };
       }
 
-      throw classifyLinkDownloadError({
+      const classified = classifyLinkDownloadError({
         url: effectiveUrl,
         stderr: combinedStderr,
         hasCookies: Boolean(resolvedCookiesPath),
         isEnoentErr: isEnoent(err),
       });
+      const reason = String((classified.details as { reason?: string } | undefined)?.reason ?? "UNKNOWN");
+      emitDownloadLog(onLog, "error", "error", `[${reason}] ${classified.message}`);
+      throw classified;
     } finally {
       if (tempCookieFile) {
         await fs.rm(tempCookieFile, { force: true }).catch(() => {});
@@ -2139,14 +2980,18 @@ export async function probeLinkMeta(opts: {
   url: string;
   cookiesText?: string | null;
   aiMock?: boolean;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
 }): Promise<LinkMeta> {
   const effectiveUrl = await resolveShortMediaUrl(opts.url, {
     cookiesText: opts.cookiesText,
     aiMock: opts.aiMock,
+    onLog: opts.onLog,
   }).catch(() => opts.url);
   const platform = detectLinkPlatform(effectiveUrl);
+  emitDownloadLog(opts.onLog, "info", "inspect", `Probing ${platform} link metadata...`);
 
   if (opts.aiMock) {
+    emitDownloadLog(opts.onLog, "ok", "inspect", `Detected ${platform} Video (mock metadata).`);
     return {
       platform,
       title: `${platform} Video`,
@@ -2163,9 +3008,11 @@ export async function probeLinkMeta(opts: {
       );
       if (res.ok) {
         const json = (await res.json()) as { title?: string };
+        const title = typeof json.title === "string" && json.title.trim() ? json.title.trim() : null;
+        if (title) emitDownloadLog(opts.onLog, "ok", "inspect", `Resolved YouTube title: ${title}`);
         return {
           platform,
-          title: typeof json.title === "string" && json.title.trim() ? json.title.trim() : null,
+          title,
           durationSeconds: null,
         };
       }
@@ -2176,9 +3023,11 @@ export async function probeLinkMeta(opts: {
       );
       if (res.ok) {
         const json = (await res.json()) as { title?: string };
+        const title = typeof json.title === "string" && json.title.trim() ? json.title.trim() : null;
+        if (title) emitDownloadLog(opts.onLog, "ok", "inspect", `Resolved TikTok title: ${title}`);
         return {
           platform,
-          title: typeof json.title === "string" && json.title.trim() ? json.title.trim() : null,
+          title,
           durationSeconds: null,
         };
       }
@@ -2188,6 +3037,7 @@ export async function probeLinkMeta(opts: {
       const res = await fetch(effectiveUrl, {
         headers: {
           ...(linkHeaders.referer ? { Referer: linkHeaders.referer } : {}),
+          ...(linkHeaders.origin ? { Origin: linkHeaders.origin } : {}),
           ...(linkHeaders.userAgent ? { "User-Agent": linkHeaders.userAgent } : {}),
           ...(cookieHeader ? { Cookie: cookieHeader } : {}),
         },
@@ -2200,6 +3050,7 @@ export async function probeLinkMeta(opts: {
           html.match(/<title>([^<]+)<\/title>/i);
         const title = ogMatch?.[1]?.replace(/_哔哩哔哩.*|_bilibili.*|\s*-\s*小红书/i, "").trim();
         if (title) {
+          emitDownloadLog(opts.onLog, "ok", "inspect", `Resolved ${platform} title: ${title}`);
           return { platform, title, durationSeconds: null };
         }
       }

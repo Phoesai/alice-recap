@@ -532,3 +532,60 @@ export function splitCookiesByPlatform(
   const normalized = normalizeCookiePayloadForPlatform(rawCookies, detected);
   return normalized ? { [detected]: normalized } : {};
 }
+
+export type LinkDownloadLogLevel = "info" | "warn" | "error" | "ok";
+
+export type LinkDownloadLogEntry = {
+  ts: string;
+  level: LinkDownloadLogLevel;
+  step: string;
+  detail: string;
+};
+
+const SENSITIVE_COOKIE_NAME_RE =
+  /\b(SESSDATA|SAPISID|SID|HSID|SSID|APISID|PSID|LOGIN_INFO|VISITOR_INFO1_LIVE|sessionid|sessionid_ss|sid_tt|uid_tt|ttwid|tt_webid|tt_webid_v2|tt_csrf_token|a1|web_session|bili_jct|DedeUserID|buvid3|b_nut|xsecappid|__Secure-[A-Za-z0-9_-]+|__Host-[A-Za-z0-9_-]+)=([^\s;&"',\r\n]+)/gi;
+
+export function sanitizeDiagnosticText(raw: string, maxLength = 600): string {
+  if (!raw) return "";
+  let out = raw;
+  // Redact proxy credentials: http(s)://user:pass@host or socks5h://user:pass@host
+  out = out.replace(
+    /\b((?:https?|socks\d*h?):\/\/)([^:@/\s]+):([^@/\s]+)@/gi,
+    "$1[REDACTED]@ ",
+  );
+  // Fix accidental trailing space introduced before host if present
+  out = out.replace(/\[REDACTED\]@ /g, "[REDACTED]@");
+  // Redact explicit Cookie header values
+  out = out.replace(/(Cookie\s*:\s*)[^\r\n]+/gi, "$1[REDACTED]");
+  // Redact Bearer / Authorization credentials
+  out = out.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]");
+  // Redact individual sensitive session cookie pairs
+  out = out.replace(SENSITIVE_COOKIE_NAME_RE, "$1=[REDACTED]");
+  // Redact temporary Netscape cookie file paths
+  out = out.replace(/(--cookies(?:=|\s+))(?:"[^"]+"|'[^']+'|\S+)/gi, "$1[cookies-file]");
+  out = out.replace(/(?:\/tmp|[A-Za-z]:\\[^\s]*)[\\/][^\s]*cookies[^\s]*\.txt/gi, "[cookies-file]");
+  // Redact Netscape tab-delimited cookie value lines (7 fields ending with name\tvalue)
+  out = out.replace(
+    /(^|\n)([^\t\n]+\t(?:TRUE|FALSE)\t[^\t\n]+\t(?:TRUE|FALSE)\t\d+\t[^\t\n]+\t)([^\n]+)/g,
+    "$1$2[REDACTED]",
+  );
+  // Redact --proxy URL credentials if passed bare in CLI output
+  out = out.replace(/(--proxy(?:=|\s+))((?:https?|socks\d*h?):\/\/[^\s]+)/gi, (_m, pfx, urlStr) => {
+    try {
+      const parsed = new URL(urlStr);
+      if (parsed.username || parsed.password) {
+        parsed.username = "REDACTED";
+        parsed.password = "REDACTED";
+      }
+      return `${pfx}${parsed.toString()}`;
+    } catch {
+      return `${pfx}[proxy-redacted]`;
+    }
+  });
+  out = out.replace(/\r?\n+/g, " ").replace(/\s{2,}/g, " ").trim();
+  if (out.length > maxLength) {
+    out = `${out.slice(0, maxLength - 3)}...`;
+  }
+  return out;
+}
+
