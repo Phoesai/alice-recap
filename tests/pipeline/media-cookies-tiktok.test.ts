@@ -13,6 +13,7 @@ import {
 } from "@alice/core/upload";
 import {
   buildYtDlpAttempts,
+  buildYtDlpExecEnv,
   classifyLinkDownloadError,
   classifyLinkErrorReason,
   decodeEnvCookiesB64,
@@ -20,12 +21,19 @@ import {
   getEnvCookiesSummary,
   isAllowedRedNoteStreamUrl,
   isAllowedTikTokStreamUrl,
+  isRemoteComponentsFailure,
+  isRestrictedYouTubeClient,
+  replaceYtDlpFormatSelector,
   resolveEffectiveMediaCookies,
   resolvePlatformEnvCookies,
   resolvePlatformProxyUrl,
+  resolveYtDlpBinary,
   shouldRetryCookielessPublic,
+  stripRemoteComponentsArgs,
   tryRedNoteFallbackDownload,
   tryTikTokFallbackDownload,
+  YOUTUBE_RELAXED_FORMAT_SELECTOR,
+  YOUTUBE_VIDEO_FORMAT_CASCADE,
 } from "@alice/pipeline";
 
 function fakeMp4Buffer(size = 2048): Buffer {
@@ -665,5 +673,271 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
     expect(serialized).not.toContain("topsecret99");
     expect(serialized).not.toContain("raw_sess_token");
     expect(serialized).not.toContain("alice-yt-cookies-secret123.txt");
+  });
+
+  it("passes --js-runtimes node, --remote-components ejs:github, and flexible 720p cascade on all YouTube attempts", () => {
+    const attempts = buildYtDlpAttempts({
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      outAbsPath: "/tmp/yt-cascade-test.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/yt-cookies.txt",
+    });
+
+    expect(attempts).toHaveLength(4);
+    for (const args of attempts) {
+      const jsIdx = args.indexOf("--js-runtimes");
+      expect(jsIdx).toBeGreaterThan(-1);
+      expect(args[jsIdx + 1]).toBe("node");
+
+      const rcIdx = args.indexOf("--remote-components");
+      expect(rcIdx).toBeGreaterThan(-1);
+      expect(args[rcIdx + 1]).toBe("ejs:github");
+
+      const fmtIdx = args.indexOf("-f");
+      expect(fmtIdx).toBeGreaterThan(-1);
+      expect(args[fmtIdx + 1]).toBe(YOUTUBE_VIDEO_FORMAT_CASCADE);
+      expect(args[fmtIdx + 1]).not.toContain("[ext=mp4]");
+
+      const mergeIdx = args.indexOf("--merge-output-format");
+      expect(mergeIdx).toBeGreaterThan(-1);
+      expect(args[mergeIdx + 1]).toBe("mp4");
+    }
+
+    const noRemote = buildYtDlpAttempts({
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      outAbsPath: "/tmp/yt-no-remote.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/yt-cookies.txt",
+      remoteComponents: false,
+    });
+    for (const args of noRemote) {
+      expect(args).toContain("--js-runtimes");
+      expect(args).not.toContain("--remote-components");
+    }
+
+    expect(isRestrictedYouTubeClient(attempts[0]!)).toBe(true); // tv_embedded
+    expect(isRestrictedYouTubeClient(attempts[1]!)).toBe(false); // ios,android_vr
+    expect(isRestrictedYouTubeClient(attempts[2]!)).toBe(true); // mweb,tv_embedded
+    expect(isRestrictedYouTubeClient(attempts[3]!)).toBe(false); // web
+
+    expect(stripRemoteComponentsArgs(attempts[0]!)?.includes("--remote-components")).toBe(false);
+    expect(replaceYtDlpFormatSelector(attempts[0]!, YOUTUBE_RELAXED_FORMAT_SELECTOR)).toContain(
+      YOUTUBE_RELAXED_FORMAT_SELECTOR,
+    );
+  });
+
+  it("falls back cleanly when --remote-components ejs:github fails offline or on older yt-dlp", async () => {
+    expect(isRemoteComponentsFailure("yt-dlp: error: no such option: --remote-components")).toBe(
+      true,
+    );
+    expect(
+      isRemoteComponentsFailure("WARNING: [youtube] Failed to download remote component ejs:github: timed out"),
+    ).toBe(true);
+    expect(isRemoteComponentsFailure("ERROR: Sign in to confirm you're not a bot")).toBe(false);
+
+    const calls: string[][] = [];
+    const logs: LinkDownloadLogEntry[] = [];
+    const result = await executeYtDlpWithCookieFallback({
+      url: "https://www.youtube.com/watch?v=offlineEjs1",
+      outAbsPath: "/tmp/yt-offline-ejs.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/yt-cookies.txt",
+      onLog: (entry) => logs.push(entry),
+      execImpl: async (_file, args) => {
+        calls.push(args);
+        if (args.includes("--remote-components")) {
+          const err = new Error("remote failed") as Error & { stderr?: string };
+          err.stderr =
+            "ERROR: [youtube] Failed to download remote component ejs:github (github.com timed out)";
+          throw err;
+        }
+        // Fail tv_embedded even without remote components, succeed on ios,android_vr
+        const ea = args[args.indexOf("--extractor-args") + 1] ?? "";
+        if (ea.includes("tv_embedded")) {
+          const err = new Error("po token") as Error & { stderr?: string };
+          err.stderr = "WARNING: [youtube] GVS PO Token required";
+          throw err;
+        }
+      },
+    });
+
+    expect(result.downloaded).toBe(true);
+    // Call 1: tv_embedded with --remote-components -> fails
+    // Call 2: tv_embedded without --remote-components -> fails PO token
+    // Call 3: ios,android_vr already omits --remote-components cleanly -> succeeds
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toContain("--remote-components");
+    expect(calls[1]).not.toContain("--remote-components");
+    expect(calls[1]).toContain("--js-runtimes");
+    expect(calls[2]).not.toContain("--remote-components");
+    expect(calls[2]).toContain("youtube:player_client=ios,android_vr");
+    expect(logs.some((l) => l.detail.includes("without --remote-components"))).toBe(true);
+  });
+
+  it("retries same cookie/client tier with -f 'bv*+ba/b' on Requested format is not available for tv_embedded and mweb", async () => {
+    // Case A: cookieless tv_embedded hits Requested format is not available -> immediate same-tier retry with -f bv*+ba/b
+    const tvCalls: string[][] = [];
+    const tvRes = await executeYtDlpWithCookieFallback({
+      url: "https://www.youtube.com/watch?v=tvFormat1",
+      outAbsPath: "/tmp/yt-tv-format.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/yt-cookies.txt",
+      execImpl: async (_file, args) => {
+        tvCalls.push(args);
+        const fmt = args[args.indexOf("-f") + 1];
+        if (fmt !== YOUTUBE_RELAXED_FORMAT_SELECTOR) {
+          const err = new Error("Requested format is not available") as Error & { stderr?: string };
+          err.stderr = "ERROR: [youtube] tvFormat1: Requested format is not available.";
+          throw err;
+        }
+      },
+    });
+
+    expect(tvRes.downloaded).toBe(true);
+    expect(tvCalls).toHaveLength(2);
+    expect(tvCalls[0]).toContain("youtube:player_client=tv_embedded");
+    expect(tvCalls[0]![tvCalls[0]!.indexOf("-f") + 1]).toBe(YOUTUBE_VIDEO_FORMAT_CASCADE);
+    expect(tvCalls[1]).toContain("youtube:player_client=tv_embedded");
+    expect(tvCalls[1]).not.toContain("--cookies");
+    expect(tvCalls[1]![tvCalls[1]!.indexOf("-f") + 1]).toBe(YOUTUBE_RELAXED_FORMAT_SELECTOR);
+
+    // Case B: tv_embedded & ios,android_vr fail with PO_TOKEN_REQUIRED -> mweb,tv_embedded (with cookies)
+    // hits Requested format is not available -> retries mweb,tv_embedded (same cookies) with -f bv*+ba/b before web
+    const mwebCalls: string[][] = [];
+    const mwebLogs: LinkDownloadLogEntry[] = [];
+    const mwebRes = await executeYtDlpWithCookieFallback({
+      url: "https://www.youtube.com/watch?v=mwebFormat2",
+      outAbsPath: "/tmp/yt-mweb-format.mp4",
+      includeVideo: true,
+      cookiesPath: "/tmp/yt-cookies.txt",
+      onLog: (entry) => mwebLogs.push(entry),
+      execImpl: async (_file, args) => {
+        mwebCalls.push(args);
+        const ea = args[args.indexOf("--extractor-args") + 1] ?? "";
+        const fmt = args[args.indexOf("-f") + 1];
+        if (!args.includes("--cookies")) {
+          const err = new Error("po token") as Error & { stderr?: string };
+          err.stderr = "WARNING: [youtube] GVS PO Token required";
+          throw err;
+        }
+        if (ea.includes("mweb,tv_embedded") && fmt !== YOUTUBE_RELAXED_FORMAT_SELECTOR) {
+          const err = new Error("format unavailable") as Error & { stderr?: string };
+          err.stderr =
+            "ERROR: [youtube] mwebFormat2: Requested format is not available. Use --list-formats";
+          throw err;
+        }
+      },
+    });
+
+    expect(mwebRes.downloaded).toBe(true);
+    expect(mwebCalls).toHaveLength(4);
+    expect(mwebCalls[0]).toContain("youtube:player_client=tv_embedded");
+    expect(mwebCalls[1]).toContain("youtube:player_client=ios,android_vr");
+    expect(mwebCalls[2]).toContain("youtube:player_client=mweb,tv_embedded");
+    expect(mwebCalls[2]).toContain("--cookies");
+    expect(mwebCalls[2]![mwebCalls[2]!.indexOf("-f") + 1]).toBe(YOUTUBE_VIDEO_FORMAT_CASCADE);
+    expect(mwebCalls[3]).toContain("youtube:player_client=mweb,tv_embedded");
+    expect(mwebCalls[3]).toContain("--cookies");
+    expect(mwebCalls[3]![mwebCalls[3]!.indexOf("-f") + 1]).toBe(YOUTUBE_RELAXED_FORMAT_SELECTOR);
+    expect(mwebLogs.some((l) => l.detail.includes('with -f "bv*+ba/b"'))).toBe(true);
+  });
+
+  it("resolves local ./bin/yt-dlp or ~/.local/bin/yt-dlp and prepends bin + node dirs to PATH", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "alice-ytdlp-bin-"));
+    tempDirs.push(tmpRoot);
+    const localBinDir = path.join(tmpRoot, "bin");
+    const homeBinDir = path.join(tmpRoot, "home", ".local", "bin");
+    await fs.mkdir(localBinDir, { recursive: true });
+    await fs.mkdir(homeBinDir, { recursive: true });
+
+    const binName = process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp";
+    const repoYtDlp = path.join(localBinDir, binName);
+    const homeYtDlp = path.join(homeBinDir, binName);
+    await fs.writeFile(homeYtDlp, "home-bin", "utf8");
+
+    expect(resolveYtDlpBinary({}, tmpRoot, path.join(tmpRoot, "home"))).toBe(homeYtDlp);
+
+    await fs.writeFile(repoYtDlp, "repo-bin", "utf8");
+    expect(resolveYtDlpBinary({}, tmpRoot, path.join(tmpRoot, "home"))).toBe(repoYtDlp);
+
+    const execEnv = buildYtDlpExecEnv({ PATH: "/usr/bin:/bin" }, tmpRoot, path.join(tmpRoot, "home"));
+    const pathParts = (execEnv.PATH ?? "").split(path.delimiter);
+    expect(pathParts[0]).toBe(localBinDir);
+    expect(pathParts).toContain(homeBinDir);
+    expect(pathParts).toContain(path.dirname(process.execPath));
+  });
+
+  it("render-build.mjs installs standalone yt-dlp into ./bin/yt-dlp, prepends PATH, and keeps existing binary offline", async () => {
+    const {
+      installOrUpdateYtDlp,
+      prependPathDirs,
+      resolveYtDlpAssetName,
+    } = await import("../../scripts/render-build.mjs");
+
+    expect(resolveYtDlpAssetName("linux", "x64")).toBe("yt-dlp_linux");
+    expect(resolveYtDlpAssetName("linux", "arm64")).toBe("yt-dlp_linux_aarch64");
+    expect(resolveYtDlpAssetName("darwin", "arm64")).toBe("yt-dlp_macos");
+    expect(resolveYtDlpAssetName("win32", "x64")).toBe("yt-dlp.exe");
+
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "alice-render-build-"));
+    tempDirs.push(tmpRoot);
+    const fakeHome = path.join(tmpRoot, "home");
+    await fs.mkdir(fakeHome, { recursive: true });
+
+    const envMap: Record<string, string | undefined> = { PATH: "/usr/bin:/bin" };
+    prependPathDirs(envMap, [path.join(tmpRoot, "bin")]);
+    expect(envMap.PATH?.split(path.delimiter)[0]).toBe(path.join(tmpRoot, "bin"));
+
+    const requestedUrls: string[] = [];
+    const fakePayload = Buffer.from("#!/bin/sh\necho 2026.11.01\n", "utf8");
+    const installed = await installOrUpdateYtDlp({
+      repoRoot: tmpRoot,
+      homeDir: fakeHome,
+      env: envMap,
+      platform: "linux",
+      arch: "x64",
+      minBytes: 10,
+      fetchImpl: (async (input: string | URL | Request) => {
+        requestedUrls.push(typeof input === "string" ? input : input.toString());
+        return new Response(new Uint8Array(fakePayload), {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        });
+      }) as typeof fetch,
+      spawnSyncImpl: ((binPath: string, args: string[]) => {
+        expect(args).toEqual(["--version"]);
+        expect(binPath).toContain("yt-dlp");
+        return { status: 0, stdout: "2026.11.01\n", stderr: "" };
+      }) as never,
+      logger: { log: () => {}, warn: () => {} },
+    });
+
+    expect(installed.ok).toBe(true);
+    expect(installed.updated).toBe(true);
+    expect(installed.version).toBe("2026.11.01");
+    expect(installed.binPath).toBe(path.join(tmpRoot, "bin", "yt-dlp"));
+    expect(requestedUrls[0]).toBe(
+      "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
+    );
+    expect(installed.pathEnv?.split(path.delimiter)[0]).toBe(path.join(tmpRoot, "bin"));
+
+    // Offline build keeps the previously installed ./bin/yt-dlp cleanly without throwing
+    const offline = await installOrUpdateYtDlp({
+      repoRoot: tmpRoot,
+      homeDir: fakeHome,
+      env: envMap,
+      platform: "linux",
+      arch: "x64",
+      fetchImpl: (async () => {
+        throw new Error("ECONNREFUSED offline");
+      }) as typeof fetch,
+      spawnSyncImpl: (() => ({ status: 0, stdout: "2026.11.01\n", stderr: "" })) as never,
+      logger: { log: () => {}, warn: () => {} },
+    });
+
+    expect(offline.ok).toBe(true);
+    expect(offline.updated).toBe(false);
+    expect(offline.version).toBe("2026.11.01");
+    expect(offline.binPath).toBe(path.join(tmpRoot, "bin", "yt-dlp"));
   });
 });

@@ -3,7 +3,6 @@ FROM node:22-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
   ffmpeg \
-  fontconfig \
   fonts-noto-core \
   fonts-sil-padauk \
   fonts-liberation \
@@ -13,10 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   ca-certificates \
   curl \
   && pip3 install --no-cache-dir --break-system-packages --upgrade edge-tts "yt-dlp[default]" curl_cffi \
+  && fc-cache -f \
   && rm -rf /var/lib/apt/lists/*
-
-COPY packages/core/assets/fonts/PT16_Burmese-Bold.ttf /usr/local/share/fonts/PT16_Burmese-Bold.ttf
-RUN fc-cache -f -v
 
 RUN corepack enable && corepack prepare pnpm@12.21.0 --activate
 
@@ -34,11 +31,13 @@ RUN NODE_ENV=development pnpm install --frozen-lockfile
 
 COPY . .
 
+RUN node scripts/render-build.mjs --yt-dlp-only
 RUN pnpm db:generate
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @alice/web build
 
+ENV PATH="/app/bin:/root/.local/bin:${PATH}"
 ENV STORAGE_ROOT=/data/storage
 ENV PORT=3000
 RUN mkdir -p /data/storage

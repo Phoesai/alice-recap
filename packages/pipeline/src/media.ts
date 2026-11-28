@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import dns from "node:dns/promises";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
@@ -1069,28 +1070,169 @@ export function normalizeCookiesToNetscape(rawCookies: string, url: string): str
   return normalizeCookiePayloadForPlatform(rawCookies, url);
 }
 
+export const YOUTUBE_VIDEO_FORMAT_CASCADE =
+  "bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=720]+ba/b[height<=720]/bv*+ba/b";
+export const YOUTUBE_RELAXED_FORMAT_SELECTOR = "bv*+ba/b";
+
+export function resolveYtDlpBinary(
+  envMap: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+  homeDir = os.homedir(),
+): string {
+  const custom = envMap.YTDLP_BIN?.trim();
+  if (custom && existsSync(custom)) {
+    return custom;
+  }
+  const binName = process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp";
+  const candidates = [
+    path.resolve(cwd, "bin", binName),
+    path.resolve(cwd, "..", "bin", binName),
+    path.resolve(cwd, "..", "..", "bin", binName),
+    path.join(homeDir, ".local", "bin", binName),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return "yt-dlp";
+}
+
+export function buildYtDlpExecEnv(
+  envMap: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+  homeDir = os.homedir(),
+): Record<string, string | undefined> {
+  const extraDirs = [
+    path.resolve(cwd, "bin"),
+    path.resolve(cwd, "..", "bin"),
+    path.resolve(cwd, "..", "..", "bin"),
+    path.join(homeDir, ".local", "bin"),
+    path.dirname(process.execPath),
+  ];
+  const existing = (envMap.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const dir of [...extraDirs, ...existing]) {
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    deduped.push(dir);
+  }
+  return {
+    ...envMap,
+    PATH: deduped.join(path.delimiter),
+  };
+}
+
+export function isRemoteComponentsEnabled(
+  explicitFlag?: boolean,
+  envMap: Record<string, string | undefined> = process.env,
+): boolean {
+  if (explicitFlag === false) return false;
+  const raw = String(envMap.YTDLP_REMOTE_COMPONENTS ?? "").trim().toLowerCase();
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "none" || raw === "off") {
+    return false;
+  }
+  return true;
+}
+
+export function stripRemoteComponentsArgs(args: string[]): string[] | null {
+  const idx = args.indexOf("--remote-components");
+  if (idx < 0) return null;
+  const next = [...args];
+  next.splice(idx, idx + 1 < next.length ? 2 : 1);
+  return next;
+}
+
+export function isRemoteComponentsFailure(diagnostic: string): boolean {
+  const text = diagnostic ?? "";
+  if (
+    /(?:no such option|unrecognized arguments?|unknown option)\s*:?\s*--remote-components/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /remote[-_\s]?components?/i.test(text) &&
+    /(?:error|fail|unable|cannot|could not|timed?\s*out|offline|unavailable|unsupported|unrecognized|no such|refused|reset|http error|403|404|429|5\d\d)/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\bejs(?::github)?\b/i.test(text) &&
+    /(?:error|fail|unable|cannot|could not|timed?\s*out|offline|connection|enotfound|ssl|tls|http error|403|404|429|5\d\d)/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  if (/(?:github\.com|raw\.githubusercontent\.com|api\.github\.com)\/yt-dlp\/ejs/i.test(text)) {
+    return true;
+  }
+  return false;
+}
+
+function extractPlayerClient(args: string[]): string {
+  const eaIdx = args.indexOf("--extractor-args");
+  const extractorArg = eaIdx >= 0 ? args[eaIdx + 1] ?? "" : "";
+  const match = /player_client=([^\s]+)/.exec(extractorArg);
+  return match?.[1] ?? "";
+}
+
+export function isRestrictedYouTubeClient(args: string[]): boolean {
+  const client = extractPlayerClient(args);
+  return /(?:^|,)(?:mweb|tv_embedded)(?:,|$)/i.test(client);
+}
+
+export function replaceYtDlpFormatSelector(
+  args: string[],
+  nextSelector: string,
+): string[] | null {
+  const fIdx = args.indexOf("-f");
+  if (fIdx < 0 || fIdx + 1 >= args.length) return null;
+  if (args[fIdx + 1] === nextSelector) return null;
+  const next = [...args];
+  next[fIdx + 1] = nextSelector;
+  return next;
+}
+
+function isFormatUnavailableDiagnostic(diagnostic: string): boolean {
+  return (
+    /requested format is not available/i.test(diagnostic) ||
+    classifyLinkErrorReason(diagnostic) === "FORMAT_UNAVAILABLE"
+  );
+}
+
 export function buildYtDlpAttempts(opts: {
   url: string;
   outAbsPath: string;
   includeVideo?: boolean;
   cookiesPath?: string | null;
   proxy?: string | null;
+  remoteComponents?: boolean;
 }): string[][] {
   const platform = detectLinkPlatform(opts.url);
 
   const baseFormatArgs =
-    platform === "Bilibili"
+    platform === "YouTube"
       ? opts.includeVideo
-        ? ["-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4"]
+        ? ["-f", YOUTUBE_VIDEO_FORMAT_CASCADE, "--merge-output-format", "mp4"]
         : ["-f", "bestaudio/best"]
-      : opts.includeVideo
-        ? [
-            "-f",
-            "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
-            "--merge-output-format",
-            "mp4",
-          ]
-        : ["-f", "bestaudio/best"];
+      : platform === "Bilibili"
+        ? opts.includeVideo
+          ? ["-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4"]
+          : ["-f", "bestaudio/best"]
+        : opts.includeVideo
+          ? [
+              "-f",
+              "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
+              "--merge-output-format",
+              "mp4",
+            ]
+          : ["-f", "bestaudio/best"];
 
   const sharedNetworkArgs = [
     "--force-ipv4",
@@ -1129,11 +1271,14 @@ export function buildYtDlpAttempts(opts: {
   // (1) cookieless tv_embedded -> (2) cookieless ios,android_vr ->
   // (3) cookie-auth mweb,tv_embedded -> (4) cookie-auth web
   if (platform === "YouTube") {
+    const ytSolverArgs = isRemoteComponentsEnabled(opts.remoteComponents)
+      ? ["--js-runtimes", "node", "--remote-components", "ejs:github"]
+      : ["--js-runtimes", "node"];
+
     const attempts: string[][] = [
       [
         ...sharedNetworkArgs,
-        "--js-runtimes",
-        "node",
+        ...ytSolverArgs,
         "--extractor-args",
         "youtube:player_client=tv_embedded",
         ...proxyAndHeaderArgs,
@@ -1142,8 +1287,7 @@ export function buildYtDlpAttempts(opts: {
       ],
       [
         ...sharedNetworkArgs,
-        "--js-runtimes",
-        "node",
+        ...ytSolverArgs,
         "--extractor-args",
         "youtube:player_client=ios,android_vr",
         ...proxyAndHeaderArgs,
@@ -1156,8 +1300,7 @@ export function buildYtDlpAttempts(opts: {
       attempts.push(
         [
           ...sharedNetworkArgs,
-          "--js-runtimes",
-          "node",
+          ...ytSolverArgs,
           "--extractor-args",
           "youtube:player_client=mweb,tv_embedded",
           ...cookieArgs,
@@ -1167,8 +1310,7 @@ export function buildYtDlpAttempts(opts: {
         ],
         [
           ...sharedNetworkArgs,
-          "--js-runtimes",
-          "node",
+          ...ytSolverArgs,
           "--impersonate",
           "chrome",
           "--extractor-args",
@@ -1257,11 +1399,9 @@ export function shouldRetryCookielessPublic(opts: {
 function describeYtDlpAttempt(url: string, args: string[], index: number, total: number): string {
   const platform = detectLinkPlatform(url);
   const hasCookies = args.includes("--cookies");
-  const eaIdx = args.indexOf("--extractor-args");
-  const extractorArg = eaIdx >= 0 ? args[eaIdx + 1] ?? "" : "";
-  const clientMatch = /player_client=([^\s]+)/.exec(extractorArg);
-  if (platform === "YouTube" && clientMatch) {
-    return `[${index + 1}/${total}] Trying YouTube client=${clientMatch[1]} (${hasCookies ? "with cookies" : "cookieless"})...`;
+  const client = extractPlayerClient(args);
+  if (platform === "YouTube" && client) {
+    return `[${index + 1}/${total}] Trying YouTube client=${client} (${hasCookies ? "with cookies" : "cookieless"})...`;
   }
   const hasImpersonate = args.includes("--impersonate");
   return `[${index + 1}/${total}] Trying ${platform} yt-dlp${hasImpersonate ? " (--impersonate chrome)" : ""}${hasCookies ? " (with cookies)" : " (cookieless)"}...`;
@@ -1273,6 +1413,7 @@ export async function executeYtDlpWithCookieFallback(opts: {
   includeVideo?: boolean;
   cookiesPath?: string | null;
   proxy?: string | null;
+  remoteComponents?: boolean;
   signal?: AbortSignal;
   onLog?: (entry: LinkDownloadLogEntry) => void;
   execImpl?: (
@@ -1286,17 +1427,23 @@ export async function executeYtDlpWithCookieFallback(opts: {
   stderrParts: string[];
   lastErr: unknown;
 }> {
+  const ytDlpBin = opts.execImpl ? "yt-dlp" : resolveYtDlpBinary();
   const execFn =
     opts.execImpl ??
     ((file: string, args: string[], execOpts: { timeout: number; signal?: AbortSignal }) =>
-      execFileAsync(file, args, execOpts));
+      execFileAsync(file, args, {
+        ...execOpts,
+        env: { ...process.env, ...buildYtDlpExecEnv() },
+      }));
 
+  const platform = detectLinkPlatform(opts.url);
   const stderrParts: string[] = [];
   const diagnosticParts: string[] = [];
   let lastErr: unknown = null;
   let downloaded = false;
   let usedCookielessFallback = false;
   let sawEnoent = false;
+  let remoteComponentsDisabled = false;
 
   const primaryAttempts = buildYtDlpAttempts({
     url: opts.url,
@@ -1304,54 +1451,116 @@ export async function executeYtDlpWithCookieFallback(opts: {
     includeVideo: opts.includeVideo,
     cookiesPath: opts.cookiesPath,
     proxy: opts.proxy,
+    remoteComponents: opts.remoteComponents,
   });
 
   for (let i = 0; i < primaryAttempts.length; i += 1) {
-    const args = primaryAttempts[i]!;
+    const initialArgs = primaryAttempts[i]!;
+    let currentArgs = remoteComponentsDisabled
+      ? (stripRemoteComponentsArgs(initialArgs) ?? initialArgs)
+      : initialArgs;
+    let retriedWithoutRemote = false;
+    let retriedRelaxedFormat = false;
+
     emitDownloadLog(
       opts.onLog,
       "info",
       "yt-dlp",
-      describeYtDlpAttempt(opts.url, args, i, primaryAttempts.length),
+      describeYtDlpAttempt(opts.url, currentArgs, i, primaryAttempts.length),
     );
-    try {
-      await execFn("yt-dlp", args, { timeout: 600_000, signal: opts.signal });
-      downloaded = true;
-      emitDownloadLog(opts.onLog, "ok", "yt-dlp", `Downloaded media stream on attempt ${i + 1}/${primaryAttempts.length}.`);
-      break;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      lastErr = err;
-      const stderrText =
-        typeof err === "object" && err !== null && "stderr" in err
-          ? String((err as { stderr?: string }).stderr ?? "")
-          : "";
-      if (stderrText) {
-        stderrParts.push(stderrText);
-        diagnosticParts.push(stderrText);
-      }
-      if (err instanceof Error && err.message) {
-        diagnosticParts.push(err.message);
-      }
-      const errIsEnoent = isEnoent(err);
-      const reason = classifyLinkErrorReason(stderrText || (err instanceof Error ? err.message : ""), errIsEnoent);
-      const lastLine =
-        stderrText
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .slice(-1)[0] ||
-        (err instanceof Error ? err.message : "yt-dlp attempt failed");
-      emitDownloadLog(
-        opts.onLog,
-        "warn",
-        "yt-dlp",
-        `Attempt ${i + 1}/${primaryAttempts.length} failed (${reason}): ${lastLine}`,
-      );
-      if (errIsEnoent) {
-        sawEnoent = true;
+
+    while (true) {
+      try {
+        await execFn(ytDlpBin, currentArgs, { timeout: 600_000, signal: opts.signal });
+        downloaded = true;
+        emitDownloadLog(
+          opts.onLog,
+          "ok",
+          "yt-dlp",
+          `Downloaded media stream on attempt ${i + 1}/${primaryAttempts.length}.`,
+        );
+        break;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        lastErr = err;
+        const stderrText =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String((err as { stderr?: string }).stderr ?? "")
+            : "";
+        if (stderrText) {
+          stderrParts.push(stderrText);
+          diagnosticParts.push(stderrText);
+        }
+        if (err instanceof Error && err.message) {
+          diagnosticParts.push(err.message);
+        }
+        const errIsEnoent = isEnoent(err);
+        const diag = stderrText || (err instanceof Error ? err.message : "");
+        const reason = classifyLinkErrorReason(diag, errIsEnoent);
+        const lastLine =
+          stderrText
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .slice(-1)[0] ||
+          (err instanceof Error ? err.message : "yt-dlp attempt failed");
+        emitDownloadLog(
+          opts.onLog,
+          "warn",
+          "yt-dlp",
+          `Attempt ${i + 1}/${primaryAttempts.length} failed (${reason}): ${lastLine}`,
+        );
+        if (errIsEnoent) {
+          sawEnoent = true;
+          break;
+        }
+
+        if (!retriedWithoutRemote && isRemoteComponentsFailure(diag)) {
+          const stripped = stripRemoteComponentsArgs(currentArgs);
+          if (stripped) {
+            retriedWithoutRemote = true;
+            remoteComponentsDisabled = true;
+            currentArgs = stripped;
+            emitDownloadLog(
+              opts.onLog,
+              "warn",
+              "yt-dlp",
+              `[${i + 1}/${primaryAttempts.length}] Remote EJS solver unavailable — retrying cleanly without --remote-components (keeping --js-runtimes node)...`,
+            );
+            continue;
+          }
+        }
+
+        if (
+          platform === "YouTube" &&
+          !retriedRelaxedFormat &&
+          isRestrictedYouTubeClient(currentArgs) &&
+          isFormatUnavailableDiagnostic(diag)
+        ) {
+          const relaxed = replaceYtDlpFormatSelector(
+            currentArgs,
+            YOUTUBE_RELAXED_FORMAT_SELECTOR,
+          );
+          if (relaxed) {
+            retriedRelaxedFormat = true;
+            currentArgs = relaxed;
+            const clientLabel = extractPlayerClient(currentArgs) || "restricted";
+            emitDownloadLog(
+              opts.onLog,
+              "info",
+              "yt-dlp",
+              `[${i + 1}/${primaryAttempts.length}] YouTube client=${clientLabel} hit Requested format is not available — retrying same tier with -f "${YOUTUBE_RELAXED_FORMAT_SELECTOR}"...`,
+            );
+            continue;
+          }
+        }
+
         break;
       }
+    }
+
+    if (downloaded || sawEnoent) {
+      break;
     }
   }
 
@@ -1370,6 +1579,7 @@ export async function executeYtDlpWithCookieFallback(opts: {
       includeVideo: opts.includeVideo,
       cookiesPath: null,
       proxy: opts.proxy,
+      remoteComponents: opts.remoteComponents,
     });
     for (let i = 0; i < publicAttempts.length; i += 1) {
       const args = publicAttempts[i]!;
@@ -1380,7 +1590,7 @@ export async function executeYtDlpWithCookieFallback(opts: {
         describeYtDlpAttempt(opts.url, args, i, publicAttempts.length),
       );
       try {
-        await execFn("yt-dlp", args, { timeout: 600_000, signal: opts.signal });
+        await execFn(ytDlpBin, args, { timeout: 600_000, signal: opts.signal });
         downloaded = true;
         usedCookielessFallback = true;
         emitDownloadLog(opts.onLog, "ok", "yt-dlp-public", "Cookieless fallback download succeeded.");

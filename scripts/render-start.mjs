@@ -2,6 +2,11 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  findExistingYtDlp,
+  installOrUpdateYtDlp,
+  prependPathDirs,
+} from "./render-build.mjs";
 
 const DEV_SESSION_SECRET = "dev-only-session-secret-change-me";
 const INSECURE_DEFAULT_SECRETS = new Set([
@@ -46,6 +51,71 @@ assertProductionSecrets(process.env);
 const repoRoot = process.cwd();
 const port = process.env.PORT?.trim() || "3000";
 const storageRoot = process.env.STORAGE_ROOT?.trim() || path.join(repoRoot, ".storage");
+
+prependPathDirs(process.env, [
+  ...(process.env.YTDLP_BIN_DIR?.trim() ? [path.resolve(process.env.YTDLP_BIN_DIR.trim())] : []),
+  path.join(repoRoot, "bin"),
+  path.join(os.homedir(), ".local", "bin"),
+  path.dirname(process.execPath),
+]);
+
+async function ensureYtDlpAtStartup() {
+  if (["1", "true", "yes"].includes(String(process.env.YTDLP_SKIP_STARTUP_UPDATE ?? "").trim().toLowerCase())) {
+    return;
+  }
+
+  const existing = findExistingYtDlp({ repoRoot, env: process.env });
+  const forceUpdate = ["1", "true", "yes"].includes(
+    String(process.env.YTDLP_FORCE_STARTUP_UPDATE ?? "").trim().toLowerCase(),
+  );
+
+  if (!existing || forceUpdate) {
+    console.log(
+      existing
+        ? `[render-start] Refreshing yt-dlp (${existing.version})...`
+        : "[render-start] yt-dlp not found — downloading latest standalone release...",
+    );
+    await installOrUpdateYtDlp({
+      repoRoot,
+      env: process.env,
+      timeoutMs: 15_000,
+    }).catch((err) => {
+      console.warn(
+        "[render-start] yt-dlp startup install/update skipped:",
+        err instanceof Error ? err.message : String(err),
+      );
+    });
+    return;
+  }
+
+  console.log(`[render-start] yt-dlp ready (${existing.version} at ${existing.binPath})`);
+
+  const maxAgeHoursRaw = Number(process.env.YTDLP_STARTUP_MAX_AGE_HOURS ?? 6);
+  const maxAgeMs =
+    Number.isFinite(maxAgeHoursRaw) && maxAgeHoursRaw >= 0 ? maxAgeHoursRaw * 3_600_000 : 6 * 3_600_000;
+  try {
+    if (fs.existsSync(existing.binPath)) {
+      const stat = fs.statSync(existing.binPath);
+      if (Date.now() - stat.mtimeMs >= maxAgeMs) {
+        console.log("[render-start] Scheduling background atomic yt-dlp update...");
+        void installOrUpdateYtDlp({
+          repoRoot,
+          env: process.env,
+          timeoutMs: 30_000,
+        }).catch((err) => {
+          console.warn(
+            "[render-start] Background yt-dlp update failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        });
+      }
+    }
+  } catch {
+    // ignore stat errors
+  }
+}
+
+await ensureYtDlpAtStartup();
 
 fs.mkdirSync(storageRoot, { recursive: true });
 

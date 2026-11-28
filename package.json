@@ -25,6 +25,8 @@
     "seed:admin": "node scripts/run-with-env.mjs scripts/seed-admin.ts",
     "openapi": "tsx scripts/openapi.ts",
     "headers:check": "bash scripts/check-headers.sh",
+    "render:build": "node scripts/render-build.mjs",
+    "render:start": "node scripts/render-start.mjs",
     "dev:web": "pnpm --filter @alice/web dev",
     "dev:worker": "pnpm --filter @alice/worker dev",
     "db:migrate:init": "prisma migrate dev --name init --schema packages/db/prisma/schema.prisma",
@@ -37,9 +39,6 @@
     "typescript": "^5.7.2",
     "vitest": "^2.1.8",
     "prisma": "^6.1.0"
-  },
-  "dependencies": {
-    "@prisma/client": "^6.1.0"
   },
   "workspaces": [
     "apps/*",
