@@ -143,11 +143,11 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlEn).not.toContain("Movie / Series Title (optional)");
     expect(htmlEn).not.toContain("Upload audio only");
 
-    // Burmese locale renders all 3 Burmese stepper labels cleanly
+    // Burmese locale renders all 3 concise Burmese stepper labels cleanly
     const htmlMy = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "my" }));
-    expect(htmlMy).toContain("၁။ ဖိုင်တင်မည်");
-    expect(htmlMy).toContain("၂။ မုဒ်ရွေးမည်");
-    expect(htmlMy).toContain("၃။ ထုတ်ယူမည်");
+    expect(htmlMy).toContain("၁. ဖိုင်တင်");
+    expect(htmlMy).toContain("၂. ပုံစံရွေး");
+    expect(htmlMy).toContain("၃. ထုတ်ယူ");
     expect(htmlMy).toContain('data-testid="advanced-source-toggle"');
     expect(htmlMy).toContain('aria-expanded="false"');
 

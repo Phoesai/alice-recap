@@ -3028,7 +3028,7 @@ export function StudioWizard({
         </div>
 
         {/* Streamlined 3-step Cloud-First stepper */}
-        <div className="grid grid-cols-3 gap-2 border-b border-white/10 pb-4">
+        <div data-testid="studio-wizard-steps" className="grid grid-cols-3 gap-1.5 sm:gap-2 border-b border-white/10 pb-4">
           {stepsMeta.map((s) => {
             const Icon = s.icon;
             const active = step === s.num;
@@ -3038,7 +3038,7 @@ export function StudioWizard({
                 key={s.num}
                 type="button"
                 onClick={() => setStep(s.num)}
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
+                className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 rounded-xl border px-2 py-2 sm:px-3 text-center sm:text-left text-xs sm:text-sm font-medium transition ${
                   active
                     ? "border-rose-500/60 bg-gradient-to-r from-rose-500/20 to-fuchsia-500/10 text-white shadow-sm shadow-rose-500/15"
                     : passed
@@ -3047,7 +3047,7 @@ export function StudioWizard({
                 }`}
               >
                 <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                  className={`hidden sm:flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
                     active
                       ? "bg-rose-500 text-white"
                       : passed
@@ -3057,7 +3057,7 @@ export function StudioWizard({
                 >
                   {passed ? <IconCheck className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
                 </span>
-                <span className="truncate">{s.label}</span>
+                <span className="whitespace-nowrap leading-tight">{s.label}</span>
               </button>
             );
           })}

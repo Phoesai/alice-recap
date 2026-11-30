@@ -115,15 +115,19 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
           {googleEnabled ? (
             <a
               href="/api/auth/google/start?redirect=/studio"
+              data-testid="google-signin-btn"
               className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-lg shadow-black/25 transition hover:bg-white/90 active:scale-[0.99]"
             >
               <GoogleMark />
               <span>{mode === "register" ? t["auth.signupGoogle"] : t["auth.continueGoogle"]}</span>
             </a>
           ) : (
-            <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-center text-xs text-white/55">
+            <p
+              data-testid="google-signin-muted-note"
+              className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-center text-[11px] text-white/45"
+            >
               {t["auth.googleNotConfigured"]}
-            </div>
+            </p>
           )}
         </div>
 

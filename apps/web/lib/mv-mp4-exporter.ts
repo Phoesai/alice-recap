@@ -17,6 +17,7 @@ export interface MvExportParams {
   meta: MvTrackMeta;
   config: MvRenderConfig;
   coverImage?: CanvasImageSource | null;
+  pixelBackdropImage?: CanvasImageSource | null;
   voiceTagBuffer?: AudioBuffer | null;
   beatCredit?: MvBeatCreditConfig;
   signal?: AbortSignal;
@@ -193,7 +194,16 @@ async function resampleToStereo(
 }
 
 async function exportWithWebCodecs(params: MvExportParams): Promise<MvExportResult> {
-  const { audioBuffer, analysis, meta, config, coverImage, signal, onProgress } = params;
+  const {
+    audioBuffer,
+    analysis,
+    meta,
+    config,
+    coverImage,
+    pixelBackdropImage,
+    signal,
+    onProgress,
+  } = params;
   const dim = MV_DIMENSIONS[config.aspectRatio];
   const width = dim.width;
   const height = dim.height;
@@ -346,6 +356,7 @@ async function exportWithWebCodecs(params: MvExportParams): Promise<MvExportResu
           config,
           analysis,
           coverImage,
+          pixelBackdropImage,
           backdropCache,
         },
         t,
@@ -448,7 +459,16 @@ async function exportWithWebCodecs(params: MvExportParams): Promise<MvExportResu
 }
 
 async function exportWithMediaRecorder(params: MvExportParams): Promise<MvExportResult> {
-  const { audioBuffer, analysis, meta, config, coverImage, signal, onProgress } = params;
+  const {
+    audioBuffer,
+    analysis,
+    meta,
+    config,
+    coverImage,
+    pixelBackdropImage,
+    signal,
+    onProgress,
+  } = params;
   if (typeof window === "undefined" || typeof MediaRecorder !== "function") {
     throw new Error("Neither WebCodecs nor MediaRecorder is supported in this browser.");
   }
@@ -567,6 +587,7 @@ async function exportWithMediaRecorder(params: MvExportParams): Promise<MvExport
             config,
             analysis,
             coverImage,
+            pixelBackdropImage,
             backdropCache,
           },
           elapsed,

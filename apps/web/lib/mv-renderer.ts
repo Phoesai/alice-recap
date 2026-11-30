@@ -23,6 +23,7 @@ export interface MvDrawState {
   config: MvRenderConfig;
   analysis: MvAudioAnalysis | null;
   coverImage?: CanvasImageSource | null;
+  pixelBackdropImage?: CanvasImageSource | null;
   backdropCache?: MvBackdropCache;
 }
 
@@ -447,7 +448,16 @@ export function drawMusicVideoFrame(
   state: MvDrawState,
   t: number,
 ): void {
-  const { width, height, meta, config, analysis, coverImage, backdropCache } = state;
+  const {
+    width,
+    height,
+    meta,
+    config,
+    analysis,
+    coverImage,
+    pixelBackdropImage,
+    backdropCache,
+  } = state;
   const mood = getMvMoodById(config.moodId);
   const layout = computeRenderLayout(width, height, config.aspectRatio);
   const frame = sampleFrameAtTime(analysis, t);
@@ -484,6 +494,10 @@ export function drawMusicVideoFrame(
         frame,
         t,
         showCrtScanlines: config.pixelCrtScanlines ?? true,
+        motionPreset: config.pixelMotionPreset ?? "rapper-bounce",
+        loopSpeed: config.pixelLoopSpeed ?? 1,
+        paletteId: config.pixelPaletteId ?? "scene-default",
+        customBackdropImage: pixelBackdropImage ?? null,
       });
 
       ctx.save();
@@ -501,6 +515,10 @@ export function drawMusicVideoFrame(
         frame,
         t,
         showCrtScanlines: config.pixelCrtScanlines ?? true,
+        motionPreset: config.pixelMotionPreset ?? "rapper-bounce",
+        loopSpeed: config.pixelLoopSpeed ?? 1,
+        paletteId: config.pixelPaletteId ?? "scene-default",
+        customBackdropImage: pixelBackdropImage ?? null,
       });
       ctx.restore();
     }
@@ -833,6 +851,11 @@ export function createDefaultRenderConfig(): MvRenderConfig {
     visualMode: "cover-spectrum",
     pixelSceneId: "rainy-yangon",
     pixelCrtScanlines: true,
+    pixelMotionPreset: "rapper-bounce",
+    pixelLoopSpeed: 1,
+    pixelPaletteId: "scene-default",
+    pixelCustomBackdropUrl: null,
+    pixelCustomPrompt: "",
     visualizer: "bars-64",
     fontFamily: "Noto Sans Myanmar",
     normalizeToMinus14Lufs: true,

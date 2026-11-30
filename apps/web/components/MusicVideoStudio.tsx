@@ -29,7 +29,21 @@ import {
 } from "@/lib/mv-metadata";
 import { buildCoverPrompt, getMvMoodById, MV_MOODS } from "@/lib/mv-moods";
 import { exportMusicVideo, type MvExportResult } from "@/lib/mv-mp4-exporter";
-import { MV_PIXEL_SCENES } from "@/lib/mv-pixel-art";
+import {
+  MV_PHOTO_PIXEL_PALETTES,
+  MV_PIXEL_BLOCK_SIZES,
+  pixelizeImageElementToDataUrl,
+  type MvPhotoPixelPaletteId,
+  type MvPixelBlockSize,
+} from "@/lib/mv-photo-to-pixel";
+import {
+  clampPixelLoopSpeed,
+  derivePixelSceneFromPrompt,
+  getPixelBufferDimensions,
+  MV_PIXEL_MOTIONS,
+  MV_PIXEL_SCENES,
+} from "@/lib/mv-pixel-art";
+import { exportPixelLoopAnimatedGif, exportPixelLoopWebm } from "@/lib/mv-pixel-gif";
 import {
   createDefaultRenderConfig,
   drawMusicVideoFrame,
@@ -54,6 +68,8 @@ import {
   type MvBeatLicenseType,
   type MvExportProgress,
   type MvLyricSegment,
+  type MvPixelMotionPreset,
+  type MvPixelPaletteId,
   type MvPixelSceneId,
   type MvRenderConfig,
   type MvTrackMeta,
@@ -120,6 +136,32 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
+  // AI Cover Prompt & Artwork Generator state
+  const [ideaInput, setIdeaInput] = useState("");
+  const [translatingIdea, setTranslatingIdea] = useState(false);
+  const [editablePrompt, setEditablePrompt] = useState("");
+  const [promptEditedByUser, setPromptEditedByUser] = useState(false);
+  const [generatingCover, setGeneratingCover] = useState(false);
+  const [coverGenError, setCoverGenError] = useState<string | null>(null);
+  const [coverGeneratedNotice, setCoverGeneratedNotice] = useState(false);
+
+  // Pixel Lab (Custom Scene Prompt + Photo->Pixel + Pixel->GIF/WebM) state
+  const [pixelLabTab, setPixelLabTab] = useState<"presets" | "photo" | "gif">("presets");
+  const [pixelPromptInput, setPixelPromptInput] = useState("");
+  const [pixelBackdropImageEl, setPixelBackdropImageEl] = useState<HTMLImageElement | null>(null);
+  const [photoPixelSourceEl, setPhotoPixelSourceEl] = useState<HTMLImageElement | null>(null);
+  const [photoPixelPalette, setPhotoPixelPalette] =
+    useState<MvPhotoPixelPaletteId>("cyberpunk-neon");
+  const [photoPixelBlockSize, setPhotoPixelBlockSize] = useState<MvPixelBlockSize>(10);
+  const [photoPixelPreviewUrl, setPhotoPixelPreviewUrl] = useState<string | null>(null);
+  const [exportingPixelLoop, setExportingPixelLoop] = useState(false);
+  const [pixelLoopExportResult, setPixelLoopExportResult] = useState<{
+    url: string;
+    fileName: string;
+    type: "gif" | "webm";
+  } | null>(null);
+  const [pixelLoopError, setPixelLoopError] = useState<string | null>(null);
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
 
@@ -140,11 +182,13 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
     audio: string | null;
     cover: string | null;
     exported: string | null;
-  }>({ audio: null, cover: null, exported: null });
+    pixelLoop: string | null;
+  }>({ audio: null, cover: null, exported: null, pixelLoop: null });
 
   urlsRef.current.audio = audioUrl;
   urlsRef.current.cover = config.coverImageUrl;
   urlsRef.current.exported = exportResult?.url ?? null;
+  urlsRef.current.pixelLoop = pixelLoopExportResult?.url ?? null;
 
   // Cleanup all blob URLs & active export on unmount & check Local BYOK Gemini key + /images handoff
   useEffect(() => {
@@ -183,6 +227,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       revokeBlobUrlSafe(urlsRef.current.audio);
       revokeBlobUrlSafe(urlsRef.current.cover);
       revokeBlobUrlSafe(urlsRef.current.exported);
+      revokeBlobUrlSafe(urlsRef.current.pixelLoop);
     };
   }, []);
 
@@ -198,6 +243,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
     () => buildCoverPrompt(selectedMood, meta),
     [selectedMood, meta],
   );
+  const activeCoverPrompt = promptEditedByUser ? editablePrompt : coverPrompt;
 
   const effectiveSeoDescription = useMemo(() => {
     if (!youtubeSeo) return "";
@@ -257,11 +303,36 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         config,
         analysis,
         coverImage: coverImageEl,
+        pixelBackdropImage: pixelBackdropImageEl,
         backdropCache: backdropCacheRef.current,
       },
       currentTimeSec,
     );
-  }, [previewDims, meta, config, analysis, coverImageEl, currentTimeSec]);
+  }, [previewDims, meta, config, analysis, coverImageEl, pixelBackdropImageEl, currentTimeSec]);
+
+  // Live re-quantize Photo -> Pixel Art preview whenever palette/block size/CRT/aspect changes
+  useEffect(() => {
+    if (!photoPixelSourceEl || typeof document === "undefined") return;
+    try {
+      const pxDims = getPixelBufferDimensions(config.aspectRatio);
+      const dataUrl = pixelizeImageElementToDataUrl(photoPixelSourceEl, {
+        targetWidth: pxDims.width,
+        targetHeight: pxDims.height,
+        paletteId: photoPixelPalette,
+        blockSize: photoPixelBlockSize,
+        crtScanlines: config.pixelCrtScanlines,
+      });
+      setPhotoPixelPreviewUrl(dataUrl);
+    } catch {
+      // ignore headless canvas errors
+    }
+  }, [
+    photoPixelSourceEl,
+    photoPixelPalette,
+    photoPixelBlockSize,
+    config.pixelCrtScanlines,
+    config.aspectRatio,
+  ]);
 
   // Real-time preview animation loop synced to HTML5 <audio> playback
   useEffect(() => {
@@ -375,11 +446,201 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
   async function handleCopyPrompt() {
     try {
-      await navigator.clipboard.writeText(coverPrompt);
+      await navigator.clipboard.writeText(activeCoverPrompt);
       setCopiedPrompt(true);
       window.setTimeout(() => setCopiedPrompt(false), 1800);
     } catch {
       // clipboard blocked
+    }
+  }
+
+  async function handleTranslateIdea() {
+    const idea = ideaInput.trim();
+    if (!idea) return;
+    setTranslatingIdea(true);
+    setCoverGenError(null);
+    const localKey = readLocalByokKeys().geminiApiKey?.trim() || "";
+    try {
+      const res = await apiFetch<{ prompt: string }>("/api/music-video/prompt", {
+        method: "POST",
+        headers: localKey ? { "x-gemini-api-key": localKey } : undefined,
+        body: JSON.stringify({
+          idea,
+          moodId: config.moodId,
+          title: meta.title || undefined,
+          artist: meta.artist || undefined,
+          target: "cover",
+          ...(localKey ? { byokGeminiKey: localKey } : {}),
+        }),
+      });
+      if (!res.ok) {
+        setCoverGenError(res.error.error);
+        return;
+      }
+      setEditablePrompt(res.data.prompt);
+      setPromptEditedByUser(true);
+    } finally {
+      setTranslatingIdea(false);
+    }
+  }
+
+  async function handleGenerateCoverArtwork() {
+    const promptText = activeCoverPrompt.trim();
+    if (!promptText) return;
+    setGeneratingCover(true);
+    setCoverGenError(null);
+    setCoverGeneratedNotice(false);
+    const localKey = readLocalByokKeys().geminiApiKey?.trim() || "";
+    try {
+      const res = await apiFetch<{ imageDataUrl: string }>("/api/images/generate", {
+        method: "POST",
+        headers: localKey ? { "x-gemini-api-key": localKey } : undefined,
+        body: JSON.stringify({
+          prompt: promptText,
+          moodId: config.moodId,
+          title: meta.title || undefined,
+          ...(localKey ? { byokGeminiKey: localKey } : {}),
+        }),
+      });
+      if (!res.ok) {
+        setCoverGenError(res.error.error);
+        return;
+      }
+      const nextDataUrl = res.data.imageDataUrl;
+      revokeBlobUrlSafe(config.coverImageUrl);
+      setConfig((prev) => ({
+        ...prev,
+        coverImageUrl: nextDataUrl,
+        visualMode: "cover-spectrum",
+      }));
+      if (typeof Image !== "undefined") {
+        const img = new Image();
+        img.onload = () => setCoverImageEl(img);
+        img.src = nextDataUrl;
+      }
+      setCoverGeneratedNotice(true);
+    } finally {
+      setGeneratingCover(false);
+    }
+  }
+
+  async function handleApplyPixelPrompt() {
+    const raw = pixelPromptInput.trim();
+    if (!raw) return;
+    const derived = derivePixelSceneFromPrompt(raw);
+    setConfig((prev) => ({
+      ...prev,
+      visualMode: "pixel-loop",
+      pixelSceneId: derived.sceneId,
+      pixelPaletteId: derived.paletteId,
+      pixelMotionPreset: derived.motionPreset,
+      pixelCustomPrompt: raw,
+    }));
+
+    const localKey = readLocalByokKeys().geminiApiKey?.trim() || "";
+    const res = await apiFetch<{
+      prompt: string;
+      pixelSuggestion?: {
+        sceneId: MvPixelSceneId;
+        paletteId: MvPixelPaletteId;
+        motionPreset: MvPixelMotionPreset;
+      };
+    }>("/api/music-video/prompt", {
+      method: "POST",
+      headers: localKey ? { "x-gemini-api-key": localKey } : undefined,
+      body: JSON.stringify({
+        idea: raw,
+        moodId: config.moodId,
+        title: meta.title || undefined,
+        target: "pixel",
+        ...(localKey ? { byokGeminiKey: localKey } : {}),
+      }),
+    });
+    if (res.ok && res.data.pixelSuggestion) {
+      const s = res.data.pixelSuggestion;
+      setConfig((prev) => ({
+        ...prev,
+        pixelSceneId: s.sceneId,
+        pixelPaletteId: s.paletteId,
+        pixelMotionPreset: s.motionPreset,
+        pixelCustomPrompt: res.data.prompt,
+      }));
+    }
+  }
+
+  function handlePhotoToPixelSelected(file: File | null) {
+    if (!file || typeof URL === "undefined" || typeof Image === "undefined") return;
+    setPixelLoopError(null);
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      setPhotoPixelSourceEl(img);
+      URL.revokeObjectURL(objectUrl);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setPixelLoopError("Could not load image file for pixel conversion.");
+    };
+    img.src = objectUrl;
+  }
+
+  function handleApplyPhotoPixelToMv() {
+    if (!photoPixelPreviewUrl || typeof Image === "undefined") return;
+    const img = new Image();
+    img.onload = () => setPixelBackdropImageEl(img);
+    img.src = photoPixelPreviewUrl;
+    setConfig((prev) => ({
+      ...prev,
+      visualMode: "pixel-loop",
+      pixelCustomBackdropUrl: photoPixelPreviewUrl,
+      pixelPaletteId: photoPixelPalette,
+    }));
+  }
+
+  function handleResetPhotoPixel() {
+    setPixelBackdropImageEl(null);
+    setConfig((prev) => ({
+      ...prev,
+      pixelCustomBackdropUrl: null,
+      pixelPaletteId: "scene-default",
+    }));
+  }
+
+  async function handleExportPixelLoop(format: "gif" | "webm") {
+    setPixelLoopError(null);
+    setExportingPixelLoop(true);
+    try {
+      const pxDims = getPixelBufferDimensions(config.aspectRatio);
+      const opts = {
+        width: pxDims.width,
+        height: pxDims.height,
+        sceneId: config.pixelSceneId,
+        motionPreset: config.pixelMotionPreset ?? "rapper-bounce",
+        loopSpeed: config.pixelLoopSpeed ?? 1,
+        paletteId: config.pixelPaletteId ?? "scene-default",
+        showCrtScanlines: config.pixelCrtScanlines,
+        customBackdropImage: pixelBackdropImageEl,
+        analysis,
+        durationSec: 1.8,
+        fps: format === "gif" ? 12 : 24,
+      };
+      if (format === "gif") {
+        const res = exportPixelLoopAnimatedGif(opts);
+        const nextUrl = replaceBlobUrl(pixelLoopExportResult?.url ?? null, res.blob);
+        if (nextUrl) {
+          setPixelLoopExportResult({ url: nextUrl, fileName: res.fileName, type: "gif" });
+        }
+      } else {
+        const res = await exportPixelLoopWebm(opts);
+        const nextUrl = replaceBlobUrl(pixelLoopExportResult?.url ?? null, res.blob);
+        if (nextUrl) {
+          setPixelLoopExportResult({ url: nextUrl, fileName: res.fileName, type: "webm" });
+        }
+      }
+    } catch (err) {
+      setPixelLoopError(err instanceof Error ? err.message : "Pixel loop export failed.");
+    } finally {
+      setExportingPixelLoop(false);
     }
   }
 
@@ -611,6 +872,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         meta,
         config,
         coverImage: coverImageEl,
+        pixelBackdropImage: pixelBackdropImageEl,
         voiceTagBuffer,
         beatCredit,
         signal: controller.signal,
@@ -980,73 +1242,424 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </div>
           </div>
 
-          {config.visualMode === "pixel-loop" ? (
-            <div
-              data-testid="mv-pixel-scene-picker"
-              className="space-y-3 border-t border-white/10 pt-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-amber-200">
-                  {t["mv.pixel.sceneLabel"]}
-                </span>
-                <button
-                  type="button"
-                  aria-pressed={config.pixelCrtScanlines}
-                  onClick={() =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      pixelCrtScanlines: !prev.pixelCrtScanlines,
-                    }))
-                  }
-                  className={`min-h-[38px] rounded-xl border px-3 text-xs font-semibold transition ${
-                    config.pixelCrtScanlines
-                      ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
-                      : "border-white/12 bg-white/[0.03] text-white/65"
-                  }`}
-                >
-                  {t["mv.pixel.crtToggle"]}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                {MV_PIXEL_SCENES.map((scene) => {
-                  const active = config.pixelSceneId === scene.id;
+          <div
+            data-testid="mv-pixel-scene-picker"
+            className="space-y-3 border-t border-white/10 pt-3"
+          >
+            {/* 3-Tab Pixel Lab Switcher + CRT Scanlines toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["presets", t["mv.pixel.tabPresets"]],
+                    ["photo", t["mv.pixel.tabPhoto"]],
+                    ["gif", t["mv.pixel.tabGif"]],
+                  ] as const
+                ).map(([tabId, label]) => {
+                  const active = pixelLabTab === tabId;
                   return (
                     <button
-                      key={scene.id}
+                      key={tabId}
                       type="button"
-                      data-testid={`mv-pixel-scene-${scene.id}`}
-                      onClick={() =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          pixelSceneId: scene.id as MvPixelSceneId,
-                          moodId: scene.recommendedMoodId,
-                        }))
-                      }
-                      className={`flex min-h-[64px] flex-col items-start justify-between gap-1 rounded-xl border p-3 text-left transition ${
+                      data-testid={`mv-pixel-tab-${tabId}`}
+                      onClick={() => setPixelLabTab(tabId)}
+                      className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                         active
-                          ? "border-amber-400/80 bg-amber-500/18 text-white"
-                          : "border-white/10 bg-white/[0.025] text-white/80 hover:border-white/25"
+                          ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
+                          : "border-white/12 bg-white/[0.03] text-white/70 hover:text-white"
                       }`}
                     >
-                      <div className="flex w-full items-center justify-between gap-2">
-                        <span className="text-xs font-bold">
-                          {locale === "my" ? scene.nameMy : scene.nameEn}
-                        </span>
-                        <span
-                          className="h-3 w-3 shrink-0 rounded-sm ring-1 ring-white/30"
-                          style={{ backgroundColor: scene.palette.accent }}
-                        />
-                      </div>
-                      <span className="line-clamp-2 text-[10px] text-white/55">
-                        {locale === "my" ? scene.descriptionMy : scene.descriptionEn}
-                      </span>
+                      {label}
                     </button>
                   );
                 })}
               </div>
+
+              <button
+                type="button"
+                aria-pressed={config.pixelCrtScanlines}
+                onClick={() =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    pixelCrtScanlines: !prev.pixelCrtScanlines,
+                  }))
+                }
+                className={`min-h-[38px] rounded-xl border px-3 text-xs font-semibold transition ${
+                  config.pixelCrtScanlines
+                    ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
+                    : "border-white/12 bg-white/[0.03] text-white/65"
+                }`}
+              >
+                {t["mv.pixel.crtToggle"]}
+              </button>
             </div>
-          ) : null}
+
+            {/* Custom Pixel Scene Prompt Box (Burmese or English) */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <label className="flex-1 space-y-1">
+                <span className="block text-[11px] font-medium text-white/75">
+                  {t["mv.pixel.customPromptLabel"]}
+                </span>
+                <input
+                  type="text"
+                  data-testid="mv-pixel-custom-prompt-input"
+                  value={pixelPromptInput}
+                  onChange={(e) => setPixelPromptInput(e.target.value)}
+                  placeholder={t["mv.pixel.customPromptPlaceholder"]}
+                  className="studio-input min-h-[42px]"
+                />
+              </label>
+              <button
+                type="button"
+                data-testid="mv-pixel-apply-prompt-btn"
+                disabled={!pixelPromptInput.trim()}
+                onClick={() => void handleApplyPixelPrompt()}
+                className="studio-btn-secondary min-h-[42px] shrink-0 border-amber-400/45 text-amber-100 hover:bg-amber-500/15"
+              >
+                <IconSparkles className="h-3.5 w-3.5" />
+                <span>{t["mv.pixel.applyPromptBtn"]}</span>
+              </button>
+            </div>
+
+            {pixelLabTab === "presets" ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-amber-200">
+                    {t["mv.pixel.sceneLabel"]}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        ["scene-default", "Auto"],
+                        ["truecolor-16bit", "16-Bit"],
+                        ["cyberpunk-neon", "Cyberpunk"],
+                        ["sunset-lofi", "Sunset"],
+                        ["gameboy-retro", "GameBoy"],
+                      ] as ReadonlyArray<readonly [MvPixelPaletteId, string]>
+                    ).map(([palId, palLabel]) => (
+                      <button
+                        key={palId}
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            visualMode: "pixel-loop",
+                            pixelPaletteId: palId,
+                          }))
+                        }
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                          (config.pixelPaletteId ?? "scene-default") === palId
+                            ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
+                            : "border-white/12 bg-white/[0.03] text-white/65 hover:text-white"
+                        }`}
+                      >
+                        {palLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                  {MV_PIXEL_SCENES.map((scene) => {
+                    const active = config.pixelSceneId === scene.id;
+                    return (
+                      <button
+                        key={scene.id}
+                        type="button"
+                        data-testid={`mv-pixel-scene-${scene.id}`}
+                        onClick={() =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            visualMode: "pixel-loop",
+                            pixelSceneId: scene.id as MvPixelSceneId,
+                            moodId: scene.recommendedMoodId,
+                          }))
+                        }
+                        className={`flex min-h-[64px] flex-col items-start justify-between gap-1 rounded-xl border p-3 text-left transition ${
+                          active
+                            ? "border-amber-400/80 bg-amber-500/18 text-white"
+                            : "border-white/10 bg-white/[0.025] text-white/80 hover:border-white/25"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="text-xs font-bold">
+                            {locale === "my" ? scene.nameMy : scene.nameEn}
+                          </span>
+                          <span
+                            className="h-3 w-3 shrink-0 rounded-sm ring-1 ring-white/30"
+                            style={{ backgroundColor: scene.palette.accent }}
+                          />
+                        </div>
+                        <span className="line-clamp-2 text-[10px] text-white/55">
+                          {locale === "my" ? scene.descriptionMy : scene.descriptionEn}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {pixelLabTab === "photo" ? (
+              <div
+                data-testid="mv-photo-to-pixel-panel"
+                className="grid grid-cols-1 gap-4 rounded-xl border border-white/10 bg-black/30 p-3.5 md:grid-cols-12"
+              >
+                <div className="space-y-3 md:col-span-7">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="studio-btn-secondary min-h-[44px] cursor-pointer !text-xs">
+                      <IconUpload className="h-3.5 w-3.5 text-amber-300" />
+                      <span>{t["mv.pixel.uploadPhotoBtn"]}</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        data-testid="mv-photo-pixel-upload"
+                        className="sr-only"
+                        onChange={(e) =>
+                          handlePhotoToPixelSelected(e.target.files?.[0] ?? null)
+                        }
+                      />
+                    </label>
+                    {pixelBackdropImageEl ? (
+                      <button
+                        type="button"
+                        onClick={handleResetPhotoPixel}
+                        className="studio-btn-secondary min-h-[44px] !text-xs text-rose-200"
+                      >
+                        {t["mv.pixel.clearPhotoBtn"]}
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-white/75">
+                      {t["mv.pixel.paletteLabel"]}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {MV_PHOTO_PIXEL_PALETTES.map((pal) => (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          data-testid={`mv-photo-palette-${pal.id}`}
+                          onClick={() => setPhotoPixelPalette(pal.id)}
+                          className={`min-h-[38px] rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                            photoPixelPalette === pal.id
+                              ? "border-amber-400/80 bg-amber-500/20 text-white"
+                              : "border-white/12 bg-white/[0.03] text-white/70"
+                          }`}
+                        >
+                          {locale === "my" ? pal.nameMy : pal.nameEn}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-white/75">
+                      {t["mv.pixel.blockSizeLabel"]}
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {MV_PIXEL_BLOCK_SIZES.map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          data-testid={`mv-photo-block-${sz}`}
+                          onClick={() => setPhotoPixelBlockSize(sz)}
+                          className={`min-h-[36px] rounded-lg border px-3 text-xs font-semibold transition ${
+                            photoPixelBlockSize === sz
+                              ? "border-amber-400/80 bg-amber-500/20 text-white"
+                              : "border-white/12 bg-white/[0.03] text-white/70"
+                          }`}
+                        >
+                          {sz}px
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between space-y-2 md:col-span-5">
+                  {photoPixelPreviewUrl ? (
+                    <img
+                      src={photoPixelPreviewUrl}
+                      alt="Pixelated photo preview"
+                      className="max-h-[180px] w-full rounded-xl border border-white/15 bg-black object-contain"
+                      style={{ imageRendering: "pixelated" }}
+                    />
+                  ) : (
+                    <div className="flex h-[132px] items-center justify-center rounded-xl border border-dashed border-white/15 bg-black/40 px-4 text-center text-[11px] text-white/50">
+                      {t["mv.pixel.uploadPhotoBtn"]}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-testid="mv-photo-pixel-apply-btn"
+                      disabled={!photoPixelPreviewUrl}
+                      onClick={handleApplyPhotoPixelToMv}
+                      className="studio-btn-primary min-h-[40px] flex-1 !text-xs"
+                    >
+                      {t["mv.pixel.applyPhotoToMvBtn"]}
+                    </button>
+                    {photoPixelPreviewUrl ? (
+                      <a
+                        href={photoPixelPreviewUrl}
+                        download="alice-pixel-art.png"
+                        data-testid="mv-photo-pixel-download-btn"
+                        className="studio-btn-secondary min-h-[40px] !text-xs"
+                      >
+                        <IconDownload className="h-3.5 w-3.5" />
+                        <span>{t["mv.pixel.downloadPixelPngBtn"]}</span>
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {pixelLabTab === "gif" ? (
+              <div
+                data-testid="mv-pixel-gif-panel"
+                className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-3.5"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-white/75">
+                      {t["mv.pixel.motionLabel"]}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {MV_PIXEL_MOTIONS.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          data-testid={`mv-pixel-motion-${m.id}`}
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              visualMode: "pixel-loop",
+                              pixelMotionPreset: m.id,
+                            }))
+                          }
+                          className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            (config.pixelMotionPreset ?? "rapper-bounce") === m.id
+                              ? "border-amber-400/80 bg-amber-500/20 text-white"
+                              : "border-white/12 bg-white/[0.03] text-white/70"
+                          }`}
+                        >
+                          {locale === "my" ? m.nameMy : m.nameEn}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1.5">
+                    <span className="flex items-center justify-between text-[11px] font-medium text-white/75">
+                      <span>{t["mv.pixel.speedLabel"]}</span>
+                      <span className="font-mono text-amber-300">
+                        {clampPixelLoopSpeed(config.pixelLoopSpeed).toFixed(2)}x
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.5}
+                      step={0.05}
+                      data-testid="mv-pixel-speed-slider"
+                      value={clampPixelLoopSpeed(config.pixelLoopSpeed)}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          visualMode: "pixel-loop",
+                          pixelLoopSpeed: clampPixelLoopSpeed(Number(e.target.value)),
+                        }))
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                    <div className="flex gap-1.5">
+                      {[0.75, 1, 1.25, 1.5].map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              visualMode: "pixel-loop",
+                              pixelLoopSpeed: spd,
+                            }))
+                          }
+                          className={`rounded-md border px-2 py-0.5 text-[10px] font-mono ${
+                            clampPixelLoopSpeed(config.pixelLoopSpeed) === spd
+                              ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
+                              : "border-white/10 text-white/60"
+                          }`}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="mv-pixel-download-gif-btn"
+                    disabled={exportingPixelLoop}
+                    onClick={() => void handleExportPixelLoop("gif")}
+                    className="studio-btn-primary min-h-[42px] !text-xs"
+                  >
+                    <IconDownload className="h-3.5 w-3.5" />
+                    <span>
+                      {exportingPixelLoop
+                        ? t["mv.pixel.exportingLoopBtn"]
+                        : t["mv.pixel.downloadGifBtn"]}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mv-pixel-download-webm-btn"
+                    disabled={exportingPixelLoop}
+                    onClick={() => void handleExportPixelLoop("webm")}
+                    className="studio-btn-secondary min-h-[42px] !text-xs"
+                  >
+                    <IconDownload className="h-3.5 w-3.5" />
+                    <span>{t["mv.pixel.downloadWebmBtn"]}</span>
+                  </button>
+                </div>
+
+                {pixelLoopError ? (
+                  <p className="text-xs text-rose-300">{pixelLoopError}</p>
+                ) : null}
+
+                {pixelLoopExportResult ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/40 bg-emerald-500/10 p-3">
+                    <div className="flex items-center gap-3">
+                      {pixelLoopExportResult.type === "gif" ? (
+                        <img
+                          src={pixelLoopExportResult.url}
+                          alt="Animated pixel GIF"
+                          className="h-14 w-14 rounded-lg border border-white/15 bg-black object-contain"
+                          style={{ imageRendering: "pixelated" }}
+                        />
+                      ) : null}
+                      <span className="text-xs font-semibold text-emerald-100">
+                        {t["mv.pixel.loopReadyNote"]}
+                      </span>
+                    </div>
+                    <a
+                      href={pixelLoopExportResult.url}
+                      download={pixelLoopExportResult.fileName}
+                      className="studio-btn-primary min-h-[38px] !text-xs"
+                    >
+                      <IconDownload className="h-3.5 w-3.5" />
+                      <span>{pixelLoopExportResult.fileName}</span>
+                    </a>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -1104,7 +1717,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </div>
           </div>
 
-          {/* Cover Upload + Copyright-Safe Prompt */}
+          {/* Cover Upload + Interactive AI Cover Art Prompt & Generator */}
           <div className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4 lg:col-span-4">
             <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/25 bg-black/30 px-3 py-3 text-xs font-semibold text-white/85 hover:border-rose-400/60">
               <IconImage className="h-4 w-4 text-rose-300" />
@@ -1124,6 +1737,12 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   alt="Cover artwork preview"
                   className="aspect-square w-full rounded-xl border border-white/15 object-cover"
                 />
+                {coverGeneratedNotice ? (
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                    <IconCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t["mv.coverGeneratedBadge"]}</span>
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   onClick={handleClearCover}
@@ -1134,21 +1753,93 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
               </div>
             ) : null}
 
-            <div className="space-y-2 rounded-xl border border-white/10 bg-black/35 p-3">
+            <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/35 p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
                   <IconSparkles className="h-3.5 w-3.5" />
-                  {t["mv.coverPromptTitle"]}
+                  {t["mv.coverLabTitle"]}
                 </span>
                 <button
                   type="button"
+                  data-testid="mv-copy-prompt-btn"
                   onClick={() => void handleCopyPrompt()}
                   className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
                 >
                   {copiedPrompt ? t["common.copied"] : t["mv.copyPromptBtn"]}
                 </button>
               </div>
-              <p className="text-[11px] leading-relaxed text-white/65">{coverPrompt}</p>
+
+              <label className="block space-y-1">
+                <span className="block text-[10px] font-medium text-white/65">
+                  {t["mv.ideaInputLabel"]}
+                </span>
+                <input
+                  type="text"
+                  data-testid="mv-idea-input"
+                  value={ideaInput}
+                  onChange={(e) => setIdeaInput(e.target.value)}
+                  placeholder={t["mv.ideaInputPlaceholder"]}
+                  className="studio-input min-h-[40px] !text-xs"
+                />
+              </label>
+
+              <button
+                type="button"
+                data-testid="mv-translate-idea-btn"
+                disabled={!ideaInput.trim() || translatingIdea}
+                onClick={() => void handleTranslateIdea()}
+                className="studio-btn-secondary min-h-[38px] w-full !text-xs"
+              >
+                <IconSparkles className="h-3.5 w-3.5 text-amber-300" />
+                <span>
+                  {translatingIdea ? t["mv.translatingIdeaBtn"] : t["mv.translateIdeaBtn"]}
+                </span>
+              </button>
+
+              <label className="block space-y-1">
+                <span className="flex items-center justify-between text-[10px] font-medium text-white/65">
+                  <span>{t["mv.editablePromptLabel"]}</span>
+                  {promptEditedByUser ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromptEditedByUser(false);
+                        setEditablePrompt(coverPrompt);
+                      }}
+                      className="text-[10px] text-amber-300 underline hover:text-amber-200"
+                    >
+                      {t["mv.syncMoodPromptBtn"]}
+                    </button>
+                  ) : null}
+                </span>
+                <textarea
+                  rows={3}
+                  data-testid="mv-editable-prompt"
+                  value={activeCoverPrompt}
+                  onChange={(e) => {
+                    setEditablePrompt(e.target.value);
+                    setPromptEditedByUser(true);
+                  }}
+                  className="studio-input min-h-[76px] !text-[11px] leading-relaxed"
+                />
+              </label>
+
+              <button
+                type="button"
+                data-testid="mv-generate-cover-btn"
+                disabled={!activeCoverPrompt.trim() || generatingCover}
+                onClick={() => void handleGenerateCoverArtwork()}
+                className="studio-btn-primary min-h-[42px] w-full !text-xs"
+              >
+                <IconImage className="h-3.5 w-3.5" />
+                <span>
+                  {generatingCover ? t["mv.generatingCoverBtn"] : t["mv.generateCoverBtn"]}
+                </span>
+              </button>
+
+              {coverGenError ? (
+                <p className="text-[11px] text-rose-300">{coverGenError}</p>
+              ) : null}
             </div>
           </div>
         </div>

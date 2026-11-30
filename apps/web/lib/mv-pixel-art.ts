@@ -1,4 +1,87 @@
-import type { MvAspectRatio, MvFrameEnergy, MvPixelSceneId } from "./mv-types";
+import type {
+  MvAspectRatio,
+  MvFrameEnergy,
+  MvPixelMotionPreset,
+  MvPixelPaletteId,
+  MvPixelSceneId,
+} from "./mv-types";
+
+export interface MvPixelMotionMeta {
+  id: MvPixelMotionPreset;
+  nameEn: string;
+  nameMy: string;
+}
+
+export const MV_PIXEL_MOTIONS: readonly MvPixelMotionMeta[] = [
+  { id: "rapper-bounce", nameEn: "Rapper Bounce", nameMy: "Rapper Bounce" },
+  { id: "head-nod", nameEn: "Head-Nod Beat", nameMy: "Head-Nod စည်းချက်" },
+  { id: "rain-neon", nameEn: "Rain & Neon", nameMy: "မိုးစက်နှင့် နီယွန်" },
+  { id: "fireflies", nameEn: "Fireflies", nameMy: "ပိုးစုန်းကြူး" },
+  { id: "808-shockwave", nameEn: "808 Shockwave", nameMy: "808 Shockwave လှိုင်း" },
+];
+
+export function clampPixelLoopSpeed(speed?: number): number {
+  if (typeof speed !== "number" || !Number.isFinite(speed)) return 1;
+  return Math.max(0.75, Math.min(1.5, Number(speed.toFixed(2))));
+}
+
+export interface DerivedPixelSceneConfig {
+  sceneId: MvPixelSceneId;
+  paletteId: MvPixelPaletteId;
+  motionPreset: MvPixelMotionPreset;
+  weatherOverlay: "auto" | "rain" | "fireflies" | "none";
+}
+
+/**
+ * Parses Burmese or English custom pixel scene prompts deterministically ($0 server cost).
+ */
+export function derivePixelSceneFromPrompt(prompt: string): DerivedPixelSceneConfig {
+  const lower = prompt.toLowerCase();
+
+  let sceneId: MvPixelSceneId = "rainy-yangon";
+  if (/cyber|neon|alley|blade|နီယွန်|လမ်းကြား|ဟိုလိုဂရမ်/.test(lower)) {
+    sceneId = "cyberpunk-alley";
+  } else if (/rooftop|sunset|lofi|lo-fi|chill|ခေါင်မိုး|နေဝင်|ဆည်းဆာ/.test(lower)) {
+    sceneId = "lofi-rooftop";
+  } else if (/subway|metro|train|tunnel|underground|ရထား|ဘူတာ|ဥမင်/.test(lower)) {
+    sceneId = "underground-subway";
+  } else if (/forest|tree|firefly|fireflies|pond|moon|သစ်တော|ပိုးစုန်းကြူး|တော/.test(lower)) {
+    sceneId = "firefly-forest";
+  } else if (/rain|yangon|pagoda|city|street|မိုး|ရန်ကုန်|ည/.test(lower)) {
+    sceneId = "rainy-yangon";
+  }
+
+  let paletteId: MvPixelPaletteId = "scene-default";
+  if (/gameboy|dmg|retro|8bit|8-bit|အစိမ်း|ဟောင်း/.test(lower)) {
+    paletteId = "gameboy-retro";
+  } else if (/cyber|neon|cyan|magenta|purple|နီယွန်|ခရမ်း/.test(lower)) {
+    paletteId = "cyberpunk-neon";
+  } else if (/sunset|warm|gold|amber|lofi|နေဝင်|ရွှေ/.test(lower)) {
+    paletteId = "sunset-lofi";
+  } else if (/16bit|16-bit|truecolor|crisp/.test(lower)) {
+    paletteId = "truecolor-16bit";
+  }
+
+  let motionPreset: MvPixelMotionPreset = "rapper-bounce";
+  if (/808|shockwave|bass|boom|drill|shake|ဘေ့စ်/.test(lower)) {
+    motionPreset = "808-shockwave";
+  } else if (/firefly|fireflies|glow|drift|ပိုးစုန်းကြူး/.test(lower)) {
+    motionPreset = "fireflies";
+  } else if (/rain|storm|drip|neon|မိုး/.test(lower)) {
+    motionPreset = "rain-neon";
+  } else if (/nod|chill|boombap|lofi|ခေါင်းညိတ်/.test(lower)) {
+    motionPreset = "head-nod";
+  }
+
+  const weatherOverlay: DerivedPixelSceneConfig["weatherOverlay"] =
+    motionPreset === "rain-neon"
+      ? "rain"
+      : motionPreset === "fireflies"
+        ? "fireflies"
+        : "auto";
+
+  return { sceneId, paletteId, motionPreset, weatherOverlay };
+}
 
 export interface MvPixelSceneMeta {
   id: MvPixelSceneId;
@@ -153,6 +236,59 @@ function px(
   if (alpha !== 1) ctx.globalAlpha = 1;
 }
 
+function resolveSceneWithPaletteOverride(
+  scene: MvPixelSceneMeta,
+  paletteId?: MvPixelPaletteId,
+): MvPixelSceneMeta {
+  if (!paletteId || paletteId === "scene-default" || paletteId === "truecolor-16bit") {
+    return scene;
+  }
+  if (paletteId === "gameboy-retro") {
+    return {
+      ...scene,
+      palette: {
+        skyTop: "#0f380f",
+        skyBottom: "#306230",
+        silhouette: "#0f380f",
+        midground: "#306230",
+        ground: "#0f380f",
+        accent: "#9bbc0f",
+        secondaryAccent: "#8bac0f",
+        glow: "#9bbc0f",
+      },
+    };
+  }
+  if (paletteId === "cyberpunk-neon") {
+    return {
+      ...scene,
+      palette: {
+        skyTop: "#080716",
+        skyBottom: "#261552",
+        silhouette: "#130e2e",
+        midground: "#22144b",
+        ground: "#080716",
+        accent: "#22d3ee",
+        secondaryAccent: "#e879f9",
+        glow: "#67e8f9",
+      },
+    };
+  }
+  // sunset-lofi
+  return {
+    ...scene,
+    palette: {
+      skyTop: "#140f24",
+      skyBottom: "#92335d",
+      silhouette: "#1d142c",
+      midground: "#3b1d45",
+      ground: "#140f24",
+      accent: "#fb923c",
+      secondaryAccent: "#fde047",
+      glow: "#fed7aa",
+    },
+  };
+}
+
 /**
  * Draws a beat-synced hooded Hip-Hop MC + producer boombox/deck silhouette onto the pixel grid.
  */
@@ -163,9 +299,23 @@ function drawBeatSyncedMcSprite(
   frame: MvFrameEnergy,
   scene: MvPixelSceneMeta,
   t: number,
+  motionPreset: MvPixelMotionPreset = "rapper-bounce",
 ) {
-  const bounceY = Math.round(frame.sub808 * 3 + frame.punch * 2 + Math.abs(Math.sin(t * 4)) * 1);
-  const headBob = Math.round(frame.punch * 2 + Math.sin(t * 6) * 1);
+  const bounceAmp =
+    motionPreset === "head-nod"
+      ? 1
+      : motionPreset === "808-shockwave"
+        ? 4
+        : 3;
+  const bounceY = Math.round(
+    frame.sub808 * bounceAmp +
+      frame.punch * (motionPreset === "head-nod" ? 1 : 2) +
+      Math.abs(Math.sin(t * 4)) * (motionPreset === "head-nod" ? 0.5 : 1),
+  );
+  const headBob = Math.round(
+    frame.punch * (motionPreset === "head-nod" ? 3 : 2) +
+      Math.sin(t * (motionPreset === "head-nod" ? 8 : 6)) * (motionPreset === "head-nod" ? 2 : 1),
+  );
   const baseX = Math.round(cx);
   const baseY = Math.round(groundY);
 
@@ -228,11 +378,61 @@ export function renderPixelArtSceneFrame(
     frame: MvFrameEnergy;
     t: number;
     showCrtScanlines?: boolean;
+    motionPreset?: MvPixelMotionPreset;
+    loopSpeed?: number;
+    paletteId?: MvPixelPaletteId;
+    weatherOverlay?: "auto" | "rain" | "fireflies" | "none";
+    customBackdropImage?: CanvasImageSource | null;
   },
 ): void {
-  const { width, height, sceneId, frame, t, showCrtScanlines = true } = params;
-  const scene = getMvPixelSceneById(sceneId);
+  const {
+    width,
+    height,
+    sceneId,
+    frame,
+    t: rawT,
+    showCrtScanlines = true,
+    motionPreset = "rapper-bounce",
+    loopSpeed = 1,
+    paletteId = "scene-default",
+    weatherOverlay = "auto",
+    customBackdropImage = null,
+  } = params;
+  const t = rawT * clampPixelLoopSpeed(loopSpeed);
+  const scene = resolveSceneWithPaletteOverride(getMvPixelSceneById(sceneId), paletteId);
   const horizonY = Math.round(height * 0.68);
+
+  if (customBackdropImage) {
+    // Photo -> Pixel Art quantized custom backdrop with beat-synced zoom/pan
+    const imgW =
+      (customBackdropImage as HTMLImageElement).naturalWidth ||
+      (customBackdropImage as { width?: number }).width ||
+      width;
+    const imgH =
+      (customBackdropImage as HTMLImageElement).naturalHeight ||
+      (customBackdropImage as { height?: number }).height ||
+      height;
+    const pulseZoom =
+      motionPreset === "808-shockwave" ? 1.03 + frame.sub808 * 0.05 : 1.02 + frame.sub808 * 0.025;
+    const scale = Math.max(width / Math.max(1, imgW), height / Math.max(1, imgH)) * pulseZoom;
+    const dw = Math.round(imgW * scale);
+    const dh = Math.round(imgH * scale);
+    const panX = Math.round(Math.sin(t * 1.1) * 4);
+    const panY = Math.round(Math.cos(t * 0.9) * 3);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      customBackdropImage,
+      Math.round((width - dw) / 2) + panX,
+      Math.round((height - dh) / 2) + panY,
+      dw,
+      dh,
+    );
+    ctx.restore();
+    // Contrast floor gradient scrim so foreground MC & lyrics remain sharp
+    px(ctx, 0, Math.round(height * 0.56), width, Math.round(height * 0.44), scene.palette.ground, 0.45);
+  } else {
 
   // 1. Stepped pixel sky gradient bands (keeps genuine pixel art banding)
   const bands = 12;
@@ -410,16 +610,59 @@ export function renderPixelArtSceneFrame(
         glow,
       );
     }
+    }
   }
 
-  // 3. Diagonal pixel rain streaks for rainy Yangon & cyberpunk scenes
-  if (sceneId === "rainy-yangon" || sceneId === "cyberpunk-alley") {
-    const dropCount = 46;
+  // 3. Weather & motion FX overlays (Rain & Neon, Fireflies, 808 Shockwave)
+  const wantRain =
+    weatherOverlay === "rain" ||
+    motionPreset === "rain-neon" ||
+    (weatherOverlay === "auto" && (sceneId === "rainy-yangon" || sceneId === "cyberpunk-alley"));
+  if (wantRain && weatherOverlay !== "none") {
+    const dropCount = motionPreset === "rain-neon" ? 58 : 46;
     for (let i = 0; i < dropCount; i++) {
       const speed = 135 + (i % 4) * 35;
-      const ry = ((hash01(i * 19) * height + t * speed) % height);
-      const rx = ((hash01(i * 23) * width - t * 28 + width * 10) % width);
-      px(ctx, rx, ry, 1, 5, scene.palette.glow, 0.32 + frame.hihat * 0.25);
+      const ry = (hash01(i * 19) * height + t * speed) % height;
+      const rx = (hash01(i * 23) * width - t * 28 + width * 10) % width;
+      px(
+        ctx,
+        rx,
+        ry,
+        1,
+        motionPreset === "rain-neon" ? 6 : 5,
+        i % 3 === 0 && motionPreset === "rain-neon" ? scene.palette.accent : scene.palette.glow,
+        0.34 + frame.hihat * 0.25,
+      );
+    }
+  }
+
+  const wantExtraFireflies =
+    (weatherOverlay === "fireflies" || motionPreset === "fireflies") &&
+    (customBackdropImage !== null || sceneId !== "firefly-forest");
+  if (wantExtraFireflies && weatherOverlay !== "none") {
+    for (let f = 0; f < 18; f++) {
+      const fx =
+        (hash01(f * 7 + 5) * width + Math.sin(t * (1.1 + (f % 3) * 0.25) + f) * 16 + width) %
+        width;
+      const fy =
+        height * 0.25 + hash01(f * 13 + 6) * (height * 0.52) + Math.cos(t * 1.8 + f * 2) * 7;
+      const glow = 0.4 + 0.6 * Math.abs(Math.sin(t * 3.4 + f)) * (0.7 + frame.vocal * 0.3);
+      px(ctx, fx, fy, 2, 2, f % 2 === 0 ? scene.palette.accent : scene.palette.secondaryAccent, glow);
+    }
+  }
+
+  if (motionPreset === "808-shockwave") {
+    const pulsePhase = (t * 2.2) % 1;
+    const waveR = Math.round(16 + pulsePhase * (width * 0.38) + frame.sub808 * 10);
+    const waveAlpha = Math.max(0.08, (1 - pulsePhase) * (0.35 + frame.sub808 * 0.45));
+    const waveCx = Math.round(width * 0.38);
+    const waveCy = Math.round(horizonY + Math.min(26, (height - horizonY) * 0.48) - 10);
+    // Stepped pixel octagon shockwave ring
+    for (let a = 0; a < 24; a++) {
+      const ang = (a / 24) * Math.PI * 2;
+      const wx = waveCx + Math.round(Math.cos(ang) * waveR);
+      const wy = waveCy + Math.round(Math.sin(ang) * (waveR * 0.72));
+      px(ctx, wx, wy, 2, 2, a % 2 === 0 ? scene.palette.accent : scene.palette.glow, waveAlpha);
     }
   }
 
@@ -431,6 +674,7 @@ export function renderPixelArtSceneFrame(
     frame,
     scene,
     t,
+    motionPreset,
   );
 
   // 5. Optional subtle CRT scanlines overlay

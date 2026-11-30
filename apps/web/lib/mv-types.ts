@@ -55,6 +55,20 @@ export type MvPixelSceneId =
   | "underground-subway"
   | "firefly-forest";
 
+export type MvPixelMotionPreset =
+  | "rapper-bounce"
+  | "head-nod"
+  | "rain-neon"
+  | "fireflies"
+  | "808-shockwave";
+
+export type MvPixelPaletteId =
+  | "scene-default"
+  | "truecolor-16bit"
+  | "cyberpunk-neon"
+  | "sunset-lofi"
+  | "gameboy-retro";
+
 export type MvTypographyFont = "Padauk" | "Noto Sans Myanmar" | "Pyidaungsu";
 
 export type MvMotionStyle =
@@ -189,6 +203,11 @@ export interface MvRenderConfig {
   visualMode: MvVisualMode;
   pixelSceneId: MvPixelSceneId;
   pixelCrtScanlines: boolean;
+  pixelMotionPreset?: MvPixelMotionPreset;
+  pixelLoopSpeed?: number;
+  pixelPaletteId?: MvPixelPaletteId;
+  pixelCustomBackdropUrl?: string | null;
+  pixelCustomPrompt?: string;
   visualizer: MvVisualizerStyle;
   fontFamily: MvTypographyFont;
   normalizeToMinus14Lufs: boolean;
