@@ -22,7 +22,8 @@ export function parseYtDlpProgressLine(line: string): YtDlpProgressInfo | null {
   if (!pctRaw) return null;
   const percent = Math.max(0, Math.min(100, Number.parseFloat(pctRaw)));
   const percentLabel = `${pctRaw}%`;
-  const size = line.match(/\bof\s+([^\s]+)/i)?.[1] ?? null;
+  const sizeRaw = line.match(/\bof\s+(~\s*[^\s]+|[^\s]+)/i)?.[1] ?? null;
+  const size = sizeRaw ? sizeRaw.replace(/^~\s+/, "~") : null;
   const speed = line.match(/\bat\s+([^\s]+)/i)?.[1] ?? null;
   const etaRaw = line.match(/\bETA\s+(\d{1,2}:\d{2}(?::\d{2})?)/i)?.[1] ?? null;
   const eta = etaRaw ?? (percent >= 100 ? "00:00" : null);

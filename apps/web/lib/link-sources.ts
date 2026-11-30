@@ -12,10 +12,12 @@ import {
   createScopedTempDir,
   detectLinkPlatform,
   defaultMediaTools,
+  parseYtDlpProgressLine,
   probeLinkMeta,
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
   type LinkMeta,
+  type ParsedYtDlpProgress,
 } from "@alice/pipeline";
 import { randomToken } from "@/lib/session";
 import { readUserSourceCookies } from "@/lib/source-cookies";
@@ -50,6 +52,10 @@ export type LinkSourceRecord = {
   errorCode: string | null;
   errorReason?: string | null;
   errorMessage: string | null;
+  downloadPercent?: number | null;
+  downloadSpeed?: string | null;
+  downloadEta?: string | null;
+  elapsedSeconds?: number | null;
   logs?: LinkDownloadLogEntry[];
   createdAt: string;
   updatedAt: string;
@@ -72,12 +78,40 @@ export type PublicSourceRecord = {
   errorCode: string | null;
   errorReason: string | null;
   errorMessage: string | null;
+  downloadPercent: number | null;
+  downloadSpeed: string | null;
+  downloadEta: string | null;
+  elapsedSeconds: number;
   logs: LinkDownloadLogEntry[];
   createdAt: string;
   updatedAt: string;
 };
 
+function computeElapsedSinceIso(iso: string | undefined): number {
+  if (!iso) return 0;
+  const startedMs = Date.parse(iso);
+  if (Number.isNaN(startedMs)) return 0;
+  return Math.max(0, Math.round((Date.now() - startedMs) / 1000));
+}
+
 export function toPublicSourceRecord(s: LinkSourceRecord): PublicSourceRecord {
+  const derivedPercent =
+    typeof s.downloadPercent === "number" && Number.isFinite(s.downloadPercent)
+      ? Math.max(0, Math.min(100, Math.round(s.downloadPercent)))
+      : s.status === "READY"
+        ? 100
+        : s.kind === "UPLOAD" && s.totalBytes && s.totalBytes > 0
+          ? Math.min(100, Math.round(((s.receivedBytes ?? 0) / s.totalBytes) * 100))
+          : s.status === "DOWNLOADING"
+            ? 0
+            : null;
+  const elapsedSeconds =
+    s.status === "DOWNLOADING" || s.status === "UPLOADING"
+      ? computeElapsedSinceIso(s.createdAt)
+      : typeof s.elapsedSeconds === "number" && Number.isFinite(s.elapsedSeconds)
+        ? Math.max(0, Math.round(s.elapsedSeconds))
+        : computeElapsedSinceIso(s.createdAt);
+
   return {
     sourceId: s.sourceId,
     kind: s.kind ?? "LINK",
@@ -95,6 +129,10 @@ export function toPublicSourceRecord(s: LinkSourceRecord): PublicSourceRecord {
     errorCode: s.errorCode,
     errorReason: s.errorReason ?? null,
     errorMessage: s.errorMessage,
+    downloadPercent: derivedPercent,
+    downloadSpeed: s.downloadSpeed ?? null,
+    downloadEta: s.downloadEta ?? (s.status === "READY" ? "00:00" : null),
+    elapsedSeconds,
     logs: s.logs ?? [],
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
@@ -686,6 +724,31 @@ export async function startLinkSourceDownload(opts: {
     const dlOutAbs = work ? path.join(work.dir, `${sourceId}.mp4`) : mediaAbs;
     let currentUrl = canonicalInputUrl;
     let currentPlatform = initialPlatform;
+    const startedAtMs = Date.now();
+    let liveDownloadPercent: number | null = 0;
+    let liveDownloadSpeed: string | null = null;
+    let liveDownloadEta: string | null = null;
+
+    const parseTelemetryFromDetail = (detail: string) => {
+      const rawYt = parseYtDlpProgressLine(detail);
+      if (rawYt) {
+        liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, Math.round(rawYt.percent));
+        if (rawYt.speed) liveDownloadSpeed = rawYt.speed;
+        if (rawYt.eta) liveDownloadEta = rawYt.eta;
+        return;
+      }
+      const fmtMatch = detail.match(
+        /Download\s+(\d+(?:\.\d+)?)%(?:\s+of\s+[^\s·]+)?(?:\s*·\s*([^·\s]+(?:\/s)?))?(?:\s*·\s*ETA\s+([^\s·]+))?/i,
+      );
+      if (fmtMatch) {
+        const pct = Number.parseFloat(fmtMatch[1]!);
+        if (Number.isFinite(pct)) {
+          liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, Math.min(100, Math.round(pct)));
+        }
+        if (fmtMatch[2] && !/^ETA$/i.test(fmtMatch[2])) liveDownloadSpeed = fmtMatch[2];
+        if (fmtMatch[3]) liveDownloadEta = fmtMatch[3];
+      }
+    };
 
     const flushLogsSnapshot = async () => {
       await withSourceWriteLock(sourceId, async () => {
@@ -696,13 +759,30 @@ export async function startLinkSourceDownload(opts: {
           ...current,
           url: currentUrl,
           platform: currentPlatform,
+          downloadPercent: liveDownloadPercent,
+          downloadSpeed: liveDownloadSpeed,
+          downloadEta: liveDownloadEta,
+          elapsedSeconds: Math.max(0, Math.round((Date.now() - startedAtMs) / 1000)),
           logs: [...liveLogs],
           updatedAt: new Date().toISOString(),
         });
       });
     };
 
+    const onLiveProgress = (prog: ParsedYtDlpProgress) => {
+      liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, Math.min(100, Math.round(prog.percent)));
+      if (prog.speed) liveDownloadSpeed = prog.speed;
+      if (prog.eta) liveDownloadEta = prog.eta;
+      if (!settled && !flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          void flushLogsSnapshot().catch(() => {});
+        }, 250);
+      }
+    };
+
     const onLiveLog = (entry: LinkDownloadLogEntry) => {
+      parseTelemetryFromDetail(entry.detail);
       pushLogEntry(entry);
       if (settled) return;
       if (entry.level === "warn" || entry.level === "error" || entry.level === "ok") {
@@ -715,7 +795,7 @@ export async function startLinkSourceDownload(opts: {
         flushTimer = setTimeout(() => {
           flushTimer = null;
           void flushLogsSnapshot().catch(() => {});
-        }, 150);
+        }, 250);
       }
     };
 
@@ -784,6 +864,7 @@ export async function startLinkSourceDownload(opts: {
           aiMock: opts.aiMock,
           signal: controller.signal,
           onLog: onLiveLog,
+          onProgress: onLiveProgress,
         }),
       ]);
 
@@ -822,6 +903,10 @@ export async function startLinkSourceDownload(opts: {
           receivedBytes: stat.size,
           uploadedRanges: [[0, stat.size]],
           format: probeResult.format,
+          downloadPercent: 100,
+          downloadSpeed: liveDownloadSpeed,
+          downloadEta: "00:00",
+          elapsedSeconds: Math.max(0, Math.round((Date.now() - startedAtMs) / 1000)),
           errorReason: null,
           logs: [...liveLogs],
           updatedAt: new Date().toISOString(),

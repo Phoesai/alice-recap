@@ -1,4 +1,5 @@
 import { env } from "@/lib/env";
+import { computePipelineEta } from "@/lib/pipeline-progress";
 
 export type PublicSplitPart = {
   index: number;
@@ -12,6 +13,9 @@ export type PublicJob = {
   status: string;
   stage: string | null;
   progress: number;
+  progressPct: number;
+  elapsedSeconds: number;
+  etaSeconds: number | null;
   errorCode: string | null;
   errorMessage: string | null;
   sourceKind: string;
@@ -105,6 +109,19 @@ export function toPublicJob(job: {
   const lastTouch =
     job.updatedAt?.getTime() ?? job.startedAt?.getTime() ?? job.createdAt.getTime();
   const isStalled = activeStallable && Date.now() - lastTouch >= 45_000;
+  const progressPct = Math.max(
+    0,
+    Math.min(100, job.status === "DONE" ? 100 : Math.round(job.progress ?? 0)),
+  );
+  const startRef = (job.startedAt ?? job.createdAt).getTime();
+  const endRef = job.finishedAt ? job.finishedAt.getTime() : Date.now();
+  const elapsedSeconds = Math.max(0, Math.round((endRef - startRef) / 1000));
+  const etaInfo = computePipelineEta({
+    progressPct,
+    elapsedSec: elapsedSeconds,
+    sourceSeconds: job.sourceSeconds,
+    status: job.status,
+  });
 
   return {
     id: job.id,
@@ -112,6 +129,9 @@ export function toPublicJob(job: {
     status: job.status,
     stage: job.stage,
     progress: job.progress,
+    progressPct,
+    elapsedSeconds,
+    etaSeconds: etaInfo.remainingSeconds,
     errorCode: job.errorCode,
     errorMessage: job.errorMessage,
     sourceKind: job.sourceKind,

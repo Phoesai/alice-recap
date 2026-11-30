@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
@@ -27,7 +27,7 @@ export async function GET(
   context: { params: Promise<{ sourceId: string }> },
 ) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { sourceId } = await context.params;
 
     if (request.nextUrl.searchParams.get("download") === "srt") {
@@ -62,7 +62,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     await requireNotMaintenance();
     const { sourceId } = await context.params;
 

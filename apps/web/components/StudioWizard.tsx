@@ -49,6 +49,8 @@ import {
 } from "@/lib/local-video-store";
 import {
   buildLocalYtDlpCommand,
+  computePipelineEta,
+  formatClockMmSs,
   type PipelineLogLine,
 } from "@/lib/pipeline-progress";
 import { runRenderLadder } from "@/lib/render/ladder";
@@ -122,6 +124,9 @@ type JobItem = {
   status: string;
   stage: string | null;
   progress: number;
+  progressPct?: number;
+  elapsedSeconds?: number;
+  etaSeconds?: number | null;
   errorCode: string | null;
   errorMessage: string | null;
   sourceKind: string;
@@ -182,6 +187,10 @@ type PreparedSource = {
   errorCode: string | null;
   errorReason?: string | null;
   errorMessage: string | null;
+  downloadPercent?: number | null;
+  downloadSpeed?: string | null;
+  downloadEta?: string | null;
+  elapsedSeconds?: number;
   logs?: LinkDownloadLogEntry[];
 };
 
@@ -202,6 +211,10 @@ type SourcePrepState = {
   lineCount: number;
   sampleCaption: string | null;
   hasSrt: boolean;
+  progressPct?: number;
+  elapsedSeconds?: number;
+  etaSeconds?: number | null;
+  startedAt?: string;
   errorCode: string | null;
   errorMessage: string | null;
 };
@@ -266,6 +279,15 @@ export function StudioWizard({
   const [clientProgressLogs, setClientProgressLogs] = useState<PipelineLogLine[]>([]);
   const [activeElapsedSec, setActiveElapsedSec] = useState(0);
   const activeStartMsRef = useRef<number | null>(null);
+  const [pipelinePanelError, setPipelinePanelError] = useState<{
+    status?: number;
+    code?: string;
+    message: string;
+  } | null>(null);
+  const [step1DownloadElapsedSec, setStep1DownloadElapsedSec] = useState(0);
+  const step1StartMsRef = useRef<number | null>(null);
+  const [step2PrepElapsedSec, setStep2PrepElapsedSec] = useState(0);
+  const step2StartMsRef = useRef<number | null>(null);
   const [byokDrawerOpen, setByokDrawerOpen] = useState(false);
   const linkLogsViewportRef = useRef<HTMLDivElement | null>(null);
   const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
@@ -376,24 +398,72 @@ export function StudioWizard({
   const draftHydratedRef = useRef(false);
   const skipNextDraftSaveRef = useRef(false);
 
+  const appendClientProgressLog = useCallback(
+    (stageName: string, message: string, level: PipelineLogLine["level"] = "info") => {
+      const nowIso = new Date().toISOString();
+      setClientProgressLogs((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.stage === stageName && last.message === message) {
+          return prev;
+        }
+        return [
+          ...prev.slice(-79),
+          {
+            id: `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            at: nowIso,
+            stage: stageName,
+            level,
+            message,
+          },
+        ];
+      });
+    },
+    [],
+  );
+
   const loadJobs = useCallback(async () => {
     const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
-    if (res.ok) setJobs(res.data.items);
-  }, []);
+    if (res.ok) {
+      setJobs(res.data.items);
+      setPipelinePanelError((prev) =>
+        prev?.code === "POLL_ERROR" ? null : prev,
+      );
+      return;
+    }
+    if (activeJobId) {
+      const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
+      setPipelinePanelError({
+        status: res.status,
+        code: "POLL_ERROR",
+        message: diag,
+      });
+    }
+  }, [activeJobId]);
 
   const loadJobDetail = useCallback(async (jobId: string) => {
     const res = await apiFetch<{ job: JobItem }>(
       `/api/jobs/${encodeURIComponent(jobId)}`,
     );
     if (res.ok && res.data.job) {
+      setPipelinePanelError((prev) =>
+        prev?.code === "POLL_ERROR" ? null : prev,
+      );
       setJobs((prev) => {
         const exists = prev.some((item) => item.id === res.data.job.id);
         return exists
           ? prev.map((item) => (item.id === res.data.job.id ? res.data.job : item))
           : [res.data.job, ...prev];
       });
+    } else if (!res.ok) {
+      const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
+      setPipelinePanelError({
+        status: res.status,
+        code: "POLL_ERROR",
+        message: diag,
+      });
+      appendClientProgressLog("poll", `Polling failure — ${diag}`, "error");
     }
-  }, []);
+  }, [appendClientProgressLog]);
 
   const loadEvents = useCallback(async (jobId: string) => {
     const res = await apiFetch<{ events: JobEventItem[] }>(
@@ -401,8 +471,11 @@ export function StudioWizard({
     );
     if (res.ok) {
       setEventsByJob((prev) => ({ ...prev, [jobId]: res.data.events }));
+    } else {
+      const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
+      appendClientProgressLog("events", `Log polling error — ${diag}`, "warn");
     }
-  }, []);
+  }, [appendClientProgressLog]);
 
   const recoverFromStaleDraftSource = useCallback(
     (deadSourceId?: string | null) => {
@@ -964,28 +1037,51 @@ export function StudioWizard({
     })();
   }, [lang, voiceId]);
 
-  const appendClientProgressLog = useCallback(
-    (stageName: string, message: string, level: PipelineLogLine["level"] = "info") => {
-      const nowIso = new Date().toISOString();
-      setClientProgressLogs((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && last.stage === stageName && last.message === message) {
-          return prev;
-        }
-        return [
-          ...prev.slice(-79),
-          {
-            id: `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            at: nowIso,
-            stage: stageName,
-            level,
-            message,
-          },
-        ];
-      });
-    },
-    [],
-  );
+  useEffect(() => {
+    if (preparedSource?.status !== "DOWNLOADING") {
+      step1StartMsRef.current = null;
+      if (typeof preparedSource?.elapsedSeconds === "number") {
+        setStep1DownloadElapsedSec(preparedSource.elapsedSeconds);
+      }
+      return;
+    }
+    if (!step1StartMsRef.current) {
+      const baseOffset = (preparedSource.elapsedSeconds ?? 0) * 1000;
+      step1StartMsRef.current = Date.now() - baseOffset;
+    }
+    const sync = () => {
+      if (!step1StartMsRef.current) return;
+      const computed = Math.max(0, Math.round((Date.now() - step1StartMsRef.current) / 1000));
+      setStep1DownloadElapsedSec(Math.max(computed, preparedSource.elapsedSeconds ?? 0));
+    };
+    sync();
+    const timer = setInterval(sync, 1000);
+    return () => clearInterval(timer);
+  }, [preparedSource?.elapsedSeconds, preparedSource?.sourceId, preparedSource?.status]);
+
+  useEffect(() => {
+    if (sourcePrep?.status !== "RUNNING") {
+      step2StartMsRef.current = null;
+      if (typeof sourcePrep?.elapsedSeconds === "number") {
+        setStep2PrepElapsedSec(sourcePrep.elapsedSeconds);
+      }
+      return;
+    }
+    if (!step2StartMsRef.current) {
+      const startedMs = sourcePrep.startedAt ? Date.parse(sourcePrep.startedAt) : NaN;
+      step2StartMsRef.current = !Number.isNaN(startedMs)
+        ? startedMs
+        : Date.now() - (sourcePrep.elapsedSeconds ?? 0) * 1000;
+    }
+    const sync = () => {
+      if (!step2StartMsRef.current) return;
+      const computed = Math.max(0, Math.round((Date.now() - step2StartMsRef.current) / 1000));
+      setStep2PrepElapsedSec(Math.max(computed, sourcePrep.elapsedSeconds ?? 0));
+    };
+    sync();
+    const timer = setInterval(sync, 1000);
+    return () => clearInterval(timer);
+  }, [sourcePrep?.elapsedSeconds, sourcePrep?.sourceId, sourcePrep?.startedAt, sourcePrep?.status]);
 
   useEffect(() => {
     const activeTarget =
@@ -2280,6 +2376,7 @@ export function StudioWizard({
   async function submitPreparedJob(src: PreparedSource) {
     setErrorText(null);
     setInfoText(null);
+    setPipelinePanelError(null);
     setSubmitting(true);
     activeStartMsRef.current = Date.now();
     setActiveElapsedSec(0);
@@ -2346,7 +2443,15 @@ export function StudioWizard({
         recoverFromStaleDraftSource(src.sourceId);
         return;
       }
-      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      const formatted = formatApiError(res.error.code, res.error.error, res.error.details);
+      const diag = `HTTP ${res.status} (${res.error.code}): ${formatted}`;
+      setErrorText(diag);
+      setPipelinePanelError({
+        status: res.status,
+        code: res.error.code,
+        message: diag,
+      });
+      appendClientProgressLog("error", diag, "error");
       return;
     }
 
@@ -2429,6 +2534,7 @@ export function StudioWizard({
     if (!cleanUrl) return;
     setErrorText(null);
     setInfoText(null);
+    setPipelinePanelError(null);
     setSubmitting(true);
     activeStartMsRef.current = Date.now();
     setActiveElapsedSec(0);
@@ -2475,7 +2581,15 @@ export function StudioWizard({
     setSubmitting(false);
 
     if (!res.ok) {
-      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
+      const formatted = formatApiError(res.error.code, res.error.error, res.error.details);
+      const diag = `HTTP ${res.status} (${res.error.code}): ${formatted}`;
+      setErrorText(diag);
+      setPipelinePanelError({
+        status: res.status,
+        code: res.error.code,
+        message: diag,
+      });
+      appendClientProgressLog("error", diag, "error");
       return;
     }
 
@@ -2818,7 +2932,7 @@ export function StudioWizard({
   }, [clientProgressLogs, eventsByJob, trackedProgressJob]);
 
   const showPipelineProgressPanel = Boolean(
-    submitting || uploading || extracting || trackedProgressJob,
+    submitting || uploading || extracting || trackedProgressJob || pipelinePanelError,
   );
 
   const persistentPreviewUrl = useMemo(() => {
@@ -2897,9 +3011,34 @@ export function StudioWizard({
     voiceId,
   ]);
 
+  const prepPct = sourcePrep
+    ? sourcePrep.status === "READY"
+      ? 100
+      : Math.max(
+          0,
+          Math.min(
+            99,
+            sourcePrep.progressPct ?? Math.round((sourcePrep.completedStages.length / 5) * 100),
+          ),
+        )
+    : 0;
+  const prepEtaInfo = sourcePrep
+    ? computePipelineEta({
+        progressPct: prepPct,
+        elapsedSec: step2PrepElapsedSec,
+        sourceSeconds: sourcePrep.durationSeconds ?? preparedSource?.durationSeconds,
+        status:
+          sourcePrep.status === "READY"
+            ? "DONE"
+            : sourcePrep.status === "FAILED"
+              ? "FAILED"
+              : "RUNNING",
+      })
+    : null;
+
   const prepStatusBanner =
     preparedSource?.status === "READY" && sourcePrep ? (
-      <div className="studio-subcard space-y-2 border-white/15 p-3.5 text-xs">
+      <div className="studio-subcard space-y-2.5 border-white/15 p-3.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {sourcePrep.status === "RUNNING" ? (
@@ -2924,6 +3063,30 @@ export function StudioWizard({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-testid="step2-prep-elapsed"
+              className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] tabular-nums text-white/75"
+            >
+              {t["studio.step1ElapsedLabel"]} {formatClockMmSs(step2PrepElapsedSec)}
+            </span>
+            {prepEtaInfo ? (
+              <span
+                data-testid="step2-prep-eta"
+                className="rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] tabular-nums text-sky-200"
+              >
+                {prepEtaInfo.statusKind === "done"
+                  ? t["studio.progressEtaDone"]
+                  : prepEtaInfo.statusKind === "error"
+                    ? `${t["studio.step1EtaLabel"]} --:--`
+                    : `${t["studio.step1EtaLabel"]} ~${prepEtaInfo.formattedMmSs}`}
+              </span>
+            ) : null}
+            <span
+              data-testid="step2-prep-pct"
+              className="rounded-md border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white"
+            >
+              {prepPct}%
+            </span>
             {mode === "PRO" && typeof sourcePrep.clipCount === "number" && sourcePrep.clipCount > 0 ? (
               <span className="rounded-full border border-fuchsia-400/40 bg-fuchsia-500/15 px-2.5 py-0.5 text-[11px] font-medium text-fuchsia-200">
                 {translate(locale, "studio.proClipCount", { count: sourcePrep.clipCount })}
@@ -2950,6 +3113,26 @@ export function StudioWizard({
               </button>
             ) : null}
           </div>
+        </div>
+        <div
+          role="progressbar"
+          data-testid="step2-prep-progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={prepPct}
+          aria-label={t["studio.prepProgressLabel"]}
+          className="h-2 overflow-hidden rounded-full bg-white/10"
+        >
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              sourcePrep.status === "FAILED"
+                ? "bg-gradient-to-r from-rose-600 to-rose-400"
+                : sourcePrep.status === "READY"
+                  ? "bg-gradient-to-r from-emerald-500 to-teal-400"
+                  : "bg-gradient-to-r from-rose-500 via-fuchsia-500 to-sky-400"
+            }`}
+            style={{ width: `${Math.max(prepPct, sourcePrep.status === "READY" ? 100 : 2)}%` }}
+          />
         </div>
         {sourcePrep.completedStages.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -3368,25 +3551,82 @@ export function StudioWizard({
                   )}
                 </div>
 
-                {/* Step 1 Download progress */}
-                {preparedSource?.status === "DOWNLOADING" ? (
-                  <div className="studio-subcard space-y-2.5 border-rose-500/40 bg-rose-500/10 p-4 text-xs">
-                    <div className="flex items-center justify-between gap-2 text-rose-100">
-                      <span className="flex items-center gap-2 font-medium">
-                        <IconDownload className="h-4 w-4 animate-bounce text-rose-400" />
-                        {t["studio.linkDownloading"]} ({preparedSource.platform})
-                      </span>
-                      {linkLogs.length > 0 ? (
-                        <span className="truncate font-mono text-[11px] text-rose-200/80">
-                          {linkLogs[linkLogs.length - 1]?.detail}
+                {/* Step 1 Download progress (real 0-100% + speed + Elapsed + ETA) */}
+                {preparedSource?.status === "DOWNLOADING" ? (() => {
+                  const dlPct = Math.max(0, Math.min(100, preparedSource.downloadPercent ?? 0));
+                  const dlEtaDisplay = preparedSource.downloadEta
+                    ? preparedSource.downloadEta
+                    : dlPct > 0
+                      ? `~${
+                          computePipelineEta({
+                            progressPct: dlPct,
+                            elapsedSec: step1DownloadElapsedSec,
+                            sourceSeconds: preparedSource.durationSeconds,
+                            status: "RUNNING",
+                          }).formattedMmSs
+                        }`
+                      : "--:--";
+                  return (
+                    <div
+                      data-testid="step1-download-card"
+                      className="studio-subcard space-y-2.5 border-rose-500/40 bg-rose-500/10 p-4 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-rose-100">
+                        <span className="flex items-center gap-2 font-medium">
+                          <IconDownload className="h-4 w-4 text-rose-400" />
+                          {t["studio.linkDownloading"]} ({preparedSource.platform})
                         </span>
+                        <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                          {preparedSource.downloadSpeed ? (
+                            <span
+                              data-testid="step1-download-speed"
+                              className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-white/85"
+                            >
+                              {t["studio.step1DownloadSpeed"]} {preparedSource.downloadSpeed}
+                            </span>
+                          ) : null}
+                          <span
+                            data-testid="step1-download-elapsed"
+                            className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-white/80"
+                          >
+                            {t["studio.step1ElapsedLabel"]} {formatClockMmSs(step1DownloadElapsedSec)}
+                          </span>
+                          <span
+                            data-testid="step1-download-eta"
+                            className="rounded-md border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200"
+                          >
+                            {t["studio.step1EtaLabel"]} {dlEtaDisplay}
+                          </span>
+                          <span
+                            data-testid="step1-download-pct"
+                            className="rounded-md border border-fuchsia-500/45 bg-fuchsia-500/20 px-2 py-0.5 text-[11px] font-bold text-white"
+                          >
+                            {dlPct}%
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        role="progressbar"
+                        data-testid="step1-download-progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={dlPct}
+                        aria-label={t["studio.linkDownloading"]}
+                        className="h-2.5 overflow-hidden rounded-full bg-white/10"
+                      >
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-rose-500 via-fuchsia-500 to-sky-400 transition-all duration-300"
+                          style={{ width: `${Math.max(dlPct, 2)}%` }}
+                        />
+                      </div>
+                      {linkLogs.length > 0 ? (
+                        <p className="truncate font-mono text-[11px] text-rose-100/80">
+                          {linkLogs[linkLogs.length - 1]?.detail}
+                        </p>
                       ) : null}
                     </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                      <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-500" />
-                    </div>
-                  </div>
-                ) : null}
+                  );
+                })() : null}
 
                 {/* Step 1 Downloaded Video Ready + Playable Preview */}
                 {preparedSource?.status === "READY" ? (
@@ -4873,7 +5113,7 @@ export function StudioWizard({
                   file?.name ??
                   (linkUrl.trim() || null)
                 }
-                status={trackedProgressJob?.status}
+                status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
                 stage={trackedProgressJob?.stage}
                 progress={trackedProgressJob?.progress}
                 sourceSeconds={
@@ -4892,18 +5132,21 @@ export function StudioWizard({
                 uploading={uploading}
                 extracting={extracting}
                 isStalled={trackedProgressJob?.isStalled}
-                elapsedSec={activeElapsedSec}
+                elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
+                serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
                 logs={mergedPanelLogs}
                 errorDiagnostic={
-                  trackedProgressJob?.errorCode
+                  pipelinePanelError?.message ??
+                  (trackedProgressJob?.errorCode
                     ? formatApiError(
                         trackedProgressJob.errorCode,
                         trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
                       )
-                    : errorText
+                    : errorText)
                 }
                 onDismiss={() => {
                   setActiveJobId(null);
+                  setPipelinePanelError(null);
                   setClientProgressLogs([]);
                 }}
               />
@@ -5519,7 +5762,7 @@ export function StudioWizard({
             file?.name ??
             (linkUrl.trim() || null)
           }
-          status={trackedProgressJob?.status}
+          status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
           stage={trackedProgressJob?.stage}
           progress={trackedProgressJob?.progress}
           sourceSeconds={
@@ -5538,18 +5781,21 @@ export function StudioWizard({
           uploading={uploading}
           extracting={extracting}
           isStalled={trackedProgressJob?.isStalled}
-          elapsedSec={activeElapsedSec}
+          elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
+          serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
           logs={mergedPanelLogs}
           errorDiagnostic={
-            trackedProgressJob?.errorCode
+            pipelinePanelError?.message ??
+            (trackedProgressJob?.errorCode
               ? formatApiError(
                   trackedProgressJob.errorCode,
                   trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
                 )
-              : errorText
+              : errorText)
           }
           onDismiss={() => {
             setActiveJobId(null);
+            setPipelinePanelError(null);
             setClientProgressLogs([]);
           }}
         />

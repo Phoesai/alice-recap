@@ -2,10 +2,16 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { abortRunningJob } from "@alice/pipeline";
-import { requireAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
+import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { TERMINAL_JOB_STATUSES, toPublicJob } from "@/lib/jobs";
+import {
+  cancelLocalSoloJob,
+  isLocalSoloJobId,
+  toPublicLocalSoloJob,
+} from "@/lib/local-solo-jobs";
 import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -16,11 +22,42 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { id } = await context.params;
 
-    const job = await prisma.job.findUnique({ where: { id } });
+    if (isLocalSoloJobId(id)) {
+      const cancelled = await cancelLocalSoloJob(ctx.user.id, id);
+      return NextResponse.json(
+        { job: toPublicLocalSoloJob(cancelled), offlineDbFallback: true },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    let job;
+    try {
+      job = await prisma.job.findUnique({ where: { id } });
+    } catch (err) {
+      if (
+        (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+        isPrismaConnectivityError(err)
+      ) {
+        const cancelled = await cancelLocalSoloJob(ctx.user.id, id);
+        return NextResponse.json(
+          { job: toPublicLocalSoloJob(cancelled), offlineDbFallback: true },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      throw err;
+    }
+
     if (!job || job.userId !== ctx.user.id) {
+      const cancelled = await cancelLocalSoloJob(ctx.user.id, id).catch(() => null);
+      if (cancelled) {
+        return NextResponse.json(
+          { job: toPublicLocalSoloJob(cancelled), offlineDbFallback: true },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
 

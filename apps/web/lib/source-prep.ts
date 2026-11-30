@@ -18,9 +18,11 @@ import {
 } from "@alice/core/pipeline";
 import { prisma } from "@alice/db";
 import { defaultMediaTools, type JobScriptData } from "@alice/pipeline";
-import { env } from "@/lib/env";
+import { isPrismaConnectivityError } from "@/lib/auth";
+import { env, isLocalSoloModeEnabled } from "@/lib/env";
 import { getDecryptedUserKeys, type UserApiKeys } from "@/lib/keys";
 import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
+import { computePipelineEta } from "@/lib/pipeline-progress";
 import {
   createScopedTempDir,
   ensureLocalInputFile,
@@ -50,11 +52,36 @@ export type SourcePrepManifest = {
   dubbingCues?: DubbingCue[] | null;
   sampleCaption: string | null;
   hasSrt: boolean;
+  progressPct?: number;
+  elapsedSeconds?: number;
+  etaSeconds?: number | null;
+  startedAt?: string;
   script?: JobScriptData;
   errorCode: string | null;
   errorMessage: string | null;
   updatedAt: string;
 };
+
+function computePrepProgressPct(
+  status: SourcePrepStatus,
+  stage: SourcePrepStage,
+  completedStages: string[] = [],
+): number {
+  if (status === "READY") return 100;
+  if (status === "IDLE") return 0;
+  const byStage: Record<SourcePrepStage, number> = {
+    probe: 15,
+    extract: 30,
+    transcribe: 58,
+    translate: 78,
+    "recap-script": 90,
+  };
+  let pct = byStage[stage] ?? 15;
+  if (completedStages.length > 0) {
+    pct = Math.max(pct, Math.min(92, completedStages.length * 22));
+  }
+  return status === "FAILED" ? Math.min(95, pct) : Math.max(5, Math.min(96, pct));
+}
 
 type CachedSttData = {
   language: string;
@@ -211,6 +238,24 @@ export function toPublicPrep(m: SourcePrepManifest | null) {
         ? m.script.recap.keep.length
         : 0;
   const dubbingCues = m.dubbingCues ?? m.script?.dubbingCues ?? null;
+  const progressPct =
+    typeof m.progressPct === "number" && Number.isFinite(m.progressPct)
+      ? Math.max(0, Math.min(100, Math.round(m.progressPct)))
+      : computePrepProgressPct(m.status, m.stage, m.completedStages);
+  const startIso = m.startedAt ?? m.updatedAt;
+  const startMs = Date.parse(startIso);
+  const elapsedSeconds =
+    m.status === "RUNNING" && !Number.isNaN(startMs)
+      ? Math.max(0, Math.round((Date.now() - startMs) / 1000))
+      : typeof m.elapsedSeconds === "number" && Number.isFinite(m.elapsedSeconds)
+        ? Math.max(0, Math.round(m.elapsedSeconds))
+        : 0;
+  const etaInfo = computePipelineEta({
+    progressPct,
+    elapsedSec: elapsedSeconds,
+    sourceSeconds: m.durationSeconds,
+    status: m.status === "READY" ? "DONE" : m.status === "FAILED" ? "FAILED" : "RUNNING",
+  });
   return {
     sourceId: m.sourceId,
     mode: m.mode,
@@ -228,6 +273,10 @@ export function toPublicPrep(m: SourcePrepManifest | null) {
     dubbingCues,
     sampleCaption: m.sampleCaption,
     hasSrt: m.hasSrt,
+    progressPct,
+    elapsedSeconds,
+    etaSeconds: etaInfo.remainingSeconds,
+    startedAt: startIso,
     errorCode: m.errorCode,
     errorMessage: m.errorMessage,
     updatedAt: m.updatedAt,
@@ -333,64 +382,75 @@ async function startSourcePrepInner(opts: {
 
     const day = utcDayKey(new Date(nowMs));
     const quotaKey = `prep_quota:${opts.userId}:${day}`;
-    const existingQuota = await prisma.setting.findUnique({ where: { key: quotaKey } });
-    const rawVal = (existingQuota?.value ?? {}) as {
-      count?: number;
-      byokCount?: number;
-    };
-    const currentCount = Number(rawVal.count ?? 0) || 0;
-    const currentByokCount = Number(rawVal.byokCount ?? 0) || 0;
+    try {
+      const existingQuota = await prisma.setting.findUnique({ where: { key: quotaKey } });
+      const rawVal = (existingQuota?.value ?? {}) as {
+        count?: number;
+        byokCount?: number;
+      };
+      const currentCount = Number(rawVal.count ?? 0) || 0;
+      const currentByokCount = Number(rawVal.byokCount ?? 0) || 0;
 
-    if (isByokManual) {
-      // BYOK MANUAL uses user-supplied API keys — exempt from platform cap and tracked separately
+      if (isByokManual) {
+        // BYOK MANUAL uses user-supplied API keys — exempt from platform cap and tracked separately
+        await prisma.setting.upsert({
+          where: { key: quotaKey },
+          create: {
+            key: quotaKey,
+            value: {
+              count: currentCount,
+              byokCount: currentByokCount + 1,
+              updatedAt: new Date(nowMs).toISOString(),
+            },
+          },
+          update: {
+            value: {
+              count: currentCount,
+              byokCount: currentByokCount + 1,
+              updatedAt: new Date(nowMs).toISOString(),
+            },
+          },
+        });
+        return;
+      }
+
+      const dailyLimit = cfg.SOURCE_PREP_DAILY_LIMIT;
+      if (currentCount >= dailyLimit) {
+        throw new ApiError(
+          "PREP_QUOTA_EXCEEDED",
+          `Daily preparation limit (${dailyLimit}/day) reached. Submit a job or try again tomorrow.`,
+          { limit: dailyLimit, used: currentCount },
+        );
+      }
+
       await prisma.setting.upsert({
         where: { key: quotaKey },
         create: {
           key: quotaKey,
           value: {
-            count: currentCount,
-            byokCount: currentByokCount + 1,
+            count: currentCount + 1,
+            byokCount: currentByokCount,
             updatedAt: new Date(nowMs).toISOString(),
           },
         },
         update: {
           value: {
-            count: currentCount,
-            byokCount: currentByokCount + 1,
+            count: currentCount + 1,
+            byokCount: currentByokCount,
             updatedAt: new Date(nowMs).toISOString(),
           },
         },
       });
-      return;
+    } catch (err) {
+      if (
+        !(
+          (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+          isPrismaConnectivityError(err)
+        )
+      ) {
+        throw err;
+      }
     }
-
-    const dailyLimit = cfg.SOURCE_PREP_DAILY_LIMIT;
-    if (currentCount >= dailyLimit) {
-      throw new ApiError(
-        "PREP_QUOTA_EXCEEDED",
-        `Daily preparation limit (${dailyLimit}/day) reached. Submit a job or try again tomorrow.`,
-        { limit: dailyLimit, used: currentCount },
-      );
-    }
-
-    await prisma.setting.upsert({
-      where: { key: quotaKey },
-      create: {
-        key: quotaKey,
-        value: {
-          count: currentCount + 1,
-          byokCount: currentByokCount,
-          updatedAt: new Date(nowMs).toISOString(),
-        },
-      },
-      update: {
-        value: {
-          count: currentCount + 1,
-          byokCount: currentByokCount,
-          updatedAt: new Date(nowMs).toISOString(),
-        },
-      },
-    });
     lastPrepSwitchBySource.set(sourceCooldownKey, { at: nowMs, targetKey });
   });
 
@@ -400,6 +460,7 @@ async function startSourcePrepInner(opts: {
   activePrepControllers.set(opts.sourceId, controller);
   activePrepKeys.set(opts.sourceId, targetKey);
 
+  const startedIso = new Date().toISOString();
   const initial: SourcePrepManifest = {
     sourceId: opts.sourceId,
     userId: opts.userId,
@@ -413,9 +474,13 @@ async function startSourcePrepInner(opts: {
     lineCount: 0,
     sampleCaption: null,
     hasSrt: false,
+    progressPct: 18,
+    elapsedSeconds: 0,
+    etaSeconds: null,
+    startedAt: startedIso,
     errorCode: null,
     errorMessage: null,
-    updatedAt: new Date().toISOString(),
+    updatedAt: startedIso,
   };
   await writeJsonAtomic(paths.manifestRel, initial);
 
@@ -428,6 +493,17 @@ async function startSourcePrepInner(opts: {
     const state: SourcePrepManifest = { ...initial };
     const saveProgress = async (patch: Partial<SourcePrepManifest>) => {
       Object.assign(state, patch, { updatedAt: new Date().toISOString() });
+      state.progressPct = computePrepProgressPct(state.status, state.stage, state.completedStages);
+      const startMs = Date.parse(state.startedAt ?? startedIso);
+      state.elapsedSeconds = Number.isNaN(startMs)
+        ? 0
+        : Math.max(0, Math.round((Date.now() - startMs) / 1000));
+      state.etaSeconds = computePipelineEta({
+        progressPct: state.progressPct,
+        elapsedSec: state.elapsedSeconds,
+        sourceSeconds: state.durationSeconds,
+        status: state.status === "READY" ? "DONE" : state.status === "FAILED" ? "FAILED" : "RUNNING",
+      }).remainingSeconds;
       await writeJsonAtomic(paths.manifestRel, state);
     };
 
@@ -477,27 +553,48 @@ async function startSourcePrepInner(opts: {
       if (signal.aborted) return;
 
       // 2. Check user eligibility / keys before running STT + LLM
-      const user = await prisma.user.findUnique({ where: { id: opts.userId } });
-      if (!user || user.banned) {
-        await saveProgress({ status: "READY", stage: "extract" });
-        return;
+      let offlineSoloEligible = false;
+      let user: { banned: boolean; planId: string; credits: number; role: string } | null = null;
+      let plan: { id: string } | null = null;
+      try {
+        user = await prisma.user.findUnique({ where: { id: opts.userId } });
+        plan = user ? await prisma.plan.findUnique({ where: { id: user.planId } }) : null;
+      } catch (err) {
+        if (
+          (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+          isPrismaConnectivityError(err)
+        ) {
+          offlineSoloEligible = true;
+        } else {
+          throw err;
+        }
       }
 
-      const plan = await prisma.plan.findUnique({ where: { id: user.planId } });
-      const admin = isUnlimitedAdmin(user);
+      if (!offlineSoloEligible && isLocalSoloModeEnabled() && (!user || opts.userId === "local_solo_user")) {
+        offlineSoloEligible = true;
+      }
 
-      if (opts.mode === "MANUAL") {
-        const hasSttKey = Boolean(userKeys?.groq || userKeys?.assemblyai);
-        if (!aiMock && !hasSttKey) {
+      if (!offlineSoloEligible) {
+        if (!user || user.banned) {
           await saveProgress({ status: "READY", stage: "extract" });
           return;
         }
-      } else {
-        const manualOnly = plan ? plan.id === "free" : false;
-        const canPaid = admin || (!manualOnly && user.credits > 0);
-        if (!canPaid) {
-          await saveProgress({ status: "READY", stage: "extract" });
-          return;
+
+        const admin = isUnlimitedAdmin(user as never);
+
+        if (opts.mode === "MANUAL") {
+          const hasSttKey = Boolean(userKeys?.groq || userKeys?.assemblyai);
+          if (!aiMock && !hasSttKey) {
+            await saveProgress({ status: "READY", stage: "extract" });
+            return;
+          }
+        } else {
+          const manualOnly = plan ? plan.id === "free" : false;
+          const canPaid = admin || (!manualOnly && user.credits > 0);
+          if (!canPaid) {
+            await saveProgress({ status: "READY", stage: "extract" });
+            return;
+          }
         }
       }
 

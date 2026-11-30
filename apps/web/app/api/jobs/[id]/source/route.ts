@@ -2,10 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { CHUNK_SIZE, detectMediaFormat } from "@alice/core/upload";
-import { requireAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
+import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { maxUploadBytes } from "@/lib/jobs";
+import { isLocalSoloJobId, readLocalSoloJob } from "@/lib/local-solo-jobs";
 import { storage } from "@/lib/storage";
 import { streamStorageResponse } from "@/lib/stream-storage";
 
@@ -27,10 +29,66 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { id } = await context.params;
 
-    const job = await prisma.job.findUnique({ where: { id } });
+    let job:
+      | {
+          id: string;
+          userId: string;
+          status: string;
+          mode: string;
+          sourceKind: string;
+          sourceName: string | null;
+          sourcePath: string | null;
+          sourceReceived: bigint | number;
+          sourceSize: bigint | number | null;
+        }
+      | null = null;
+
+    if (isLocalSoloJobId(id)) {
+      const local = await readLocalSoloJob(ctx.user.id, id);
+      if (local) {
+        job = {
+          id: local.id,
+          userId: local.userId,
+          status: local.status,
+          mode: local.mode,
+          sourceKind: local.sourceKind,
+          sourceName: local.sourceName,
+          sourcePath: local.sourcePath,
+          sourceReceived: local.sourceReceived,
+          sourceSize: local.sourceSize,
+        };
+      }
+    } else {
+      try {
+        job = await prisma.job.findUnique({ where: { id } });
+      } catch (err) {
+        if (
+          (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+          isPrismaConnectivityError(err)
+        ) {
+          const local = await readLocalSoloJob(ctx.user.id, id);
+          if (local) {
+            job = {
+              id: local.id,
+              userId: local.userId,
+              status: local.status,
+              mode: local.mode,
+              sourceKind: local.sourceKind,
+              sourceName: local.sourceName,
+              sourcePath: local.sourcePath,
+              sourceReceived: local.sourceReceived,
+              sourceSize: local.sourceSize,
+            };
+          }
+        } else {
+          throw err;
+        }
+      }
+    }
+
     if (!job || job.userId !== ctx.user.id) {
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
@@ -70,7 +128,7 @@ export async function PUT(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { id } = await context.params;
 
     const job = await prisma.job.findUnique({ where: { id } });

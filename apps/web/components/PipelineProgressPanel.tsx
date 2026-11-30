@@ -28,6 +28,7 @@ export type PipelineProgressPanelProps = {
   extracting?: boolean;
   isStalled?: boolean;
   elapsedSec?: number;
+  serverEtaSeconds?: number | null;
   logs?: PipelineLogLine[];
   errorDiagnostic?: string | null;
   onDismiss?: () => void;
@@ -48,6 +49,7 @@ export function PipelineProgressPanel({
   extracting = false,
   isStalled = false,
   elapsedSec = 0,
+  serverEtaSeconds = null,
   logs = [],
   errorDiagnostic,
   onDismiss,
@@ -64,6 +66,24 @@ export function PipelineProgressPanel({
     normalizedStatus === "EXPIRED" ||
     Boolean(isStalled);
   const isDone = normalizedStatus === "DONE";
+  const isPaused =
+    normalizedStatus === "AWAITING_REVIEW" ||
+    normalizedStatus === "AWAITING_TRANSLATION";
+
+  const [tickSec, setTickSec] = useState(0);
+  useEffect(() => {
+    setTickSec(elapsedSec);
+  }, [elapsedSec]);
+
+  useEffect(() => {
+    if (isDone || isErrorState || isPaused) return;
+    const id = setInterval(() => {
+      setTickSec((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isDone, isErrorState, isPaused]);
+
+  const effectiveElapsedSec = Math.max(elapsedSec, tickSec);
 
   const progressPct = useMemo(
     () =>
@@ -106,11 +126,11 @@ export function PipelineProgressPanel({
     () =>
       computePipelineEta({
         progressPct,
-        elapsedSec,
+        elapsedSec: effectiveElapsedSec,
         sourceSeconds,
         status: status ?? (submitting || uploading || extracting ? "RUNNING" : undefined),
       }),
-    [progressPct, elapsedSec, sourceSeconds, status, submitting, uploading, extracting],
+    [progressPct, effectiveElapsedSec, sourceSeconds, status, submitting, uploading, extracting],
   );
 
   useEffect(() => {
@@ -123,8 +143,15 @@ export function PipelineProgressPanel({
     if (eta.statusKind === "done") return t["studio.progressEtaDone"];
     if (eta.statusKind === "paused") return t["studio.progressEtaPaused"];
     if (eta.statusKind === "error") return t["studio.progressEtaUnavailable"];
-    return `${t["studio.progressEtaLabel"]} ~${eta.formattedMmSs}`;
-  }, [eta, t]);
+    const etaFormatted =
+      typeof serverEtaSeconds === "number" &&
+      Number.isFinite(serverEtaSeconds) &&
+      serverEtaSeconds > 0 &&
+      progressPct < 5
+        ? formatClockMmSs(serverEtaSeconds)
+        : eta.formattedMmSs;
+    return `${t["studio.progressEtaLabel"]} ~${etaFormatted}`;
+  }, [eta, progressPct, serverEtaSeconds, t]);
 
   const stageStatusLabel = useMemo(() => {
     if (browserRenderLabel && normalizedStatus === "AWAITING_BROWSER_RENDER") {
@@ -191,6 +218,7 @@ export function PipelineProgressPanel({
   return (
     <div
       data-testid="pipeline-progress-panel"
+      data-pipeline-status={isErrorState ? "error" : isDone ? "done" : "running"}
       className={`studio-subcard space-y-4 p-4 sm:p-5 ${
         isErrorState
           ? "border-rose-500/45 bg-rose-500/[0.06]"
@@ -229,7 +257,7 @@ export function PipelineProgressPanel({
             data-testid="pipeline-elapsed-badge"
             className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/75"
           >
-            {t["studio.progressElapsedLabel"]} {formatClockMmSs(elapsedSec)}
+            {t["studio.progressElapsedLabel"]} {formatClockMmSs(effectiveElapsedSec)}
           </span>
           <span
             data-testid="pipeline-eta-badge"
@@ -268,7 +296,7 @@ export function PipelineProgressPanel({
         </div>
       </div>
 
-      {/* Animated Overall Progress Bar */}
+      {/* Determinate Overall Progress Bar (0–100%) */}
       <div
         role="progressbar"
         aria-valuemin={0}
@@ -278,14 +306,14 @@ export function PipelineProgressPanel({
         className="h-2.5 overflow-hidden rounded-full bg-white/10"
       >
         <div
-          className={`h-full rounded-full transition-all duration-500 ${
+          className={`h-full rounded-full transition-all duration-300 ${
             isErrorState
               ? "bg-gradient-to-r from-rose-600 to-rose-400"
               : isDone
                 ? "bg-gradient-to-r from-emerald-500 to-teal-400"
-                : "animate-pulse bg-gradient-to-r from-rose-500 via-fuchsia-500 to-sky-400"
+                : "bg-gradient-to-r from-rose-500 via-fuchsia-500 to-sky-400"
           }`}
-          style={{ width: `${Math.max(progressPct, isDone ? 100 : 3)}%` }}
+          style={{ width: `${Math.max(progressPct, isDone ? 100 : 2)}%` }}
         />
       </div>
 

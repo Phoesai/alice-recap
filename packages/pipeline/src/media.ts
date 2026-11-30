@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import dns from "node:dns/promises";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -62,6 +62,7 @@ export interface MediaTools {
     aiMock: boolean;
     signal?: AbortSignal;
     onLog?: (entry: LinkDownloadLogEntry) => void;
+    onProgress?: (progress: ParsedYtDlpProgress) => void;
   }): Promise<ProbeResult>;
   extractAudio(opts: {
     sourceAbsPath: string;
@@ -1071,7 +1072,7 @@ export function normalizeCookiesToNetscape(rawCookies: string, url: string): str
 }
 
 export const YOUTUBE_VIDEO_FORMAT_CASCADE =
-  "bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=720]+ba/b[height<=720]/bv*+ba/b";
+  "bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=720][vcodec^=avc1]+ba/bv*[height<=720]+ba/b[height<=720]/bv*+ba/b";
 export const YOUTUBE_RELAXED_FORMAT_SELECTOR = "bv*+ba/b";
 
 export function resolveYtDlpBinary(
@@ -1245,6 +1246,8 @@ export function buildYtDlpAttempts(opts: {
     "--socket-timeout",
     "30",
     "--no-playlist",
+    "--newline",
+    "--progress",
   ];
 
   const proxyAndHeaderArgs: string[] = [];
@@ -1271,6 +1274,7 @@ export function buildYtDlpAttempts(opts: {
   // (1) cookieless tv_embedded -> (2) cookieless ios,android_vr ->
   // (3) cookie-auth mweb,tv_embedded -> (4) cookie-auth web
   if (platform === "YouTube") {
+    const ytPerfArgs = ["--concurrent-fragments", "4"];
     const ytSolverArgs = isRemoteComponentsEnabled(opts.remoteComponents)
       ? ["--js-runtimes", "node", "--remote-components", "ejs:github"]
       : ["--js-runtimes", "node"];
@@ -1278,6 +1282,7 @@ export function buildYtDlpAttempts(opts: {
     const attempts: string[][] = [
       [
         ...sharedNetworkArgs,
+        ...ytPerfArgs,
         ...ytSolverArgs,
         "--extractor-args",
         "youtube:player_client=tv_embedded",
@@ -1287,6 +1292,7 @@ export function buildYtDlpAttempts(opts: {
       ],
       [
         ...sharedNetworkArgs,
+        ...ytPerfArgs,
         ...ytSolverArgs,
         "--extractor-args",
         "youtube:player_client=ios,android_vr",
@@ -1300,6 +1306,7 @@ export function buildYtDlpAttempts(opts: {
       attempts.push(
         [
           ...sharedNetworkArgs,
+          ...ytPerfArgs,
           ...ytSolverArgs,
           "--extractor-args",
           "youtube:player_client=mweb,tv_embedded",
@@ -1310,6 +1317,7 @@ export function buildYtDlpAttempts(opts: {
         ],
         [
           ...sharedNetworkArgs,
+          ...ytPerfArgs,
           ...ytSolverArgs,
           "--impersonate",
           "chrome",
@@ -1407,6 +1415,179 @@ function describeYtDlpAttempt(url: string, args: string[], index: number, total:
   return `[${index + 1}/${total}] Trying ${platform} yt-dlp${hasImpersonate ? " (--impersonate chrome)" : ""}${hasCookies ? " (with cookies)" : " (cookieless)"}...`;
 }
 
+export type ParsedYtDlpProgress = {
+  percent: number;
+  percentLabel: string;
+  size: string | null;
+  speed: string | null;
+  eta: string | null;
+  formatted: string;
+};
+
+export function parseYtDlpProgressLine(line: string): ParsedYtDlpProgress | null {
+  const clean = line.trim();
+  if (!clean.includes("[download]")) return null;
+  const match = clean.match(
+    /\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+(~\s*[^\s]+|[^\s]+)(?:\s+in\s+[^\s]+)?(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i,
+  );
+  if (!match) return null;
+  const pct = Number.parseFloat(match[1]!);
+  if (!Number.isFinite(pct)) return null;
+  const percentLabel = `${match[1]!}%`;
+  const normalizedSize = match[2] ? match[2].replace(/^~\s+/, "~") : "";
+  const size = normalizedSize && !/unknown/i.test(normalizedSize) ? normalizedSize : null;
+  const speed = match[3] && !/unknown/i.test(match[3]) ? match[3] : null;
+  const rawEta = match[4] && !/unknown/i.test(match[4]) ? match[4] : null;
+  const eta = rawEta ?? (pct >= 100 ? "00:00" : null);
+
+  const parts = [`Download ${percentLabel}${size ? ` of ${size}` : ""}`];
+  if (speed) parts.push(speed);
+  if (eta) parts.push(`ETA ${eta}`);
+  return {
+    percent: Math.min(100, Math.max(0, pct)),
+    percentLabel,
+    size,
+    speed,
+    eta,
+    formatted: parts.join(" · "),
+  };
+}
+
+async function spawnYtDlpStreaming(
+  file: string,
+  args: string[],
+  execOpts: {
+    timeout: number;
+    signal?: AbortSignal;
+    onLog?: (entry: LinkDownloadLogEntry) => void;
+    onProgress?: (progress: ParsedYtDlpProgress) => void;
+  },
+): Promise<void> {
+  if (execOpts.signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(file, args, {
+      env: { ...process.env, ...buildYtDlpExecEnv() },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let settled = false;
+    let stderrTail = "";
+    let stdoutPending = "";
+    let stderrPending = "";
+    let lastProgressEmitAt = 0;
+    let lastEmittedPct = -1;
+
+    const cleanup = () => {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      execOpts.signal?.removeEventListener("abort", onAbort);
+    };
+
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const succeed = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    const onAbort = () => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      fail(new DOMException("Aborted", "AbortError"));
+    };
+
+    execOpts.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const timeoutTimer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+      const timeoutErr = Object.assign(new Error(`yt-dlp timed out after ${execOpts.timeout}ms`), {
+        code: "ETIMEDOUT",
+        stderr: stderrTail,
+      });
+      fail(timeoutErr);
+    }, execOpts.timeout);
+
+    const handleLine = (line: string) => {
+      const parsed = parseYtDlpProgressLine(line);
+      if (parsed) {
+        const now = Date.now();
+        const pctDelta = Math.abs(parsed.percent - lastEmittedPct);
+        if (
+          parsed.percent >= 100 ||
+          lastEmittedPct < 0 ||
+          now - lastProgressEmitAt >= 1200 ||
+          pctDelta >= 5
+        ) {
+          lastProgressEmitAt = now;
+          lastEmittedPct = parsed.percent;
+          execOpts.onProgress?.(parsed);
+          emitDownloadLog(execOpts.onLog, "info", "yt-dlp", parsed.formatted);
+        }
+        return;
+      }
+      if (/^\[Merger\]/i.test(line.trim())) {
+        emitDownloadLog(execOpts.onLog, "info", "yt-dlp", "Merging video & audio streams into MP4…");
+      }
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdoutPending += chunk.toString("utf8");
+      const lines = stdoutPending.split(/\r?\n|\r/);
+      stdoutPending = lines.pop() ?? "";
+      for (const l of lines) {
+        if (l.trim()) handleLine(l);
+      }
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      stderrTail = (stderrTail + text).slice(-64_000);
+      stderrPending += text;
+      const lines = stderrPending.split(/\r?\n|\r/);
+      stderrPending = lines.pop() ?? "";
+      for (const l of lines) {
+        if (l.trim()) handleLine(l);
+      }
+    });
+
+    child.on("error", (err) => {
+      const wrapped = Object.assign(err, { stderr: stderrTail });
+      fail(wrapped);
+    });
+
+    child.on("close", (code) => {
+      if (stdoutPending.trim()) handleLine(stdoutPending);
+      if (stderrPending.trim()) handleLine(stderrPending);
+      if (settled) return;
+      if (code === 0) {
+        succeed();
+        return;
+      }
+      const exitErr = Object.assign(
+        new Error(`yt-dlp exited with code ${code ?? "null"}`),
+        { code: code ?? 1, stderr: stderrTail },
+      );
+      fail(exitErr);
+    });
+  });
+}
+
 export async function executeYtDlpWithCookieFallback(opts: {
   url: string;
   outAbsPath: string;
@@ -1416,6 +1597,7 @@ export async function executeYtDlpWithCookieFallback(opts: {
   remoteComponents?: boolean;
   signal?: AbortSignal;
   onLog?: (entry: LinkDownloadLogEntry) => void;
+  onProgress?: (progress: ParsedYtDlpProgress) => void;
   execImpl?: (
     file: string,
     args: string[],
@@ -1431,9 +1613,10 @@ export async function executeYtDlpWithCookieFallback(opts: {
   const execFn =
     opts.execImpl ??
     ((file: string, args: string[], execOpts: { timeout: number; signal?: AbortSignal }) =>
-      execFileAsync(file, args, {
+      spawnYtDlpStreaming(file, args, {
         ...execOpts,
-        env: { ...process.env, ...buildYtDlpExecEnv() },
+        onLog: opts.onLog,
+        onProgress: opts.onProgress,
       }));
 
   const platform = detectLinkPlatform(opts.url);
@@ -2606,6 +2789,7 @@ export const defaultMediaTools: MediaTools = {
     aiMock,
     signal,
     onLog,
+    onProgress,
   }) {
     if (!isAllowedSourceUrl(url)) {
       emitDownloadLog(onLog, "error", "validate", "Rejected disallowed source URL.");
@@ -2688,6 +2872,7 @@ export const defaultMediaTools: MediaTools = {
         proxy: effectiveProxyUrl,
         signal,
         onLog,
+        onProgress,
       });
       stderrParts.push(...ytResult.stderrParts);
       const lastErr: unknown = ytResult.lastErr;

@@ -18,10 +18,10 @@ import {
   registerEphemeralJobKeys,
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
+  type JobScriptData,
 } from "@alice/pipeline";
 import {
   isPrismaConnectivityError,
-  requireAuth,
   requireLocalSoloOrAuth,
   requireNotMaintenance,
 } from "@/lib/auth";
@@ -30,6 +30,12 @@ import { verifyCsrf } from "@/lib/csrf";
 import { env, isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 import { ACTIVE_JOB_STATUSES, maxUploadBytes, toPublicJob, utcDayStart } from "@/lib/jobs";
+import {
+  createLocalSoloJob,
+  listLocalSoloJobs,
+  startLocalSoloPipeline,
+  toPublicLocalSoloJob,
+} from "@/lib/local-solo-jobs";
 import {
   deleteLinkSource,
   getLinkSourceMediaAbsPath,
@@ -75,13 +81,18 @@ const createJobSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
+  let ctx: Awaited<ReturnType<typeof requireLocalSoloOrAuth>> | null = null;
+  let page = 1;
+  let limit = 50;
+  let status: string | undefined;
+  let mode: string | undefined;
   try {
-    const ctx = await requireLocalSoloOrAuth(request);
+    ctx = await requireLocalSoloOrAuth(request);
     const sp = request.nextUrl.searchParams;
-    const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
-    const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
-    const status = sp.get("status") ?? undefined;
-    const mode = sp.get("mode") ?? undefined;
+    page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
+    limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
+    status = sp.get("status") ?? undefined;
+    mode = sp.get("mode") ?? undefined;
 
     const where = {
       userId: ctx.user.id,
@@ -89,7 +100,7 @@ export async function GET(request: NextRequest) {
       ...(mode ? { mode: mode as never } : {}),
     };
 
-    const [initialItems, total] = await Promise.all([
+    const [initialItems, total, localSoloRes] = await Promise.all([
       prisma.job.findMany({
         where,
         orderBy: { createdAt: "desc" },
@@ -97,6 +108,7 @@ export async function GET(request: NextRequest) {
         take: limit,
       }),
       prisma.job.count({ where }),
+      listLocalSoloJobs(ctx.user.id, { status, mode, page, limit }),
     ]);
 
     const recoverableIds = initialItems
@@ -120,17 +132,27 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const dbPublic = items.map(toPublicJob);
+    const merged =
+      localSoloRes.total > 0
+        ? [...localSoloRes.items, ...dbPublic]
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, limit)
+        : dbPublic;
+
     return NextResponse.json(
-      { items: items.map(toPublicJob), total },
+      { items: merged, total: total + localSoloRes.total },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
     if (
+      ctx &&
       (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
       isPrismaConnectivityError(err)
     ) {
+      const localRes = await listLocalSoloJobs(ctx.user.id, { status, mode, page, limit });
       return NextResponse.json(
-        { items: [], total: 0, offlineDbFallback: true },
+        { items: localRes.items, total: localRes.total, offlineDbFallback: true },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -141,7 +163,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     await requireNotMaintenance();
 
     const body = await parseJson(request, createJobSchema);
@@ -197,196 +219,278 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const job = await prisma.$transaction(async (tx) => {
-      const freshUser = await tx.user.findUnique({ where: { id: ctx.user.id } });
-      if (!freshUser) throw new ApiError("AUTH_REQUIRED", "Please sign in first.");
-      if (freshUser.banned) throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
+    let job: Awaited<ReturnType<typeof prisma.job.create>> | null = null;
+    try {
+      job = await prisma.$transaction(async (tx) => {
+        const freshUser = await tx.user.findUnique({ where: { id: ctx.user.id } });
+        if (!freshUser) throw new ApiError("AUTH_REQUIRED", "Please sign in first.");
+        if (freshUser.banned) throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
 
-      const plan = await tx.plan.findUnique({ where: { id: freshUser.planId } });
-      const freeJobsPerDay = plan?.perDay ?? cfg.FREE_JOBS_PER_DAY;
+        const plan = await tx.plan.findUnique({ where: { id: freshUser.planId } });
+        const freeJobsPerDay = plan?.perDay ?? cfg.FREE_JOBS_PER_DAY;
 
-      const todayStart = utcDayStart();
-      const dailyJobsCount =
-        freshUser.dailyJobsDate && freshUser.dailyJobsDate >= todayStart
-          ? freshUser.dailyJobsCount
-          : 0;
+        const todayStart = utcDayStart();
+        const dailyJobsCount =
+          freshUser.dailyJobsDate && freshUser.dailyJobsDate >= todayStart
+            ? freshUser.dailyJobsCount
+            : 0;
 
-      const concurrentJobs = await tx.job.count({
-        where: {
-          userId: ctx.user.id,
-          status: { in: [...ACTIVE_JOB_STATUSES] },
-        },
-      });
-
-      const cost =
-        isUnlimitedAdmin(freshUser) || body.mode === "MANUAL"
-          ? 0
-          : creditsForJob(effectiveSeconds ?? 60, body.mode);
-
-      const admission = checkJobAdmission({
-        role: freshUser.role,
-        credits: freshUser.credits,
-        cost,
-        planId: freshUser.planId,
-        dailyJobsCount,
-        freeJobsPerDay,
-        concurrentJobs,
-        maxConcurrentJobs: cfg.CONCURRENT_JOBS_PER_USER,
-        mode: body.mode,
-      });
-
-      if (!admission.ok) {
-        throw new ApiError(admission.code, undefined, admission.details);
-      }
-
-      const jobId = `job_${randomToken(12)}`;
-      const isPrepared = Boolean(prepared && preparedBytes !== null);
-      const initialStatus = isPrepared || body.sourceKind === "LINK" ? "QUEUED" : "AWAITING_VIDEO";
-      const sourcePath = isPrepared
-        ? `jobs/${jobId}/source.bin`
-        : body.sourceKind === "LINK"
-          ? null
-          : `jobs/${jobId}/source.bin`;
-
-      if (cost > 0) {
-        const debited = await tx.user.updateMany({
-          where: { id: freshUser.id, credits: { gte: cost } },
-          data: { credits: { decrement: cost } },
+        const concurrentJobs = await tx.job.count({
+          where: {
+            userId: ctx.user.id,
+            status: { in: [...ACTIVE_JOB_STATUSES] },
+          },
         });
-        if (debited.count === 0) {
-          throw new ApiError("INSUFFICIENT_CREDITS");
+
+        const cost =
+          isUnlimitedAdmin(freshUser) || body.mode === "MANUAL"
+            ? 0
+            : creditsForJob(effectiveSeconds ?? 60, body.mode);
+
+        const admission = checkJobAdmission({
+          role: freshUser.role,
+          credits: freshUser.credits,
+          cost,
+          planId: freshUser.planId,
+          dailyJobsCount,
+          freeJobsPerDay,
+          concurrentJobs,
+          maxConcurrentJobs: cfg.CONCURRENT_JOBS_PER_USER,
+          mode: body.mode,
+        });
+
+        if (!admission.ok) {
+          throw new ApiError(admission.code, undefined, admission.details);
         }
-      }
 
-      await tx.user.update({
-        where: { id: freshUser.id },
-        data: {
-          dailyJobsDate: new Date(),
-          dailyJobsCount: dailyJobsCount + 1,
-        },
+        const jobId = `job_${randomToken(12)}`;
+        const isPrepared = Boolean(prepared && preparedBytes !== null);
+        const initialStatus = isPrepared || body.sourceKind === "LINK" ? "QUEUED" : "AWAITING_VIDEO";
+        const sourcePath = isPrepared
+          ? `jobs/${jobId}/source.bin`
+          : body.sourceKind === "LINK"
+            ? null
+            : `jobs/${jobId}/source.bin`;
+
+        if (cost > 0) {
+          const debited = await tx.user.updateMany({
+            where: { id: freshUser.id, credits: { gte: cost } },
+            data: { credits: { decrement: cost } },
+          });
+          if (debited.count === 0) {
+            throw new ApiError("INSUFFICIENT_CREDITS");
+          }
+        }
+
+        await tx.user.update({
+          where: { id: freshUser.id },
+          data: {
+            dailyJobsDate: new Date(),
+            dailyJobsCount: dailyJobsCount + 1,
+          },
+        });
+
+        const resolvedSourceKind = isPrepared
+          ? (prepared?.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO")
+          : body.sourceKind;
+        const defaultPreparedExt = resolvedSourceKind === "AUDIO" ? "wav" : "mp4";
+        const resolvedSourceName = isPrepared
+          ? body.sourceName ??
+            (prepared?.title
+              ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.${defaultPreparedExt}`
+              : `${(prepared?.platform ?? "video").toLowerCase()}-video.${defaultPreparedExt}`)
+          : body.sourceName ?? null;
+
+        const cleanMovieTitle = body.movieTitle
+          ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
+          : undefined;
+        const resolvedLook = lookSchema.parse({
+          ...(body.look ?? DEFAULT_LOOK),
+          ...(body.dubbingVoices ? { dubbingVoices: body.dubbingVoices } : {}),
+        });
+        const initialDubbingCues =
+          body.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
+            ? body.dubbingCues
+            : undefined;
+        const clientLocalVideo = Boolean(body.hasLocalBrowserFile);
+        const preferServerRender = Boolean(body.preferServer);
+        const cleanBurmeseLexicon =
+          Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
+            ? body.burmeseLexicon
+                .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
+                .filter((rule) => rule.from.length > 0)
+            : undefined;
+        const cleanKeepNames = sanitizeKeepNamesList(body.keepNames);
+        const initialScriptData =
+          cleanMovieTitle ||
+          body.movieContext ||
+          initialDubbingCues ||
+          clientLocalVideo ||
+          preferServerRender ||
+          cleanKeepNames.length > 0 ||
+          (cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0)
+            ? {
+                ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
+                ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+                ...(clientLocalVideo ? { clientLocalVideo: true } : {}),
+                ...(preferServerRender ? { preferServerRender: true } : {}),
+                ...(cleanKeepNames.length > 0 ? { keepNames: cleanKeepNames } : {}),
+                ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
+                  ? { burmeseLexicon: cleanBurmeseLexicon }
+                  : {}),
+                ...(initialDubbingCues
+                  ? {
+                      dubbingCues: initialDubbingCues,
+                      segments: dubbingCuesToSegments(initialDubbingCues),
+                    }
+                  : {}),
+              }
+            : undefined;
+
+        const created = await tx.job.create({
+          data: {
+            id: jobId,
+            userId: ctx.user.id,
+            mode: body.mode,
+            status: initialStatus,
+            stage: initialStatus === "QUEUED" ? "probe" : "upload",
+            progress: 0,
+            sourceKind: resolvedSourceKind,
+            sourceName: resolvedSourceName,
+            sourceSize: isPrepared
+              ? BigInt(preparedBytes!)
+              : body.sourceSize !== undefined
+                ? BigInt(body.sourceSize)
+                : null,
+            sourceReceived: isPrepared ? BigInt(preparedBytes!) : BigInt(0),
+            sourceSeconds: effectiveSeconds ?? null,
+            sourcePath,
+            sourceUrl: prepared?.url ? prepared.url : resolvedDirectSourceUrl,
+            sourceLang: body.sourceLang ?? null,
+            lang: body.lang ?? "my",
+            voiceId: body.voiceId ?? null,
+            fontId: body.fontId ?? null,
+            look: resolvedLook as object,
+            ...(initialScriptData ? { script: initialScriptData as object } : {}),
+            creditsHeld: cost,
+            creditsCharged: 0,
+          },
+        });
+
+        if (cost > 0) {
+          await tx.ledgerEntry.create({
+            data: {
+              userId: ctx.user.id,
+              type: "HOLD",
+              amount: -cost,
+              balanceAfter: freshUser.credits - cost,
+              jobId,
+              idempotencyKey: `hold:${jobId}`,
+              note: `Hold for ${body.mode} job`,
+            },
+          });
+        }
+
+        await tx.jobEvent.create({
+          data: {
+            jobId,
+            stage: initialStatus === "QUEUED" ? "probe" : "upload",
+            status: initialStatus,
+            level: "info",
+            message: "Job created",
+          },
+        });
+
+        await tx.funnelEvent.create({
+          data: {
+            userId: ctx.user.id,
+            step: "job_created",
+            meta: { jobId, mode: body.mode },
+          },
+        });
+
+        return created;
       });
-
-      const resolvedSourceKind = isPrepared
-        ? (prepared?.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO")
-        : body.sourceKind;
-      const defaultPreparedExt = resolvedSourceKind === "AUDIO" ? "wav" : "mp4";
-      const resolvedSourceName = isPrepared
-        ? body.sourceName ??
-          (prepared?.title
-            ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.${defaultPreparedExt}`
-            : `${(prepared?.platform ?? "video").toLowerCase()}-video.${defaultPreparedExt}`)
-        : body.sourceName ?? null;
-
-      const cleanMovieTitle = body.movieTitle
-        ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
-        : undefined;
-      const resolvedLook = lookSchema.parse({
-        ...(body.look ?? DEFAULT_LOOK),
-        ...(body.dubbingVoices ? { dubbingVoices: body.dubbingVoices } : {}),
-      });
-      const initialDubbingCues =
-        body.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
-          ? body.dubbingCues
+    } catch (err) {
+      if (
+        (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+        isPrismaConnectivityError(err)
+      ) {
+        const isPrepared = Boolean(prepared && preparedBytes !== null);
+        const resolvedSourceKind = isPrepared
+          ? (prepared?.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO")
+          : body.sourceKind;
+        const defaultPreparedExt = resolvedSourceKind === "AUDIO" ? "wav" : "mp4";
+        const resolvedSourceName = isPrepared
+          ? body.sourceName ??
+            (prepared?.title
+              ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.${defaultPreparedExt}`
+              : `${(prepared?.platform ?? "video").toLowerCase()}-video.${defaultPreparedExt}`)
+          : body.sourceName ?? null;
+        const cleanMovieTitle = body.movieTitle
+          ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
           : undefined;
-      const clientLocalVideo = Boolean(body.hasLocalBrowserFile);
-      const preferServerRender = Boolean(body.preferServer);
-      const cleanBurmeseLexicon =
-        Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
-          ? body.burmeseLexicon
-              .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
-              .filter((rule) => rule.from.length > 0)
-          : undefined;
-      const cleanKeepNames = sanitizeKeepNamesList(body.keepNames);
-      const initialScriptData =
-        cleanMovieTitle ||
-        body.movieContext ||
-        initialDubbingCues ||
-        clientLocalVideo ||
-        preferServerRender ||
-        cleanKeepNames.length > 0 ||
-        (cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0)
-          ? {
-              ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
-              ...(body.movieContext ? { movieContext: body.movieContext } : {}),
-              ...(clientLocalVideo ? { clientLocalVideo: true } : {}),
-              ...(preferServerRender ? { preferServerRender: true } : {}),
-              ...(cleanKeepNames.length > 0 ? { keepNames: cleanKeepNames } : {}),
-              ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
-                ? { burmeseLexicon: cleanBurmeseLexicon }
-                : {}),
-              ...(initialDubbingCues
-                ? {
-                    dubbingCues: initialDubbingCues,
-                    segments: dubbingCuesToSegments(initialDubbingCues),
-                  }
-                : {}),
-            }
-          : undefined;
+        const cleanBurmeseLexicon =
+          Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
+            ? body.burmeseLexicon
+                .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
+                .filter((rule) => rule.from.length > 0)
+            : undefined;
+        const cleanKeepNames = sanitizeKeepNamesList(body.keepNames);
 
-      const created = await tx.job.create({
-        data: {
-          id: jobId,
+        const localJob = await createLocalSoloJob({
           userId: ctx.user.id,
           mode: body.mode,
-          status: initialStatus,
-          stage: initialStatus === "QUEUED" ? "probe" : "upload",
-          progress: 0,
           sourceKind: resolvedSourceKind,
           sourceName: resolvedSourceName,
-          sourceSize: isPrepared
-            ? BigInt(preparedBytes!)
-            : body.sourceSize !== undefined
-              ? BigInt(body.sourceSize)
-              : null,
-          sourceReceived: isPrepared ? BigInt(preparedBytes!) : BigInt(0),
+          sourceSize: isPrepared ? preparedBytes : body.sourceSize ?? null,
           sourceSeconds: effectiveSeconds ?? null,
-          sourcePath,
           sourceUrl: prepared?.url ? prepared.url : resolvedDirectSourceUrl,
           sourceLang: body.sourceLang ?? null,
           lang: body.lang ?? "my",
           voiceId: body.voiceId ?? null,
           fontId: body.fontId ?? null,
-          look: resolvedLook as object,
-          ...(initialScriptData ? { script: initialScriptData as object } : {}),
-          creditsHeld: cost,
-          creditsCharged: 0,
-        },
-      });
-
-      if (cost > 0) {
-        await tx.ledgerEntry.create({
-          data: {
-            userId: ctx.user.id,
-            type: "HOLD",
-            amount: -cost,
-            balanceAfter: freshUser.credits - cost,
-            jobId,
-            idempotencyKey: `hold:${jobId}`,
-            note: `Hold for ${body.mode} job`,
-          },
+          look: body.look,
+          dubbingVoices: body.dubbingVoices,
+          dubbingCues: body.dubbingCues,
+          movieTitle: cleanMovieTitle,
+          movieContext: (body.movieContext ?? null) as JobScriptData["movieContext"] | null,
+          burmeseLexicon: cleanBurmeseLexicon,
+          keepNames: cleanKeepNames,
+          hasLocalBrowserFile: Boolean(body.hasLocalBrowserFile),
+          preferServer: Boolean(body.preferServer),
+          preparedSourceId: prepared?.sourceId ?? null,
+          preparedMediaRel,
+          preparedBytes,
         });
+
+        if (localJob.mode === "MANUAL" && body.localByokKeys) {
+          const ephemeral = toEphemeralUserKeys(body.localByokKeys);
+          if (ephemeral) registerEphemeralJobKeys(localJob.id, ephemeral);
+        }
+
+        if (prepared) {
+          await deleteLinkSource(ctx.user.id, prepared.sourceId).catch(() => {});
+        }
+        if (localJob.status === "QUEUED") {
+          startLocalSoloPipeline(ctx.user.id, localJob.id);
+        }
+
+        return NextResponse.json(
+          {
+            job: toPublicLocalSoloJob(localJob),
+            upload: prepared
+              ? { mode: "prepared" }
+              : body.sourceKind === "LINK"
+                ? { mode: "link" }
+                : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
+            offlineDbFallback: true,
+          },
+          { status: 201, headers: { "Cache-Control": "no-store" } },
+        );
       }
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          stage: initialStatus === "QUEUED" ? "probe" : "upload",
-          status: initialStatus,
-          level: "info",
-          message: "Job created",
-        },
-      });
-
-      await tx.funnelEvent.create({
-        data: {
-          userId: ctx.user.id,
-          step: "job_created",
-          meta: { jobId, mode: body.mode },
-        },
-      });
-
-      return created;
-    });
+      throw err;
+    }
 
     if (job.mode === "MANUAL" && body.localByokKeys) {
       const ephemeral = toEphemeralUserKeys(body.localByokKeys);

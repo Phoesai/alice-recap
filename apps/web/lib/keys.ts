@@ -7,7 +7,8 @@ import {
   type KeyProviderId,
 } from "@alice/core/manual";
 import { validateProviderApiKey } from "@alice/ai";
-import { env, INSECURE_DEFAULT_SECRETS } from "@/lib/env";
+import { isPrismaConnectivityError } from "@/lib/auth";
+import { env, INSECURE_DEFAULT_SECRETS, isLocalSoloModeEnabled } from "@/lib/env";
 
 export type PublicKeySummary = {
   set: boolean;
@@ -132,7 +133,18 @@ export type UserApiKeys = {
 };
 
 export async function getDecryptedUserKeys(userId: string): Promise<UserApiKeys> {
-  const rows = await prisma.userKey.findMany({ where: { userId } });
+  let rows;
+  try {
+    rows = await prisma.userKey.findMany({ where: { userId } });
+  } catch (err) {
+    if (
+      (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+      isPrismaConnectivityError(err)
+    ) {
+      return {};
+    }
+    throw err;
+  }
   const secret = getEncryptionSecret();
   const out: { groq?: string; assemblyai?: string; gemini?: string; openrouter?: string } = {};
   for (const p of KEY_PROVIDERS) {

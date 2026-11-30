@@ -13,25 +13,114 @@ import {
   RECOVERABLE_STALLED_STATUSES,
   type JobScriptData,
 } from "@alice/pipeline";
-import { requireAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
+import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { TERMINAL_JOB_STATUSES, toPublicJob } from "@/lib/jobs";
+import {
+  deleteLocalSoloJob,
+  isLocalSoloJobId,
+  readLocalSoloJob,
+  toPublicLocalSoloJob,
+  type LocalSoloJobRecord,
+} from "@/lib/local-solo-jobs";
 import { recoverStalledJobIfInline } from "@/lib/queue";
 import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
+
+function buildLocalSoloJobDetail(local: LocalSoloJobRecord) {
+  const script = local.script ?? null;
+  const segments: TranscriptSegment[] = Array.isArray(script?.segments) ? script.segments : [];
+  const parsedLook = lookSchema.parse(local.look ?? DEFAULT_LOOK);
+  const prosody = resolveVoiceProsody({
+    voiceGenre: parsedLook.voiceGenre,
+    speechRate: parsedLook.speechRate,
+    movieTone: script?.movieContext?.suggestedTone,
+    preserveExactRate: parsedLook.durationFitMode === "speed_up",
+    lang: local.lang,
+    voiceId: local.voiceId,
+  });
+
+  const beatText =
+    script?.recap?.keep
+      ?.map((k) => k.narration?.trim())
+      .filter(Boolean)
+      .join(" ") ?? "";
+  const segText = segments
+    .map((s) => (s.translated ?? s.text ?? "").trim())
+    .filter(Boolean)
+    .join(" ");
+  const combinedText = beatText || segText;
+  const estimatedSeconds = combinedText
+    ? estimateSpeechDurationSeconds(combinedText, local.lang, prosody.effectiveRate)
+    : Math.round(local.sourceSeconds ?? 0);
+  const clipDurationSum =
+    local.mode === "PRO" && script?.recap?.keep?.length
+      ? script.recap.keep.reduce((sum, k) => sum + Math.max(0.5, k.end - k.start), 0)
+      : 0;
+  const compareVideoSec = clipDurationSum > 0 ? clipDurationSum : local.sourceSeconds ?? 0;
+  const durationMismatch = analyzeDurationMismatch({
+    sourceDurationSec: compareVideoSec,
+    narrationDurationSec: estimatedSeconds,
+    currentSpeechRate: prosody.effectiveRate,
+    lang: local.lang,
+  });
+
+  return NextResponse.json(
+    {
+      job: toPublicLocalSoloJob(local),
+      segments,
+      recap: script?.recap ?? null,
+      dubbingCues: Array.isArray(script?.dubbingCues) ? script.dubbingCues : [],
+      movieContext: script?.movieContext ?? null,
+      reviewSummary: {
+        reviewed: Boolean(script?.reviewed),
+        creditsHeld: local.creditsHeld,
+        creditsCharged: local.creditsCharged,
+        estimatedSeconds,
+        characterCount: [...combinedText].length,
+        durationMismatch,
+      },
+      offlineDbFallback: true,
+    },
+    { status: 200, headers: { "Cache-Control": "no-store" } },
+  );
+}
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { id } = await context.params;
 
-    let job = await prisma.job.findUnique({ where: { id } });
+    if (isLocalSoloJobId(id)) {
+      const local = await readLocalSoloJob(ctx.user.id, id);
+      if (!local) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+      return buildLocalSoloJobDetail(local);
+    }
+
+    let job;
+    try {
+      job = await prisma.job.findUnique({ where: { id } });
+    } catch (err) {
+      if (
+        (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+        isPrismaConnectivityError(err)
+      ) {
+        const local = await readLocalSoloJob(ctx.user.id, id);
+        if (!local) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+        return buildLocalSoloJobDetail(local);
+      }
+      throw err;
+    }
+
     if (!job || job.userId !== ctx.user.id) {
+      const local = await readLocalSoloJob(ctx.user.id, id);
+      if (local) return buildLocalSoloJobDetail(local);
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
 
@@ -110,11 +199,44 @@ export async function DELETE(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { id } = await context.params;
 
-    const job = await prisma.job.findUnique({ where: { id } });
+    if (isLocalSoloJobId(id)) {
+      const removed = await deleteLocalSoloJob(ctx.user.id, id);
+      if (!removed) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+      return NextResponse.json(
+        { ok: true, offlineDbFallback: true },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    let job;
+    try {
+      job = await prisma.job.findUnique({ where: { id } });
+    } catch (err) {
+      if (
+        (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+        isPrismaConnectivityError(err)
+      ) {
+        const removed = await deleteLocalSoloJob(ctx.user.id, id);
+        if (!removed) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+        return NextResponse.json(
+          { ok: true, offlineDbFallback: true },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      throw err;
+    }
+
     if (!job || job.userId !== ctx.user.id) {
+      const removed = await deleteLocalSoloJob(ctx.user.id, id);
+      if (removed) {
+        return NextResponse.json(
+          { ok: true, offlineDbFallback: true },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
 

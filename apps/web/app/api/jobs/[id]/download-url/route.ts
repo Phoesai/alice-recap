@@ -2,9 +2,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import type { RecapSplitPart } from "@alice/core/pipeline";
-import { requireAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
 import { createDownloadToken, type DownloadKind } from "@/lib/download-token";
+import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
+import { isLocalSoloJobId, readLocalSoloJob } from "@/lib/local-solo-jobs";
 import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +18,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { id } = await context.params;
     const kindRaw = (request.nextUrl.searchParams.get("kind") ?? "srt") as DownloadKind;
     const partParam = request.nextUrl.searchParams.get("part");
@@ -25,7 +27,63 @@ export async function GET(
       throw new ApiError("VALIDATION_FAILED", "Invalid download kind.");
     }
 
-    const job = await prisma.job.findUnique({ where: { id } });
+    let job:
+      | {
+          id: string;
+          userId: string;
+          status: string;
+          sourceName: string | null;
+          script: unknown;
+          srtPath: string | null;
+          outputPath: string | null;
+          thumbPath: string | null;
+          postKitPath: string | null;
+        }
+      | null = null;
+
+    if (isLocalSoloJobId(id)) {
+      const local = await readLocalSoloJob(ctx.user.id, id);
+      if (local) {
+        job = {
+          id: local.id,
+          userId: local.userId,
+          status: local.status,
+          sourceName: local.sourceName,
+          script: local.script,
+          srtPath: local.srtPath,
+          outputPath: local.videoPath,
+          thumbPath: local.thumbPath,
+          postKitPath: local.postKitPath,
+        };
+      }
+    } else {
+      try {
+        job = await prisma.job.findUnique({ where: { id } });
+      } catch (err) {
+        if (
+          (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+          isPrismaConnectivityError(err)
+        ) {
+          const local = await readLocalSoloJob(ctx.user.id, id);
+          if (local) {
+            job = {
+              id: local.id,
+              userId: local.userId,
+              status: local.status,
+              sourceName: local.sourceName,
+              script: local.script,
+              srtPath: local.srtPath,
+              outputPath: local.videoPath,
+              thumbPath: local.thumbPath,
+              postKitPath: local.postKitPath,
+            };
+          }
+        } else {
+          throw err;
+        }
+      }
+    }
+
     if (!job || job.userId !== ctx.user.id) {
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }

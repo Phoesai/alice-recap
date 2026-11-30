@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { maxUploadBytes } from "@/lib/jobs";
@@ -13,7 +13,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     await requireNotMaintenance();
     const { sourceId } = await context.params;
 

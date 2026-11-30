@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createAiRegistry } from "@alice/ai";
 import { sanitizeMovieTitle } from "@alice/core/pipeline";
-import { requireAuth } from "@/lib/auth";
+import { requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
@@ -16,7 +16,7 @@ const movieContextRequestSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    await requireAuth(request);
+    await requireLocalSoloOrAuth(request);
     const body = await parseJson(request, movieContextRequestSchema);
 
     const cleanedTitle = sanitizeMovieTitle(body.title) || body.title.trim();
