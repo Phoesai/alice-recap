@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
-import { Navbar } from "@/components/Navbar";
+import { UnifiedNav } from "@/components/UnifiedNav";
 import { dictionary } from "@/lib/i18n";
 import "./globals.css";
 
@@ -27,11 +27,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={locale} className="dark">
       <body className="flex min-h-screen flex-col antialiased selection:bg-rose-500/30 selection:text-rose-100">
-        <Navbar initialLocale={locale} />
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
+        <UnifiedNav initialLocale={locale} />
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6 sm:py-10 md:pb-10">
           {children}
         </main>
-        <footer className="border-t border-white/[0.07] bg-black/20">
+        <footer className="border-t border-white/[0.07] bg-black/20 pb-20 md:pb-0">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-white/45 sm:px-6">
             <div className="flex items-center gap-2.5">
               <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-rose-500 to-fuchsia-600 text-[10px] font-bold text-white">
@@ -42,6 +42,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <span>MY / TH / EN</span>
             </div>
             <div className="flex flex-wrap items-center gap-4">
+              <a href="/hub" className="hover:text-white/80">
+                {t["nav.hub"]}
+              </a>
               <a href="/studio" className="hover:text-white/80">
                 {t["nav.studio"]}
               </a>
