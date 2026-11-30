@@ -5,14 +5,19 @@ import React from "react";
 import { createRequire } from "node:module";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@alice/core/errors";
 import {
   buildYtDlpAttempts,
+  defaultMediaTools,
+  getEphemeralJobKeys,
   parseYtDlpProgressLine,
   YOUTUBE_VIDEO_FORMAT_CASCADE,
 } from "@alice/pipeline";
 
 const dbMock = vi.hoisted(() => ({
   throwConnectivityError: false,
+  runTransaction: false,
+  transactionCalls: 0,
   connectivityError: Object.assign(
     new Error("Can't reach database server at `localhost:5432`"),
     { code: "P1001" },
@@ -73,9 +78,29 @@ vi.mock("@alice/db", () => ({
         return null;
       }),
     },
-    $transaction: vi.fn(async () => {
+    $transaction: vi.fn(async (fn?: unknown) => {
+      dbMock.transactionCalls += 1;
       if (dbMock.throwConnectivityError) throw dbMock.connectivityError;
-      throw dbMock.connectivityError;
+      if (!dbMock.runTransaction || typeof fn !== "function") {
+        throw dbMock.connectivityError;
+      }
+      // Reachable Postgres without a row for the synthetic local solo user.
+      const tx = {
+        user: {
+          findUnique: vi.fn(async () => null),
+          update: vi.fn(async () => ({})),
+          updateMany: vi.fn(async () => ({ count: 0 })),
+        },
+        plan: { findUnique: vi.fn(async () => null) },
+        job: {
+          count: vi.fn(async () => 0),
+          create: vi.fn(async () => ({ id: "job_db_mock" })),
+        },
+        ledgerEntry: { create: vi.fn(async () => ({})) },
+        jobEvent: { create: vi.fn(async () => ({})) },
+        funnelEvent: { create: vi.fn(async () => ({})) },
+      };
+      return fn(tx);
     }),
   },
 }));
@@ -118,6 +143,8 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
 
   beforeEach(async () => {
     dbMock.throwConnectivityError = false;
+    dbMock.runTransaction = false;
+    dbMock.transactionCalls = 0;
     __abortAllLocalSoloJobsForTests();
     __resetSourcePrepGuardsForTests();
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-real-progress-"));
@@ -195,19 +222,22 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       const listJson = (await listRes.json()) as { items: Array<{ id: string; progressPct: number }> };
       expect(listJson.items.some((j) => j.id === createdJson.job.id)).toBe(true);
 
-      // Wait briefly for Local Solo pipeline stages to complete to DONE (AI_MOCK=true)
+      // Wait for the real DB-less pipeline to finish (AI_MOCK=true stubs STT/TTS/FFmpeg).
       type JobDetailPayload = {
         job: {
           id: string;
           status: string;
+          stage: string;
           progressPct: number;
           elapsedSeconds: number;
           etaSeconds: number | null;
           hasSrt: boolean;
+          hasVideo: boolean;
+          logs: Array<{ stage: string; message: string }>;
         };
       };
       let latestDetail: JobDetailPayload | null = null;
-      for (let i = 0; i < 20; i += 1) {
+      for (let i = 0; i < 60; i += 1) {
         await new Promise((r) => setTimeout(r, 80));
         const detailRes = await jobGET(
           new NextRequest(`http://localhost:3000/api/jobs/${createdJson.job.id}`),
@@ -215,13 +245,47 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
         );
         expect(detailRes.status).toBe(200);
         latestDetail = (await detailRes.json()) as JobDetailPayload;
-        if (latestDetail.job.status === "DONE") break;
+        if (latestDetail.job.status === "DONE" || latestDetail.job.status === "FAILED") break;
       }
 
       expect(latestDetail?.job.status).toBe("DONE");
       expect(latestDetail?.job.progressPct).toBe(100);
       expect(latestDetail?.job.etaSeconds).toBe(0);
       expect(latestDetail?.job.hasSrt).toBe(true);
+      expect(latestDetail?.job.hasVideo).toBe(true);
+      expect(latestDetail?.job.stage).toBe("render");
+
+      // The DB-less runner must execute the real stage bodies from packages/pipeline/src/runner.ts.
+      const logText = (latestDetail?.job.logs ?? []).map((entry) => entry.message).join("\n");
+      expect(logText).toContain("Stage started: probe");
+      expect(logText).toContain("16 kHz mono audio ready");
+      expect(logText).toContain("Transcribed");
+      expect(logText).toContain("Voiceover ready");
+      expect(logText).toContain("Render complete via server");
+
+      // FFmpeg/TTS artifacts are persisted at the exact paths served by /api/jobs/[id]/download.
+      const storedRecord = JSON.parse(await fs.readFile(storedFile, "utf8")) as {
+        videoPath: string | null;
+        srtPath: string | null;
+        thumbPath: string | null;
+        postKitPath: string | null;
+        engine: string | null;
+        renderPath: string | null;
+        etaSeconds: number | null;
+        progress: number;
+        script: { segments?: Array<{ translated?: string }> } | null;
+      };
+      expect(storedRecord.videoPath).toBe(`jobs/${createdJson.job.id}/output.mp4`);
+      expect(storedRecord.srtPath).toBe(`jobs/${createdJson.job.id}/subtitles.srt`);
+      expect(storedRecord.thumbPath).toBe(`jobs/${createdJson.job.id}/thumb.jpg`);
+      expect(storedRecord.postKitPath).toBe(`jobs/${createdJson.job.id}/postkit.txt`);
+      expect(storedRecord.engine).toBe("ffmpeg-server");
+      expect(storedRecord.renderPath).toBe("server");
+      expect(storedRecord.etaSeconds).toBe(0);
+      expect(storedRecord.script?.segments?.some((s) => s.translated)).toBe(true);
+
+      const renderedStat = await storage.stat(`jobs/${createdJson.job.id}/output.mp4`);
+      expect(renderedStat?.size ?? 0).toBeGreaterThan(0);
 
       // Verify events endpoint returns logs
       const eventsRes = await jobEventsGET(
@@ -248,6 +312,150 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       expect(dlRes.status).toBe(200);
       const srtBody = await dlRes.text();
       expect(srtBody).toContain("-->");
+      // Real translated (Burmese) segments from the AI provider stage land in the SRT.
+      expect(srtBody).toContain("ပြန်လည်ကြိုဆိုပါတယ်");
+
+      // The rendered MP4 is downloadable and is a real ISO-BMFF container path.
+      const videoUrlRes = await jobDownloadUrlGET(
+        new NextRequest(`http://localhost:3000/api/jobs/${createdJson.job.id}/download-url?kind=video`),
+        { params: Promise.resolve({ id: createdJson.job.id }) },
+      );
+      expect(videoUrlRes.status).toBe(200);
+      const videoUrlJson = (await videoUrlRes.json()) as { url: string };
+      const videoRes = await jobDownloadGET(
+        new NextRequest(`http://localhost:3000${videoUrlJson.url}`),
+        { params: Promise.resolve({ id: createdJson.job.id }) },
+      );
+      expect(videoRes.status).toBe(200);
+      expect(videoRes.headers.get("content-type")).toContain("video/mp4");
+      const videoBytes = Buffer.from(await videoRes.arrayBuffer());
+      expect(videoBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+    });
+
+    it("bypasses the DB user lookup and returns 201 when LOCAL_SOLO_MODE=true and Postgres is reachable but has no local_solo_user row", async () => {
+      process.env.LOCAL_SOLO_MODE = "true";
+      dbMock.throwConnectivityError = false;
+      dbMock.runTransaction = true;
+
+      const createRes = await jobsPOST(
+        buildJsonPost("http://localhost:3000/api/jobs", {
+          mode: "AI",
+          sourceKind: "LINK",
+          sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          sourceName: "Reachable DB Recap",
+          sourceSeconds: 30,
+          lang: "my",
+        }),
+      );
+
+      expect(createRes.status).toBe(201);
+      const createdJson = (await createRes.json()) as {
+        offlineDbFallback?: boolean;
+        job: { id: string; mode: string; status: string; localSolo: boolean };
+        upload: { mode: string };
+      };
+      expect(createdJson.offlineDbFallback).toBe(true);
+      expect(createdJson.job.id).toMatch(/^local_/);
+      expect(createdJson.job.mode).toBe("AI");
+      expect(createdJson.job.localSolo).toBe(true);
+      expect(createdJson.upload.mode).toBe("link");
+      // The synthetic local solo user has no Prisma row: the DB transaction must be skipped.
+      expect(dbMock.transactionCalls).toBe(0);
+
+      const storedFile = path.join(
+        process.env.STORAGE_ROOT!,
+        "local-jobs",
+        LOCAL_SOLO_USER_ID,
+        `${createdJson.job.id}.json`,
+      );
+      await expect(fs.readFile(storedFile, "utf8")).resolves.toContain(createdJson.job.id);
+
+      const listRes = await jobsGET(new NextRequest("http://localhost:3000/api/jobs"));
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        items: Array<{ id: string }>;
+        total: number;
+      };
+      expect(listJson.items.some((j) => j.id === createdJson.job.id)).toBe(true);
+      expect(listJson.total).toBeGreaterThanOrEqual(1);
+    });
+
+    it("surfaces a real pipeline failure as FAILED with errorCode/errorMessage instead of silently copying the raw input", async () => {
+      process.env.LOCAL_SOLO_MODE = "true";
+      dbMock.throwConnectivityError = true;
+
+      // Mock the external downloader/FFmpeg boundary so the test never shells out.
+      const downloadSpy = vi
+        .spyOn(defaultMediaTools, "downloadLink")
+        .mockRejectedValue(
+          new ApiError("LINK_UNREACHABLE", "yt-dlp is not installed on this server."),
+        );
+      try {
+        const createRes = await jobsPOST(
+          buildJsonPost("http://localhost:3000/api/jobs", {
+            mode: "AI",
+            sourceKind: "LINK",
+            sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            sourceSeconds: 30,
+            lang: "my",
+          }),
+        );
+        expect(createRes.status).toBe(201);
+        const { job } = (await createRes.json()) as { job: { id: string } };
+
+        type FailedPayload = {
+          job: {
+            status: string;
+            errorCode: string | null;
+            errorMessage: string | null;
+            hasVideo: boolean;
+          };
+        };
+        let latest: FailedPayload | null = null;
+        for (let i = 0; i < 60; i += 1) {
+          await new Promise((r) => setTimeout(r, 50));
+          const detailRes = await jobGET(
+            new NextRequest(`http://localhost:3000/api/jobs/${job.id}`),
+            { params: Promise.resolve({ id: job.id }) },
+          );
+          expect(detailRes.status).toBe(200);
+          latest = (await detailRes.json()) as FailedPayload;
+          if (latest.job.status === "FAILED" || latest.job.status === "DONE") break;
+        }
+
+        expect(latest?.job.status).toBe("FAILED");
+        expect(latest?.job.errorCode).toBe("LINK_UNREACHABLE");
+        expect(latest?.job.errorMessage).toContain("yt-dlp is not installed");
+        expect(latest?.job.hasVideo).toBe(false);
+      } finally {
+        downloadSpy.mockRestore();
+      }
+    });
+
+    it("registers localByokKeys for the DB-less pipeline AI registry (BYOK providers)", async () => {
+      process.env.LOCAL_SOLO_MODE = "true";
+      dbMock.throwConnectivityError = true;
+
+      const createRes = await jobsPOST(
+        buildJsonPost("http://localhost:3000/api/jobs", {
+          mode: "AI",
+          sourceKind: "LINK",
+          sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          sourceSeconds: 30,
+          lang: "my",
+          localByokKeys: {
+            geminiApiKey: "AIza-test-gemini-key",
+            sttProvider: "groq",
+            sttApiKey: "gsk-test-groq-key",
+          },
+        }),
+      );
+      expect(createRes.status).toBe(201);
+      const { job } = (await createRes.json()) as { job: { id: string } };
+      expect(getEphemeralJobKeys(job.id)).toMatchObject({
+        gemini: "AIza-test-gemini-key",
+        groq: "gsk-test-groq-key",
+      });
     });
 
     it("supports cancel and delete on Local Solo jobs and keeps 401 auth guard when LOCAL_SOLO_MODE is disabled with working DB", async () => {

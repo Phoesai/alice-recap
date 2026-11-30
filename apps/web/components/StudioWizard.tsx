@@ -396,7 +396,10 @@ export function StudioWizard({
   const renderingJobsRef = useRef<Set<string>>(new Set());
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
   const draftHydratedRef = useRef(false);
+  const didRestoreDraftRef = useRef(false);
   const skipNextDraftSaveRef = useRef(false);
+  const activeJobIdRef = useRef<string | null>(null);
+  activeJobIdRef.current = activeJobId;
 
   const appendClientProgressLog = useCallback(
     (stageName: string, message: string, level: PipelineLogLine["level"] = "info") => {
@@ -430,7 +433,7 @@ export function StudioWizard({
       );
       return;
     }
-    if (activeJobId) {
+    if (activeJobIdRef.current) {
       const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
       setPipelinePanelError({
         status: res.status,
@@ -438,7 +441,7 @@ export function StudioWizard({
         message: diag,
       });
     }
-  }, [activeJobId]);
+  }, []);
 
   const loadJobDetail = useCallback(async (jobId: string) => {
     const res = await apiFetch<{ job: JobItem }>(
@@ -581,6 +584,9 @@ export function StudioWizard({
   }, []);
 
   useEffect(() => {
+    if (didRestoreDraftRef.current) return;
+    didRestoreDraftRef.current = true;
+
     if (typeof navigator !== "undefined") {
       const ua = navigator.userAgent || "";
       if (/FBAN|FBAV|Instagram|BytedanceWebview|TikTok|Line\//i.test(ua)) {

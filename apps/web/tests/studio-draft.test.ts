@@ -1,4 +1,5 @@
 import React from "react";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import {
@@ -250,5 +251,20 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(myDict["studio.extDownloaderCopied"]).not.toBe(enDict["studio.extDownloaderCopied"]);
     expect(enDict["studio.extDownloaderYtDlpCopied"]).toBeTruthy();
     expect(myDict["studio.extDownloaderYtDlpCopied"]).toBeTruthy();
+  });
+
+  it("guards StudioWizard draft restoration with didRestoreDraftRef and keeps loadJobs stable via activeJobIdRef", () => {
+    const src = fs.readFileSync(
+      new URL("../components/StudioWizard.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(src).toContain("const didRestoreDraftRef = useRef(false);");
+    expect(src).toMatch(
+      /useEffect\(\(\)\s*=>\s*\{\s*if\s*\(didRestoreDraftRef\.current\)\s*return;\s*didRestoreDraftRef\.current\s*=\s*true;/,
+    );
+    expect(src).toContain("const activeJobIdRef = useRef<string | null>(null);");
+    expect(src).toMatch(
+      /const loadJobs = useCallback\(async \(\) => \{[\s\S]*?activeJobIdRef\.current[\s\S]*?\}, \[\]\);/,
+    );
   });
 });

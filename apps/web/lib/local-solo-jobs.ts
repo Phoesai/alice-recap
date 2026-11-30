@@ -1,26 +1,31 @@
-import fs from "node:fs/promises";
 import path from "node:path";
-import { createAiRegistry } from "@alice/ai";
+import { createAiRegistry, type AiRegistry } from "@alice/ai";
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import {
   dubbingCuesToSegments,
-  segmentsToSrt,
   type DubbingCue,
-  type MovieContext,
-  type TranscriptSegment,
+  type JobStatus,
 } from "@alice/core/pipeline";
 import {
-  createScopedTempDir,
   defaultMediaTools,
+  getEphemeralJobKeys,
+  isNonRetryableError,
+  PIPELINE_STAGE_ATTEMPTS,
+  runStage,
   type JobScriptData,
+  type LinkDownloadLogEntry,
+  type MediaTools,
+  type ParsedYtDlpProgress,
+  type PipelineDeps,
+  type PipelineStage,
 } from "@alice/pipeline";
 import { env } from "@/lib/env";
 import { type PublicJob, type PublicSplitPart } from "@/lib/jobs";
 import { computePipelineEta } from "@/lib/pipeline-progress";
 import { randomToken } from "@/lib/session";
 import { copySourcePrepToJob } from "@/lib/source-prep";
-import { ensureLocalInputFile, resolveSafeStoragePath, storage } from "@/lib/storage";
+import { storage } from "@/lib/storage";
 
 export const LOCAL_SOLO_JOB_ID_RE = /^local_[A-Za-z0-9_-]{6,64}$/;
 const SAFE_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -70,6 +75,8 @@ export type LocalSoloJobRecord = {
   engine: string | null;
   renderPath: string | null;
   outputSeconds: number | null;
+  /** Persisted ETA (seconds) computed from the real stage progress on each update. */
+  etaSeconds?: number | null;
   expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -155,7 +162,7 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
     progress: progressPct,
     progressPct,
     elapsedSeconds,
-    etaSeconds: etaInfo.remainingSeconds,
+    etaSeconds: rec.etaSeconds ?? etaInfo.remainingSeconds,
     errorCode: rec.errorCode,
     errorMessage: rec.errorMessage,
     sourceKind: rec.sourceKind,
@@ -360,6 +367,7 @@ export async function createLocalSoloJob(opts: {
     engine: "local-solo",
     renderPath: opts.preferServer ? "server" : "local-solo",
     outputSeconds: null,
+    etaSeconds: null,
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -486,335 +494,597 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
   const controller = new AbortController();
   activeControllers.set(jobId, controller);
 
-  const stepDelay = (ms: number) =>
-    new Promise<void>((resolve) => {
-      if (controller.signal.aborted) {
-        resolve();
-        return;
-      }
-      const timer = setTimeout(() => {
-        activeTimers.delete(jobId);
-        resolve();
-      }, ms);
-      timer.unref?.();
-      activeTimers.set(jobId, timer);
-    });
-
-  const run = async () => {
-    const cfg = env();
-    const isTestEnv = process.env.NODE_ENV === "test";
-    const stageWaitMs = isTestEnv ? 60 : 280;
-
-    try {
-      const checkActive = async (): Promise<LocalSoloJobRecord | null> => {
-        if (controller.signal.aborted) return null;
-        const latest = await readLocalSoloJob(userId, jobId);
-        if (!latest || ["CANCELLED", "EXPIRED", "DONE", "FAILED"].includes(latest.status)) {
-          return null;
-        }
-        return latest;
-      };
-
-      const initial = await checkActive();
-      if (!initial) return;
-
-      // Stage 1: Probe
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "RUNNING",
-            stage: "probe",
-            progress: Math.max(rec.progress, 12),
-            startedAt: rec.startedAt ?? new Date().toISOString(),
-          },
-          {
-            stage: "probe",
-            status: "RUNNING",
-            level: "info",
-            message: "Probing media source & streams…",
-          },
-        ),
-      );
-      await stepDelay(stageWaitMs);
-
-      let job = await checkActive();
-      if (!job) return;
-
-      let sourceDurationSec = job.sourceSeconds ?? 60;
-      if (job.sourcePath) {
-        const st = await storage.stat(job.sourcePath).catch(() => null);
-        if (st && st.size > 0) {
-          const abs = await ensureLocalInputFile(job.sourcePath).catch(() => null);
-          if (abs) {
-            const probed = await defaultMediaTools
-              .probe({
-                absPath: abs,
-                sourceKind: job.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
-                durationHintSec: job.sourceSeconds,
-                maxLenMin: 240,
-                aiMock: cfg.AI_MOCK,
-                signal: controller.signal,
-              })
-              .catch(() => null);
-            if (probed?.durationSeconds) {
-              sourceDurationSec = probed.durationSeconds;
-            }
-          }
-        }
-      } else if (job.sourceKind === "LINK" && job.sourceUrl) {
-        const linkSourcePath = `jobs/${jobId}/source.bin`;
-        const work = storage.driver === "r2" ? await createScopedTempDir("alice-local-dl-") : null;
-        const dlAbs = work ? path.join(work.dir, `${jobId}.mp4`) : resolveSafeStoragePath(linkSourcePath);
-        await fs.mkdir(path.dirname(dlAbs), { recursive: true }).catch(() => {});
-        try {
-          const dlRes = await defaultMediaTools
-            .downloadLink({
-              url: job.sourceUrl,
-              outAbsPath: dlAbs,
-              maxLenMin: 240,
-              includeVideo: true,
-              aiMock: cfg.AI_MOCK,
-              signal: controller.signal,
-              onProgress: (prog) => {
-                const mappedPct = Math.max(12, Math.min(27, Math.round(12 + prog.percent * 0.15)));
-                void patchLocalJob(userId, jobId, (rec) => ({
-                  ...rec,
-                  progress: Math.max(rec.progress, mappedPct),
-                })).catch(() => {});
-              },
-              onLog: (entry) => {
-                void patchLocalJob(userId, jobId, (rec) =>
-                  appendLogToRecord(rec, {
-                    stage: "probe",
-                    status: "RUNNING",
-                    level: entry.level,
-                    message: entry.detail,
-                  }),
-                ).catch(() => {});
-              },
-            })
-            .catch(() => null);
-          if (dlRes) {
-            if (work) {
-              await storage.writeFileFromPath(linkSourcePath, dlAbs, { contentType: "video/mp4" }).catch(() => {});
-            }
-            sourceDurationSec = dlRes.durationSeconds;
-            await patchLocalJob(userId, jobId, (rec) => ({
-              ...rec,
-              sourcePath: linkSourcePath,
-              sourceSeconds: sourceDurationSec,
-            }));
-          }
-        } finally {
-          await work?.cleanup().catch(() => {});
-        }
-      }
-
-      // Stage 2: Extract
-      job = await checkActive();
-      if (!job) return;
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "RUNNING",
-            stage: "extract",
-            progress: Math.max(rec.progress, 28),
-            sourceSeconds: sourceDurationSec,
-          },
-          {
-            stage: "extract",
-            status: "RUNNING",
-            level: "info",
-            message: "Extracting 16 kHz audio track…",
-          },
-        ),
-      );
-      await stepDelay(stageWaitMs);
-
-      // Stage 3: Transcribe
-      job = await checkActive();
-      if (!job) return;
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "RUNNING",
-            stage: "transcribe",
-            progress: Math.max(rec.progress, 48),
-          },
-          {
-            stage: "transcribe",
-            status: "RUNNING",
-            level: "info",
-            message: "Transcribing dialogue & timing cues…",
-          },
-        ),
-      );
-      await stepDelay(stageWaitMs);
-
-      // Stage 4: Translate / Recap Script + SRT
-      job = await checkActive();
-      if (!job) return;
-      const stageScript = job.mode === "PRO" || job.mode === "AI" ? "recap-script" : "translate";
-      let segments: TranscriptSegment[] = Array.isArray(job.script?.segments)
-        ? job.script.segments
-        : [];
-      if (segments.length === 0) {
-        const ai = createAiRegistry({ aiMock: true });
-        const sttRes = await ai.transcribe({
-          audio: Buffer.alloc(16),
-          durationHintSec: sourceDurationSec,
-          languageCode: job.sourceLang ?? undefined,
-        });
-        segments = sttRes.segments;
-      }
-
-      const srtRel = `jobs/${jobId}/out.srt`;
-      const srtText = segmentsToSrt(segments, job.lang === "my" ? "translated" : "text");
-      await storage
-        .writeFile(srtRel, srtText, { contentType: "application/x-subrip; charset=utf-8" })
-        .catch(() => {});
-
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "RUNNING",
-            stage: stageScript,
-            progress: Math.max(rec.progress, 68),
-            srtPath: srtRel,
-            script: {
-              ...(rec.script ?? {}),
-              segments,
-            },
-          },
-          {
-            stage: stageScript,
-            status: "RUNNING",
-            level: "info",
-            message: `Generated ${segments.length} localized caption segments.`,
-          },
-        ),
-      );
-      await stepDelay(stageWaitMs);
-
-      // Stage 5: TTS Narration
-      job = await checkActive();
-      if (!job) return;
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "RUNNING",
-            stage: "tts",
-            progress: Math.max(rec.progress, 84),
-          },
-          {
-            stage: "tts",
-            status: "RUNNING",
-            level: "info",
-            message:
-              job!.mode === "SUBTITLE"
-                ? "Preparing subtitle styling track…"
-                : "Synthesizing narrator voiceover cues…",
-          },
-        ),
-      );
-      await stepDelay(stageWaitMs);
-
-      // Stage 6: Captions & Render -> DONE
-      job = await checkActive();
-      if (!job) return;
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "RUNNING",
-            stage: "captions",
-            progress: Math.max(rec.progress, 94),
-          },
-          {
-            stage: "captions",
-            status: "RUNNING",
-            level: "info",
-            message: "Muxing subtitles & finalizing MP4 deliverable…",
-          },
-        ),
-      );
-      await stepDelay(stageWaitMs);
-
-      job = await checkActive();
-      if (!job) return;
-      let outVideoRel: string | null = null;
-      if (job.sourcePath) {
-        const st = await storage.stat(job.sourcePath).catch(() => null);
-        if (st && st.size > 0) {
-          outVideoRel = `jobs/${jobId}/out.mp4`;
-          await storage.copy(job.sourcePath, outVideoRel).catch(() => {
-            outVideoRel = null;
-          });
-        }
-      }
-
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "DONE",
-            stage: "render",
-            progress: 100,
-            srtPath: rec.srtPath ?? srtRel,
-            videoPath: outVideoRel,
-            outputSeconds: Math.round(sourceDurationSec),
-            finishedAt: new Date().toISOString(),
-          },
-          {
-            stage: "render",
-            status: "DONE",
-            level: "ok",
-            message: "Local Solo pipeline complete — ready to preview & download.",
-          },
-        ),
-      );
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      await patchLocalJob(userId, jobId, (rec) =>
-        appendLogToRecord(
-          {
-            ...rec,
-            status: "FAILED",
-            errorCode: err instanceof ApiError ? err.code : "PIPELINE_FAILED",
-            errorMessage:
-              err instanceof Error ? err.message : "Local Solo pipeline execution failed.",
-            finishedAt: new Date().toISOString(),
-          },
-          {
-            stage: rec.stage ?? "render",
-            status: "FAILED",
-            level: "error",
-            message:
-              err instanceof Error ? err.message : "Local Solo pipeline execution failed.",
-          },
-        ),
-      ).catch(() => {});
-    } finally {
-      activeControllers.delete(jobId);
-      const t = activeTimers.get(jobId);
-      if (t) {
-        clearTimeout(t);
-        activeTimers.delete(jobId);
-      }
-    }
-  };
-
   const kickoffTimer = setTimeout(() => {
     activeTimers.delete(jobId);
-    void run();
+    void (async () => {
+      try {
+        await runLocalSoloPipeline(userId, jobId, controller.signal);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        console.error(
+          "[local-solo:pipeline]",
+          jobId,
+          err instanceof Error ? err.message : err,
+        );
+        const latest = await readLocalSoloJob(userId, jobId).catch(() => null);
+        await markLocalSoloJobFailed(
+          userId,
+          jobId,
+          (latest?.stage ?? "probe") as PipelineStage,
+          err,
+        ).catch(() => {});
+      } finally {
+        activeControllers.delete(jobId);
+        const pending = activeTimers.get(jobId);
+        if (pending) {
+          clearTimeout(pending);
+          activeTimers.delete(jobId);
+        }
+      }
+    })();
   }, 80);
   kickoffTimer.unref?.();
   activeTimers.set(jobId, kickoffTimer);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Real DB-less Local Solo pipeline
+//
+// Local Solo jobs live in `.storage/local-jobs` and intentionally have no Prisma
+// row, so `runJobPipeline` cannot be used directly. Instead we execute the exact
+// same stage bodies from `packages/pipeline/src/runner.ts` (`runStage`) against a
+// small JSON-backed Prisma-compatible adapter that persists every stage, progress,
+// ETA, log and artifact path into the job record. The result is the real media
+// pipeline (FFmpeg extract → STT → translate/recap → Edge TTS → ASS/SRT → FFmpeg
+// burn-in + audio mix) with no fake sleeps and no raw-input copy shortcut.
+// ─────────────────────────────────────────────────────────────────────────────
+
+type LocalSoloDbJob = {
+  id: string;
+  userId: string;
+  mode: string;
+  status: string;
+  stage: string | null;
+  progress: number;
+  sourceKind: string;
+  sourceName: string | null;
+  sourceSize: bigint | null;
+  sourceSeconds: number | null;
+  sourcePath: string | null;
+  sourceUrl: string | null;
+  sourceLang: string | null;
+  lang: string;
+  voiceId: string | null;
+  fontId: string | null;
+  look: unknown;
+  script: JobScriptData | null;
+  srtPath: string | null;
+  outputPath: string | null;
+  outputBytes: bigint | null;
+  outputSha256: string | null;
+  thumbPath: string | null;
+  postKitPath: string | null;
+  creditsHeld: number;
+  creditsCharged: number;
+  engine: string | null;
+  renderPath: string | null;
+  outputSeconds: number | null;
+  expiresAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+};
+
+const LOCAL_SOLO_STOPPED_STATUSES = new Set(["DONE", "FAILED", "CANCELLED", "EXPIRED"]);
+
+/** Errors that will not succeed on retry (missing keys, unsupported media, …). */
+const LOCAL_SOLO_NON_RETRYABLE_CODES = new Set([
+  "STT_FAILED",
+  "TRANSLATE_UNREACHABLE",
+  "TTS_FAILED",
+  "GEMINI_KEY_NEEDED",
+  "KEY_INVALID_GROQ",
+  "KEY_INVALID_ASSEMBLYAI",
+  "SOURCE_UNSUPPORTED",
+  "SOURCE_NO_AUDIO",
+  "SOURCE_TOO_LONG",
+  "UPLOAD_INCOMPLETE",
+  "LINK_UNREACHABLE",
+  "LINK_IP_BLOCKED",
+  "JOB_NOT_FOUND",
+  "JOB_NOT_READY",
+]);
+
+function localRecordToDbJob(rec: LocalSoloJobRecord): LocalSoloDbJob {
+  return {
+    id: rec.id,
+    userId: rec.userId,
+    mode: rec.mode,
+    status: rec.status,
+    stage: rec.stage,
+    progress: rec.progress,
+    sourceKind: rec.sourceKind,
+    sourceName: rec.sourceName,
+    sourceSize:
+      rec.sourceSize === null ? null : BigInt(Math.max(0, Math.round(rec.sourceSize))),
+    sourceSeconds: rec.sourceSeconds,
+    sourcePath: rec.sourcePath,
+    sourceUrl: rec.sourceUrl,
+    sourceLang: rec.sourceLang,
+    lang: rec.lang,
+    voiceId: rec.voiceId,
+    fontId: rec.fontId,
+    look: rec.look ?? DEFAULT_LOOK,
+    script: rec.script,
+    srtPath: rec.srtPath,
+    outputPath: rec.videoPath,
+    outputBytes: null,
+    outputSha256: null,
+    thumbPath: rec.thumbPath,
+    postKitPath: rec.postKitPath,
+    creditsHeld: rec.creditsHeld,
+    creditsCharged: rec.creditsCharged,
+    engine: rec.engine,
+    renderPath: rec.renderPath,
+    outputSeconds: rec.outputSeconds,
+    expiresAt: rec.expiresAt ? new Date(rec.expiresAt) : null,
+    createdAt: new Date(rec.createdAt),
+    updatedAt: new Date(rec.updatedAt),
+    startedAt: rec.startedAt ? new Date(rec.startedAt) : null,
+    finishedAt: rec.finishedAt ? new Date(rec.finishedAt) : null,
+    errorCode: rec.errorCode,
+    errorMessage: rec.errorMessage,
+  };
+}
+
+function asIsoOrUndefined(value: unknown): string | null | undefined {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "string") return value;
+  if (value === null) return null;
+  return undefined;
+}
+
+function applyDbJobUpdateToRecord(
+  current: LocalSoloJobRecord,
+  data: Record<string, unknown>,
+): LocalSoloJobRecord {
+  // Cancellation/expiry always win over an in-flight stage update.
+  if (current.status === "CANCELLED" || current.status === "EXPIRED") return current;
+
+  const next: LocalSoloJobRecord = { ...current };
+  if (typeof data.status === "string") next.status = data.status;
+  if (typeof data.stage === "string") next.stage = data.stage;
+  else if (data.stage === null) next.stage = null;
+
+  if (typeof data.progress === "number" && Number.isFinite(data.progress)) {
+    const rounded = Math.max(0, Math.min(100, Math.round(data.progress)));
+    const nextStatus = typeof data.status === "string" ? data.status : next.status;
+    // Never let stage bookkeeping move the bar backwards; DONE always pins to 100.
+    next.progress = nextStatus === "DONE" ? 100 : Math.max(current.progress, rounded);
+  }
+
+  const startedAt = asIsoOrUndefined(data.startedAt);
+  if (startedAt !== undefined) next.startedAt = startedAt;
+  const finishedAt = asIsoOrUndefined(data.finishedAt);
+  if (finishedAt !== undefined) next.finishedAt = finishedAt;
+  const expiresAt = asIsoOrUndefined(data.expiresAt);
+  if (expiresAt !== undefined) next.expiresAt = expiresAt;
+
+  if (data.srtPath === null || typeof data.srtPath === "string") next.srtPath = data.srtPath;
+  if (data.postKitPath === null || typeof data.postKitPath === "string") {
+    next.postKitPath = data.postKitPath;
+  }
+  if (data.thumbPath === null || typeof data.thumbPath === "string") next.thumbPath = data.thumbPath;
+  if (data.outputPath === null || typeof data.outputPath === "string") {
+    next.videoPath = data.outputPath;
+  }
+  if (data.renderPath === null || typeof data.renderPath === "string") {
+    next.renderPath = data.renderPath;
+  }
+  if (data.engine === null || typeof data.engine === "string") next.engine = data.engine;
+  if (data.sourcePath === null || typeof data.sourcePath === "string") {
+    next.sourcePath = data.sourcePath;
+  }
+  if (data.sourceUrl === null || typeof data.sourceUrl === "string") {
+    next.sourceUrl = data.sourceUrl;
+  }
+  if (data.sourceLang === null || typeof data.sourceLang === "string") {
+    next.sourceLang = data.sourceLang;
+  }
+  if (data.lang === "my" || data.lang === "en") next.lang = data.lang;
+  if (data.voiceId === null || typeof data.voiceId === "string") next.voiceId = data.voiceId;
+  if (data.fontId === null || typeof data.fontId === "string") next.fontId = data.fontId;
+  if (data.look !== undefined && data.look !== null) next.look = data.look;
+  if (data.script !== undefined && data.script !== null && typeof data.script === "object") {
+    next.script = data.script as JobScriptData;
+  }
+  if (typeof data.sourceSeconds === "number" && Number.isFinite(data.sourceSeconds)) {
+    next.sourceSeconds = data.sourceSeconds;
+  }
+  if (typeof data.outputSeconds === "number" && Number.isFinite(data.outputSeconds)) {
+    next.outputSeconds = data.outputSeconds;
+  }
+  if (typeof data.creditsHeld === "number") next.creditsHeld = data.creditsHeld;
+  if (typeof data.creditsCharged === "number") next.creditsCharged = data.creditsCharged;
+
+  const eta = computePipelineEta({
+    progressPct: next.progress,
+    elapsedSec: computeElapsedForRecord(next),
+    sourceSeconds: next.sourceSeconds,
+    status: next.status,
+  });
+  next.etaSeconds = eta.remainingSeconds;
+  return next;
+}
+
+function createLocalSoloPipelineDb(
+  userId: string,
+  jobId: string,
+): NonNullable<PipelineDeps["db"]> {
+  const findJob = async (id: string): Promise<LocalSoloDbJob | null> => {
+    const rec = await readLocalSoloJob(userId, id);
+    return rec ? localRecordToDbJob(rec) : null;
+  };
+
+  const updateJob = async (
+    id: string,
+    data: Record<string, unknown>,
+  ): Promise<LocalSoloDbJob | null> => {
+    const rec = await patchLocalJob(userId, id, (cur) => applyDbJobUpdateToRecord(cur, data));
+    return rec ? localRecordToDbJob(rec) : null;
+  };
+
+  const appendEvent = async (args?: { data?: Record<string, unknown> }): Promise<object> => {
+    const data = args?.data ?? {};
+    const rawLevel = data.level;
+    const level =
+      rawLevel === "warn" || rawLevel === "error" || rawLevel === "ok" ? rawLevel : "info";
+    await patchLocalJob(userId, jobId, (rec) =>
+      appendLogToRecord(rec, {
+        stage: typeof data.stage === "string" ? data.stage : rec.stage,
+        status: typeof data.status === "string" ? data.status : rec.status,
+        level,
+        message: typeof data.message === "string" ? data.message : null,
+        ...(data.meta && typeof data.meta === "object"
+          ? { meta: data.meta as Record<string, unknown> }
+          : {}),
+      }),
+    ).catch(() => null);
+    return {};
+  };
+
+  const soloUser = {
+    id: userId,
+    email: "local@localhost",
+    name: "Local Solo Creator",
+    avatarUrl: null,
+    role: "ADMIN" as const,
+    planId: "pro",
+    credits: 999,
+    banned: false,
+    beta: false,
+    locale: "en",
+    emailVerified: null,
+    prefs: null,
+    dailyJobsDate: null,
+    dailyJobsCount: 0,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  };
+
+  const db = {
+    job: {
+      findUnique: async (args: { where?: { id?: string } }) =>
+        findJob(args?.where?.id ?? jobId),
+      update: async (args: { where?: { id?: string }; data?: Record<string, unknown> }) => {
+        const updated = await updateJob(args?.where?.id ?? jobId, args?.data ?? {});
+        if (!updated) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+        return updated;
+      },
+      updateMany: async (args: {
+        where?: Record<string, unknown>;
+        data?: Record<string, unknown>;
+      }) => {
+        const where = args?.where ?? {};
+        const id = typeof where.id === "string" ? where.id : jobId;
+        const rec = await readLocalSoloJob(userId, id);
+        if (!rec) return { count: 0 };
+        const whereStatus = where.status;
+        if (typeof whereStatus === "string" && rec.status !== whereStatus) return { count: 0 };
+        if (
+          whereStatus &&
+          typeof whereStatus === "object" &&
+          Array.isArray((whereStatus as { notIn?: unknown }).notIn) &&
+          ((whereStatus as { notIn: string[] }).notIn as string[]).includes(rec.status)
+        ) {
+          return { count: 0 };
+        }
+        await updateJob(id, args?.data ?? {});
+        return { count: 1 };
+      },
+      count: async () => 0,
+    },
+    user: {
+      findUnique: async (args: { where?: { id?: string } }) =>
+        args?.where?.id === userId ? soloUser : null,
+    },
+    plan: {
+      findUnique: async () => ({ id: "pro", maxLenMin: 180, perDay: null, manualOnly: false }),
+    },
+    userKey: { findMany: async () => [] },
+    userMediaCookie: { findMany: async () => [] },
+    userVoiceProfile: { findMany: async () => [] },
+    ledgerEntry: {
+      findMany: async () => [],
+      create: async () => ({}),
+    },
+    jobEvent: { create: appendEvent },
+    funnelEvent: { create: async () => ({}) },
+  };
+
+  const dbWithTx = {
+    ...db,
+    $transaction: async <T,>(fn: (tx: typeof db) => Promise<T>): Promise<T> => fn(db),
+  };
+
+  return dbWithTx as unknown as NonNullable<PipelineDeps["db"]>;
+}
+
+function readEnvApiKeys(provider: string): string[] {
+  const rawValues = [
+    process.env[`${provider}_API_KEYS`],
+    process.env[`${provider}_API_KEY`],
+    ...Array.from({ length: 10 }, (_, idx) => process.env[`${provider}_API_KEY_${idx + 1}`]),
+  ];
+  const keys: string[] = [];
+  for (const raw of rawValues) {
+    for (const part of (raw ?? "").split(/[,\n]/)) {
+      const key = part.trim();
+      if (key && !keys.includes(key)) keys.push(key);
+    }
+  }
+  return keys;
+}
+
+/**
+ * Builds the AI registry for a Local Solo job: `localByokKeys` (registered in-process
+ * by the route) take priority, configured server env keys stay as fallbacks, and
+ * `AI_MOCK=true` keeps every provider stubbed for tests/offline dev.
+ */
+function createLocalSoloAiRegistry(jobId: string, aiMock: boolean): AiRegistry {
+  const byok = getEphemeralJobKeys(jobId) ?? {};
+  const dedupe = (values: Array<string | undefined>): string[] => [
+    ...new Set(values.filter((v): v is string => Boolean(v && v.trim())).map((v) => v.trim())),
+  ];
+  const groqKeys = dedupe([byok.groq, ...readEnvApiKeys("GROQ")]);
+  const geminiKeys = dedupe([byok.gemini, ...readEnvApiKeys("GEMINI")]);
+  const openaiKey = byok.openai?.trim() || process.env.OPENAI_API_KEY?.trim() || "";
+  const openrouterKey =
+    byok.openrouter?.trim() || process.env.OPENROUTER_API_KEY?.trim() || "";
+  const assemblyKey =
+    byok.assemblyai?.trim() || process.env.ASSEMBLYAI_API_KEY?.trim() || "";
+  const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim() || "";
+
+  return createAiRegistry({
+    aiMock,
+    ...(groqKeys.length > 0 ? { groqApiKeys: groqKeys } : {}),
+    ...(geminiKeys.length > 0 ? { geminiApiKeys: geminiKeys } : {}),
+    ...(openaiKey ? { openaiApiKey: openaiKey } : {}),
+    ...(openrouterKey ? { openrouterApiKey: openrouterKey } : {}),
+    ...(assemblyKey ? { assemblyAiApiKey: assemblyKey } : {}),
+    ...(deepseekKey ? { deepseekApiKey: deepseekKey } : {}),
+  });
+}
+
+function isNonRetryableLocalSoloError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === "AbortError") return true;
+  if (err instanceof ApiError) {
+    return (
+      LOCAL_SOLO_NON_RETRYABLE_CODES.has(err.code) || isNonRetryableError(err)
+    );
+  }
+  return isNonRetryableError(err);
+}
+
+async function markLocalSoloJobFailed(
+  userId: string,
+  jobId: string,
+  stage: PipelineStage,
+  err: unknown,
+): Promise<void> {
+  if (err instanceof DOMException && err.name === "AbortError") return;
+  const code = err instanceof ApiError ? err.code : "LOCAL_SOLO_PIPELINE_FAILED";
+  const message =
+    err instanceof Error && err.message.trim()
+      ? err.message.trim()
+      : "Local Solo pipeline failed.";
+
+  await patchLocalJob(userId, jobId, (rec) => {
+    if (LOCAL_SOLO_STOPPED_STATUSES.has(rec.status) && rec.status !== "FAILED") return rec;
+    return appendLogToRecord(
+      {
+        ...rec,
+        status: "FAILED",
+        stage,
+        errorCode: code,
+        errorMessage: message.slice(0, 500),
+        etaSeconds: null,
+        finishedAt: new Date().toISOString(),
+      },
+      {
+        stage,
+        status: "FAILED",
+        level: "error",
+        message: message.slice(0, 500),
+      },
+    );
+  }).catch(() => null);
+}
+
+function stalledStageMessage(status: JobStatus): string {
+  if (status === "AWAITING_TRANSLATION") {
+    return "MANUAL mode needs a translated script from Step 2 (or MANUAL translation) before Local Solo can render it.";
+  }
+  if (status === "AWAITING_REVIEW") {
+    return "Local Solo does not pause for script review — the recap script could not be auto-approved.";
+  }
+  if (status === "AWAITING_BROWSER_RENDER") {
+    return "Local Solo renders on the server, but this source has no video stream it can burn subtitles into.";
+  }
+  return `Local Solo pipeline stopped unexpectedly at status ${status}.`;
+}
+
+async function bumpLocalSoloProgress(
+  userId: string,
+  jobId: string,
+  progressPct: number,
+): Promise<void> {
+  const target = Math.max(0, Math.min(100, Math.round(progressPct)));
+  await patchLocalJob(userId, jobId, (rec) => {
+    if (LOCAL_SOLO_STOPPED_STATUSES.has(rec.status)) return rec;
+    const next: LocalSoloJobRecord = { ...rec, progress: Math.max(rec.progress, target) };
+    const eta = computePipelineEta({
+      progressPct: next.progress,
+      elapsedSec: computeElapsedForRecord(next),
+      sourceSeconds: next.sourceSeconds,
+      status: next.status,
+    });
+    next.etaSeconds = eta.remainingSeconds;
+    return next;
+  }).catch(() => null);
+}
+
+/**
+ * Wraps the shared media tools so real yt-dlp download telemetry (and its progress
+ * percentage) lands in the local job log/record while a Local Solo source downloads.
+ */
+function createLocalSoloMediaTools(userId: string, jobId: string): MediaTools {
+  return {
+    ...defaultMediaTools,
+    downloadLink: async (opts) => {
+      const forwardLog = (entry: LinkDownloadLogEntry) => {
+        void patchLocalJob(userId, jobId, (rec) =>
+          appendLogToRecord(rec, {
+            stage: "probe",
+            status: "RUNNING",
+            level: entry.level,
+            message: entry.detail,
+          }),
+        ).catch(() => null);
+        opts.onLog?.(entry);
+      };
+      const forwardProgress = (progress: ParsedYtDlpProgress) => {
+        // Downloading is the bulk of the 3% weighted "probe" stage.
+        void bumpLocalSoloProgress(userId, jobId, 1 + progress.percent * 0.02);
+        opts.onProgress?.(progress);
+      };
+      return defaultMediaTools.downloadLink({
+        ...opts,
+        onLog: forwardLog,
+        onProgress: forwardProgress,
+      });
+    },
+  };
+}
+
+async function runLocalSoloPipeline(
+  userId: string,
+  jobId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const cfg = env();
+  const aiMock = cfg.AI_MOCK;
+  const initial = await readLocalSoloJob(userId, jobId);
+  if (!initial || LOCAL_SOLO_STOPPED_STATUSES.has(initial.status)) return;
+
+  const ai = createLocalSoloAiRegistry(jobId, aiMock);
+  const db = createLocalSoloPipelineDb(userId, jobId);
+  const deps: PipelineDeps = {
+    db,
+    ai,
+    media: createLocalSoloMediaTools(userId, jobId),
+    store: storage,
+    aiMock,
+    userKeysResolver: async () => ({ ...getEphemeralJobKeys(jobId) }),
+  };
+
+  // Local Solo is a one-click server-side run: no review pause and no browser render hand-off.
+  // MANUAL jobs are only auto-rendered when Step 2 already produced a translated script.
+  await patchLocalJob(userId, jobId, (rec) => ({
+    ...rec,
+    status: "RUNNING",
+    stage: "probe",
+    progress: Math.max(rec.progress, 1),
+    startedAt: rec.startedAt ?? new Date().toISOString(),
+    etaSeconds: null,
+    script: {
+      ...(rec.script ?? {}),
+      reviewed: true,
+      preferServerRender: true,
+      ...(rec.mode === "MANUAL" ? { manualAutoRender: true } : {}),
+    },
+  }));
+
+  await patchLocalJob(userId, jobId, (rec) =>
+    appendLogToRecord(rec, {
+      stage: "probe",
+      status: "RUNNING",
+      level: "info",
+      message: aiMock
+        ? "Local Solo pipeline started (AI_MOCK=true — STT/TTS/translate providers stubbed)."
+        : "Local Solo pipeline started — extract audio, transcribe, translate, synthesize voice, render MP4.",
+    }),
+  );
+
+  let stage: PipelineStage = "probe";
+  for (;;) {
+    if (signal.aborted) return;
+    const current = await readLocalSoloJob(userId, jobId);
+    if (!current || LOCAL_SOLO_STOPPED_STATUSES.has(current.status)) return;
+
+    const attempts = Math.max(1, PIPELINE_STAGE_ATTEMPTS[stage]);
+    let outcome: { nextStage: PipelineStage | null; status: JobStatus } | null = null;
+    let lastError: unknown = null;
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        outcome = await runStage(stage, jobId, { signal, deps });
+        lastError = null;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (attempt >= attempts || isNonRetryableLocalSoloError(err)) break;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 250 * attempt);
+          timer.unref?.();
+        });
+      }
+    }
+
+    if (!outcome) {
+      if (lastError) await markLocalSoloJobFailed(userId, jobId, stage, lastError);
+      return;
+    }
+    if (outcome.status === "CANCELLED") return;
+    if (outcome.nextStage) {
+      stage = outcome.nextStage;
+      continue;
+    }
+    if (outcome.status === "DONE") return;
+
+    await markLocalSoloJobFailed(
+      userId,
+      jobId,
+      stage,
+      new ApiError("INTERNAL", stalledStageMessage(outcome.status)),
+    );
+    return;
+  }
 }
 
 /** Test cleanup helper to abort background Local Solo pipeline timers/jobs. */
