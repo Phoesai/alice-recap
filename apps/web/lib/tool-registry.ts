@@ -1,5 +1,5 @@
 /**
- * ALICE Recap — Single Source of Truth for all 8 Creator Studio Tools & Workflows.
+ * ALICE Recap — Single Source of Truth for all 9 Creator Studio Tools & Workflows.
  * Pure client/SSR-safe registry + recent-tool tracker in localStorage (`alice_recent_tools_v1`).
  */
 
@@ -10,6 +10,7 @@ export type ToolBadge = "$0" | "BYOK" | "Core";
 
 export const CREATOR_TOOL_IDS = [
   "studio",
+  "music-video",
   "splitter",
   "analyzer",
   "voices",
@@ -49,6 +50,19 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
       { toolId: "thumbnail", href: "/thumbnail", i18nTitleKey: "hub.tool.thumbnail.title" },
       { toolId: "splitter", href: "/splitter", i18nTitleKey: "hub.tool.splitter.title" },
       { toolId: "library", href: "/library", i18nTitleKey: "hub.tool.library.title" },
+    ],
+  },
+  {
+    id: "music-video",
+    href: "/music-video",
+    category: "video",
+    i18nTitleKey: "hub.tool.music-video.title",
+    i18nDescKey: "hub.tool.music-video.desc",
+    badge: "$0",
+    nextSteps: [
+      { toolId: "thumbnail", href: "/thumbnail", i18nTitleKey: "hub.tool.thumbnail.title" },
+      { toolId: "images", href: "/images", i18nTitleKey: "hub.tool.images.title" },
+      { toolId: "creator", href: "/creator", i18nTitleKey: "hub.tool.creator.title" },
     ],
   },
   {

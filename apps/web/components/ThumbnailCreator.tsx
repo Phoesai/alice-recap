@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Locale } from "@alice/core/i18n";
 import { dictionary, translate } from "@/lib/i18n";
+import { clearThumbnailHandoff, readThumbnailHandoff } from "@/lib/thumbnail-handoff";
 import {
   addThumbnailLayer,
   applyThumbnailPreset,
@@ -116,6 +117,29 @@ export function ThumbnailCreator({
   useEffect(() => {
     redrawCanvas();
   }, [redrawCanvas]);
+
+  // Ingest cross-tool image handoff (e.g. from /music-video or /images)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handoff = readThumbnailHandoff();
+    if (!handoff) return;
+
+    const img = new Image();
+    img.onload = () => {
+      bgImageRef.current = img;
+      setState((prev) => ({
+        ...prev,
+        ...(handoff.ratio ? { aspectRatio: handoff.ratio } : {}),
+        background: {
+          ...prev.background,
+          hasImage: true,
+          imageName: handoff.source ? `${handoff.source}-cover.png` : "handoff-cover.png",
+        },
+      }));
+      clearThumbnailHandoff();
+    };
+    img.src = handoff.imageDataUrl;
+  }, []);
 
   function handleSelectImage(file: File | null) {
     if (!file) return;

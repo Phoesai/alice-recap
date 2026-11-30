@@ -47,8 +47,8 @@ function createMemoryStorage(): RecentToolsStorageLike {
 }
 
 describe("Unified Creator Tool Registry & Hub", () => {
-  it("defines all 8 creator tools with valid routes, categories, badges, handoffs, and EN/MY i18n keys", () => {
-    expect(CREATOR_TOOLS).toHaveLength(8);
+  it("defines all 9 creator tools with valid routes, categories, badges, handoffs, and EN/MY i18n keys", () => {
+    expect(CREATOR_TOOLS).toHaveLength(9);
     expect(CREATOR_TOOLS.map((t) => t.id)).toEqual([...CREATOR_TOOL_IDS]);
 
     const seenHrefs = new Set<string>();
@@ -83,9 +83,10 @@ describe("Unified Creator Tool Registry & Hub", () => {
   });
 
   it("filters and groups tools accurately across all 4 categories", () => {
-    expect(filterToolsByCategory("all")).toHaveLength(8);
+    expect(filterToolsByCategory("all")).toHaveLength(9);
     expect(filterToolsByCategory("video").map((t) => t.id)).toEqual([
       "studio",
+      "music-video",
       "splitter",
       "analyzer",
     ]);
@@ -104,8 +105,8 @@ describe("Unified Creator Tool Registry & Hub", () => {
       ...grouped.visual,
       ...grouped.workspace,
     ];
-    expect(flattened).toHaveLength(8);
-    expect(new Set(flattened.map((t) => t.id)).size).toBe(8);
+    expect(flattened).toHaveLength(9);
+    expect(new Set(flattened.map((t) => t.id)).size).toBe(9);
   });
 
   it("tracks recently used tools in localStorage (`alice_recent_tools_v1`), deduplicating and capping at 3", () => {
@@ -167,7 +168,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(enHtml).toContain('href="/voices"');
     expect(enHtml).toContain('href="/studio"');
     expect(enHtml).toContain('data-testid="hub-recent-tools"');
-    expect(enHtml).toContain("All (8)");
+    expect(enHtml).toContain("All (9)");
     expect(enHtml).toContain("overflow-x-hidden");
     expect(enHtml).toContain("min-h-[44px]");
 
@@ -180,7 +181,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       React.createElement(ToolHubDashboard, { locale: "my" }),
     );
     expect(myHtml).toContain(escapeHtml(my["hub.title"]));
-    expect(myHtml).toContain("အားလုံး (8)");
+    expect(myHtml).toContain("အားလုံး (9)");
     expect(myHtml).not.toContain('data-testid="hub-recent-tools"');
     for (const tool of CREATOR_TOOLS) {
       expect(myHtml).toContain(escapeHtml(translate("my", tool.i18nTitleKey)));

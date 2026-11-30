@@ -46,6 +46,15 @@ export type MvVisualizerStyle =
   | "waveline"
   | "none";
 
+export type MvVisualMode = "cover-spectrum" | "pixel-loop";
+
+export type MvPixelSceneId =
+  | "rainy-yangon"
+  | "cyberpunk-alley"
+  | "lofi-rooftop"
+  | "underground-subway"
+  | "firefly-forest";
+
 export type MvTypographyFont = "Padauk" | "Noto Sans Myanmar" | "Pyidaungsu";
 
 export type MvMotionStyle =
@@ -177,6 +186,9 @@ export interface MvTranscribeResult {
 export interface MvRenderConfig {
   aspectRatio: MvAspectRatio;
   moodId: string;
+  visualMode: MvVisualMode;
+  pixelSceneId: MvPixelSceneId;
+  pixelCrtScanlines: boolean;
   visualizer: MvVisualizerStyle;
   fontFamily: MvTypographyFont;
   normalizeToMinus14Lufs: boolean;

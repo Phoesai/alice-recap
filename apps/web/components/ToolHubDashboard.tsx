@@ -21,6 +21,7 @@ import {
   IconImage,
   IconLayers,
   IconMic,
+  IconMusic,
   IconScissors,
   IconSearch,
   IconSparkles,
@@ -30,6 +31,8 @@ function ToolIcon({ id, className }: { id: CreatorToolId; className?: string }) 
   switch (id) {
     case "studio":
       return <IconFilm className={className} />;
+    case "music-video":
+      return <IconMusic className={className} />;
     case "splitter":
       return <IconScissors className={className} />;
     case "analyzer":

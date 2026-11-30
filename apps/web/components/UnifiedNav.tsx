@@ -21,6 +21,7 @@ import {
   IconLayers,
   IconMenu,
   IconMic,
+  IconMusic,
   IconScissors,
   IconSearch,
   IconShield,
@@ -45,6 +46,8 @@ function ToolMiniIcon({ id, className }: { id: CreatorTool["id"]; className?: st
   switch (id) {
     case "studio":
       return <IconFilm className={className} />;
+    case "music-video":
+      return <IconMusic className={className} />;
     case "splitter":
       return <IconScissors className={className} />;
     case "analyzer":

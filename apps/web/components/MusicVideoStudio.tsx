@@ -16,6 +16,7 @@ import {
   clampVarispeedRate,
   createDefaultBeatCreditConfig,
 } from "@/lib/mv-freebeat-dsp";
+import { clearMvHandoff, readMvHandoff } from "@/lib/mv-handoff";
 import {
   applyParsedMetadata,
   cleanFilename,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/mv-metadata";
 import { buildCoverPrompt, getMvMoodById, MV_MOODS } from "@/lib/mv-moods";
 import { exportMusicVideo, type MvExportResult } from "@/lib/mv-mp4-exporter";
+import { MV_PIXEL_SCENES } from "@/lib/mv-pixel-art";
 import {
   createDefaultRenderConfig,
   drawMusicVideoFrame,
@@ -41,6 +43,10 @@ import {
   scaleLyricsForVarispeed,
 } from "@/lib/mv-srt";
 import {
+  buildThumbnailCreatorHandoffUrl,
+  saveThumbnailHandoff,
+} from "@/lib/thumbnail-handoff";
+import {
   MV_ASPECT_RATIOS,
   MV_DIMENSIONS,
   type MvAudioAnalysis,
@@ -48,10 +54,12 @@ import {
   type MvBeatLicenseType,
   type MvExportProgress,
   type MvLyricSegment,
+  type MvPixelSceneId,
   type MvRenderConfig,
   type MvTrackMeta,
   type MvTranscribeResult,
   type MvTypographyFont,
+  type MvVisualMode,
   type MvVisualizerStyle,
   type MvYoutubeSeoPack,
 } from "@/lib/mv-types";
@@ -95,6 +103,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
   const [moodQuery, setMoodQuery] = useState("");
 
   const [hasLocalByokKey, setHasLocalByokKey] = useState(false);
+  const [handoffLoadedNotice, setHandoffLoadedNotice] = useState(false);
+  const [detectedSubGenre, setDetectedSubGenre] = useState<string>("");
   const [transcribing, setTranscribing] = useState(false);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
   const [youtubeSeo, setYoutubeSeo] = useState<MvYoutubeSeoPack | null>(null);
@@ -136,9 +146,38 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
   urlsRef.current.cover = config.coverImageUrl;
   urlsRef.current.exported = exportResult?.url ?? null;
 
-  // Cleanup all blob URLs & active export on unmount & check Local BYOK Gemini key
+  // Cleanup all blob URLs & active export on unmount & check Local BYOK Gemini key + /images handoff
   useEffect(() => {
     setHasLocalByokKey(Boolean(readLocalByokKeys().geminiApiKey));
+
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const sourceParam = params.get("source");
+      const handoff = readMvHandoff();
+      if (handoff && (sourceParam === "images" || sourceParam || handoff.imageDataUrl)) {
+        setConfig((prev) => ({
+          ...prev,
+          coverImageUrl: handoff.imageDataUrl,
+          visualMode: "cover-spectrum",
+        }));
+        if (typeof Image !== "undefined") {
+          const img = new Image();
+          img.onload = () => setCoverImageEl(img);
+          img.src = handoff.imageDataUrl;
+        }
+        if (handoff.title || handoff.artist) {
+          setMeta((prev) =>
+            applyParsedMetadata(prev, {
+              ...(handoff.title ? { title: handoff.title } : {}),
+              ...(handoff.artist ? { artist: handoff.artist } : {}),
+            }),
+          );
+        }
+        setHandoffLoadedNotice(true);
+        clearMvHandoff();
+      }
+    }
+
     return () => {
       abortControllerRef.current?.abort();
       revokeBlobUrlSafe(urlsRef.current.audio);
@@ -407,6 +446,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         }
         latestSeo = data.youtubeSeo;
         latestMoodId = data.detectedMoodId;
+        if (data.subGenre) setDetectedSubGenre(data.subGenre);
       }
 
       if (mergedLyrics.length > 0) {
@@ -505,6 +545,57 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
     setVoiceTagFileName("");
   }
 
+  function handleOpenInThumbnailCreator() {
+    let imageDataUrl = "";
+    if (coverImageEl && coverImageEl.naturalWidth > 0 && typeof document !== "undefined") {
+      try {
+        const tmp = document.createElement("canvas");
+        tmp.width = coverImageEl.naturalWidth;
+        tmp.height = coverImageEl.naturalHeight;
+        const tctx = tmp.getContext("2d");
+        if (tctx) {
+          tctx.drawImage(coverImageEl, 0, 0);
+          imageDataUrl = tmp.toDataURL("image/png");
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    if (!imageDataUrl && config.coverImageUrl?.startsWith("data:")) {
+      imageDataUrl = config.coverImageUrl;
+    }
+    if (!imageDataUrl && previewCanvasRef.current) {
+      try {
+        imageDataUrl = previewCanvasRef.current.toDataURL("image/png");
+      } catch {
+        // ignore tainted canvas
+      }
+    }
+
+    const badgeText = detectedSubGenre || selectedMood.nameEn;
+    const titleText = meta.title.trim() || "MUSIC VIDEO";
+
+    if (imageDataUrl) {
+      saveThumbnailHandoff({
+        imageDataUrl,
+        title: titleText,
+        badge: badgeText,
+        ratio: config.aspectRatio,
+        source: "music-video",
+      });
+    }
+
+    const url = buildThumbnailCreatorHandoffUrl({
+      source: "images",
+      ratio: "16:9",
+      title: titleText,
+      badge: badgeText,
+    });
+    if (typeof window !== "undefined") {
+      window.location.assign(url);
+    }
+  }
+
   async function handleExport() {
     if (!audioBuffer || !analysis) return;
     setExportError(null);
@@ -585,15 +676,36 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <a href="/thumbnail" className="studio-btn-secondary min-h-[44px] !text-xs">
+          <button
+            type="button"
+            data-testid="mv-open-thumbnail-btn"
+            onClick={handleOpenInThumbnailCreator}
+            className="studio-btn-secondary min-h-[44px] !text-xs"
+          >
             <IconImage className="h-3.5 w-3.5" />
-            <span>{t["nav.thumbnail"]}</span>
-          </a>
+            <span>{t["mv.handoff.openThumbnailBtn"]}</span>
+          </button>
           <a href="/hub" className="studio-btn-secondary min-h-[44px] !text-xs">
             <span>{t["nav.hub"]}</span>
           </a>
         </div>
       </div>
+
+      {handoffLoadedNotice ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-2.5 text-xs text-emerald-100">
+          <span className="flex items-center gap-2">
+            <IconCheck className="h-4 w-4 shrink-0" />
+            {t["mv.handoff.loadedFromImages"]}
+          </span>
+          <button
+            type="button"
+            onClick={() => setHandoffLoadedNotice(false)}
+            className="rounded px-2 py-0.5 text-[11px] hover:bg-white/10"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {/* Step 1: Audio & LUFS Analysis */}
       <section data-testid="mv-step-1" className="studio-card space-y-4 p-4 sm:p-6">
@@ -833,6 +945,108 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
               );
             })}
           </div>
+        </div>
+
+        {/* Visual Mode Toggle: Cover Art + Spectrum vs Pixel Art Loop (Anti-Static) */}
+        <div className="space-y-3 rounded-2xl border border-white/10 bg-black/30 p-3.5 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-white/85">
+              {t["mv.visualMode.label"]}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  ["cover-spectrum", t["mv.visualMode.coverSpectrum"]],
+                  ["pixel-loop", t["mv.visualMode.pixelLoop"]],
+                ] as ReadonlyArray<readonly [MvVisualMode, string]>
+              ).map(([mode, label]) => {
+                const active = config.visualMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-testid={`mv-visual-mode-${mode}`}
+                    onClick={() => setConfig((prev) => ({ ...prev, visualMode: mode }))}
+                    className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                      active
+                        ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
+                        : "border-white/12 bg-white/[0.03] text-white/70 hover:text-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {config.visualMode === "pixel-loop" ? (
+            <div
+              data-testid="mv-pixel-scene-picker"
+              className="space-y-3 border-t border-white/10 pt-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-amber-200">
+                  {t["mv.pixel.sceneLabel"]}
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={config.pixelCrtScanlines}
+                  onClick={() =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      pixelCrtScanlines: !prev.pixelCrtScanlines,
+                    }))
+                  }
+                  className={`min-h-[38px] rounded-xl border px-3 text-xs font-semibold transition ${
+                    config.pixelCrtScanlines
+                      ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
+                      : "border-white/12 bg-white/[0.03] text-white/65"
+                  }`}
+                >
+                  {t["mv.pixel.crtToggle"]}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {MV_PIXEL_SCENES.map((scene) => {
+                  const active = config.pixelSceneId === scene.id;
+                  return (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      data-testid={`mv-pixel-scene-${scene.id}`}
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          pixelSceneId: scene.id as MvPixelSceneId,
+                          moodId: scene.recommendedMoodId,
+                        }))
+                      }
+                      className={`flex min-h-[64px] flex-col items-start justify-between gap-1 rounded-xl border p-3 text-left transition ${
+                        active
+                          ? "border-amber-400/80 bg-amber-500/18 text-white"
+                          : "border-white/10 bg-white/[0.025] text-white/80 hover:border-white/25"
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="text-xs font-bold">
+                          {locale === "my" ? scene.nameMy : scene.nameEn}
+                        </span>
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-sm ring-1 ring-white/30"
+                          style={{ backgroundColor: scene.palette.accent }}
+                        />
+                      </div>
+                      <span className="line-clamp-2 text-[10px] text-white/55">
+                        {locale === "my" ? scene.descriptionMy : scene.descriptionEn}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

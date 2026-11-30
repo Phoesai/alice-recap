@@ -1,4 +1,8 @@
 import { getMvMoodById } from "./mv-moods";
+import {
+  getPixelBufferDimensions,
+  renderPixelArtSceneFrame,
+} from "./mv-pixel-art";
 import { segmentBurmeseGraphemes, wrapGraphemeSafeLines } from "./mv-srt";
 import {
   MV_DIMENSIONS,
@@ -25,6 +29,7 @@ export interface MvDrawState {
 export interface MvBackdropCache {
   key: string;
   canvas: OffscreenCanvas | HTMLCanvasElement;
+  pixelCanvas?: OffscreenCanvas | HTMLCanvasElement;
 }
 
 export interface MvRenderLayout {
@@ -446,107 +451,161 @@ export function drawMusicVideoFrame(
   const mood = getMvMoodById(config.moodId);
   const layout = computeRenderLayout(width, height, config.aspectRatio);
   const frame = sampleFrameAtTime(analysis, t);
+  const visualMode = config.visualMode ?? "cover-spectrum";
+  const isPixelLoop = visualMode === "pixel-loop";
 
-  // 1. Cached blurred/color-graded cover backdrop + Ken Burns motion (zero per-frame blur!)
-  const cached = getOrBuildBackdropCache(
-    backdropCache,
-    width,
-    height,
-    mood,
-    coverImage,
-    config.coverImageUrl || "none",
-  );
-  if (cached && state.backdropCache && state.backdropCache !== cached) {
-    state.backdropCache.key = cached.key;
-    state.backdropCache.canvas = cached.canvas;
-  }
-
-  ctx.save();
-  ctx.fillStyle = mood.palette.bgPrimary;
-  ctx.fillRect(0, 0, width, height);
-
-  if (cached) {
-    let zoom = 1.03;
-    let panX = 0;
-    let panY = 0;
-    if (mood.motionStyle === "zoom-pulse") {
-      zoom = 1.04 + frame.sub808 * 0.045;
-    } else if (mood.motionStyle === "pan-slow") {
-      zoom = 1.08;
-      panX = Math.sin(t * 0.22) * width * 0.025;
-    } else if (mood.motionStyle === "drift-diagonal") {
-      zoom = 1.09;
-      panX = Math.sin(t * 0.28) * width * 0.022;
-      panY = Math.cos(t * 0.24) * height * 0.02;
-    } else if (mood.motionStyle === "shake-808") {
-      zoom = 1.04 + frame.punch * 0.03;
-      panX = Math.sin(t * 42) * frame.sub808 * 6;
-      panY = Math.cos(t * 37) * frame.sub808 * 4;
-    } else {
-      zoom = 1.02 + Math.sin(t * 0.4) * 0.02;
+  if (isPixelLoop) {
+    const pxDims = getPixelBufferDimensions(config.aspectRatio);
+    let pixelSurface = backdropCache?.pixelCanvas ?? null;
+    if (
+      !pixelSurface ||
+      pixelSurface.width !== pxDims.width ||
+      pixelSurface.height !== pxDims.height
+    ) {
+      pixelSurface = createOffscreenSurface(pxDims.width, pxDims.height);
+      if (backdropCache && pixelSurface) {
+        backdropCache.pixelCanvas = pixelSurface;
+      }
     }
-    const dw = width * zoom;
-    const dh = height * zoom;
-    ctx.drawImage(cached.canvas, (width - dw) / 2 + panX, (height - dh) / 2 + panY, dw, dh);
+
+    const pctx = pixelSurface
+      ? (pixelSurface.getContext("2d") as
+          | CanvasRenderingContext2D
+          | OffscreenCanvasRenderingContext2D
+          | null)
+      : null;
+
+    if (pixelSurface && pctx) {
+      pctx.clearRect(0, 0, pxDims.width, pxDims.height);
+      renderPixelArtSceneFrame(pctx, {
+        width: pxDims.width,
+        height: pxDims.height,
+        sceneId: config.pixelSceneId ?? "rainy-yangon",
+        frame,
+        t,
+        showCrtScanlines: config.pixelCrtScanlines ?? true,
+      });
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(pixelSurface, 0, 0, width, height);
+      ctx.restore();
+    } else {
+      // Fallback for headless Node test mocks without OffscreenCanvas/DOM canvas
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      renderPixelArtSceneFrame(ctx, {
+        width,
+        height,
+        sceneId: config.pixelSceneId ?? "rainy-yangon",
+        frame,
+        t,
+        showCrtScanlines: config.pixelCrtScanlines ?? true,
+      });
+      ctx.restore();
+    }
   } else {
-    const grad = ctx.createLinearGradient(0, 0, width, height);
-    grad.addColorStop(0, mood.palette.bgPrimary);
-    grad.addColorStop(1, mood.palette.bgSecondary);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-  }
-  ctx.restore();
-
-  // 2. Circular visualizer draws behind/around center cover card if selected
-  if (config.visualizer === "circular-ring") {
-    drawVisualizer(ctx, layout, frame, mood, "circular-ring", t);
-  }
-
-  // 3. 808-reactive center cover art card
-  const pulseScale = 1 + frame.sub808 * 0.045 + frame.punch * 0.015;
-  const cardSize = layout.coverSize * pulseScale;
-  const cardX = layout.coverX - (cardSize - layout.coverSize) / 2;
-  const cardY = layout.coverY - (cardSize - layout.coverSize) / 2;
-  const cornerRadius = Math.round(cardSize * 0.06);
-
-  ctx.save();
-  ctx.shadowColor = mood.palette.accentGlow;
-  ctx.shadowBlur = Math.round(24 + frame.sub808 * 40);
-  drawRoundedRectPath(ctx, cardX, cardY, cardSize, cardSize, cornerRadius);
-  ctx.clip();
-
-  if (coverImage) {
-    const imgW =
-      (coverImage as HTMLImageElement).naturalWidth ||
-      (coverImage as { width?: number }).width ||
-      cardSize;
-    const imgH =
-      (coverImage as HTMLImageElement).naturalHeight ||
-      (coverImage as { height?: number }).height ||
-      cardSize;
-    const coverScale = Math.max(cardSize / Math.max(1, imgW), cardSize / Math.max(1, imgH));
-    const dw = imgW * coverScale;
-    const dh = imgH * coverScale;
-    ctx.drawImage(
+    // 1. Cached blurred/color-graded cover backdrop + Ken Burns motion (zero per-frame blur!)
+    const cached = getOrBuildBackdropCache(
+      backdropCache,
+      width,
+      height,
+      mood,
       coverImage,
-      cardX + (cardSize - dw) / 2,
-      cardY + (cardSize - dh) / 2,
-      dw,
-      dh,
+      config.coverImageUrl || "none",
     );
-  } else {
-    drawDefaultArtworkPlaceholder(ctx, cardX, cardY, cardSize, mood, frame.sub808);
-  }
-  ctx.restore();
+    if (cached && state.backdropCache && state.backdropCache !== cached) {
+      state.backdropCache.key = cached.key;
+      state.backdropCache.canvas = cached.canvas;
+    }
 
-  // Cover card crisp accent border
-  ctx.save();
-  ctx.strokeStyle = mood.palette.accent;
-  ctx.globalAlpha = 0.45 + frame.sub808 * 0.45;
-  ctx.lineWidth = Math.max(2, Math.round(width * 0.0025));
-  drawRoundedRectPath(ctx, cardX, cardY, cardSize, cardSize, cornerRadius);
-  ctx.stroke();
-  ctx.restore();
+    ctx.save();
+    ctx.fillStyle = mood.palette.bgPrimary;
+    ctx.fillRect(0, 0, width, height);
+
+    if (cached) {
+      let zoom = 1.03;
+      let panX = 0;
+      let panY = 0;
+      if (mood.motionStyle === "zoom-pulse") {
+        zoom = 1.04 + frame.sub808 * 0.045;
+      } else if (mood.motionStyle === "pan-slow") {
+        zoom = 1.08;
+        panX = Math.sin(t * 0.22) * width * 0.025;
+      } else if (mood.motionStyle === "drift-diagonal") {
+        zoom = 1.09;
+        panX = Math.sin(t * 0.28) * width * 0.022;
+        panY = Math.cos(t * 0.24) * height * 0.02;
+      } else if (mood.motionStyle === "shake-808") {
+        zoom = 1.04 + frame.punch * 0.03;
+        panX = Math.sin(t * 42) * frame.sub808 * 6;
+        panY = Math.cos(t * 37) * frame.sub808 * 4;
+      } else {
+        zoom = 1.02 + Math.sin(t * 0.4) * 0.02;
+      }
+      const dw = width * zoom;
+      const dh = height * zoom;
+      ctx.drawImage(cached.canvas, (width - dw) / 2 + panX, (height - dh) / 2 + panY, dw, dh);
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, width, height);
+      grad.addColorStop(0, mood.palette.bgPrimary);
+      grad.addColorStop(1, mood.palette.bgSecondary);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
+
+    // 2. Circular visualizer draws behind/around center cover card if selected
+    if (config.visualizer === "circular-ring") {
+      drawVisualizer(ctx, layout, frame, mood, "circular-ring", t);
+    }
+
+    // 3. 808-reactive center cover art card
+    const pulseScale = 1 + frame.sub808 * 0.045 + frame.punch * 0.015;
+    const cardSize = layout.coverSize * pulseScale;
+    const cardX = layout.coverX - (cardSize - layout.coverSize) / 2;
+    const cardY = layout.coverY - (cardSize - layout.coverSize) / 2;
+    const cornerRadius = Math.round(cardSize * 0.06);
+
+    ctx.save();
+    ctx.shadowColor = mood.palette.accentGlow;
+    ctx.shadowBlur = Math.round(24 + frame.sub808 * 40);
+    drawRoundedRectPath(ctx, cardX, cardY, cardSize, cardSize, cornerRadius);
+    ctx.clip();
+
+    if (coverImage) {
+      const imgW =
+        (coverImage as HTMLImageElement).naturalWidth ||
+        (coverImage as { width?: number }).width ||
+        cardSize;
+      const imgH =
+        (coverImage as HTMLImageElement).naturalHeight ||
+        (coverImage as { height?: number }).height ||
+        cardSize;
+      const coverScale = Math.max(cardSize / Math.max(1, imgW), cardSize / Math.max(1, imgH));
+      const dw = imgW * coverScale;
+      const dh = imgH * coverScale;
+      ctx.drawImage(
+        coverImage,
+        cardX + (cardSize - dw) / 2,
+        cardY + (cardSize - dh) / 2,
+        dw,
+        dh,
+      );
+    } else {
+      drawDefaultArtworkPlaceholder(ctx, cardX, cardY, cardSize, mood, frame.sub808);
+    }
+    ctx.restore();
+
+    // Cover card crisp accent border
+    ctx.save();
+    ctx.strokeStyle = mood.palette.accent;
+    ctx.globalAlpha = 0.45 + frame.sub808 * 0.45;
+    ctx.lineWidth = Math.max(2, Math.round(width * 0.0025));
+    drawRoundedRectPath(ctx, cardX, cardY, cardSize, cardSize, cornerRadius);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // 4. Staggered Burmese/English Typography (with Myanmar diacritic headroom)
   const fontStack = resolveMvFontStack(config.fontFamily);
@@ -565,6 +624,11 @@ export function drawMusicVideoFrame(
     ? `${artistBase} ft. ${meta.featuring.trim()}`
     : artistBase;
 
+  const titleDrawY = isPixelLoop ? Math.round(height * 0.14) : layout.titleY;
+  const artistDrawY = isPixelLoop
+    ? Math.round(titleDrawY + titleFontSize * 1.15)
+    : layout.artistY;
+
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -575,13 +639,13 @@ export function drawMusicVideoFrame(
   ctx.shadowColor = "rgba(0,0,0,0.72)";
   ctx.shadowBlur = 16;
   ctx.fillStyle = mood.palette.textPrimary;
-  ctx.fillText(titleText, layout.titleX, layout.titleY, Math.round(width * 0.88));
+  ctx.fillText(titleText, layout.titleX, titleDrawY, Math.round(width * 0.88));
 
   // Artist + Featuring Line
   ctx.globalAlpha = artistAlpha;
   ctx.font = `600 ${artistFontSize}px ${fontStack}`;
   ctx.fillStyle = mood.palette.textMuted;
-  ctx.fillText(artistLine, layout.titleX, layout.artistY, Math.round(width * 0.84));
+  ctx.fillText(artistLine, layout.titleX, artistDrawY, Math.round(width * 0.84));
 
   // Top-left Channel Watermark + Top-right BPM Badge
   const padX = Math.round(width * 0.045);
@@ -698,8 +762,8 @@ export function drawMusicVideoFrame(
     drawVisualizer(ctx, layout, frame, mood, config.visualizer, t);
   }
 
-  // 6. Subtle deterministic film grain
-  if (config.showFilmGrain) {
+  // 6. Subtle deterministic film grain (in Cover Art mode; pixel loop uses crisp CRT scanlines)
+  if (!isPixelLoop && config.showFilmGrain) {
     drawFilmGrain(ctx, width, height, t);
   }
 
@@ -766,6 +830,9 @@ export function createDefaultRenderConfig(): MvRenderConfig {
   return {
     aspectRatio: "16:9",
     moodId: "yangon-boombap",
+    visualMode: "cover-spectrum",
+    pixelSceneId: "rainy-yangon",
+    pixelCrtScanlines: true,
     visualizer: "bars-64",
     fontFamily: "Noto Sans Myanmar",
     normalizeToMinus14Lufs: true,
