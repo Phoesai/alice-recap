@@ -1,4 +1,5 @@
 import { getMvMoodById } from "./mv-moods";
+import { segmentBurmeseGraphemes, wrapGraphemeSafeLines } from "./mv-srt";
 import {
   MV_DIMENSIONS,
   type MvAspectRatio,
@@ -602,15 +603,93 @@ export function drawMusicVideoFrame(
     }
   }
 
-  // Optional active timed lyric line (with extra vertical clearance for Burmese stacks)
+  // Optional active timed karaoke lyric overlay (Burmese grapheme-safe + diacritic headroom)
   const activeLyric = findActiveLyric(config.lyrics, t);
   if (activeLyric) {
-    const lyricFontSize = Math.round(artistFontSize * 0.95);
-    ctx.globalAlpha = 0.96;
-    ctx.textAlign = "center";
-    ctx.font = `600 ${lyricFontSize}px ${fontStack}`;
-    ctx.fillStyle = mood.palette.textPrimary;
-    ctx.fillText(activeLyric.text, layout.titleX, layout.lyricY, Math.round(width * 0.86));
+    const lyricFontSize = Math.round(artistFontSize * 0.96);
+    const lineHeightPx = Math.round(lyricFontSize * 1.48);
+    ctx.font = `700 ${lyricFontSize}px ${fontStack}`;
+
+    const measureFn = (s: string) =>
+      typeof (ctx as { measureText?: (t: string) => TextMetrics }).measureText === "function"
+        ? (ctx as CanvasRenderingContext2D).measureText(s).width
+        : s.length * lyricFontSize * 0.56;
+
+    const lines = wrapGraphemeSafeLines(activeLyric.text, measureFn, Math.round(width * 0.84)).slice(
+      0,
+      2,
+    );
+    const totalBoxH = lines.length * lineHeightPx + Math.round(lyricFontSize * 0.65);
+    const maxLineW = Math.max(...lines.map((l) => measureFn(l)), lyricFontSize * 4);
+    const boxW = Math.min(Math.round(width * 0.92), Math.round(maxLineW + lyricFontSize * 1.8));
+    const boxX = Math.round(layout.titleX - boxW / 2);
+    const boxY = Math.round(layout.lyricY - totalBoxH / 2);
+
+    ctx.save();
+    ctx.globalAlpha = activeLyric.isHook ? 0.72 : 0.58;
+    ctx.fillStyle = mood.palette.bgPrimary;
+    drawRoundedRectPath(ctx, boxX, boxY, boxW, totalBoxH, Math.round(lyricFontSize * 0.55));
+    ctx.fill();
+
+    if (activeLyric.isHook) {
+      ctx.globalAlpha = 0.65;
+      ctx.strokeStyle = mood.palette.accent;
+      ctx.lineWidth = Math.max(1.5, Math.round(width * 0.0018));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const lyricDur = Math.max(0.2, activeLyric.endSec - activeLyric.startSec);
+    const progress = Math.max(0, Math.min(1, (t - activeLyric.startSec) / lyricDur));
+    const totalGraphemes = lines.reduce(
+      (sum, line) => sum + segmentBurmeseGraphemes(line).length,
+      0,
+    );
+    let remainingActive = Math.round(progress * totalGraphemes);
+
+    const firstLineY = boxY + (totalBoxH - (lines.length - 1) * lineHeightPx) / 2;
+
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li]!;
+      const lineY = Math.round(firstLineY + li * lineHeightPx);
+      const lineWidth = measureFn(line);
+      const lineLeft = layout.titleX - lineWidth / 2;
+      const lineGraphemes = segmentBurmeseGraphemes(line);
+      const activeInLine = Math.max(0, Math.min(lineGraphemes.length, remainingActive));
+      remainingActive -= activeInLine;
+      const activePrefix = lineGraphemes.slice(0, activeInLine).join("");
+      const highlightW = activeInLine === lineGraphemes.length ? lineWidth : measureFn(activePrefix);
+
+      // Base unhighlighted lyric line (preserves full Burmese glyph shaping)
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.globalAlpha = 0.74;
+      ctx.fillStyle = activeLyric.isHook ? mood.palette.textMuted : mood.palette.textPrimary;
+      ctx.fillText(line, layout.titleX, lineY, Math.round(width * 0.86));
+      ctx.restore();
+
+      // Clipped grapheme-aligned karaoke sweep pass
+      if (highlightW > 0.5 && typeof ctx.rect === "function" && typeof ctx.clip === "function") {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(
+          lineLeft - 6,
+          lineY - lineHeightPx * 0.55,
+          highlightW + 12,
+          lineHeightPx * 1.1,
+        );
+        ctx.clip();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.globalAlpha = 0.99;
+        ctx.shadowColor = mood.palette.accentGlow;
+        ctx.shadowBlur = activeLyric.isHook ? 18 : 10;
+        ctx.fillStyle = activeLyric.isHook ? mood.palette.accent : mood.palette.textPrimary;
+        ctx.fillText(line, layout.titleX, lineY, Math.round(width * 0.86));
+        ctx.restore();
+      }
+    }
   }
   ctx.restore();
 

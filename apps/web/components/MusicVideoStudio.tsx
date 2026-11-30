@@ -2,12 +2,20 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Locale } from "@alice/core/i18n";
+import { readLocalByokKeys } from "@/lib/byok-local";
+import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
+import { compressAudioForGemini } from "@/lib/mv-audio-compress";
 import {
   analyzePcmAudio,
   decodeAudioFileToBuffer,
   extractChannelsFromAudioBuffer,
 } from "@/lib/mv-audio-dsp";
+import {
+  BEAT_LICENSE_OPTIONS,
+  clampVarispeedRate,
+  createDefaultBeatCreditConfig,
+} from "@/lib/mv-freebeat-dsp";
 import {
   applyParsedMetadata,
   cleanFilename,
@@ -27,14 +35,25 @@ import {
   type MvBackdropCache,
 } from "@/lib/mv-renderer";
 import {
+  injectBeatCreditIntoDescription,
+  lyricsToSrt,
+  nudgeLyricTimestamp,
+  scaleLyricsForVarispeed,
+} from "@/lib/mv-srt";
+import {
   MV_ASPECT_RATIOS,
   MV_DIMENSIONS,
   type MvAudioAnalysis,
+  type MvBeatCreditConfig,
+  type MvBeatLicenseType,
   type MvExportProgress,
+  type MvLyricSegment,
   type MvRenderConfig,
   type MvTrackMeta,
+  type MvTranscribeResult,
   type MvTypographyFont,
   type MvVisualizerStyle,
+  type MvYoutubeSeoPack,
 } from "@/lib/mv-types";
 import {
   IconAlert,
@@ -72,7 +91,20 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [coverImageEl, setCoverImageEl] = useState<HTMLImageElement | null>(null);
   const [lyricsRaw, setLyricsRaw] = useState("");
+  const [rawLyricsForAlign, setRawLyricsForAlign] = useState("");
   const [moodQuery, setMoodQuery] = useState("");
+
+  const [hasLocalByokKey, setHasLocalByokKey] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [youtubeSeo, setYoutubeSeo] = useState<MvYoutubeSeoPack | null>(null);
+  const [copiedSeoKey, setCopiedSeoKey] = useState<string | null>(null);
+
+  const [beatCredit, setBeatCredit] = useState<MvBeatCreditConfig>(() =>
+    createDefaultBeatCreditConfig(),
+  );
+  const [voiceTagBuffer, setVoiceTagBuffer] = useState<AudioBuffer | null>(null);
+  const [voiceTagFileName, setVoiceTagFileName] = useState<string>("");
 
   const [decoding, setDecoding] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
@@ -104,8 +136,9 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
   urlsRef.current.cover = config.coverImageUrl;
   urlsRef.current.exported = exportResult?.url ?? null;
 
-  // Cleanup all blob URLs & active export on unmount
+  // Cleanup all blob URLs & active export on unmount & check Local BYOK Gemini key
   useEffect(() => {
+    setHasLocalByokKey(Boolean(readLocalByokKeys().geminiApiKey));
     return () => {
       abortControllerRef.current?.abort();
       revokeBlobUrlSafe(urlsRef.current.audio);
@@ -114,11 +147,27 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
     };
   }, []);
 
+  // Keep preview HTML5 audio playbackRate synced to Analog Tape Varispeed (0.98x-1.02x)
+  useEffect(() => {
+    if (audioElRef.current) {
+      audioElRef.current.playbackRate = beatCredit.playbackRate;
+    }
+  }, [beatCredit.playbackRate, audioUrl]);
+
   const selectedMood = useMemo(() => getMvMoodById(config.moodId), [config.moodId]);
   const coverPrompt = useMemo(
     () => buildCoverPrompt(selectedMood, meta),
     [selectedMood, meta],
   );
+
+  const effectiveSeoDescription = useMemo(() => {
+    if (!youtubeSeo) return "";
+    return injectBeatCreditIntoDescription(
+      youtubeSeo.description,
+      beatCredit.beatProducer,
+      beatCredit.licenseType,
+    );
+  }, [youtubeSeo, beatCredit.beatProducer, beatCredit.licenseType]);
 
   const filteredMoods = useMemo(() => {
     const q = moodQuery.trim().toLowerCase();
@@ -138,12 +187,13 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
     return { w: 960, h: 540 };
   }, [config.aspectRatio]);
 
-  // Keep timed lyrics parsed cleanly inside config
-  useEffect(() => {
+  // Import manual MM:SS | Line text only when user explicitly edits the quick textarea
+  function handleLyricsRawChange(nextRaw: string) {
+    setLyricsRaw(nextRaw);
     const duration = meta.durationSec || analysis?.durationSec || 300;
-    const segments = parseMvLyricsText(lyricsRaw, duration);
+    const segments = parseMvLyricsText(nextRaw, duration);
     setConfig((prev) => ({ ...prev, lyrics: segments }));
-  }, [lyricsRaw, meta.durationSec, analysis?.durationSec]);
+  }
 
   // Draw deterministic preview frame whenever state or playback position updates
   useEffect(() => {
@@ -294,6 +344,167 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
     }
   }
 
+  async function handleCopySeo(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSeoKey(key);
+      window.setTimeout(() => setCopiedSeoKey((prev) => (prev === key ? null : prev)), 1800);
+    } catch {
+      // clipboard blocked
+    }
+  }
+
+  async function handleTranscribeOrAlign(mode: "transcribe" | "align") {
+    if (!audioBuffer) return;
+    if (mode === "align" && !rawLyricsForAlign.trim()) {
+      setTranscribeError(t["mv.lyrics.rawPlaceholder"]);
+      return;
+    }
+
+    setTranscribeError(null);
+    setTranscribing(true);
+    const localKey = readLocalByokKeys().geminiApiKey?.trim() || "";
+    setHasLocalByokKey(Boolean(localKey));
+
+    try {
+      const compressed = await compressAudioForGemini(audioBuffer);
+      const mergedLyrics: MvLyricSegment[] = [];
+      let latestSeo: MvYoutubeSeoPack | null = null;
+      let latestMoodId: string | null = null;
+
+      for (const seg of compressed.segments) {
+        const res = await apiFetch<{
+          result: MvTranscribeResult;
+        }>("/api/music-video/transcribe", {
+          method: "POST",
+          body: JSON.stringify({
+            mode,
+            audioBase64: seg.base64,
+            audioMimeType: seg.mimeType,
+            durationSec: seg.durationSec,
+            startOffsetSec: seg.startOffsetSec,
+            rawLyrics: mode === "align" && seg.index === 0 ? rawLyricsForAlign.trim() : undefined,
+            title: meta.title || undefined,
+            artist: meta.artist || undefined,
+            bpm: analysis?.bpm,
+            moodId: config.moodId,
+            beatProducer: beatCredit.beatProducer || undefined,
+            licenseType: beatCredit.licenseType,
+            ...(localKey ? { byokGeminiKey: localKey } : {}),
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error(res.error.error || "Transcription failed.");
+        }
+
+        const data = res.data.result;
+        for (const item of data.lyrics) {
+          mergedLyrics.push({
+            ...item,
+            id: `lyric-${mergedLyrics.length + 1}`,
+          });
+        }
+        latestSeo = data.youtubeSeo;
+        latestMoodId = data.detectedMoodId;
+      }
+
+      if (mergedLyrics.length > 0) {
+        setConfig((prev) => ({
+          ...prev,
+          lyrics: mergedLyrics,
+          ...(latestMoodId ? { moodId: latestMoodId } : {}),
+        }));
+      }
+      if (latestSeo) {
+        setYoutubeSeo(latestSeo);
+      }
+    } catch (err) {
+      setTranscribeError(err instanceof Error ? err.message : "Transcription failed.");
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  function handleUpdateLyricText(id: string, text: string) {
+    setConfig((prev) => ({
+      ...prev,
+      lyrics: prev.lyrics.map((l) => (l.id === id ? { ...l, text } : l)),
+    }));
+  }
+
+  function handleToggleLyricHook(id: string) {
+    setConfig((prev) => ({
+      ...prev,
+      lyrics: prev.lyrics.map((l) => (l.id === id ? { ...l, isHook: !l.isHook } : l)),
+    }));
+  }
+
+  function handleNudgeLyric(id: string, deltaSec: number) {
+    setConfig((prev) => ({
+      ...prev,
+      lyrics: nudgeLyricTimestamp(prev.lyrics, id, deltaSec, "both"),
+    }));
+  }
+
+  function handleAddLyricLine() {
+    const startSec = Number(currentTimeSec.toFixed(2));
+    const endSec = Number((startSec + 4).toFixed(2));
+    setConfig((prev) => ({
+      ...prev,
+      lyrics: [
+        ...prev.lyrics,
+        {
+          id: `lyric-${Date.now()}`,
+          startSec,
+          endSec,
+          text: "",
+          isHook: false,
+        },
+      ].sort((a, b) => a.startSec - b.startSec),
+    }));
+  }
+
+  function handleRemoveLyricLine(id: string) {
+    setConfig((prev) => ({
+      ...prev,
+      lyrics: prev.lyrics.filter((l) => l.id !== id),
+    }));
+  }
+
+  function handleDownloadSrt() {
+    if (config.lyrics.length === 0) return;
+    const varispeedLyrics = scaleLyricsForVarispeed(config.lyrics, beatCredit.playbackRate);
+    const srtContent = lyricsToSrt(varispeedLyrics);
+    const blob = new Blob([srtContent], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(meta.title || "lyrics")
+      .trim()
+      .replace(/[^a-zA-Z0-9\u1000-\u109F_-]+/g, "_")}.srt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleVoiceTagSelected(file: File | null) {
+    if (!file) return;
+    try {
+      const buf = await decodeAudioFileToBuffer(file);
+      setVoiceTagBuffer(buf);
+      setVoiceTagFileName(file.name);
+    } catch (err) {
+      setDecodeError(err instanceof Error ? err.message : "Failed to decode voice tag audio.");
+    }
+  }
+
+  function handleClearVoiceTag() {
+    setVoiceTagBuffer(null);
+    setVoiceTagFileName("");
+  }
+
   async function handleExport() {
     if (!audioBuffer || !analysis) return;
     setExportError(null);
@@ -309,6 +520,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         meta,
         config,
         coverImage: coverImageEl,
+        voiceTagBuffer,
+        beatCredit,
         signal: controller.signal,
         onProgress: (prog) => setExportProgress(prog),
       });
@@ -837,7 +1050,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
               <textarea
                 rows={3}
                 value={lyricsRaw}
-                onChange={(e) => setLyricsRaw(e.target.value)}
+                onChange={(e) => handleLyricsRawChange(e.target.value)}
                 placeholder={t["mv.lyricsPlaceholder"]}
                 className="studio-input font-mono text-xs"
               />
@@ -845,6 +1058,363 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
           </div>
         </div>
       </section>
+
+      {/* Module 2A: AI Lyrics, Forced Alignment & Synced Karaoke Editor */}
+      <section data-testid="mv-lyrics-panel" className="studio-card space-y-4 p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.lyrics.title"]}</h2>
+            <p className="mt-0.5 text-xs text-white/60">{t["mv.lyrics.subtitle"]}</p>
+            <p className="mt-1 text-[11px] text-amber-200/80">
+              {hasLocalByokKey ? t["mv.lyrics.byokHint"] : t["mv.lyrics.serverHint"]}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!audioBuffer || transcribing}
+              onClick={() => void handleTranscribeOrAlign("transcribe")}
+              data-testid="mv-btn-transcribe"
+              className="studio-btn-primary min-h-[44px] !text-xs"
+            >
+              <IconSparkles className="h-3.5 w-3.5" />
+              <span>{transcribing ? t["mv.lyrics.processing"] : t["mv.lyrics.transcribeBtn"]}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!audioBuffer || !rawLyricsForAlign.trim() || transcribing}
+              onClick={() => void handleTranscribeOrAlign("align")}
+              data-testid="mv-btn-align"
+              className="studio-btn-secondary min-h-[44px] !text-xs"
+            >
+              <span>{t["mv.lyrics.alignBtn"]}</span>
+            </button>
+            <button
+              type="button"
+              disabled={config.lyrics.length === 0}
+              onClick={handleDownloadSrt}
+              data-testid="mv-btn-download-srt"
+              className="studio-btn-secondary min-h-[44px] !text-xs"
+            >
+              <IconDownload className="h-3.5 w-3.5" />
+              <span>{t["mv.lyrics.downloadSrtBtn"]}</span>
+            </button>
+          </div>
+        </div>
+
+        <label className="block space-y-1.5">
+          <span className="text-xs font-semibold text-white/80">{t["mv.lyrics.rawLabel"]}</span>
+          <textarea
+            rows={3}
+            value={rawLyricsForAlign}
+            onChange={(e) => setRawLyricsForAlign(e.target.value)}
+            placeholder={t["mv.lyrics.rawPlaceholder"]}
+            data-testid="mv-raw-lyrics-input"
+            className="studio-input text-xs leading-relaxed"
+          />
+        </label>
+
+        {transcribeError ? (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-100">
+            <IconAlert className="h-4 w-4 shrink-0" />
+            <span>{transcribeError}</span>
+          </div>
+        ) : null}
+
+        {/* Inline Synced Lyrics Editor */}
+        <div className="space-y-2 rounded-2xl border border-white/10 bg-black/30 p-3 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-white/80">
+              Synced Karaoke Lines ({config.lyrics.length})
+            </span>
+            <button
+              type="button"
+              onClick={handleAddLyricLine}
+              className="studio-btn-secondary min-h-[40px] !px-3 !py-1.5 !text-xs"
+            >
+              {t["mv.lyrics.addLineBtn"]}
+            </button>
+          </div>
+
+          {config.lyrics.length === 0 ? (
+            <p className="py-3 text-xs text-white/50">{t["mv.lyrics.emptyState"]}</p>
+          ) : (
+            <div className="max-h-[280px] space-y-2 overflow-y-auto pr-1">
+              {config.lyrics.map((seg) => (
+                <div
+                  key={seg.id}
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[0.025] p-2 sm:flex-nowrap"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSeek(seg.startSec)}
+                    className="min-h-[38px] shrink-0 rounded-lg border border-white/15 bg-black/40 px-2.5 font-mono text-[11px] tabular-nums text-amber-300 hover:border-amber-400/60"
+                  >
+                    {formatMvTime(seg.startSec)}–{formatMvTime(seg.endSec)}
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleNudgeLyric(seg.id, -0.1)}
+                      className="min-h-[38px] rounded-lg border border-white/10 bg-white/[0.04] px-2 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                    >
+                      {t["mv.lyrics.nudgeEarlier"]}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleNudgeLyric(seg.id, 0.1)}
+                      className="min-h-[38px] rounded-lg border border-white/10 bg-white/[0.04] px-2 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                    >
+                      {t["mv.lyrics.nudgeLater"]}
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={seg.text}
+                    onChange={(e) => handleUpdateLyricText(seg.id, e.target.value)}
+                    className="studio-input min-h-[38px] flex-1 !py-1.5 text-xs"
+                  />
+
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(seg.isHook)}
+                    onClick={() => handleToggleLyricHook(seg.id)}
+                    className={`min-h-[38px] shrink-0 rounded-lg border px-2.5 text-[10px] font-bold tracking-wider transition ${
+                      seg.isHook
+                        ? "border-amber-400/75 bg-amber-500/20 text-amber-200"
+                        : "border-white/12 bg-white/[0.03] text-white/50"
+                    }`}
+                  >
+                    {t["mv.lyrics.hookBadge"]}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Remove lyric line"
+                    onClick={() => handleRemoveLyricLine(seg.id)}
+                    className="min-h-[38px] shrink-0 rounded-lg border border-white/10 px-2.5 text-xs text-white/55 hover:border-rose-400/50 hover:text-rose-200"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* YouTube Hip-Hop SEO Pack */}
+        {youtubeSeo ? (
+          <div
+            data-testid="mv-seo-pack"
+            className="space-y-3 rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                {t["mv.seo.title"]}
+              </h3>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold text-white/75">{t["mv.seo.titlesLabel"]}</p>
+              <div className="space-y-1.5">
+                {youtubeSeo.titles.map((titleOption, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/35 px-3 py-2"
+                  >
+                    <span className="text-xs text-white/90">{titleOption}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySeo(`title-${idx}`, titleOption)}
+                      className="shrink-0 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
+                    >
+                      {copiedSeoKey === `title-${idx}` ? t["mv.seo.copied"] : t["mv.seo.copyBtn"]}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold text-white/75">{t["mv.seo.descLabel"]}</p>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySeo("desc", effectiveSeoDescription)}
+                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
+                >
+                  {copiedSeoKey === "desc" ? t["mv.seo.copied"] : t["mv.seo.copyBtn"]}
+                </button>
+              </div>
+              <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/35 p-3 font-sans text-xs leading-relaxed text-white/80">
+                {effectiveSeoDescription}
+              </pre>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold text-white/75">{t["mv.seo.tagsLabel"]}</p>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySeo("tags", youtubeSeo.tags.join(", "))}
+                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
+                >
+                  {copiedSeoKey === "tags" ? t["mv.seo.copied"] : t["mv.seo.copyBtn"]}
+                </button>
+              </div>
+              <p className="rounded-xl border border-white/10 bg-black/35 p-2.5 text-[11px] text-white/70">
+                {youtubeSeo.tags.join(", ")}
+              </p>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      {/* Module 2B: Optional Free-Beat & Channel Protection (Web Audio DSP + Beat Credit Ledger) */}
+      <details
+        data-testid="mv-freebeat-panel"
+        className="studio-card group p-4 sm:p-6"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.protection.title"]}</h2>
+            <p className="mt-0.5 text-xs text-white/60">{t["mv.protection.subtitle"]}</p>
+          </div>
+          <span className="rounded-full border border-white/15 bg-white/[0.05] px-3 py-1 text-[11px] font-semibold text-white/75">
+            {beatCredit.playbackRate.toFixed(3)}x
+            {voiceTagFileName ? " · Tag ON" : ""}
+          </span>
+        </summary>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-white/10 pt-4 lg:grid-cols-12">
+          <div className="space-y-3 lg:col-span-6">
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-white/80">
+                {t["mv.protection.producerLabel"]}
+              </span>
+              <input
+                type="text"
+                value={beatCredit.beatProducer}
+                onChange={(e) =>
+                  setBeatCredit((prev) => ({ ...prev, beatProducer: e.target.value }))
+                }
+                placeholder={t["mv.protection.producerPlaceholder"]}
+                className="studio-input min-h-[44px]"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-white/80">
+                {t["mv.protection.licenseLabel"]}
+              </span>
+              <select
+                value={beatCredit.licenseType}
+                onChange={(e) =>
+                  setBeatCredit((prev) => ({
+                    ...prev,
+                    licenseType: e.target.value as MvBeatLicenseType,
+                  }))
+                }
+                className="studio-input min-h-[44px]"
+              >
+                {BEAT_LICENSE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id} className="bg-neutral-900 text-white">
+                    {locale === "my" ? opt.labelMy : opt.labelEn}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="space-y-3 lg:col-span-6">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-white/80">
+                {t["mv.protection.voiceTagLabel"]}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="studio-btn-secondary min-h-[44px] cursor-pointer !text-xs">
+                  <IconUpload className="h-3.5 w-3.5" />
+                  <span>{voiceTagFileName || t["mv.uploadBtn"]}</span>
+                  <input
+                    type="file"
+                    accept=".mp3,.wav,.m4a,.ogg,audio/*"
+                    className="sr-only"
+                    onChange={(e) => void handleVoiceTagSelected(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+                {voiceTagBuffer ? (
+                  <button
+                    type="button"
+                    onClick={handleClearVoiceTag}
+                    className="studio-btn-secondary min-h-[44px] !text-xs text-rose-200"
+                  >
+                    {t["mv.protection.voiceTagClear"]}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-white/80">
+                {t["mv.protection.tagPositionLabel"]}
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ["intro", t["mv.protection.posIntro"]],
+                    ["outro", t["mv.protection.posOutro"]],
+                    ["both", t["mv.protection.posBoth"]],
+                  ] as const
+                ).map(([pos, label]) => (
+                  <button
+                    key={pos}
+                    type="button"
+                    onClick={() =>
+                      setBeatCredit((prev) => ({ ...prev, introTagPosition: pos }))
+                    }
+                    className={`min-h-[40px] rounded-xl border px-2 text-xs font-semibold transition ${
+                      beatCredit.introTagPosition === pos
+                        ? "border-rose-400/75 bg-rose-500/20 text-white"
+                        : "border-white/12 bg-white/[0.03] text-white/70"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="block space-y-1.5">
+              <span className="flex items-center justify-between text-xs font-medium text-white/80">
+                <span>{t["mv.protection.varispeedLabel"]}</span>
+                <span className="font-mono text-amber-300">
+                  {beatCredit.playbackRate.toFixed(3)}x
+                </span>
+              </span>
+              <input
+                type="range"
+                min={0.98}
+                max={1.02}
+                step={0.005}
+                value={beatCredit.playbackRate}
+                onChange={(e) =>
+                  setBeatCredit((prev) => ({
+                    ...prev,
+                    playbackRate: clampVarispeedRate(Number(e.target.value)),
+                  }))
+                }
+                className="w-full accent-rose-400"
+              />
+              <span className="block text-[11px] text-white/55">
+                {t["mv.protection.varispeedHint"]}
+              </span>
+            </label>
+          </div>
+        </div>
+      </details>
 
       {/* Step 4: Export 1080p MP4 */}
       <section data-testid="mv-step-4" className="studio-card space-y-4 p-4 sm:p-6">

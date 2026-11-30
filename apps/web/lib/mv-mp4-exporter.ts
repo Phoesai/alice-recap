@@ -1,8 +1,11 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+import { analyzePcmAudio, extractChannelsFromAudioBuffer } from "./mv-audio-dsp";
+import { applyFreeBeatProtectionOffline } from "./mv-freebeat-dsp";
 import { drawMusicVideoFrame, type MvBackdropCache } from "./mv-renderer";
 import {
   MV_DIMENSIONS,
   type MvAudioAnalysis,
+  type MvBeatCreditConfig,
   type MvExportProgress,
   type MvRenderConfig,
   type MvTrackMeta,
@@ -14,6 +17,8 @@ export interface MvExportParams {
   meta: MvTrackMeta;
   config: MvRenderConfig;
   coverImage?: CanvasImageSource | null;
+  voiceTagBuffer?: AudioBuffer | null;
+  beatCredit?: MvBeatCreditConfig;
   signal?: AbortSignal;
   onProgress?: (progress: MvExportProgress) => void;
 }
@@ -614,10 +619,42 @@ async function exportWithMediaRecorder(params: MvExportParams): Promise<MvExport
 }
 
 export async function exportMusicVideo(params: MvExportParams): Promise<MvExportResult> {
-  const dim = MV_DIMENSIONS[params.config.aspectRatio];
-  const webCodecsOk = await isMvWebCodecsSupported(dim.width, dim.height, params.config.fps);
-  if (webCodecsOk) {
-    return exportWithWebCodecs(params);
+  let activeParams = params;
+  if (
+    params.beatCredit &&
+    (Boolean(params.voiceTagBuffer) || Math.abs(params.beatCredit.playbackRate - 1.0) >= 1e-5)
+  ) {
+    const processed = await applyFreeBeatProtectionOffline({
+      audioBuffer: params.audioBuffer,
+      voiceTagBuffer: params.voiceTagBuffer,
+      beatCredit: params.beatCredit,
+      lyrics: params.config.lyrics,
+    });
+    const updatedAnalysis =
+      processed.audioBuffer !== params.audioBuffer
+        ? analyzePcmAudio(extractChannelsFromAudioBuffer(processed.audioBuffer), {
+            fps: params.config.fps,
+          })
+        : params.analysis;
+    activeParams = {
+      ...params,
+      audioBuffer: processed.audioBuffer,
+      analysis: updatedAnalysis,
+      meta: {
+        ...params.meta,
+        durationSec: processed.audioBuffer.duration,
+      },
+      config: {
+        ...params.config,
+        lyrics: processed.lyrics,
+      },
+    };
   }
-  return exportWithMediaRecorder(params);
+
+  const dim = MV_DIMENSIONS[activeParams.config.aspectRatio];
+  const webCodecsOk = await isMvWebCodecsSupported(dim.width, dim.height, activeParams.config.fps);
+  if (webCodecsOk) {
+    return exportWithWebCodecs(activeParams);
+  }
+  return exportWithMediaRecorder(activeParams);
 }

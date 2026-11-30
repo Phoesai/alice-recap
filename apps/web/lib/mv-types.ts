@@ -147,6 +147,31 @@ export interface MvLyricSegment {
   endSec: number;
   text: string;
   speaker?: string;
+  isHook?: boolean;
+}
+
+export type MvBeatLicenseType = "free-for-profit-credit" | "leased" | "original";
+
+export interface MvBeatCreditConfig {
+  beatProducer: string;
+  licenseType: MvBeatLicenseType;
+  introTagPosition: "intro" | "outro" | "both";
+  duckDb: number;
+  playbackRate: number;
+}
+
+export interface MvYoutubeSeoPack {
+  titles: string[];
+  description: string;
+  tags: string[];
+}
+
+export interface MvTranscribeResult {
+  mode: "transcribe" | "align";
+  lyrics: MvLyricSegment[];
+  detectedMoodId: string;
+  subGenre: string;
+  youtubeSeo: MvYoutubeSeoPack;
 }
 
 export interface MvRenderConfig {
