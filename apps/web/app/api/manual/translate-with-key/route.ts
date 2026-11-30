@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
+import { sanitizeKeepNamesList } from "@alice/core/glossary";
 import { buildManualGeminiPrompt } from "@alice/core/manual";
 import type { JobScriptData } from "@alice/pipeline";
 import { requireAuth } from "@/lib/auth";
@@ -14,6 +15,7 @@ const reqSchema = z.object({
   jobId: z.string().trim().min(1).optional(),
   targetLang: z.enum(["my", "en"]).default("my"),
   style: z.enum(["recap", "literal"]).default("literal"),
+  keepNames: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
   segments: z
     .array(
       z.object({
@@ -38,6 +40,7 @@ export async function POST(request: NextRequest) {
         text: s.text ?? "",
       }));
     let targetLang: string = body.targetLang ?? "my";
+    let keepNames = sanitizeKeepNamesList(body.keepNames);
 
     if (body.jobId) {
       const job = await prisma.job.findUnique({ where: { id: body.jobId } });
@@ -47,6 +50,9 @@ export async function POST(request: NextRequest) {
       const script = (job.script as JobScriptData | null) ?? {};
       segments = script.segments ?? [];
       targetLang = job.lang || targetLang;
+      if (keepNames.length === 0 && Array.isArray(script.keepNames)) {
+        keepNames = sanitizeKeepNamesList(script.keepNames);
+      }
     }
 
     if (segments.length === 0) {
@@ -57,6 +63,7 @@ export async function POST(request: NextRequest) {
       segments,
       targetLang,
       style: body.style,
+      keepNames,
     });
 
     return NextResponse.json(pkg, { status: 200, headers: { "Cache-Control": "no-store" } });

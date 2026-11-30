@@ -122,6 +122,8 @@ export type EphemeralUserKeys = {
   assemblyai?: string;
   gemini?: string;
   openrouter?: string;
+  openai?: string;
+  openaiBaseUrl?: string;
 };
 
 const EPHEMERAL_KEYS_TTL_MS = 60 * 60 * 1000;
@@ -144,6 +146,8 @@ export function registerEphemeralJobKeys(
     ...(keys.assemblyai?.trim() ? { assemblyai: keys.assemblyai.trim() } : {}),
     ...(keys.gemini?.trim() ? { gemini: keys.gemini.trim() } : {}),
     ...(keys.openrouter?.trim() ? { openrouter: keys.openrouter.trim() } : {}),
+    ...(keys.openai?.trim() ? { openai: keys.openai.trim() } : {}),
+    ...(keys.openaiBaseUrl?.trim() ? { openaiBaseUrl: keys.openaiBaseUrl.trim() } : {}),
   };
   if (Object.keys(cleaned).length === 0) return;
   ephemeralJobKeys.set(jobId, {
@@ -518,6 +522,7 @@ export type JobScriptData = {
   clientLocalVideo?: boolean;
   preferServerRender?: boolean;
   burmeseLexicon?: BurmeseLexiconRule[];
+  keepNames?: string[];
   splitParts?: RecapSplitPart[];
   telegram?: TelegramJobRef;
   heartbeatAt?: string;
@@ -1813,6 +1818,7 @@ async function executeStageBody(
           to: job.lang,
           style: job.mode === "SUBTITLE" ? "literal" : "recap",
           movieContext: resolvedMovieContext ?? undefined,
+          keepNames: currentScript.keepNames,
         },
         { mode: job.mode, userKeys, signal },
       );
@@ -1861,6 +1867,9 @@ async function executeStageBody(
             provider: trRes.provider,
             usedUserKey: trRes.provider.startsWith("user-"),
             cacheHits: trRes.cacheHits,
+            ...(trRes.glossaryValidation
+              ? { glossaryViolations: trRes.glossaryValidation.totalViolations }
+              : {}),
           },
         },
       });
@@ -2107,6 +2116,7 @@ async function executeStageBody(
                 to: job.lang,
                 style: "recap",
                 movieContext: resolvedMovieContext ?? undefined,
+                keepNames: currentScript.keepNames,
               },
               { mode: job.mode, signal },
             )

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { localByokKeysSchema } from "./byok-local";
 
 export const CREATOR_MODES = ["story", "social"] as const;
 export type CreatorMode = (typeof CREATOR_MODES)[number];
@@ -39,6 +40,7 @@ export const creatorGenerateRequestSchema = z.object({
   durationPreset: z.enum(["1m_6", "3m_12"]).default("1m_6"),
   aspectRatio: z.enum(CREATOR_ASPECT_RATIOS).default("9:16"),
   byokGeminiKey: z.string().trim().max(512).optional(),
+  localByokKeys: localByokKeysSchema.optional(),
 });
 
 export type CreatorGenerateRequest = z.infer<typeof creatorGenerateRequestSchema>;
@@ -83,7 +85,8 @@ export type SocialCreatorOutput = z.infer<typeof socialCreatorOutputSchema>;
 export interface CreatorGenerateApiResponse {
   mode: CreatorMode;
   keySource: "byok" | "server" | "mock";
-  provider: "gemini" | "mock";
+  provider: "gemini" | "openrouter" | "groq" | "openai-compat" | "mock";
+  failoverUsed?: boolean;
   modelUsed?: string;
   result: StoryCreatorOutput | SocialCreatorOutput;
 }

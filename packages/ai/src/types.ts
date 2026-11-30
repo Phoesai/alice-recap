@@ -35,6 +35,8 @@ export interface TranslateAdapter {
     | "openrouter"
     | "user-gemini"
     | "user-openrouter"
+    | "user-groq"
+    | "user-openai"
     | "mock";
   translate(
     input: {
@@ -43,6 +45,7 @@ export interface TranslateAdapter {
       to: string;
       style?: "recap" | "literal";
       movieContext?: MovieContext;
+      keepNames?: readonly string[];
     },
     opts?: { signal?: AbortSignal },
   ): Promise<{ segments: Segment[] }>;

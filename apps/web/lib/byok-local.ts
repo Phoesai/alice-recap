@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeOpenAiCompatBaseUrl, type AiGatewayKeys } from "@alice/core/ai-gateway";
 
 export const BYOK_LOCAL_STORAGE_KEY = "alice_byok_keys_v1";
 
@@ -9,6 +10,10 @@ export interface LocalByokKeys {
   geminiApiKey: string;
   sttProvider: LocalSttProvider;
   sttApiKey: string;
+  openrouterKey?: string;
+  groqKey?: string;
+  openaiCompatKey?: string;
+  openaiCompatBaseUrl?: string;
 }
 
 export const DEFAULT_LOCAL_BYOK_KEYS: LocalByokKeys = {
@@ -19,8 +24,13 @@ export const DEFAULT_LOCAL_BYOK_KEYS: LocalByokKeys = {
 
 export const localByokKeysSchema = z.object({
   geminiApiKey: z.string().trim().max(512).optional(),
+  geminiKey: z.string().trim().max(512).optional(),
   sttProvider: z.enum(LOCAL_STT_PROVIDERS).optional(),
   sttApiKey: z.string().trim().max(512).optional(),
+  openrouterKey: z.string().trim().max(512).optional(),
+  groqKey: z.string().trim().max(512).optional(),
+  openaiCompatKey: z.string().trim().max(512).optional(),
+  openaiCompatBaseUrl: z.string().trim().max(512).optional(),
 });
 
 export type LocalByokStorageLike = Pick<
@@ -38,15 +48,35 @@ function resolveBrowserStorage(storage?: LocalByokStorageLike | null): LocalByok
   }
 }
 
-export function sanitizeLocalByokKeys(raw: Partial<LocalByokKeys> | null | undefined): LocalByokKeys {
+export function sanitizeLocalByokKeys(
+  raw: (Partial<LocalByokKeys> & { geminiKey?: string }) | null | undefined,
+): LocalByokKeys {
   const provider: LocalSttProvider =
     raw?.sttProvider === "assemblyai" || raw?.sttProvider === "none"
       ? raw.sttProvider
       : "groq";
+  const geminiRaw =
+    typeof raw?.geminiApiKey === "string" && raw.geminiApiKey.trim()
+      ? raw.geminiApiKey
+      : typeof raw?.geminiKey === "string"
+        ? raw.geminiKey
+        : "";
+  const openrouterKey = typeof raw?.openrouterKey === "string" ? raw.openrouterKey.trim() : "";
+  const groqKey = typeof raw?.groqKey === "string" ? raw.groqKey.trim() : "";
+  const openaiCompatKey =
+    typeof raw?.openaiCompatKey === "string" ? raw.openaiCompatKey.trim() : "";
+  const rawCompatUrl =
+    typeof raw?.openaiCompatBaseUrl === "string" ? raw.openaiCompatBaseUrl.trim() : "";
+  const openaiCompatBaseUrl = rawCompatUrl ? normalizeOpenAiCompatBaseUrl(rawCompatUrl) : "";
+
   return {
-    geminiApiKey: typeof raw?.geminiApiKey === "string" ? raw.geminiApiKey.trim() : "",
+    geminiApiKey: geminiRaw.trim(),
     sttProvider: provider,
     sttApiKey: typeof raw?.sttApiKey === "string" ? raw.sttApiKey.trim() : "",
+    ...(openrouterKey ? { openrouterKey } : {}),
+    ...(groqKey ? { groqKey } : {}),
+    ...(openaiCompatKey ? { openaiCompatKey } : {}),
+    ...(openaiCompatBaseUrl ? { openaiCompatBaseUrl } : {}),
   };
 }
 
@@ -56,7 +86,7 @@ export function readLocalByokKeys(storage?: LocalByokStorageLike | null): LocalB
   try {
     const raw = target.getItem(BYOK_LOCAL_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_LOCAL_BYOK_KEYS };
-    const parsed = JSON.parse(raw) as Partial<LocalByokKeys>;
+    const parsed = JSON.parse(raw) as Partial<LocalByokKeys> & { geminiKey?: string };
     return sanitizeLocalByokKeys(parsed);
   } catch {
     return { ...DEFAULT_LOCAL_BYOK_KEYS };
@@ -64,7 +94,7 @@ export function readLocalByokKeys(storage?: LocalByokStorageLike | null): LocalB
 }
 
 export function writeLocalByokKeys(
-  next: Partial<LocalByokKeys>,
+  next: Partial<LocalByokKeys> & { geminiKey?: string },
   storage?: LocalByokStorageLike | null,
 ): LocalByokKeys {
   const current = readLocalByokKeys(storage);
@@ -72,7 +102,15 @@ export function writeLocalByokKeys(
   const target = resolveBrowserStorage(storage);
   if (target) {
     try {
-      if (!merged.geminiApiKey && !merged.sttApiKey && merged.sttProvider === "groq") {
+      const isEmpty =
+        !merged.geminiApiKey &&
+        !merged.sttApiKey &&
+        !merged.openrouterKey &&
+        !merged.groqKey &&
+        !merged.openaiCompatKey &&
+        !merged.openaiCompatBaseUrl &&
+        merged.sttProvider === "groq";
+      if (isEmpty) {
         target.removeItem(BYOK_LOCAL_STORAGE_KEY);
       } else {
         target.setItem(BYOK_LOCAL_STORAGE_KEY, JSON.stringify(merged));
@@ -94,7 +132,9 @@ export function clearLocalByokKeys(storage?: LocalByokStorageLike | null): void 
   }
 }
 
-export function hasLocalGeminiKey(keys: LocalByokKeys): boolean {
+export function hasLocalGeminiKey(
+  keys: Pick<LocalByokKeys, "geminiApiKey"> & Partial<LocalByokKeys>,
+): boolean {
   return keys.geminiApiKey.trim().length > 0;
 }
 
@@ -102,8 +142,17 @@ export function hasLocalSttKey(keys: LocalByokKeys): boolean {
   return keys.sttProvider !== "none" && keys.sttApiKey.trim().length > 0;
 }
 
+export function hasLocalFailoverKey(keys: LocalByokKeys): boolean {
+  return Boolean(
+    keys.openrouterKey?.trim() ||
+      keys.groqKey?.trim() ||
+      keys.openaiCompatKey?.trim() ||
+      keys.openaiCompatBaseUrl?.trim(),
+  );
+}
+
 export function hasAnyLocalByokKey(keys: LocalByokKeys): boolean {
-  return hasLocalGeminiKey(keys) || hasLocalSttKey(keys);
+  return hasLocalGeminiKey(keys) || hasLocalSttKey(keys) || hasLocalFailoverKey(keys);
 }
 
 export function maskApiKeyPreview(raw: string): string {
@@ -114,18 +163,70 @@ export function maskApiKeyPreview(raw: string): string {
 }
 
 /**
+ * Converts per-request browser BYOK keys into transient in-memory AI Gateway keys
+ * (used for Gemini -> OpenRouter -> Groq -> OpenAI-compatible failover).
+ */
+export function toAiGatewayKeys(
+  input?: z.infer<typeof localByokKeysSchema> | null,
+): AiGatewayKeys {
+  if (!input) return {};
+  const gemini = (input.geminiApiKey ?? input.geminiKey ?? "").trim();
+  const openrouter = input.openrouterKey?.trim() ?? "";
+  const groq =
+    input.groqKey?.trim() ||
+    (input.sttProvider === "groq" ? input.sttApiKey?.trim() ?? "" : "");
+  const openaiKey = input.openaiCompatKey?.trim() ?? "";
+  const openaiBaseUrl = input.openaiCompatBaseUrl?.trim() ?? "";
+
+  return {
+    ...(gemini ? { geminiKey: gemini } : {}),
+    ...(openrouter ? { openrouterKey: openrouter } : {}),
+    ...(groq ? { groqKey: groq } : {}),
+    ...(openaiKey ? { openaiCompatKey: openaiKey } : {}),
+    ...(openaiBaseUrl ? { openaiCompatBaseUrl: normalizeOpenAiCompatBaseUrl(openaiBaseUrl) } : {}),
+  };
+}
+
+/**
  * Converts per-request browser BYOK keys into transient in-memory pipeline keys.
  */
 export function toEphemeralUserKeys(
   input?: z.infer<typeof localByokKeysSchema> | null,
-): { groq?: string; assemblyai?: string; gemini?: string } | undefined {
+):
+  | {
+      groq?: string;
+      assemblyai?: string;
+      gemini?: string;
+      openrouter?: string;
+      openai?: string;
+      openaiBaseUrl?: string;
+    }
+  | undefined {
   if (!input) return undefined;
-  const gemini = input.geminiApiKey?.trim();
+  const gemini = (input.geminiApiKey ?? input.geminiKey ?? "").trim();
   const stt = input.sttApiKey?.trim();
   const sttProvider = input.sttProvider ?? "groq";
-  const out: { groq?: string; assemblyai?: string; gemini?: string } = {};
+  const openrouter = input.openrouterKey?.trim();
+  const groqText = input.groqKey?.trim();
+  const openai = input.openaiCompatKey?.trim();
+  const openaiBaseUrl = input.openaiCompatBaseUrl?.trim();
+
+  const out: {
+    groq?: string;
+    assemblyai?: string;
+    gemini?: string;
+    openrouter?: string;
+    openai?: string;
+    openaiBaseUrl?: string;
+  } = {};
+
   if (gemini) out.gemini = gemini;
   if (stt && sttProvider === "groq") out.groq = stt;
+  else if (groqText) out.groq = groqText;
   if (stt && sttProvider === "assemblyai") out.assemblyai = stt;
+  if (openrouter) out.openrouter = openrouter;
+  if (openai) out.openai = openai;
+  if (openaiBaseUrl) out.openaiBaseUrl = normalizeOpenAiCompatBaseUrl(openaiBaseUrl);
+
   return Object.keys(out).length > 0 ? out : undefined;
 }

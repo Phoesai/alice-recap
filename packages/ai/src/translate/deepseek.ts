@@ -23,6 +23,7 @@ export function createDeepSeekTranslateAdapter(opts: {
         input.to,
         input.style ?? "literal",
         input.movieContext,
+        input.keepNames,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {

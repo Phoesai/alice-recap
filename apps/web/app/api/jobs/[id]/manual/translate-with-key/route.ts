@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
+import { sanitizeKeepNamesList } from "@alice/core/glossary";
 import { buildManualGeminiPrompt } from "@alice/core/manual";
 import { assertValidTransition } from "@alice/core/pipeline";
 import { createAiRegistry } from "@alice/ai";
@@ -20,6 +21,7 @@ const bodySchema = z.object({
   runWithSavedKey: z.boolean().optional(),
   runWithLocalKey: z.boolean().optional(),
   localByokKeys: localByokKeysSchema.optional(),
+  keepNames: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
   style: z.enum(["recap", "literal"]).optional(),
   lang: z.enum(["my", "en"]).optional(),
   voiceId: z.string().trim().min(1).max(64).optional(),
@@ -27,20 +29,28 @@ const bodySchema = z.object({
   async: z.boolean().optional(),
 });
 
+type ManualTranslateUserKeys = Awaited<ReturnType<typeof getDecryptedUserKeys>> & {
+  groq?: string;
+  openai?: string;
+  openaiBaseUrl?: string;
+};
+
 async function runSavedKeyTranslationJob(params: {
   jobId: string;
-  userKeys: Awaited<ReturnType<typeof getDecryptedUserKeys>>;
+  userKeys: ManualTranslateUserKeys;
   fromLang: string;
   toLang: string;
   style: "recap" | "literal";
+  keepNames?: string[];
   aiMock: boolean;
   wantsRender: boolean;
 }) {
-  const { jobId, userKeys, fromLang, toLang, style, aiMock, wantsRender } = params;
+  const { jobId, userKeys, fromLang, toLang, style, keepNames, aiMock, wantsRender } = params;
   const fresh = await prisma.job.findUnique({ where: { id: jobId } });
   if (!fresh) return;
   const freshScript = (fresh.script as JobScriptData | null) ?? {};
   const freshSegments = freshScript.segments ?? [];
+  const effectiveKeepNames = sanitizeKeepNamesList(keepNames ?? freshScript.keepNames);
   const ai = createAiRegistry({ aiMock });
 
   const trRes = await ai.translate(
@@ -49,6 +59,7 @@ async function runSavedKeyTranslationJob(params: {
       from: fromLang,
       to: toLang,
       style,
+      ...(effectiveKeepNames.length > 0 ? { keepNames: effectiveKeepNames } : {}),
     },
     { mode: "MANUAL", userKeys },
   );
@@ -129,11 +140,18 @@ export async function POST(
       const aiMock = env().AI_MOCK;
       const ephemeral = toEphemeralUserKeys(body.localByokKeys);
       const dbKeys = await getDecryptedUserKeys(ctx.user.id);
-      const userKeys = { ...dbKeys, ...(ephemeral ?? {}) };
-      if (!userKeys.gemini && !userKeys.openrouter) {
+      const userKeys: ManualTranslateUserKeys = { ...dbKeys, ...(ephemeral ?? {}) };
+      const effectiveKeepNames = sanitizeKeepNamesList(body.keepNames ?? script.keepNames);
+      if (
+        !userKeys.gemini &&
+        !userKeys.openrouter &&
+        !userKeys.groq &&
+        !userKeys.openai &&
+        !userKeys.openaiBaseUrl
+      ) {
         throw new ApiError(
           "GEMINI_KEY_NEEDED",
-          "Add your Gemini API key in the BYOK setup drawer on this browser.",
+          "Add your Gemini or fallback API key in the BYOK setup drawer on this browser.",
         );
       }
 
@@ -150,7 +168,11 @@ export async function POST(
               progress: 45,
               lang: targetLang,
               voiceId: nextVoiceId,
-              script: { ...script, manualAutoRender: wantsRender } as object,
+              script: {
+                ...script,
+                manualAutoRender: wantsRender,
+                ...(effectiveKeepNames.length > 0 ? { keepNames: effectiveKeepNames } : {}),
+              } as object,
             },
           });
           await tx.jobEvent.create({
@@ -173,6 +195,7 @@ export async function POST(
             fromLang,
             toLang: targetLang,
             style,
+            keepNames: effectiveKeepNames,
             aiMock,
             wantsRender,
           }).catch(async (err) => {
@@ -225,6 +248,7 @@ export async function POST(
         fromLang,
         toLang: targetLang,
         style,
+        keepNames: effectiveKeepNames,
         aiMock,
         wantsRender,
       });
@@ -244,6 +268,7 @@ export async function POST(
       segments,
       targetLang,
       style,
+      keepNames: sanitizeKeepNamesList(body.keepNames ?? script.keepNames),
     });
 
     return NextResponse.json(

@@ -33,6 +33,11 @@ export function ByokLocalDrawer({
   const [geminiInput, setGeminiInput] = useState("");
   const [sttProvider, setSttProvider] = useState<LocalSttProvider>("groq");
   const [sttInput, setSttInput] = useState("");
+  const [openrouterInput, setOpenrouterInput] = useState("");
+  const [groqTextInput, setGroqTextInput] = useState("");
+  const [openaiCompatKeyInput, setOpenaiCompatKeyInput] = useState("");
+  const [openaiCompatUrlInput, setOpenaiCompatUrlInput] = useState("");
+  const [failoverFieldsOpen, setFailoverFieldsOpen] = useState(false);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
   useEffect(() => {
@@ -41,6 +46,18 @@ export function ByokLocalDrawer({
     setGeminiInput(loaded.geminiApiKey);
     setSttProvider(loaded.sttProvider);
     setSttInput(loaded.sttApiKey);
+    setOpenrouterInput(loaded.openrouterKey ?? "");
+    setGroqTextInput(loaded.groqKey ?? "");
+    setOpenaiCompatKeyInput(loaded.openaiCompatKey ?? "");
+    setOpenaiCompatUrlInput(loaded.openaiCompatBaseUrl ?? "");
+    if (
+      loaded.openrouterKey ||
+      loaded.groqKey ||
+      loaded.openaiCompatKey ||
+      loaded.openaiCompatBaseUrl
+    ) {
+      setFailoverFieldsOpen(true);
+    }
   }, []);
 
   const configured = hasAnyLocalByokKey(savedKeys);
@@ -51,11 +68,19 @@ export function ByokLocalDrawer({
       geminiApiKey: geminiInput.trim(),
       sttProvider,
       sttApiKey: sttProvider === "none" ? "" : sttInput.trim(),
+      openrouterKey: openrouterInput.trim(),
+      groqKey: groqTextInput.trim(),
+      openaiCompatKey: openaiCompatKeyInput.trim(),
+      openaiCompatBaseUrl: openaiCompatUrlInput.trim(),
     });
     setSavedKeys(next);
     setGeminiInput(next.geminiApiKey);
     setSttProvider(next.sttProvider);
     setSttInput(next.sttApiKey);
+    setOpenrouterInput(next.openrouterKey ?? "");
+    setGroqTextInput(next.groqKey ?? "");
+    setOpenaiCompatKeyInput(next.openaiCompatKey ?? "");
+    setOpenaiCompatUrlInput(next.openaiCompatBaseUrl ?? "");
     onKeysChange?.(next);
     setSavedBanner(t["manual.byokSavedBadge"]);
     setTimeout(() => setSavedBanner(null), 3000);
@@ -68,6 +93,10 @@ export function ByokLocalDrawer({
     setGeminiInput("");
     setSttProvider("groq");
     setSttInput("");
+    setOpenrouterInput("");
+    setGroqTextInput("");
+    setOpenaiCompatKeyInput("");
+    setOpenaiCompatUrlInput("");
     onKeysChange?.(empty);
     setSavedBanner(t["manual.byokClearedBanner"]);
     setTimeout(() => setSavedBanner(null), 2500);
@@ -122,6 +151,21 @@ export function ByokLocalDrawer({
           {savedKeys.geminiApiKey ? (
             <span className="rounded bg-black/40 px-2 py-0.5 font-mono">
               Gemini: {maskApiKeyPreview(savedKeys.geminiApiKey)}
+            </span>
+          ) : null}
+          {savedKeys.openrouterKey ? (
+            <span className="rounded bg-black/40 px-2 py-0.5 font-mono">
+              OpenRouter: {maskApiKeyPreview(savedKeys.openrouterKey)}
+            </span>
+          ) : null}
+          {savedKeys.groqKey ? (
+            <span className="rounded bg-black/40 px-2 py-0.5 font-mono">
+              Groq AI: {maskApiKeyPreview(savedKeys.groqKey)}
+            </span>
+          ) : null}
+          {savedKeys.openaiCompatKey ? (
+            <span className="rounded bg-black/40 px-2 py-0.5 font-mono">
+              OpenAI-Compat: {maskApiKeyPreview(savedKeys.openaiCompatKey)}
             </span>
           ) : null}
           {savedKeys.sttProvider !== "none" && savedKeys.sttApiKey ? (
@@ -180,6 +224,71 @@ export function ByokLocalDrawer({
                 />
               </label>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-black/25 p-3">
+            <button
+              type="button"
+              data-testid="byok-failover-toggle"
+              aria-expanded={failoverFieldsOpen}
+              onClick={() => setFailoverFieldsOpen((v) => !v)}
+              className="flex w-full items-center justify-between text-left text-[11px] font-medium text-emerald-200/90 hover:text-emerald-100"
+            >
+              <span>{t["byok.failoverProvidersToggle"]}</span>
+              <span className="text-white/45">{failoverFieldsOpen ? "▲" : "▼"}</span>
+            </button>
+
+            {failoverFieldsOpen ? (
+              <div className="mt-3 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-white/75">{t["byok.openrouterLabel"]}</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={openrouterInput}
+                    onChange={(e) => setOpenrouterInput(e.target.value)}
+                    placeholder="sk-or-v1-..."
+                    className="studio-input font-mono !text-xs"
+                  />
+                </label>
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-white/75">{t["byok.groqLabel"]}</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={groqTextInput}
+                    onChange={(e) => setGroqTextInput(e.target.value)}
+                    placeholder="gsk_..."
+                    className="studio-input font-mono !text-xs"
+                  />
+                </label>
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-white/75">{t["byok.openaiCompatLabel"]}</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={openaiCompatKeyInput}
+                    onChange={(e) => setOpenaiCompatKeyInput(e.target.value)}
+                    placeholder="sk-..."
+                    className="studio-input font-mono !text-xs"
+                  />
+                </label>
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-white/75">{t["byok.openaiBaseUrlLabel"]}</span>
+                  <input
+                    type="url"
+                    autoComplete="off"
+                    value={openaiCompatUrlInput}
+                    onChange={(e) => setOpenaiCompatUrlInput(e.target.value)}
+                    placeholder="https://api.openai.com/v1"
+                    className="studio-input font-mono !text-xs"
+                  />
+                </label>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

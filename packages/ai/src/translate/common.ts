@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildKeepNamesPromptInstruction } from "@alice/core/glossary";
 import { maxCharsPerLine, type MovieContext } from "@alice/core/pipeline";
 import { ApiError } from "@alice/core/errors";
 import type { Segment } from "../types";
@@ -18,6 +19,7 @@ export function buildTranslationSystemPrompt(
   to: string,
   style: "recap" | "literal",
   movieContext?: MovieContext,
+  keepNames?: readonly string[],
 ): string {
   const limit = maxCharsPerLine(to);
   const styleHint =
@@ -41,6 +43,10 @@ export function buildTranslationSystemPrompt(
     if (movieContext.plotContext) {
       contextParts.push(`Plot context: ${movieContext.plotContext}.`);
     }
+  }
+  const glossaryInstruction = buildKeepNamesPromptInstruction(keepNames);
+  if (glossaryInstruction) {
+    contextParts.push(glossaryInstruction);
   }
   return [
     `You are a professional subtitle translator. Translate into ${to}.`,

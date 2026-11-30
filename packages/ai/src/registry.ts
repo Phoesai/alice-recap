@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
 import { ApiError, type ErrorCode } from "@alice/core/errors";
+import {
+  sanitizeKeepNamesList,
+  validateGlossaryCues,
+  type GlossaryValidationResult,
+} from "@alice/core/glossary";
 import type { VoiceGenre } from "@alice/core/look";
 import {
   buildFallbackRecapPlan,
@@ -471,7 +476,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
   function resolveTranslateChain(opts?: {
     mode?: string;
-    userKeys?: { gemini?: string; openrouter?: string };
+    userKeys?: {
+      gemini?: string;
+      openrouter?: string;
+      groq?: string;
+      openai?: string;
+      openaiBaseUrl?: string;
+    };
   }): TranslateAdapter[] {
     if (config?.translateAdapters && config.translateAdapters.length > 0) {
       return config.translateAdapters;
@@ -482,6 +493,12 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       }
       if (opts?.mode === "MANUAL" && opts.userKeys?.openrouter) {
         return [{ ...mockTranslateAdapter, id: "user-openrouter" }];
+      }
+      if (opts?.mode === "MANUAL" && opts.userKeys?.groq) {
+        return [{ ...mockTranslateAdapter, id: "user-groq" }];
+      }
+      if (opts?.mode === "MANUAL" && (opts.userKeys?.openai || opts.userKeys?.openaiBaseUrl)) {
+        return [{ ...mockTranslateAdapter, id: "user-openai" }];
       }
       return [mockTranslateAdapter];
     }
@@ -501,6 +518,25 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           createOpenRouterTranslateAdapter({
             apiKey: opts.userKeys.openrouter,
             id: "user-openrouter",
+            fetchImpl: config?.fetchImpl,
+          }),
+        );
+      }
+      if (opts.userKeys?.groq) {
+        chain.push(
+          createGroqTranslateAdapter({
+            apiKey: opts.userKeys.groq,
+            id: "user-groq",
+            fetchImpl: config?.fetchImpl,
+          }),
+        );
+      }
+      if (opts.userKeys?.openai || opts.userKeys?.openaiBaseUrl) {
+        chain.push(
+          createOpenAiTranslateAdapter({
+            apiKey: opts.userKeys.openai ?? "",
+            baseUrl: opts.userKeys.openaiBaseUrl,
+            id: "user-openai",
             fetchImpl: config?.fetchImpl,
           }),
         );
@@ -613,10 +649,17 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       to: string;
       style?: "recap" | "literal";
       movieContext?: MovieContext;
+      keepNames?: readonly string[];
     },
     opts?: {
       mode?: string;
-      userKeys?: { gemini?: string; openrouter?: string };
+      userKeys?: {
+        gemini?: string;
+        openrouter?: string;
+        groq?: string;
+        openai?: string;
+        openaiBaseUrl?: string;
+      };
       signal?: AbortSignal;
     },
   ): Promise<{
@@ -624,11 +667,18 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     provider: string;
     cacheHits: number;
     fallback?: FallbackNotice;
+    glossaryValidation?: GlossaryValidationResult<Segment>;
   }> {
     const style = input.style ?? "literal";
-    const cacheMode = input.movieContext
-      ? `${opts?.mode ?? ""}:ctx:${input.movieContext.title.toLowerCase()}`
-      : opts?.mode;
+    const cleanKeepNames = sanitizeKeepNamesList(input.keepNames);
+    const cacheModeParts = [opts?.mode ?? ""];
+    if (input.movieContext) {
+      cacheModeParts.push(`ctx:${input.movieContext.title.toLowerCase()}`);
+    }
+    if (cleanKeepNames.length > 0) {
+      cacheModeParts.push(`glossary:${cleanKeepNames.join("|").toLowerCase()}`);
+    }
+    const cacheMode = cacheModeParts.length > 1 ? cacheModeParts.join(":") : opts?.mode;
     if (input.segments.length === 0) {
       return { segments: [], provider: "cache", cacheHits: 0 };
     }
@@ -657,10 +707,19 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     }
 
     if (missingIndices.length === 0) {
+      const cachedSegments = input.segments.map((s, idx) => ({
+        ...s,
+        translated: cachedResults[idx]!,
+      }));
+      const glossaryValidation =
+        cleanKeepNames.length > 0
+          ? validateGlossaryCues(cachedSegments, cleanKeepNames)
+          : undefined;
       return {
-        segments: input.segments.map((s, idx) => ({ ...s, translated: cachedResults[idx]! })),
+        segments: glossaryValidation ? glossaryValidation.normalizedSegments : cachedSegments,
         provider: "cache",
         cacheHits,
+        ...(glossaryValidation ? { glossaryValidation } : {}),
       };
     }
 
@@ -669,7 +728,9 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     let firstFailure: { id: string; err: unknown } | null = null;
     let skippedReason: { id: string; reason: string } | null = null;
 
-    for (const adapter of chain) {
+    for (let adapterIdx = 0; adapterIdx < chain.length; adapterIdx += 1) {
+      const adapter = chain[adapterIdx]!;
+      const hasRemainingBackup = adapterIdx < chain.length - 1;
       if (!breaker.canRequest(adapter.id)) {
         if (!skippedReason) skippedReason = { id: adapter.id, reason: "circuit_open" };
         continue;
@@ -683,6 +744,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             to: input.to,
             style,
             movieContext: input.movieContext,
+            keepNames: cleanKeepNames,
           },
           { signal: opts?.signal },
         );
@@ -716,18 +778,27 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             ? { from: skippedReason.id, to: adapter.id, reason: skippedReason.reason }
             : undefined;
 
+        const mergedSegments = input.segments.map((s, idx) => ({
+          ...s,
+          translated: cachedResults[idx] ?? s.text,
+        }));
+        const glossaryValidation =
+          cleanKeepNames.length > 0
+            ? validateGlossaryCues(mergedSegments, cleanKeepNames)
+            : undefined;
+
         return {
-          segments: input.segments.map((s, idx) => ({
-            ...s,
-            translated: cachedResults[idx] ?? s.text,
-          })),
+          segments: glossaryValidation ? glossaryValidation.normalizedSegments : mergedSegments,
           provider: adapter.id,
           cacheHits,
           fallback,
+          ...(glossaryValidation ? { glossaryValidation } : {}),
         };
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") throw err;
-        if (err instanceof ApiError && err.code === "GEMINI_KEY_NEEDED") throw err;
+        if (err instanceof ApiError && err.code === "GEMINI_KEY_NEEDED" && !hasRemainingBackup) {
+          throw err;
+        }
         breaker.recordFailure(adapter.id);
         if (!firstFailure) firstFailure = { id: adapter.id, err };
       }

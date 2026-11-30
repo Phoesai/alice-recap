@@ -1,3 +1,4 @@
+import { normalizeOpenAiCompatBaseUrl } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
@@ -6,16 +7,19 @@ const DEFAULT_MODEL = "gpt-4o-mini";
 
 export function createOpenAiTranslateAdapter(opts: {
   apiKey: string;
+  baseUrl?: string;
   model?: string;
+  id?: "openai" | "user-openai";
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
   const model = opts.model ?? DEFAULT_MODEL;
+  const baseUrl = normalizeOpenAiCompatBaseUrl(opts.baseUrl);
 
   return {
-    id: "openai",
+    id: opts.id ?? "openai",
     async translate(input, callOpts) {
-      if (!opts.apiKey) {
+      if (!opts.apiKey && !opts.baseUrl) {
         throw new ApiError("TRANSLATE_UNREACHABLE", "OpenAI API key missing for translate");
       }
 
@@ -23,13 +27,14 @@ export function createOpenAiTranslateAdapter(opts: {
         input.to,
         input.style ?? "literal",
         input.movieContext,
+        input.keepNames,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
-        const res = await fetchFn("https://api.openai.com/v1/chat/completions", {
+        const res = await fetchFn(`${baseUrl}/chat/completions`, {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${opts.apiKey}`,
+            Authorization: `Bearer ${opts.apiKey || "local-compat"}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -69,9 +74,9 @@ export function createOpenAiTranslateAdapter(opts: {
 
     async healthCheck(keyOverride?: string) {
       const key = keyOverride ?? opts.apiKey;
-      if (!key) return { ok: false, message: "Missing key" };
-      const res = await fetchFn("https://api.openai.com/v1/models", {
-        headers: { Authorization: `Bearer ${key}` },
+      if (!key && !opts.baseUrl) return { ok: false, message: "Missing key" };
+      const res = await fetchFn(`${baseUrl}/models`, {
+        headers: { Authorization: `Bearer ${key || "local-compat"}` },
       }).catch(() => null);
       if (!res) return { ok: false, message: "Network error" };
       return res.ok ? { ok: true } : { ok: false, message: `HTTP ${res.status}` };

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
+import { sanitizeKeepNamesList } from "@alice/core/glossary";
 import { DEFAULT_LOOK, dubbingVoicesSchema, lookSchema } from "@alice/core/look";
 import {
   dubbingCueSchema,
@@ -55,6 +56,7 @@ const createJobSchema = z.object({
   hasLocalBrowserFile: z.boolean().optional(),
   preferServer: z.boolean().optional(),
   burmeseLexicon: z.array(burmeseLexiconRuleSchema).max(100).optional(),
+  keepNames: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
   lang: z.enum(["my", "en"]).default("my"),
   sourceLang: z.string().trim().min(2).max(16).optional(),
   voiceId: z.string().trim().max(120).optional(),
@@ -280,18 +282,21 @@ export async function POST(request: NextRequest) {
               .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
               .filter((rule) => rule.from.length > 0)
           : undefined;
+      const cleanKeepNames = sanitizeKeepNamesList(body.keepNames);
       const initialScriptData =
         cleanMovieTitle ||
         body.movieContext ||
         initialDubbingCues ||
         clientLocalVideo ||
         preferServerRender ||
+        cleanKeepNames.length > 0 ||
         (cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0)
           ? {
               ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
               ...(body.movieContext ? { movieContext: body.movieContext } : {}),
               ...(clientLocalVideo ? { clientLocalVideo: true } : {}),
               ...(preferServerRender ? { preferServerRender: true } : {}),
+              ...(cleanKeepNames.length > 0 ? { keepNames: cleanKeepNames } : {}),
               ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
                 ? { burmeseLexicon: cleanBurmeseLexicon }
                 : {}),

@@ -170,6 +170,7 @@ export function CreatorStudio({
     setNeedsAuth(false);
     setRateLimited(false);
 
+    const localAllKeys = readLocalByokKeys();
     const res = await apiFetch<CreatorGenerateApiResponse>("/api/creator/generate", {
       method: "POST",
       body: JSON.stringify({
@@ -180,6 +181,7 @@ export function CreatorStudio({
         durationPreset,
         aspectRatio,
         ...(localGeminiKey.trim() ? { byokGeminiKey: localGeminiKey.trim() } : {}),
+        localByokKeys: localAllKeys,
       }),
     });
 

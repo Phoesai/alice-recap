@@ -1,4 +1,5 @@
 import { creditsForJob } from "./credit";
+import { buildKeepNamesPromptInstruction } from "./glossary";
 import type { TranscriptSegment } from "./pipeline";
 
 export const KEY_PROVIDERS = ["GROQ", "ASSEMBLYAI", "GEMINI", "OPENROUTER"] as const;
@@ -39,6 +40,7 @@ export function buildManualGeminiPrompt(params: {
   segments: readonly TranscriptSegment[];
   targetLang: string;
   style?: "recap" | "literal";
+  keepNames?: readonly string[];
 }): {
   prompt: string;
   jsonSchema: Record<string, unknown>;
@@ -87,10 +89,13 @@ export function buildManualGeminiPrompt(params: {
           "Keep character names, person names, and proper nouns accurately preserved.",
         ];
 
+  const glossaryRule = buildKeepNamesPromptInstruction(params.keepNames);
+
   const prompt = [
     `Translate every segment into language code "${params.targetLang}".`,
     styleText,
     ...langSpecificRules,
+    ...(glossaryRule ? [glossaryRule] : []),
     `Keep segment count (${indexed.length}) and index "i" identical (0..${Math.max(0, indexed.length - 1)}).`,
     `Keep each line <= ${maxChars} characters. Output JSON only matching:`,
     `{"segments":[{"i":0,"text":"..."}]}`,

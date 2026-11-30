@@ -8,13 +8,14 @@ const DEFAULT_MODEL = "llama-3.3-70b-versatile";
 export function createGroqTranslateAdapter(opts: {
   apiKey: string;
   model?: string;
+  id?: "groq" | "user-groq";
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
   const model = opts.model ?? DEFAULT_MODEL;
 
   return {
-    id: "groq",
+    id: opts.id ?? "groq",
     async translate(input, callOpts) {
       if (!opts.apiKey) {
         throw new ApiError("TRANSLATE_UNREACHABLE", "Groq API key missing for translate fallback");
@@ -24,6 +25,7 @@ export function createGroqTranslateAdapter(opts: {
         input.to,
         input.style ?? "literal",
         input.movieContext,
+        input.keepNames,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {

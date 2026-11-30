@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { creditsForJob } from "@alice/core/credit";
+import { parseKeepNamesGlossary } from "@alice/core/glossary";
 import { type Locale } from "@alice/core/i18n";
 import {
   DEFAULT_LOOK,
@@ -48,6 +49,11 @@ import {
 } from "@/lib/local-video-store";
 import { runRenderLadder } from "@/lib/render/ladder";
 import { CSRF_HEADER } from "@/lib/session";
+import {
+  clampCuePreviewText,
+  requestVoicePreviewBlob,
+  VOICE_CUE_MAX_CHARS,
+} from "@/lib/voice-preview";
 import {
   clearStaleSourceDraft,
   DEFAULT_STUDIO_UI_STATE,
@@ -202,10 +208,12 @@ export function StudioWizard({
   locale,
   initialStep = 1,
   initialSourceTab = "file",
+  initialGlossaryOpen = false,
 }: {
   locale: Locale;
   initialStep?: StudioStep;
   initialSourceTab?: "file" | "link";
+  initialGlossaryOpen?: boolean;
 }) {
   const t = dictionary(locale);
   const [step, setStep] = useState<StudioStep>(initialStep);
@@ -215,6 +223,7 @@ export function StudioWizard({
   const [customizeVoiceLookOpen, setCustomizeVoiceLookOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.customizeVoiceLookOpen,
   );
+  const [step2GlossaryOpen, setStep2GlossaryOpen] = useState(initialGlossaryOpen);
   const [advancedExportOpen, setAdvancedExportOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedExportOpen,
   );
@@ -225,6 +234,8 @@ export function StudioWizard({
   const [burmeseLexicon, setBurmeseLexicon] = useState<BurmeseLexiconRule[]>([]);
   const [lexiconFrom, setLexiconFrom] = useState("");
   const [lexiconTo, setLexiconTo] = useState("");
+  const [keepNamesText, setKeepNamesText] = useState("");
+  const parsedKeepNames = useMemo(() => parseKeepNamesGlossary(keepNamesText), [keepNamesText]);
   const [sourceTab, setSourceTab] = useState<"file" | "link">(initialSourceTab);
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
@@ -344,6 +355,10 @@ export function StudioWizard({
   const [condenseBusy, setCondenseBusy] = useState(false);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [cuePreviewId, setCuePreviewId] = useState<string | null>(null);
+  const [cuePreviewLoadingId, setCuePreviewLoadingId] = useState<string | null>(null);
+  const cuePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const cuePreviewAudioUrlRef = useRef<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const renderingJobsRef = useRef<Set<string>>(new Set());
@@ -497,6 +512,7 @@ export function StudioWizard({
           look?: Look;
           renderOverride?: RenderOverrideMode | "browser";
           burmeseLexicon?: BurmeseLexiconRule[];
+          keepNamesText?: string;
           movieTitle?: string;
           movieContext?: MovieContext | null;
           activeJobId?: string | null;
@@ -520,6 +536,9 @@ export function StudioWizard({
         }
         if (Array.isArray(parsed.burmeseLexicon)) {
           setBurmeseLexicon(sanitizeBurmeseLexiconRules(parsed.burmeseLexicon));
+        }
+        if (typeof parsed.keepNamesText === "string") {
+          setKeepNamesText(parsed.keepNamesText);
         }
         if (typeof parsed.movieTitle === "string") setMovieTitle(parsed.movieTitle);
         if (parsed.movieContext) setMovieContext(parsed.movieContext);
@@ -690,6 +709,7 @@ export function StudioWizard({
           look,
           renderOverride,
           burmeseLexicon,
+          keepNamesText,
           movieTitle,
           movieContext,
           activeJobId,
@@ -710,6 +730,7 @@ export function StudioWizard({
     look,
     renderOverride,
     burmeseLexicon,
+    keepNamesText,
     movieTitle,
     movieContext,
     activeJobId,
@@ -1868,6 +1889,16 @@ export function StudioWizard({
     setPreviewPlaying(false);
   }
 
+  function stopCueAudioPreview() {
+    cuePreviewAudioRef.current?.pause();
+    cuePreviewAudioRef.current = null;
+    if (cuePreviewAudioUrlRef.current) {
+      URL.revokeObjectURL(cuePreviewAudioUrlRef.current);
+      cuePreviewAudioUrlRef.current = null;
+    }
+    setCuePreviewId(null);
+  }
+
   function stopStep3BgmPreview() {
     step3BgmAudioRef.current?.pause();
     step3BgmAudioRef.current = null;
@@ -1902,6 +1933,12 @@ export function StudioWizard({
     return () => {
       voicePreviewAudioRef.current?.pause();
       voicePreviewAudioRef.current = null;
+      cuePreviewAudioRef.current?.pause();
+      cuePreviewAudioRef.current = null;
+      if (cuePreviewAudioUrlRef.current) {
+        URL.revokeObjectURL(cuePreviewAudioUrlRef.current);
+        cuePreviewAudioUrlRef.current = null;
+      }
       step3BgmAudioRef.current?.pause();
       step3BgmAudioRef.current = null;
     };
@@ -1982,6 +2019,64 @@ export function StudioWizard({
         };
       });
     });
+  }
+
+  async function handlePlayCueAudio(cueId: string, rawText: string, overrideVoiceId?: string) {
+    if (cuePreviewId === cueId) {
+      stopCueAudioPreview();
+      return;
+    }
+    const lineText = clampCuePreviewText(rawText, VOICE_CUE_MAX_CHARS);
+    if (!lineText) return;
+    const candidateVoice =
+      overrideVoiceId && overrideVoiceId !== "none"
+        ? overrideVoiceId
+        : reviewVoiceId && reviewVoiceId !== "none"
+          ? reviewVoiceId
+          : voiceId && voiceId !== "none"
+            ? voiceId
+            : reviewVoices[0]?.id ?? voices[0]?.id ?? "my-nilar";
+
+    stopVoicePreview();
+    stopCueAudioPreview();
+    setErrorText(null);
+    setCuePreviewLoadingId(cueId);
+    try {
+      const csrf = await ensureCsrfToken();
+      const result = await requestVoicePreviewBlob({
+        csrfToken: csrf,
+        payload: {
+          voiceId: candidateVoice,
+          lang: reviewJob?.lang === "en" || reviewJob?.lang === "my" ? reviewJob.lang : lang,
+          text: lineText,
+          voiceGenre: look.voiceGenre ?? "auto",
+          speechRate: reviewSpeechRate || look.speechRate || 1,
+          movieTone: reviewMovieContext?.suggestedTone ?? movieContext?.suggestedTone,
+        },
+      });
+      if (!result.ok) {
+        setErrorText(formatApiError(result.code, result.error));
+        return;
+      }
+      const url = URL.createObjectURL(result.blob);
+      cuePreviewAudioUrlRef.current = url;
+      const audio = new Audio(url);
+      audio.onended = () => setCuePreviewId(null);
+      audio.onerror = () => {
+        setCuePreviewId(null);
+        setErrorText(t["studio.voicePreviewError"]);
+      };
+      cuePreviewAudioRef.current = audio;
+      setCuePreviewId(cueId);
+      await audio.play().catch(() => {
+        setCuePreviewId(null);
+        setErrorText(t["studio.voicePreviewError"]);
+      });
+    } catch {
+      setErrorText(t["studio.voicePreviewError"]);
+    } finally {
+      setCuePreviewLoadingId(null);
+    }
   }
 
   async function handlePreviewVoice(overrideVoiceId?: string) {
@@ -2093,6 +2188,7 @@ export function StudioWizard({
         hasLocalBrowserFile,
         ...(renderOverride === "server" ? { preferServer: true } : {}),
         ...(cleanLexicon.length > 0 ? { burmeseLexicon: cleanLexicon } : {}),
+        ...(parsedKeepNames.length > 0 ? { keepNames: parsedKeepNames } : {}),
         ...(localKeys ? { localByokKeys: localKeys } : {}),
         sourceUrl: src.url || undefined,
         sourceName: cleanName,
@@ -2205,6 +2301,7 @@ export function StudioWizard({
         sourceName: cleanUrl,
         ...(renderOverride === "server" ? { preferServer: true } : {}),
         ...(cleanLexicon.length > 0 ? { burmeseLexicon: cleanLexicon } : {}),
+        ...(parsedKeepNames.length > 0 ? { keepNames: parsedKeepNames } : {}),
         ...(localKeys ? { localByokKeys: localKeys } : {}),
         lang,
         voiceId: resolvedVoice,
@@ -4302,6 +4399,63 @@ export function StudioWizard({
                 </div>
               ) : null}
             </div>
+
+            {/* Collapsed-by-default Advanced / Translation Glossary (Keep Names lock) */}
+            <div className="studio-subcard overflow-hidden border-white/10">
+              <button
+                type="button"
+                data-testid="step2-glossary-toggle"
+                aria-expanded={step2GlossaryOpen}
+                onClick={() => setStep2GlossaryOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <IconSliders className="h-3.5 w-3.5 text-emerald-300" />
+                  <span>{t["studio.step2GlossaryToggle"]}</span>
+                  {parsedKeepNames.length > 0 ? (
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-200">
+                      {parsedKeepNames.length} locked
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-[11px] text-white/45">
+                  {step2GlossaryOpen ? "▲" : "▼"}
+                </span>
+              </button>
+
+              {step2GlossaryOpen ? (
+                <div className="space-y-2.5 border-t border-white/10 p-4 text-xs">
+                  <label className="block space-y-1">
+                    <span className="font-medium text-white/85">
+                      {t["studio.keepNamesTitle"]}
+                    </span>
+                    <p className="text-[11px] text-white/55">{t["studio.keepNamesHint"]}</p>
+                    <input
+                      type="text"
+                      data-testid="studio-keep-names-input"
+                      value={keepNamesText}
+                      onChange={(e) => setKeepNamesText(e.target.value)}
+                      placeholder={t["studio.keepNamesPlaceholder"]}
+                      className="studio-input !py-1.5 text-xs"
+                    />
+                  </label>
+                  {parsedKeepNames.length === 0 ? (
+                    <p className="text-[11px] text-white/45">{t["studio.keepNamesEmpty"]}</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {parsedKeepNames.map((term) => (
+                        <span
+                          key={term}
+                          className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-100"
+                        >
+                          {term}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : null}
 
@@ -4830,32 +4984,64 @@ export function StudioWizard({
               {/* Editable Scenes / Lines */}
               <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
                 {reviewBeats.length > 0
-                  ? reviewBeats.map((beat, idx) => (
-                      <div key={beat.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                        <div className="flex items-center justify-between text-white/55">
-                          <span className="font-medium text-amber-200">
-                            {t["studio.reviewSceneLabel"]} {idx + 1}
-                          </span>
-                          <span className="font-mono tabular-nums">
-                            {Math.floor(beat.start)}s → {Math.floor(beat.end)}s
-                          </span>
+                  ? reviewBeats.map((beat, idx) => {
+                      const cueId = `beat-${beat.index}`;
+                      const isPlaying = cuePreviewId === cueId;
+                      const isLoading = cuePreviewLoadingId === cueId;
+                      return (
+                        <div key={beat.index} className="studio-subcard space-y-1.5 p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
+                            <span className="font-medium text-amber-200">
+                              {t["studio.reviewSceneLabel"]} {idx + 1}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono tabular-nums">
+                                {Math.floor(beat.start)}s → {Math.floor(beat.end)}s
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="cue-play-audio-btn"
+                                disabled={!beat.narration.trim() || Boolean(cuePreviewLoadingId)}
+                                onClick={() => void handlePlayCueAudio(cueId, beat.narration)}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
+                                  isPlaying
+                                    ? "border-rose-500/70 bg-rose-500/20 text-rose-100"
+                                    : "border-white/15 bg-black/40 text-white/80 hover:border-rose-400/50 hover:text-white"
+                                }`}
+                              >
+                                <IconPlay className="h-3 w-3 text-rose-300" />
+                                {isLoading
+                                  ? t["studio.cueAudioLoading"]
+                                  : isPlaying
+                                    ? t["studio.playingCueAudio"]
+                                    : t["studio.playCueAudio"]}
+                              </button>
+                            </div>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={beat.narration}
+                            onChange={(e) =>
+                              setReviewBeats((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, narration: e.target.value } : item,
+                                ),
+                              )
+                            }
+                            className="studio-input !py-1.5 text-xs leading-relaxed"
+                          />
                         </div>
-                        <textarea
-                          rows={2}
-                          value={beat.narration}
-                          onChange={(e) =>
-                            setReviewBeats((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, narration: e.target.value } : item,
-                              ),
-                            )
-                          }
-                          className="studio-input !py-1.5 text-xs leading-relaxed"
-                        />
-                      </div>
-                    ))
+                      );
+                    })
                   : reviewDubbingCues.length > 0
                     ? reviewDubbingCues.map((cue, idx) => {
+                        const cueId = `dub-${cue.index}`;
+                        const isPlaying = cuePreviewId === cueId;
+                        const isLoading = cuePreviewLoadingId === cueId;
+                        const speakerVoice =
+                          cue.speaker === "FEMALE"
+                            ? look.dubbingVoices.femaleVoiceId
+                            : look.dubbingVoices.maleVoiceId;
                         const nextSpeaker = (): DubbingSpeaker =>
                           cue.speaker === "MALE"
                             ? "FEMALE"
@@ -4864,7 +5050,7 @@ export function StudioWizard({
                               : "MALE";
                         return (
                           <div key={cue.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                            <div className="flex items-center justify-between text-white/55">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
@@ -4881,9 +5067,31 @@ export function StudioWizard({
                                 </button>
                                 <span>#{idx + 1}</span>
                               </div>
-                              <span className="font-mono tabular-nums">
-                                {cue.start.toFixed(1)}s → {cue.end.toFixed(1)}s
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono tabular-nums">
+                                  {cue.start.toFixed(1)}s → {cue.end.toFixed(1)}s
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid="cue-play-audio-btn"
+                                  disabled={!cue.translatedText.trim() || Boolean(cuePreviewLoadingId)}
+                                  onClick={() =>
+                                    void handlePlayCueAudio(cueId, cue.translatedText, speakerVoice)
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
+                                    isPlaying
+                                      ? "border-rose-500/70 bg-rose-500/20 text-rose-100"
+                                      : "border-white/15 bg-black/40 text-white/80 hover:border-rose-400/50 hover:text-white"
+                                  }`}
+                                >
+                                  <IconPlay className="h-3 w-3 text-rose-300" />
+                                  {isLoading
+                                    ? t["studio.cueAudioLoading"]
+                                    : isPlaying
+                                      ? t["studio.playingCueAudio"]
+                                      : t["studio.playCueAudio"]}
+                                </button>
+                              </div>
                             </div>
                             <textarea
                               rows={2}
@@ -4900,13 +5108,37 @@ export function StudioWizard({
                           </div>
                         );
                       })
-                    : reviewSegments.map((seg, idx) => (
+                    : reviewSegments.map((seg, idx) => {
+                      const cueId = `seg-${seg.index}`;
+                      const isPlaying = cuePreviewId === cueId;
+                      const isLoading = cuePreviewLoadingId === cueId;
+                      return (
                       <div key={seg.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                        <div className="flex items-center justify-between text-white/55">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
                           <span>#{idx + 1}</span>
-                          <span className="font-mono tabular-nums">
-                            {seg.start.toFixed(1)}s → {seg.end.toFixed(1)}s
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono tabular-nums">
+                              {seg.start.toFixed(1)}s → {seg.end.toFixed(1)}s
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="cue-play-audio-btn"
+                              disabled={!seg.text.trim() || Boolean(cuePreviewLoadingId)}
+                              onClick={() => void handlePlayCueAudio(cueId, seg.text)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
+                                isPlaying
+                                  ? "border-rose-500/70 bg-rose-500/20 text-rose-100"
+                                  : "border-white/15 bg-black/40 text-white/80 hover:border-rose-400/50 hover:text-white"
+                              }`}
+                            >
+                              <IconPlay className="h-3 w-3 text-rose-300" />
+                              {isLoading
+                                ? t["studio.cueAudioLoading"]
+                                : isPlaying
+                                  ? t["studio.playingCueAudio"]
+                                  : t["studio.playCueAudio"]}
+                            </button>
+                          </div>
                         </div>
                         <textarea
                           rows={2}
@@ -4921,7 +5153,8 @@ export function StudioWizard({
                           className="studio-input !py-1.5 text-xs leading-relaxed"
                         />
                       </div>
-                    ))}
+                      );
+                    })}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
