@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ApiError } from "@alice/core/errors";
-import { requireAuth } from "@/lib/auth";
+import { requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import {
@@ -17,7 +17,7 @@ export async function GET(
   context: { params: Promise<{ sourceId: string }> },
 ) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { sourceId } = await context.params;
     const record = await readLinkSource(ctx.user.id, sourceId);
 
@@ -69,7 +69,7 @@ export async function DELETE(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const { sourceId } = await context.params;
     await readLinkSource(ctx.user.id, sourceId);
     await deleteLinkSource(ctx.user.id, sourceId);

@@ -3,7 +3,7 @@ import { type NextRequest, type NextResponse } from "next/server";
 import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
-import { env } from "@/lib/env";
+import { env, isLocalSoloModeEnabled } from "@/lib/env";
 import { clientIpFromHeaders } from "@/lib/rate-limit";
 import {
   CSRF_COOKIE,
@@ -113,44 +113,142 @@ export async function requireNotMaintenance(): Promise<void> {
   }
 }
 
-export async function getAuthContext(request: NextRequest | Request): Promise<AuthContext | null> {
+export const LOCAL_SOLO_USER_ID = "local_solo_user";
+
+export const LOCAL_SOLO_AUTH_CONTEXT: AuthContext = {
+  sessionId: "local-solo-session-0000000000000000",
+  user: {
+    id: LOCAL_SOLO_USER_ID,
+    email: "local@localhost",
+    name: "Local Solo Creator",
+    avatarUrl: null,
+    role: "ADMIN",
+    planId: "pro",
+    credits: 999,
+    beta: false,
+    locale: "en",
+    emailVerified: null,
+    prefs: null,
+  },
+  wallet: {
+    credits: 999,
+    planId: "pro",
+    maxLenMin: ADMIN_UNLIMITED_MAX_LEN_MIN,
+    manualOnly: false,
+    perDay: null,
+    unlimited: true,
+  },
+};
+
+export function isPrismaConnectivityError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    if (typeof err === "string") {
+      return /P1001|P1002|P1003|Can't reach database server|ECONNREFUSED|PrismaClientInitializationError/i.test(
+        err,
+      );
+    }
+    return false;
+  }
+  const obj = err as {
+    code?: unknown;
+    errorCode?: unknown;
+    name?: unknown;
+    message?: unknown;
+  };
+  const code = typeof obj.code === "string" ? obj.code : typeof obj.errorCode === "string" ? obj.errorCode : "";
+  if (["P1001", "P1002", "P1003", "ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "EAI_AGAIN"].includes(code)) {
+    return true;
+  }
+  const name = typeof obj.name === "string" ? obj.name : "";
+  if (name === "PrismaClientInitializationError") {
+    return true;
+  }
+  const msg = typeof obj.message === "string" ? obj.message : "";
+  return /P1001|P1002|P1003|Can't reach database server|PrismaClientInitializationError|ECONNREFUSED|database system is starting|Connection terminated unexpectedly/i.test(
+    msg,
+  );
+}
+
+export async function getAuthContext(
+  request: NextRequest | Request,
+  opts?: { allowOfflineDevFallback?: boolean },
+): Promise<AuthContext | null> {
+  const soloMode = isLocalSoloModeEnabled();
+  const canOfflineFallback =
+    soloMode || (Boolean(opts?.allowOfflineDevFallback) && process.env.NODE_ENV !== "production");
+
   const sessionId = readCookie(request, SESSION_COOKIE);
-  if (!sessionId || sessionId.length < 32) return null;
-
-  const session = await prisma.session.findUnique({
-    where: { id: sessionId },
-    include: { user: true },
-  });
-
-  if (!session) return null;
-
-  if (session.expiresAt.getTime() <= Date.now()) {
-    await prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {});
+  if (!sessionId || sessionId.length < 32) {
+    if (soloMode) return LOCAL_SOLO_AUTH_CONTEXT;
+    if (canOfflineFallback && typeof prisma?.session?.findUnique === "function") {
+      try {
+        await prisma.session.findUnique({ where: { id: "__local_solo_probe__" } });
+      } catch (probeErr) {
+        if (isPrismaConnectivityError(probeErr)) {
+          return LOCAL_SOLO_AUTH_CONTEXT;
+        }
+      }
+    }
     return null;
   }
 
-  if (session.user.banned) {
-    await prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {});
-    throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
+  try {
+    const session = await prisma.session.findUnique({
+      where: { id: sessionId },
+      include: { user: true },
+    });
+
+    if (!session) {
+      return soloMode ? LOCAL_SOLO_AUTH_CONTEXT : null;
+    }
+
+    if (session.expiresAt.getTime() <= Date.now()) {
+      await prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {});
+      return soloMode ? LOCAL_SOLO_AUTH_CONTEXT : null;
+    }
+
+    if (session.user.banned) {
+      await prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {});
+      throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
+    }
+
+    const plan = await prisma.plan.findUnique({ where: { id: session.user.planId } });
+    const unlimited = isUnlimitedAdmin(session.user);
+
+    return {
+      sessionId: session.id,
+      user: toPublicUser(session.user),
+      wallet: {
+        credits: session.user.credits,
+        planId: session.user.planId,
+        maxLenMin: unlimited
+          ? Math.max(plan?.maxLenMin ?? 15, ADMIN_UNLIMITED_MAX_LEN_MIN)
+          : (plan?.maxLenMin ?? 10),
+        manualOnly: unlimited ? false : (plan?.manualOnly ?? true),
+        perDay: unlimited ? null : (plan?.perDay ?? 3),
+        unlimited,
+      },
+    };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (
+      soloMode ||
+      (process.env.NODE_ENV !== "production" && isPrismaConnectivityError(err))
+    ) {
+      return LOCAL_SOLO_AUTH_CONTEXT;
+    }
+    throw err;
   }
+}
 
-  const plan = await prisma.plan.findUnique({ where: { id: session.user.planId } });
-  const unlimited = isUnlimitedAdmin(session.user);
-
-  return {
-    sessionId: session.id,
-    user: toPublicUser(session.user),
-    wallet: {
-      credits: session.user.credits,
-      planId: session.user.planId,
-      maxLenMin: unlimited
-        ? Math.max(plan?.maxLenMin ?? 15, ADMIN_UNLIMITED_MAX_LEN_MIN)
-        : (plan?.maxLenMin ?? 10),
-      manualOnly: unlimited ? false : (plan?.manualOnly ?? true),
-      perDay: unlimited ? null : (plan?.perDay ?? 3),
-      unlimited,
-    },
-  };
+export async function requireLocalSoloOrAuth(
+  request: NextRequest | Request,
+): Promise<AuthContext> {
+  const ctx = await getAuthContext(request, { allowOfflineDevFallback: true });
+  if (!ctx) {
+    throw new ApiError("AUTH_REQUIRED", "Please sign in first.");
+  }
+  return ctx;
 }
 
 export async function requireAuth(request: NextRequest | Request): Promise<AuthContext> {

@@ -3,8 +3,13 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
-import { requireAuth } from "@/lib/auth";
+import {
+  isPrismaConnectivityError,
+  requireAuth,
+  requireLocalSoloOrAuth,
+} from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
+import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -19,8 +24,16 @@ const prefsSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const ctx = await requireAuth(request);
-    const dbUser = await prisma.user.findUnique({ where: { id: ctx.user.id } });
+    const ctx = await requireLocalSoloOrAuth(request);
+    const dbUser = await prisma.user.findUnique({ where: { id: ctx.user.id } }).catch((err) => {
+      if (
+        (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+        isPrismaConnectivityError(err)
+      ) {
+        return null;
+      }
+      throw err;
+    });
     const rawPrefs = (dbUser?.prefs ?? ctx.user.prefs ?? {}) as Record<string, unknown>;
 
     return NextResponse.json(

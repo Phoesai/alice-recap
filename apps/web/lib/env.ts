@@ -65,6 +65,10 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v !== "false"),
+  LOCAL_SOLO_MODE: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
   PAYMENTS_MOCK: z
     .string()
     .optional()
@@ -91,6 +95,13 @@ const envSchema = z.object({
 });
 
 export type Env = z.infer<typeof envSchema>;
+
+export function isLocalSoloModeEnabled(
+  rawEnv: Record<string, string | undefined> = process.env,
+): boolean {
+  const val = rawEnv.LOCAL_SOLO_MODE?.trim().toLowerCase();
+  return val === "true" || val === "1";
+}
 
 export function env(): Env {
   validateProductionSecrets(process.env);

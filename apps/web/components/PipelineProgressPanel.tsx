@@ -1,0 +1,434 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { type Locale } from "@alice/core/i18n";
+import { dictionary } from "@/lib/i18n";
+import {
+  computeOverallProgressPct,
+  computePipelineEta,
+  formatClockMmSs,
+  formatLogTimestamp,
+  resolveFiveStageStates,
+  type PipelineLogLine,
+} from "@/lib/pipeline-progress";
+import { IconAlert, IconCheck, IconChevronDown, IconSparkles } from "./Icons";
+
+export type PipelineProgressPanelProps = {
+  locale: Locale;
+  jobTitle?: string | null;
+  status?: string | null;
+  stage?: string | null;
+  progress?: number | null;
+  sourceSeconds?: number | null;
+  uploadPercent?: number | null;
+  browserRenderLabel?: string | null;
+  browserRenderPct?: number | null;
+  submitting?: boolean;
+  uploading?: boolean;
+  extracting?: boolean;
+  isStalled?: boolean;
+  elapsedSec?: number;
+  logs?: PipelineLogLine[];
+  errorDiagnostic?: string | null;
+  onDismiss?: () => void;
+};
+
+export function PipelineProgressPanel({
+  locale,
+  jobTitle,
+  status,
+  stage,
+  progress,
+  sourceSeconds,
+  uploadPercent,
+  browserRenderLabel,
+  browserRenderPct,
+  submitting = false,
+  uploading = false,
+  extracting = false,
+  isStalled = false,
+  elapsedSec = 0,
+  logs = [],
+  errorDiagnostic,
+  onDismiss,
+}: PipelineProgressPanelProps) {
+  const t = dictionary(locale);
+  const [logsExpanded, setLogsExpanded] = useState(true);
+  const [logsCopied, setLogsCopied] = useState(false);
+  const logViewportRef = useRef<HTMLDivElement | null>(null);
+
+  const normalizedStatus = (status ?? "").trim().toUpperCase();
+  const isErrorState =
+    normalizedStatus === "FAILED" ||
+    normalizedStatus === "CANCELLED" ||
+    normalizedStatus === "EXPIRED" ||
+    Boolean(isStalled);
+  const isDone = normalizedStatus === "DONE";
+
+  const progressPct = useMemo(
+    () =>
+      computeOverallProgressPct({
+        jobStatus: status,
+        jobProgress: progress,
+        uploadPercent,
+        browserRenderPct,
+        submitting,
+        uploading,
+        extracting,
+      }),
+    [
+      status,
+      progress,
+      uploadPercent,
+      browserRenderPct,
+      submitting,
+      uploading,
+      extracting,
+    ],
+  );
+
+  const effectiveStage = useMemo(() => {
+    if (stage) return stage;
+    if (uploading || extracting || submitting) return "upload";
+    return null;
+  }, [stage, uploading, extracting, submitting]);
+
+  const fiveStages = useMemo(
+    () =>
+      resolveFiveStageStates({
+        stage: effectiveStage,
+        status: status ?? (submitting || uploading || extracting ? "RUNNING" : undefined),
+      }),
+    [effectiveStage, status, submitting, uploading, extracting],
+  );
+
+  const eta = useMemo(
+    () =>
+      computePipelineEta({
+        progressPct,
+        elapsedSec,
+        sourceSeconds,
+        status: status ?? (submitting || uploading || extracting ? "RUNNING" : undefined),
+      }),
+    [progressPct, elapsedSec, sourceSeconds, status, submitting, uploading, extracting],
+  );
+
+  useEffect(() => {
+    if (logsExpanded && logViewportRef.current) {
+      logViewportRef.current.scrollTop = logViewportRef.current.scrollHeight;
+    }
+  }, [logs, logsExpanded]);
+
+  const etaText = useMemo(() => {
+    if (eta.statusKind === "done") return t["studio.progressEtaDone"];
+    if (eta.statusKind === "paused") return t["studio.progressEtaPaused"];
+    if (eta.statusKind === "error") return t["studio.progressEtaUnavailable"];
+    return `${t["studio.progressEtaLabel"]} ~${eta.formattedMmSs}`;
+  }, [eta, t]);
+
+  const stageStatusLabel = useMemo(() => {
+    if (browserRenderLabel && normalizedStatus === "AWAITING_BROWSER_RENDER") {
+      return browserRenderLabel;
+    }
+    if (effectiveStage) {
+      const key = `studio.stage.${effectiveStage}` as keyof typeof t;
+      const val = t[key];
+      if (typeof val === "string") return val;
+    }
+    if (uploading) return t["studio.stage.upload"];
+    if (extracting) return t["studio.extractingAudio"];
+    if (submitting) return t["studio.startingPipeline"];
+    if (normalizedStatus === "DONE") return t["studio.progressEtaDone"];
+    return t["studio.progressPanelTitle"];
+  }, [
+    browserRenderLabel,
+    effectiveStage,
+    extracting,
+    normalizedStatus,
+    submitting,
+    t,
+    uploading,
+  ]);
+
+  async function handleCopyLogs() {
+    const lines = logs.map(
+      (line) => `[${formatLogTimestamp(line.at)}] [${line.stage}] ${line.message}`,
+    );
+    if (errorDiagnostic) {
+      lines.push(`[diagnostic] ${errorDiagnostic}`);
+    }
+    const payload = lines.join("\n") || t["studio.progressLogsEmpty"];
+    let copied = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(payload);
+        copied = true;
+      }
+    } catch {
+      // Fallback below when clipboard API is blocked
+    }
+    if (!copied && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = payload;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setLogsCopied(true);
+      setTimeout(() => setLogsCopied(false), 2500);
+    }
+  }
+
+  return (
+    <div
+      data-testid="pipeline-progress-panel"
+      className={`studio-subcard space-y-4 p-4 sm:p-5 ${
+        isErrorState
+          ? "border-rose-500/45 bg-rose-500/[0.06]"
+          : isDone
+            ? "border-emerald-500/40 bg-emerald-500/[0.05]"
+            : "border-fuchsia-500/35 bg-gradient-to-br from-rose-500/[0.06] via-black/40 to-fuchsia-500/[0.06]"
+      }`}
+    >
+      {/* Top Bar: Title, Percentage & Timers */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <IconSparkles
+              className={`h-4 w-4 shrink-0 ${
+                isErrorState
+                  ? "text-rose-400"
+                  : isDone
+                    ? "text-emerald-400"
+                    : "animate-pulse text-fuchsia-400"
+              }`}
+            />
+            <h3 className="text-sm font-semibold text-white">
+              {t["studio.progressPanelTitle"]}
+            </h3>
+            {jobTitle ? (
+              <span className="max-w-[240px] truncate rounded-full border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] text-white/75">
+                {jobTitle}
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-white/70">{stageStatusLabel}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            data-testid="pipeline-elapsed-badge"
+            className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/75"
+          >
+            {t["studio.progressElapsedLabel"]} {formatClockMmSs(elapsedSec)}
+          </span>
+          <span
+            data-testid="pipeline-eta-badge"
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums ${
+              isErrorState
+                ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                : isDone
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                  : "border-sky-500/35 bg-sky-500/15 text-sky-200"
+            }`}
+          >
+            {etaText}
+          </span>
+          <span
+            data-testid="pipeline-progress-pct"
+            className={`rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums ${
+              isErrorState
+                ? "border-rose-500/45 bg-rose-500/20 text-rose-100"
+                : isDone
+                  ? "border-emerald-500/45 bg-emerald-500/20 text-emerald-100"
+                  : "border-fuchsia-500/45 bg-fuchsia-500/20 text-white"
+            }`}
+          >
+            {progressPct}%
+          </span>
+          {onDismiss && (isDone || isErrorState) ? (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/65 hover:text-white"
+              aria-label={t["common.close"]}
+            >
+              ×
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Animated Overall Progress Bar */}
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progressPct}
+        aria-label={t["studio.progressPanelTitle"]}
+        className="h-2.5 overflow-hidden rounded-full bg-white/10"
+      >
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${
+            isErrorState
+              ? "bg-gradient-to-r from-rose-600 to-rose-400"
+              : isDone
+                ? "bg-gradient-to-r from-emerald-500 to-teal-400"
+                : "animate-pulse bg-gradient-to-r from-rose-500 via-fuchsia-500 to-sky-400"
+          }`}
+          style={{ width: `${Math.max(progressPct, isDone ? 100 : 3)}%` }}
+        />
+      </div>
+
+      {/* 5-Stage Live Step Indicator */}
+      <div
+        data-testid="pipeline-stage-stepper"
+        className="grid grid-cols-1 gap-2 sm:grid-cols-5"
+      >
+        {fiveStages.map((s) => {
+          const badgeStyle =
+            s.state === "done"
+              ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-100"
+              : s.state === "active"
+                ? "border-fuchsia-400/60 bg-fuchsia-500/20 text-white ring-1 ring-fuchsia-400/35"
+                : s.state === "paused"
+                  ? "border-amber-500/45 bg-amber-500/15 text-amber-100"
+                  : s.state === "error"
+                    ? "border-rose-500/50 bg-rose-500/15 text-rose-100"
+                    : "border-white/10 bg-white/[0.03] text-white/50";
+
+          return (
+            <div
+              key={s.id}
+              data-stage-id={s.id}
+              data-stage-state={s.state}
+              className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-[11px] font-medium transition ${badgeStyle}`}
+            >
+              <span
+                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  s.state === "done"
+                    ? "bg-emerald-500 text-black"
+                    : s.state === "active"
+                      ? "animate-pulse bg-fuchsia-500 text-white"
+                      : s.state === "paused"
+                        ? "bg-amber-400 text-black"
+                        : s.state === "error"
+                          ? "bg-rose-500 text-white"
+                          : "bg-white/10 text-white/55"
+                }`}
+              >
+                {s.state === "done" ? (
+                  <IconCheck className="h-3 w-3" />
+                ) : s.state === "error" ? (
+                  "!"
+                ) : (
+                  s.index
+                )}
+              </span>
+              <span className="leading-snug">{t[s.labelKey]}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Clear Error / Stall Diagnostics */}
+      {isErrorState && (errorDiagnostic || isStalled) ? (
+        <div
+          data-testid="pipeline-error-diagnostic"
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-rose-500/45 bg-rose-950/50 px-3.5 py-2.5 text-xs text-rose-100"
+        >
+          <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <div className="space-y-0.5">
+            <div className="font-semibold text-rose-200">
+              {t["studio.progressErrorDiagTitle"]}
+            </div>
+            <p className="leading-relaxed text-rose-100/90">
+              {errorDiagnostic ||
+                "Pipeline job appears stalled. Check logs below or resume from the last completed stage."}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Expandable Timestamped Terminal Log Console */}
+      <div
+        data-testid="pipeline-log-console"
+        className="overflow-hidden rounded-xl border border-white/10 bg-black/55"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-[11px]">
+          <button
+            type="button"
+            data-testid="pipeline-log-toggle"
+            aria-expanded={logsExpanded}
+            onClick={() => setLogsExpanded((v) => !v)}
+            className="inline-flex items-center gap-1.5 font-medium text-white/80 hover:text-white"
+          >
+            <IconChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${
+                logsExpanded ? "rotate-180" : ""
+              }`}
+            />
+            <span>
+              {t["studio.events"]} ({logs.length})
+            </span>
+            <span className="text-white/45">
+              · {logsExpanded ? t["studio.progressHideLogs"] : t["studio.progressShowLogs"]}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="pipeline-copy-logs-btn"
+            onClick={() => void handleCopyLogs()}
+            className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] font-medium text-white/80 hover:border-white/30 hover:text-white"
+          >
+            {logsCopied ? t["studio.progressLogsCopied"] : t["studio.progressCopyLogs"]}
+          </button>
+        </div>
+
+        {logsExpanded ? (
+          <div
+            ref={logViewportRef}
+            className="max-h-44 space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-[11px] leading-relaxed"
+          >
+            {logs.length === 0 ? (
+              <p className="text-white/45">{t["studio.progressLogsEmpty"]}</p>
+            ) : (
+              logs.map((entry) => {
+                const lineColor =
+                  entry.level === "error"
+                    ? "text-rose-300"
+                    : entry.level === "warn"
+                      ? "text-amber-300"
+                      : entry.level === "ok"
+                        ? "text-emerald-300"
+                        : "text-white/80";
+                return (
+                  <div key={entry.id} className={`flex items-start gap-2 ${lineColor}`}>
+                    <span className="shrink-0 text-white/40">
+                      [{formatLogTimestamp(entry.at)}]
+                    </span>
+                    <span className="shrink-0 rounded bg-white/10 px-1.5 text-[10px] text-white/75">
+                      {entry.stage}
+                    </span>
+                    <span className="break-words">{entry.message}</span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

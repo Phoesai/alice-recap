@@ -47,6 +47,10 @@ import {
   saveLocalVideoForSource,
   sourceVideoKey,
 } from "@/lib/local-video-store";
+import {
+  buildLocalYtDlpCommand,
+  type PipelineLogLine,
+} from "@/lib/pipeline-progress";
 import { runRenderLadder } from "@/lib/render/ladder";
 import { CSRF_HEADER } from "@/lib/session";
 import {
@@ -89,6 +93,7 @@ import {
   IconUpload,
 } from "./Icons";
 import { LookEditor } from "./LookEditor";
+import { PipelineProgressPanel } from "./PipelineProgressPanel";
 import { RenderEnginePicker } from "./RenderEnginePicker";
 
 type FontOption = { id: string; label: string; family: string };
@@ -256,6 +261,11 @@ export function StudioWizard({
   const [linkLogsCopied, setLinkLogsCopied] = useState(false);
   const [extLinkCopied, setExtLinkCopied] = useState(false);
   const extLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [ytDlpCopied, setYtDlpCopied] = useState(false);
+  const ytDlpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [clientProgressLogs, setClientProgressLogs] = useState<PipelineLogLine[]>([]);
+  const [activeElapsedSec, setActiveElapsedSec] = useState(0);
+  const activeStartMsRef = useRef<number | null>(null);
   const [byokDrawerOpen, setByokDrawerOpen] = useState(false);
   const linkLogsViewportRef = useRef<HTMLDivElement | null>(null);
   const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
@@ -369,6 +379,20 @@ export function StudioWizard({
   const loadJobs = useCallback(async () => {
     const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
     if (res.ok) setJobs(res.data.items);
+  }, []);
+
+  const loadJobDetail = useCallback(async (jobId: string) => {
+    const res = await apiFetch<{ job: JobItem }>(
+      `/api/jobs/${encodeURIComponent(jobId)}`,
+    );
+    if (res.ok && res.data.job) {
+      setJobs((prev) => {
+        const exists = prev.some((item) => item.id === res.data.job.id);
+        return exists
+          ? prev.map((item) => (item.id === res.data.job.id ? res.data.job : item))
+          : [res.data.job, ...prev];
+      });
+    }
   }, []);
 
   const loadEvents = useCallback(async (jobId: string) => {
@@ -940,20 +964,95 @@ export function StudioWizard({
     })();
   }, [lang, voiceId]);
 
+  const appendClientProgressLog = useCallback(
+    (stageName: string, message: string, level: PipelineLogLine["level"] = "info") => {
+      const nowIso = new Date().toISOString();
+      setClientProgressLogs((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.stage === stageName && last.message === message) {
+          return prev;
+        }
+        return [
+          ...prev.slice(-79),
+          {
+            id: `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            at: nowIso,
+            stage: stageName,
+            level,
+            message,
+          },
+        ];
+      });
+    },
+    [],
+  );
+
   useEffect(() => {
-    const hasActive = jobs.some((j) => ACTIVE_POLL_STATUSES.has(j.status));
+    const activeTarget =
+      (activeJobId ? jobs.find((j) => j.id === activeJobId) : null) ??
+      jobs.find((j) => ACTIVE_POLL_STATUSES.has(j.status)) ??
+      null;
+    const isRunningNow = Boolean(
+      submitting ||
+        uploading ||
+        extracting ||
+        (activeTarget && ACTIVE_POLL_STATUSES.has(activeTarget.status)),
+    );
+
+    if (!isRunningNow) {
+      if (activeTarget && activeTarget.status === "DONE" && activeStartMsRef.current) {
+        setActiveElapsedSec(
+          Math.max(1, Math.round((Date.now() - activeStartMsRef.current) / 1000)),
+        );
+      }
+      return;
+    }
+
+    if (!activeStartMsRef.current) {
+      const createdMs = activeTarget?.createdAt
+        ? new Date(activeTarget.createdAt).getTime()
+        : Date.now();
+      activeStartMsRef.current = Number.isNaN(createdMs) ? Date.now() : createdMs;
+    }
+
+    const syncElapsed = () => {
+      if (!activeStartMsRef.current) return;
+      setActiveElapsedSec(
+        Math.max(0, Math.round((Date.now() - activeStartMsRef.current) / 1000)),
+      );
+    };
+    syncElapsed();
+
+    const timer = setInterval(syncElapsed, 1000);
+    return () => clearInterval(timer);
+  }, [activeJobId, extracting, jobs, submitting, uploading]);
+
+  useEffect(() => {
+    const activeTarget =
+      (activeJobId ? jobs.find((j) => j.id === activeJobId) : null) ??
+      jobs.find((j) => ACTIVE_POLL_STATUSES.has(j.status)) ??
+      null;
+    const hasActive =
+      jobs.some((j) => ACTIVE_POLL_STATUSES.has(j.status)) ||
+      Boolean(activeTarget && ACTIVE_POLL_STATUSES.has(activeTarget.status));
     if (!hasActive) return;
+
+    const pollJobId = activeTarget?.id ?? selectedJobEventsId;
 
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void loadJobs();
-      if (selectedJobEventsId) {
+      if (pollJobId) {
+        void loadJobDetail(pollJobId);
+        void loadEvents(pollJobId);
+      }
+      if (selectedJobEventsId && selectedJobEventsId !== pollJobId) {
         void loadEvents(selectedJobEventsId);
       }
-    }, 3000);
+    }, 1500);
 
     return () => clearInterval(timer);
-  }, [jobs, loadEvents, loadJobs, selectedJobEventsId]);
+  }, [activeJobId, jobs, loadEvents, loadJobDetail, loadJobs, selectedJobEventsId]);
 
   useEffect(() => {
     for (const job of jobs) {
@@ -990,16 +1089,23 @@ export function StudioWizard({
                   ...prev,
                   [job.id]: { label: msg, pct: pct ?? 50 },
                 }));
+                appendClientProgressLog(
+                  "render",
+                  pct !== undefined ? `${msg} (${Math.round(pct)}%)` : msg,
+                  "info",
+                );
               },
             });
           } catch (err) {
+            const errMsg = err instanceof Error ? err.message : "Render fallback triggered";
             setRenderStatusByJob((prev) => ({
               ...prev,
               [job.id]: {
-                label: err instanceof Error ? err.message : "Render fallback triggered",
+                label: errMsg,
                 pct: 90,
               },
             }));
+            appendClientProgressLog("render", errMsg, "warn");
           } finally {
             await loadJobs();
             await loadEvents(job.id);
@@ -1007,7 +1113,7 @@ export function StudioWizard({
         })();
       }
     }
-  }, [jobs, loadEvents, loadJobs, openReviewModal]);
+  }, [appendClientProgressLog, jobs, loadEvents, loadJobs, openReviewModal]);
 
   const reviewProsody = useMemo(() => {
     const jobLook =
@@ -1758,13 +1864,11 @@ export function StudioWizard({
     }
   }
 
-  async function handleQuickLaunchExternalDownloader() {
-    const raw = linkUrl.trim();
-    if (!raw) return;
+  async function copyTextToClipboard(text: string): Promise<boolean> {
     let copied = false;
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(raw);
+        await navigator.clipboard.writeText(text);
         copied = true;
       }
     } catch {
@@ -1773,7 +1877,7 @@ export function StudioWizard({
     if (!copied && typeof document !== "undefined") {
       try {
         const ta = document.createElement("textarea");
-        ta.value = raw;
+        ta.value = text;
         ta.setAttribute("readonly", "");
         ta.style.position = "fixed";
         ta.style.opacity = "0";
@@ -1785,6 +1889,27 @@ export function StudioWizard({
         copied = false;
       }
     }
+    return copied;
+  }
+
+  async function handleCopyYtDlpCommand() {
+    const cmd = buildLocalYtDlpCommand(linkUrl);
+    const copied = await copyTextToClipboard(cmd);
+    if (copied) {
+      setYtDlpCopied(true);
+      if (ytDlpTimerRef.current) {
+        clearTimeout(ytDlpTimerRef.current);
+      }
+      ytDlpTimerRef.current = setTimeout(() => {
+        setYtDlpCopied(false);
+      }, 5000);
+    }
+  }
+
+  async function handleQuickLaunchExternalDownloader() {
+    const raw = linkUrl.trim();
+    if (!raw) return;
+    const copied = await copyTextToClipboard(raw);
     if (copied) {
       setExtLinkCopied(true);
       if (extLinkTimerRef.current) {
@@ -2156,6 +2281,17 @@ export function StudioWizard({
     setErrorText(null);
     setInfoText(null);
     setSubmitting(true);
+    activeStartMsRef.current = Date.now();
+    setActiveElapsedSec(0);
+    setClientProgressLogs([
+      {
+        id: `init-${Date.now()}`,
+        at: new Date().toISOString(),
+        stage: "upload",
+        level: "info",
+        message: "Submitting media job to pipeline…",
+      },
+    ]);
     const resolvedVoice =
       mode === "DUBBING"
         ? look.dubbingVoices.maleVoiceId
@@ -2234,6 +2370,7 @@ export function StudioWizard({
     lastPrepKeyRef.current = null;
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
+    appendClientProgressLog("probe", `Job ${res.data.job.id} queued — polling live telemetry…`, "ok");
     await loadJobs();
     await loadEvents(res.data.job.id);
     window.dispatchEvent(new Event("alice-auth-change"));
@@ -2245,6 +2382,17 @@ export function StudioWizard({
       return;
     }
     if (file) {
+      activeStartMsRef.current = Date.now();
+      setActiveElapsedSec(0);
+      setClientProgressLogs([
+        {
+          id: `upl-${Date.now()}`,
+          at: new Date().toISOString(),
+          stage: "upload",
+          level: "info",
+          message: `Uploading ${file.name}…`,
+        },
+      ]);
       const done = await startStep1FileUpload(
         file,
         probedDuration,
@@ -2282,6 +2430,17 @@ export function StudioWizard({
     setErrorText(null);
     setInfoText(null);
     setSubmitting(true);
+    activeStartMsRef.current = Date.now();
+    setActiveElapsedSec(0);
+    setClientProgressLogs([
+      {
+        id: `link-${Date.now()}`,
+        at: new Date().toISOString(),
+        stage: "upload",
+        level: "info",
+        message: "Starting link pipeline…",
+      },
+    ]);
     const resolvedVoice =
       mode === "DUBBING"
         ? look.dubbingVoices.maleVoiceId
@@ -2460,6 +2619,17 @@ export function StudioWizard({
     if (busyJobIds[id]) return;
     setBusyJobIds((prev) => ({ ...prev, [id]: true }));
     setErrorText(null);
+    activeStartMsRef.current = Date.now();
+    setActiveElapsedSec(0);
+    setClientProgressLogs([
+      {
+        id: `retry-${Date.now()}`,
+        at: new Date().toISOString(),
+        stage: "probe",
+        level: "info",
+        message: `Retrying job ${id}…`,
+      },
+    ]);
     try {
       const res = await apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
         method: "POST",
@@ -2469,6 +2639,7 @@ export function StudioWizard({
       } else {
         setJobs((prev) => prev.map((item) => (item.id === id ? res.data.job : item)));
         renderingJobsRef.current.delete(id);
+        setActiveJobId(id);
         setSelectedJobEventsId(id);
         await loadEvents(id);
       }
@@ -2484,6 +2655,17 @@ export function StudioWizard({
     setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
     setErrorText(null);
     setInfoText(null);
+    activeStartMsRef.current = Date.now();
+    setActiveElapsedSec(0);
+    setClientProgressLogs([
+      {
+        id: `resume-${Date.now()}`,
+        at: new Date().toISOString(),
+        stage: job.stage ?? "probe",
+        level: "info",
+        message: `Resuming job ${job.id} from saved checkpoint…`,
+      },
+    ]);
     try {
       const payload =
         job.mode === "MANUAL" ? { localByokKeys: readLocalByokKeys() } : {};
@@ -2500,6 +2682,7 @@ export function StudioWizard({
       } else {
         setJobs((prev) => prev.map((item) => (item.id === job.id ? res.data.job : item)));
         renderingJobsRef.current.delete(job.id);
+        setActiveJobId(job.id);
         setSelectedJobEventsId(job.id);
         if (res.data.resumedFromStage) {
           setInfoText(
@@ -2605,6 +2788,37 @@ export function StudioWizard({
   const activeJob = useMemo(
     () => (activeJobId ? jobs.find((j) => j.id === activeJobId) ?? null : null),
     [jobs, activeJobId],
+  );
+
+  const trackedProgressJob = useMemo(
+    () => activeJob ?? jobs.find((j) => ACTIVE_POLL_STATUSES.has(j.status)) ?? null,
+    [activeJob, jobs],
+  );
+
+  const mergedPanelLogs = useMemo<PipelineLogLine[]>(() => {
+    const serverEvents = trackedProgressJob
+      ? (eventsByJob[trackedProgressJob.id] ?? []).map((ev): PipelineLogLine => ({
+          id: ev.id,
+          at: ev.at,
+          stage: ev.stage ?? ev.status ?? "job",
+          level:
+            ev.level === "error"
+              ? "error"
+              : ev.level === "warn"
+                ? "warn"
+                : ev.level === "ok"
+                  ? "ok"
+                  : "info",
+          message: ev.message ?? ev.status ?? "Processing…",
+        }))
+      : [];
+    const combined = [...serverEvents, ...clientProgressLogs];
+    combined.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+    return combined.slice(-120);
+  }, [clientProgressLogs, eventsByJob, trackedProgressJob]);
+
+  const showPipelineProgressPanel = Boolean(
+    submitting || uploading || extracting || trackedProgressJob,
   );
 
   const persistentPreviewUrl = useMemo(() => {
@@ -3317,7 +3531,7 @@ export function StudioWizard({
                   ) : null}
                 </div>
 
-                {/* Mobile / Browser Quick-Download Helper (External Downloader Quick-Launch Bar) */}
+                {/* Local / External Download Options (1-click yt-dlp CLI + SnapTik) */}
                 <div
                   data-testid="external-downloader-bar"
                   className="studio-subcard space-y-3 border-emerald-500/25 bg-emerald-500/[0.04] p-3.5 text-xs"
@@ -3331,23 +3545,22 @@ export function StudioWizard({
                   </div>
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <a
-                      href="https://cobalt.tools/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => void handleQuickLaunchExternalDownloader()}
-                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-left transition hover:border-emerald-400/45 hover:bg-emerald-500/10"
+                    <button
+                      type="button"
+                      data-testid="copy-ytdlp-cmd-btn"
+                      onClick={() => void handleCopyYtDlpCommand()}
+                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-left transition hover:border-emerald-400/60 hover:bg-emerald-500/20"
                     >
                       <span className="min-w-0">
                         <span className="block truncate font-semibold text-white">
-                          {t["studio.extDownloaderCobalt"]}
+                          {t["studio.extDownloaderYtDlp"]}
                         </span>
-                        <span className="block truncate text-[11px] text-white/55">
-                          {t["studio.extDownloaderCobaltHint"]}
+                        <span className="block truncate text-[11px] text-emerald-200/75">
+                          {t["studio.extDownloaderYtDlpHint"]}
                         </span>
                       </span>
-                      <IconExternalLink className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                    </a>
+                      <IconDownload className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    </button>
 
                     <a
                       href="https://snaptik.app/"
@@ -3367,6 +3580,25 @@ export function StudioWizard({
                       <IconExternalLink className="h-3.5 w-3.5 shrink-0 text-sky-300" />
                     </a>
                   </div>
+
+                  <div className="rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 font-mono text-[11px] text-emerald-200/90 break-all">
+                    {buildLocalYtDlpCommand(linkUrl)}
+                  </div>
+
+                  <p className="text-[11px] text-sky-200/85">
+                    {t["studio.extDownloaderLocalNote"]}
+                  </p>
+
+                  {ytDlpCopied ? (
+                    <p
+                      data-testid="ytdlp-command-copied"
+                      role="status"
+                      className="flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200"
+                    >
+                      <IconCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span>{t["studio.extDownloaderYtDlpCopied"]}</span>
+                    </p>
+                  ) : null}
 
                   {extLinkCopied ? (
                     <p
@@ -4591,7 +4823,7 @@ export function StudioWizard({
                   className="studio-btn-primary"
                 >
                   <IconSparkles className="h-4 w-4" />
-                  {submitting ? t["common.loading"] : t["studio.startProcessing"]}
+                  {submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}
                 </button>
               ) : sourceTab === "file" ? (
                 <>
@@ -4602,7 +4834,7 @@ export function StudioWizard({
                     className="studio-btn-primary"
                   >
                     <IconSparkles className="h-4 w-4" />
-                    {uploading || submitting ? t["common.loading"] : t["studio.startProcessing"]}
+                    {uploading || submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}
                   </button>
                   {uploading ? (
                     <button
@@ -4627,10 +4859,55 @@ export function StudioWizard({
                   className="studio-btn-primary"
                 >
                   <IconSparkles className="h-4 w-4" />
-                  {submitting ? t["common.loading"] : t["studio.submitLink"]}
+                  {submitting ? t["studio.startingPipeline"] : t["studio.submitLink"]}
                 </button>
               )}
             </div>
+
+            {showPipelineProgressPanel ? (
+              <PipelineProgressPanel
+                locale={locale}
+                jobTitle={
+                  trackedProgressJob?.sourceName ??
+                  preparedSource?.title ??
+                  file?.name ??
+                  (linkUrl.trim() || null)
+                }
+                status={trackedProgressJob?.status}
+                stage={trackedProgressJob?.stage}
+                progress={trackedProgressJob?.progress}
+                sourceSeconds={
+                  trackedProgressJob?.sourceSeconds ??
+                  preparedSource?.durationSeconds ??
+                  probedDuration
+                }
+                uploadPercent={progress?.percent}
+                browserRenderLabel={
+                  trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
+                }
+                browserRenderPct={
+                  trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
+                }
+                submitting={submitting}
+                uploading={uploading}
+                extracting={extracting}
+                isStalled={trackedProgressJob?.isStalled}
+                elapsedSec={activeElapsedSec}
+                logs={mergedPanelLogs}
+                errorDiagnostic={
+                  trackedProgressJob?.errorCode
+                    ? formatApiError(
+                        trackedProgressJob.errorCode,
+                        trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
+                      )
+                    : errorText
+                }
+                onDismiss={() => {
+                  setActiveJobId(null);
+                  setClientProgressLogs([]);
+                }}
+              />
+            ) : null}
 
             {/* Collapsed-by-default Advanced / Render & Burmese Lexicon drawer */}
             <div className="studio-subcard overflow-hidden border-white/10">
@@ -5232,6 +5509,52 @@ export function StudioWizard({
         </section>
       ) : null}
 
+      {/* Live Pipeline Progress (visible even when browsing Steps 1/2) */}
+      {step !== 3 && showPipelineProgressPanel ? (
+        <PipelineProgressPanel
+          locale={locale}
+          jobTitle={
+            trackedProgressJob?.sourceName ??
+            preparedSource?.title ??
+            file?.name ??
+            (linkUrl.trim() || null)
+          }
+          status={trackedProgressJob?.status}
+          stage={trackedProgressJob?.stage}
+          progress={trackedProgressJob?.progress}
+          sourceSeconds={
+            trackedProgressJob?.sourceSeconds ??
+            preparedSource?.durationSeconds ??
+            probedDuration
+          }
+          uploadPercent={progress?.percent}
+          browserRenderLabel={
+            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
+          }
+          browserRenderPct={
+            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
+          }
+          submitting={submitting}
+          uploading={uploading}
+          extracting={extracting}
+          isStalled={trackedProgressJob?.isStalled}
+          elapsedSec={activeElapsedSec}
+          logs={mergedPanelLogs}
+          errorDiagnostic={
+            trackedProgressJob?.errorCode
+              ? formatApiError(
+                  trackedProgressJob.errorCode,
+                  trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
+                )
+              : errorText
+          }
+          onDismiss={() => {
+            setActiveJobId(null);
+            setClientProgressLogs([]);
+          }}
+        />
+      ) : null}
+
       {/* Recent Jobs */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5545,7 +5868,7 @@ export function StudioWizard({
                   {selectedJobEventsId === job.id ? (
                     <div className="studio-subcard space-y-1 p-3 text-xs text-white/60">
                       {events.length === 0 ? (
-                        <span>{t["common.loading"]}</span>
+                        <span>{t["studio.progressLogsEmpty"]}</span>
                       ) : (
                         events.map((ev) => (
                           <div key={ev.id} className="flex gap-2">

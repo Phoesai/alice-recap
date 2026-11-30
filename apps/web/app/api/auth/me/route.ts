@@ -13,7 +13,10 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
-    const [ctx, flags] = await Promise.all([getAuthContext(request), getSystemFlags()]);
+    const [ctx, flags] = await Promise.all([
+      getAuthContext(request, { allowOfflineDevFallback: true }),
+      getSystemFlags(),
+    ]);
     const existingCsrf = readCookie(request, CSRF_COOKIE);
     const middlewareCsrf = request.headers.get("x-alice-csrf") ?? undefined;
     const csrf =

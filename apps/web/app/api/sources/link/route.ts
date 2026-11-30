@@ -14,7 +14,7 @@ import {
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
 } from "@alice/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
 
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     await requireNotMaintenance();
 
     const parsed = linkRequestSchema.safeParse(await request.json().catch(() => null));

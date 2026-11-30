@@ -199,7 +199,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlByok).toContain("/wallet");
   });
 
-  it("renders the Mobile / Browser Quick-Download Helper inside Step 1 Video link tab with Cobalt/SnapTik links and EN/MY parity", () => {
+  it("renders the Local / External Download Options card inside Step 1 Video link tab with 1-click yt-dlp copy, SnapTik link, and EN/MY parity (no Cobalt)", () => {
     // Hidden in default Step 1 Upload file tab
     const htmlFileTab = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en" }));
     expect(htmlFileTab).not.toContain('data-testid="external-downloader-bar"');
@@ -209,13 +209,17 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
       React.createElement(StudioWizard, { locale: "en", initialSourceTab: "link" }),
     );
     expect(htmlLinkEn).toContain('data-testid="external-downloader-bar"');
-    expect(htmlLinkEn).toContain("Mobile / Browser Quick-Download Helper");
-    expect(htmlLinkEn).toContain('href="https://cobalt.tools/"');
+    expect(htmlLinkEn).toContain("Local / External Download Options");
+    expect(htmlLinkEn).toContain('data-testid="copy-ytdlp-cmd-btn"');
+    expect(htmlLinkEn).toContain("Copy yt-dlp Command");
+    expect(htmlLinkEn).toContain("yt-dlp -f");
     expect(htmlLinkEn).toContain('href="https://snaptik.app/"');
     expect(htmlLinkEn).toContain('target="_blank"');
     expect(htmlLinkEn).toContain('rel="noopener noreferrer"');
-    expect(htmlLinkEn).toContain("Open Cobalt");
     expect(htmlLinkEn).toContain("Open SnapTik");
+    expect(htmlLinkEn).toContain("localhost:3000");
+    expect(htmlLinkEn).not.toContain("cobalt.tools");
+    expect(htmlLinkEn).not.toContain("Open Cobalt");
 
     // Verify exact panel ordering: link-logs-box -> external-downloader-bar -> Cloud Mode notice
     const logsIdx = htmlLinkEn.indexOf('data-testid="link-logs-box"');
@@ -233,10 +237,10 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     const enDict = dictionary("en");
     expect(htmlLinkMy).toContain('data-testid="external-downloader-bar"');
     expect(htmlLinkMy).toContain(myDict["studio.extDownloaderTitle"]);
-    expect(htmlLinkMy).toContain(myDict["studio.extDownloaderCobalt"]);
+    expect(htmlLinkMy).toContain(myDict["studio.extDownloaderYtDlp"]);
     expect(htmlLinkMy).toContain(myDict["studio.extDownloaderSnapTik"]);
-    expect(htmlLinkMy).toContain('href="https://cobalt.tools/"');
     expect(htmlLinkMy).toContain('href="https://snaptik.app/"');
+    expect(htmlLinkMy).not.toContain("cobalt.tools");
 
     // Bilingual EN/MY keys & expected confirmation copy
     expect(enDict["studio.extDownloaderCopied"]).toBe(
@@ -244,5 +248,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     );
     expect(myDict["studio.extDownloaderCopied"]).toBeTruthy();
     expect(myDict["studio.extDownloaderCopied"]).not.toBe(enDict["studio.extDownloaderCopied"]);
+    expect(enDict["studio.extDownloaderYtDlpCopied"]).toBeTruthy();
+    expect(myDict["studio.extDownloaderYtDlpCopied"]).toBeTruthy();
   });
 });

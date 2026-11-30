@@ -19,10 +19,15 @@ import {
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
 } from "@alice/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import {
+  isPrismaConnectivityError,
+  requireAuth,
+  requireLocalSoloOrAuth,
+  requireNotMaintenance,
+} from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
-import { env } from "@/lib/env";
+import { env, isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 import { ACTIVE_JOB_STATUSES, maxUploadBytes, toPublicJob, utcDayStart } from "@/lib/jobs";
 import {
@@ -71,7 +76,7 @@ const createJobSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const sp = request.nextUrl.searchParams;
     const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
     const limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
@@ -120,6 +125,15 @@ export async function GET(request: NextRequest) {
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
+    if (
+      (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
+      isPrismaConnectivityError(err)
+    ) {
+      return NextResponse.json(
+        { items: [], total: 0, offlineDbFallback: true },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     return jsonError(err);
   }
 }

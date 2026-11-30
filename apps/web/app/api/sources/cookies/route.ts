@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import { MEDIA_COOKIE_PLATFORMS, type MediaCookiePlatform } from "@alice/core/upload";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import {
@@ -31,7 +31,7 @@ const cookieJsonSchema = z
 
 export async function GET(request: NextRequest) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     const status = await hasUserSourceCookies(ctx.user.id);
     return NextResponse.json(status, {
       status: 200,
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
     await requireNotMaintenance();
 
     const contentType = request.headers.get("content-type") ?? "";
@@ -110,7 +110,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireLocalSoloOrAuth(request);
 
     const queryPlatform = request.nextUrl.searchParams.get("platform");
     let rawPlatform: string | null = queryPlatform;
