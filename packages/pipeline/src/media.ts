@@ -10,6 +10,7 @@ import path from "node:path";
 import tls from "node:tls";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
+import { buildNarrationMasteringFilter } from "@alice/core/render";
 import {
   canonicalizeMediaUrl,
   detectCookiePlatformForUrl,
@@ -93,10 +94,18 @@ export interface MediaTools {
       estimatedSec: number;
     }>;
     totalDurationSec?: number;
+    mode?: "dubbing" | "narration";
     outWavAbsPath: string;
     aiMock: boolean;
     signal?: AbortSignal;
   }): Promise<{ placedCues: AlignedDubbingCuePlan[]; totalSeconds: number }>;
+  masterNarrationAudio?(opts: {
+    audio: Buffer;
+    outWavAbsPath: string;
+    estimatedSec?: number;
+    aiMock: boolean;
+    signal?: AbortSignal;
+  }): Promise<{ totalSeconds: number }>;
 }
 
 export type AlignedDubbingCuePlan = {
@@ -165,6 +174,64 @@ export function computeDubbingCueAlignment(
       atempo,
       playDurationSec,
       trimmed,
+    });
+  }
+
+  const maxCueEnd = placedCues.length > 0 ? placedCues[placedCues.length - 1]!.placedEnd : 0;
+  const totalSeconds = Number(
+    Math.max(maxCueEnd, typeof totalDurationSec === "number" ? totalDurationSec : 0).toFixed(2),
+  );
+  return { placedCues, totalSeconds };
+}
+
+/**
+ * Sequential non-overlapping alignment for AI storytelling narration:
+ * never allows two cues to overlap AND never cuts off the end of a spoken sentence,
+ * pushing subsequent cues forward cleanly with an 80 ms breathing pause.
+ */
+export function computeSequentialNarrationAlignment(
+  cues: ReadonlyArray<{
+    index?: number;
+    start: number;
+    end: number;
+    rawDurationSec: number;
+  }>,
+  totalDurationSec?: number,
+): { placedCues: AlignedDubbingCuePlan[]; totalSeconds: number } {
+  const indexed = cues
+    .map((c, pos) => ({
+      index: typeof c.index === "number" ? c.index : pos,
+      start: Math.max(0, c.start),
+      end: Math.max(Math.max(0, c.start) + 0.5, c.end),
+      rawDurationSec: Math.max(0.25, c.rawDurationSec),
+    }))
+    .sort((a, b) => a.start - b.start || a.index - b.index);
+
+  const placedCues: AlignedDubbingCuePlan[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i < indexed.length; i += 1) {
+    const cue = indexed[i]!;
+    const placedStart = Number(Math.max(cursor, cue.start).toFixed(3));
+    const cueWindow = Math.max(0.6, cue.end - placedStart);
+    const needsGentleTempo = cue.rawDurationSec > cueWindow + 0.15;
+    const atempo = needsGentleTempo
+      ? Number(Math.min(1.18, Math.max(1.0, cue.rawDurationSec / cueWindow)).toFixed(3))
+      : 1;
+    const playDurationSec = Number((cue.rawDurationSec / atempo).toFixed(3));
+    const placedEnd = Number((placedStart + playDurationSec).toFixed(3));
+    cursor = Number((placedEnd + 0.08).toFixed(3));
+
+    placedCues.push({
+      index: cue.index,
+      start: Number(cue.start.toFixed(3)),
+      end: Number(cue.end.toFixed(3)),
+      rawDurationSec: Number(cue.rawDurationSec.toFixed(3)),
+      placedStart,
+      placedEnd,
+      atempo,
+      playDurationSec,
+      trimmed: false,
     });
   }
 
@@ -3238,7 +3305,7 @@ export const defaultMediaTools: MediaTools = {
         concatRefs.push(`[a${i}]`);
       }
 
-      const filterComplex = `${filterParts.join(";")};${concatRefs.join("")}concat=n=${filePaths.length}:v=0:a=1[ao]`;
+      const filterComplex = `${filterParts.join(";")};${concatRefs.join("")}concat=n=${filePaths.length}:v=0:a=1[ao_cat];[ao_cat]${buildNarrationMasteringFilter()}[ao]`;
       await execFileAsync(
         "ffmpeg",
         [
@@ -3267,7 +3334,7 @@ export const defaultMediaTools: MediaTools = {
     }
   },
 
-  async alignDubbingAudioClips({ cues, totalDurationSec, outWavAbsPath, aiMock, signal }) {
+  async alignDubbingAudioClips({ cues, totalDurationSec, mode = "dubbing", outWavAbsPath, aiMock, signal }) {
     await fs.mkdir(path.dirname(outWavAbsPath), { recursive: true });
     if (cues.length === 0) {
       await fs.writeFile(outWavAbsPath, buildSilentWavStub(totalDurationSec ?? 5));
@@ -3275,7 +3342,9 @@ export const defaultMediaTools: MediaTools = {
     }
 
     if (aiMock) {
-      const plan = computeDubbingCueAlignment(
+      const aligner =
+        mode === "narration" ? computeSequentialNarrationAlignment : computeDubbingCueAlignment;
+      const plan = aligner(
         cues.map((c) => ({
           index: c.index,
           start: c.start,
@@ -3309,7 +3378,9 @@ export const defaultMediaTools: MediaTools = {
         });
       }
 
-      const plan = computeDubbingCueAlignment(probed, totalDurationSec);
+      const aligner =
+        mode === "narration" ? computeSequentialNarrationAlignment : computeDubbingCueAlignment;
+      const plan = aligner(probed, totalDurationSec);
       const inputs: string[] = ["-y"];
       const filterParts: string[] = [];
       const concatRefs: string[] = [];
@@ -3357,7 +3428,7 @@ export const defaultMediaTools: MediaTools = {
         concatRefs.push(`[${tailLabel}]`);
       }
 
-      const filterComplex = `${filterParts.join(";")};${concatRefs.join("")}concat=n=${concatRefs.length}:v=0:a=1[ao]`;
+      const filterComplex = `${filterParts.join(";")};${concatRefs.join("")}concat=n=${concatRefs.length}:v=0:a=1[ao_cat];[ao_cat]${buildNarrationMasteringFilter()}[ao]`;
       await execFileAsync(
         "ffmpeg",
         [
@@ -3378,6 +3449,48 @@ export const defaultMediaTools: MediaTools = {
       );
 
       return plan;
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  async masterNarrationAudio({ audio, outWavAbsPath, estimatedSec = 5, aiMock, signal }) {
+    await fs.mkdir(path.dirname(outWavAbsPath), { recursive: true });
+    if (aiMock) {
+      await fs.writeFile(outWavAbsPath, audio);
+      return { totalSeconds: estimatedSec };
+    }
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-nar-master-"));
+    try {
+      const inPath = path.join(tmpDir, "raw_tts.bin");
+      await fs.writeFile(inPath, audio);
+      try {
+        await execFileAsync(
+          "ffmpeg",
+          [
+            "-y",
+            "-i",
+            inPath,
+            "-af",
+            buildNarrationMasteringFilter(),
+            "-c:a",
+            "pcm_s16le",
+            "-ar",
+            "44100",
+            "-ac",
+            "1",
+            outWavAbsPath,
+          ],
+          { timeout: 120_000, signal },
+        );
+        const dur = await probeMediaDurationSeconds(outWavAbsPath, estimatedSec, signal);
+        return { totalSeconds: dur };
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        await fs.writeFile(outWavAbsPath, audio);
+        return { totalSeconds: estimatedSec };
+      }
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }

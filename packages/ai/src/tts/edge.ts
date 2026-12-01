@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
-import { resolveVoiceConfig } from "@alice/core/render";
+import { resolveVoiceConfig, shapeTtsTextForProsody } from "@alice/core/render";
 import type { TtsAdapter } from "../types";
 
 const execFileAsync = promisify(execFile);
@@ -20,6 +20,7 @@ export function buildEdgeTtsArgs(params: {
   lang: "my" | "en";
   rateStr: string;
   pitchHz: number;
+  shapedText: string;
   args: string[];
 } {
   const voice = resolveVoiceConfig(params.voiceId);
@@ -35,13 +36,14 @@ export function buildEdgeTtsArgs(params: {
   // Edge TTS Burmese voices (my-MM-ThihaNeural / my-MM-NilarNeural) reject non-zero pitch shifts
   const pitchHz = isBurmeseVoice ? 0 : requestedPitch;
   const pitchStr = `${pitchHz >= 0 ? "+" : ""}${pitchHz}Hz`;
+  const shapedText = shapeTtsTextForProsody(params.text, voice.lang);
   const args = [
     "--voice",
     voice.edgeVoice,
     `--rate=${rateStr}`,
     `--pitch=${pitchStr}`,
     "--text",
-    params.text.trim(),
+    shapedText || params.text.trim(),
     "--write-media",
     params.outPath,
   ];
@@ -50,6 +52,7 @@ export function buildEdgeTtsArgs(params: {
     lang: voice.lang,
     rateStr,
     pitchHz,
+    shapedText,
     args,
   };
 }
@@ -81,7 +84,7 @@ export function createEdgeTtsAdapter(opts?: {
         if (opts?.execImpl) {
           await opts.execImpl(
             built.edgeVoice,
-            text,
+            built.shapedText || text,
             tmpFile,
             input.rate,
             built.pitchHz,

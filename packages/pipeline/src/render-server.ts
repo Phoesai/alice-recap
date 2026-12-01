@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
-import { normalizeBgmPreset, type Look } from "@alice/core/look";
+import { normalizeBgmPreset, resolveLookSplitSeconds, type Look } from "@alice/core/look";
 import type { RecapKeepRange, RecapSplitPart, TranscriptSegment } from "@alice/core/pipeline";
 import {
   buildBgmLavfiSpec,
@@ -362,6 +362,7 @@ export async function cutAndConcatClips(params: {
         skipSpeedScale: true,
         bgmInputSpec: params.bgmInputSpec,
         enableKeyframeSplit: true,
+        splitSegmentSeconds: resolveLookSplitSeconds(params.look),
         targetDurationSec: params.computedClipDuration,
       }),
       forceLowMem,
@@ -626,6 +627,7 @@ export async function renderServerVideo(opts: {
       } else {
         args.push("-an");
       }
+      const splitSec = resolveLookSplitSeconds(pass.look);
       args.push(
         "-threads",
         isLowMem || pass.forceLowMem ? "1" : "2",
@@ -635,8 +637,7 @@ export async function renderServerVideo(opts: {
         pass.preset,
         "-crf",
         resolveEncodeCrf(pass.look.quality, isLowMem || pass.forceLowMem),
-        "-force_key_frames",
-        "expr:gte(t,n_forced*60)",
+        ...(splitSec > 0 ? ["-force_key_frames", `expr:gte(t,n_forced*${splitSec})`] : []),
         "-c:a",
         "aac",
         "-b:a",
@@ -865,8 +866,9 @@ export async function verifyBrowserRenderedMp4(opts: {
 }
 
 /**
- * Splits a finished recap MP4 into 1-minute TikTok/Reels parts (`part_001.mp4`, `part_002.mp4`, ...)
- * via `ffmpeg -f segment -segment_time 60 -c copy` whenever duration exceeds `segmentSeconds`.
+ * Splits a finished recap MP4 into optional multi-minute parts (`part_001.mp4`, `part_002.mp4`, ...)
+ * via `ffmpeg -f segment -segment_time <N> -c copy` whenever `segmentSeconds > 0` and
+ * duration exceeds `segmentSeconds`. Defaults to disabled (`0` -> `[]`).
  */
 export async function splitVideoIntoParts(opts: {
   inputAbsPath: string;
@@ -878,12 +880,17 @@ export async function splitVideoIntoParts(opts: {
   signal?: AbortSignal;
   execFn?: ExecFfmpegFn;
 }): Promise<RecapSplitPart[]> {
-  const segSec = Math.max(10, Math.round(opts.segmentSeconds ?? 60));
+  const rawSeg = opts.segmentSeconds ?? 0;
   const execFn = opts.execFn ?? defaultExec;
 
   // Remove stale split parts from any previous render
   await fs.rm(opts.outDirAbsPath, { recursive: true, force: true }).catch(() => {});
 
+  if (!Number.isFinite(rawSeg) || rawSeg <= 0) {
+    return [];
+  }
+
+  const segSec = Math.max(10, Math.round(rawSeg));
   if (!Number.isFinite(opts.durationSeconds) || opts.durationSeconds <= segSec) {
     return [];
   }

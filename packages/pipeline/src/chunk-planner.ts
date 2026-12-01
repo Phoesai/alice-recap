@@ -1,3 +1,10 @@
+import {
+  DEFAULT_SPLIT_SECONDS_3MIN,
+  resolveLookSplitSeconds,
+  type Look,
+  type SplitMode,
+} from "@alice/core/look";
+
 /**
  * chunk-planner.ts — dependency-free long-video chunk planner.
  *
@@ -313,3 +320,26 @@ export function planSmartVideoChunks(params: PlanSmartVideoChunksParams): VideoC
 
   return chunks;
 }
+
+export const DEFAULT_EXPORT_SPLIT_MODE: SplitMode = "none";
+export const EXPORT_PART_SECONDS_3MIN = DEFAULT_SPLIT_SECONDS_3MIN;
+
+export function resolveExportSplitSeconds(
+  look?: Partial<Pick<Look, "splitMode" | "chunkSeconds">> | null,
+): number {
+  return resolveLookSplitSeconds(look);
+}
+
+export function formatSplitPartDurationLabel(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0s";
+  const rounded = Math.round(seconds);
+  if (rounded >= 120) {
+    const mins = Math.floor(rounded / 60);
+    const rem = rounded % 60;
+    if (rem <= 5) return `${mins}m`;
+    if (rem >= 55) return `${mins + 1}m`;
+    return `${mins}m ${rem}s`;
+  }
+  return `${rounded}s`;
+}
+

@@ -27,12 +27,15 @@ export const RECAP_LAYOUTS = ["standard", "fb_poster_bg"] as const;
 export const FRAME_BGS = ["crop", "blur_fill"] as const;
 export const FB_BG_MODES = ["auto_blur", "poster_image", "ai_cover"] as const;
 export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
+export const SPLIT_MODES = ["none", "3min"] as const;
+export const DEFAULT_SPLIT_SECONDS_3MIN = 180;
 
 export type TargetLength = (typeof TARGET_LENGTHS)[number];
 export type VoiceGenre = (typeof VOICE_GENRES)[number];
 export type SubtitleLanguage = (typeof SUBTITLE_LANGUAGES)[number];
 export type GenreBgmPreset = (typeof GENRE_BGM_PRESETS)[number];
 export type DurationFitMode = (typeof DURATION_FIT_MODES)[number];
+export type SplitMode = (typeof SPLIT_MODES)[number];
 
 export function normalizeBgmPreset(preset?: string | null): GenreBgmPreset {
   switch (preset) {
@@ -57,7 +60,7 @@ export const captionStyleSchema = z.object({
   size: z.number().min(50).max(200).default(100),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FFFFFF"),
   strokeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#000000"),
-  strokeWidth: z.number().min(0).max(10).default(3),
+  strokeWidth: z.number().min(0).max(10).default(4),
   position: z.enum(CAPTION_POSITIONS).default("bottom"),
   verticalPct: z.number().min(5).max(94).nullable().default(null),
   maxLines: z.number().int().min(1).max(3).default(2),
@@ -125,6 +128,8 @@ export const lookSchema = z.object({
   outroText: z.string().max(120).default(""),
   originalAudio: z.enum(ORIGINAL_AUDIO).default("duck"),
   dubbingVoices: dubbingVoicesSchema.default({}),
+  splitMode: z.enum(SPLIT_MODES).default("none"),
+  chunkSeconds: z.number().int().min(0).max(3600).default(0),
   quality: z.enum(QUALITIES).default("720p"),
   watermark: z.boolean().default(true),
 });
@@ -133,3 +138,39 @@ export type Look = z.infer<typeof lookSchema>;
 export type FbPosterConfig = z.infer<typeof fbPosterSchema>;
 
 export const DEFAULT_LOOK: Look = lookSchema.parse({});
+
+export function resolveLookSplitSeconds(
+  look?: Partial<Pick<Look, "splitMode" | "chunkSeconds">> | null,
+): number {
+  if (!look) return 0;
+  if (look.splitMode === "3min") {
+    return typeof look.chunkSeconds === "number" && look.chunkSeconds > 0
+      ? Math.max(10, Math.round(look.chunkSeconds))
+      : DEFAULT_SPLIT_SECONDS_3MIN;
+  }
+  if (look.splitMode === "none") {
+    return 0;
+  }
+  if (typeof look.chunkSeconds === "number" && look.chunkSeconds > 0) {
+    return Math.max(10, Math.round(look.chunkSeconds));
+  }
+  return 0;
+}
+
+export function defaultBlurSourceSubsForMode(mode?: string | null): boolean {
+  return mode === "AI" || mode === "PRO" || mode === "DUBBING";
+}
+
+export function applyModeLookDefaults(
+  mode: string | null | undefined,
+  look: Look,
+  explicitBlurSourceSubsProvided?: boolean,
+): Look {
+  if (!explicitBlurSourceSubsProvided && defaultBlurSourceSubsForMode(mode)) {
+    return {
+      ...look,
+      blurSourceSubs: true,
+    };
+  }
+  return look;
+}

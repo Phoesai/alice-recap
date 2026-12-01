@@ -28,7 +28,7 @@ export function buildTranslationSystemPrompt(
       : "Keep faithful literal meaning for accurate video subtitles.";
   const burmeseRules =
     to === "my"
-      ? "CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER transliterate or translate names into Burmese script. Use accurate standard Myanmar Unicode spelling, proper syllable joining, and natural spoken Burmese phrasing (no Zawgyi)."
+      ? "CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER transliterate or translate names into Burmese script. Use accurate standard Myanmar Unicode spelling, proper syllable joining, and expressive spoken Burmese phrasing with natural ။ / ၊ pauses (no Zawgyi)."
       : "Preserve all character names and proper nouns accurately.";
   const contextParts: string[] = [];
   if (movieContext) {

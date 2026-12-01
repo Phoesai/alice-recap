@@ -4,6 +4,7 @@ import { ApiError } from "@alice/core/errors";
 import {
   resolveVoiceConfig,
   resolveVoiceProsody,
+  shapeTtsTextForProsody,
   VOICE_GENRE_PROFILES,
 } from "@alice/core/render";
 import { createAiRegistry, type UserVoiceProfileRef } from "@alice/ai";
@@ -61,7 +62,7 @@ export async function POST(request: NextRequest) {
     const ai = createAiRegistry({ aiMock: env().AI_MOCK });
 
     const tts = await ai.synthesizeTts({
-      text: sampleText,
+      text: shapeTtsTextForProsody(sampleText, body.lang ?? voice.lang) || sampleText,
       voiceId: matchedProfile ? matchedProfile.id : voice.id,
       userVoiceProfiles,
       lang: body.lang ?? voice.lang,

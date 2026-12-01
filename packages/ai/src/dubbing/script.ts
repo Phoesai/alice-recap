@@ -65,7 +65,7 @@ function buildDubbingSystemPrompt(targetLang: string, movieContext?: MovieContex
 
   const paceRule =
     targetLang === "my"
-      ? "Write concise, natural conversational Myanmar spoken dialogue (first-person voice acting, NOT third-person recap narration). Target ~10 Burmese characters per second of each cue's [start, end] duration so voice actors finish on time without overlapping. Keep all English/foreign character names in English spelling (never transliterate names into Burmese script)."
+      ? "Write concise, natural conversational Myanmar spoken dialogue (first-person voice acting, NOT third-person recap narration) with expressive punctuation (။ and ၊ pauses for natural breath cadence). Target ~10 Burmese characters per second of each cue's [start, end] duration so voice actors finish on time without overlapping. Keep all English/foreign character names in English spelling (never transliterate names into Burmese script)."
       : `Write concise, natural conversational dialogue in "${targetLang}" matching first-person acting tone (NOT third-person recap). Target ~2.3 words per second of each cue's [start, end] window so speech fits cleanly without overlapping.`;
 
   return [

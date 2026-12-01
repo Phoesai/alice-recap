@@ -1,4 +1,9 @@
-import type { Look, VoiceGenre } from "./look";
+import {
+  DEFAULT_SPLIT_SECONDS_3MIN,
+  resolveLookSplitSeconds,
+  type Look,
+  type VoiceGenre,
+} from "./look";
 import {
   getOrderedRecapClips,
   maxCharsPerLine,
@@ -161,6 +166,76 @@ export const SPEECH_SPEED_PRESETS = [
   { id: "fast", rate: 1.15, label: "Fast 1.15x" },
   { id: "turbo", rate: 1.25, label: "Turbo 1.25x" },
 ] as const;
+
+export const DEFAULT_SOURCE_DUCK_VOLUME = "0.06";
+export const SOURCE_VOCAL_SUPPRESS_FILTER =
+  "equalizer=f=1000:t=q:w=0.8:g=-12,equalizer=f=2400:t=q:w=1.0:g=-12";
+
+const BURMESE_CLAUSE_BREAK_RE =
+  /(?<=[^\s၊။])\s+(?=(?:ပြီးတော့|ဒါပေမယ့်|အဲဒီနောက်|ဘာဖြစ်လို့လဲဆိုတော့|နောက်ဆုံးတော့|ရုတ်တရက်|ဒါကြောင့်|တကယ်တော့))/g;
+
+/**
+ * Shapes narration text for natural spoken prosody and breathing pauses
+ * without mutating English character names or short phrases.
+ */
+export function shapeTtsTextForProsody(rawText: string, lang?: string | null): string {
+  const clean = rawText.replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const isBurmese = lang === "my" || /[\u1000-\u109F]/.test(clean);
+  if (!isBurmese) {
+    return clean.replace(/\s*([—–]|;{1}|(?:\.{3}|…))\s*/g, ", ").replace(/\s+/g, " ").trim();
+  }
+  if ([...clean].length < 12) {
+    return clean;
+  }
+
+  let shaped = clean
+    .replace(/\s*(?:\.{3}|…|[—–]|;)\s*/g, "၊ ")
+    .replace(/။(?=[^\s])/g, "။ ")
+    .replace(/၊(?=[^\s])/g, "၊ ");
+
+  // Insert gentle breathing pauses before storytelling transitions inside long Burmese clauses
+  const clauses = shaped.split(/([။၊])/);
+  shaped = clauses
+    .map((part) => {
+      if (part === "။" || part === "၊" || [...part].length < 70) return part;
+      const withTransitions = part.replace(BURMESE_CLAUSE_BREAK_RE, "၊ ");
+      if (withTransitions !== part) return withTransitions;
+      const chars = [...part];
+      const mid = Math.floor(chars.length / 2);
+      let bestSpace = -1;
+      for (let d = 0; d < Math.floor(chars.length * 0.3); d += 1) {
+        if (chars[mid + d] === " ") {
+          bestSpace = mid + d;
+          break;
+        }
+        if (chars[mid - d] === " ") {
+          bestSpace = mid - d;
+          break;
+        }
+      }
+      if (bestSpace > 10 && bestSpace < chars.length - 10) {
+        return `${chars.slice(0, bestSpace).join("")}၊ ${chars.slice(bestSpace + 1).join("")}`;
+      }
+      return withTransitions;
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (shaped && !/[။!?]$/.test(shaped)) {
+    shaped = `${shaped}။`;
+  }
+  return shaped;
+}
+
+/**
+ * Broadcast vocal mastering chain for TTS narration: cleans sub-bass rumble,
+ * adds warm chest body, sharpens speech presence, and levels loudness smoothly.
+ */
+export function buildNarrationMasteringFilter(): string {
+  return "highpass=f=85,equalizer=f=220:t=q:w=1.1:g=2.5,equalizer=f=3200:t=q:w=1.2:g=2.0,acompressor=threshold=-18dB:ratio=3:attack=10:release=120:makeup=4dB,alimiter=limit=0.95";
+}
 
 function isBurmeseVoiceTarget(lang?: string | null, voiceId?: string | null): boolean {
   const cleanLang = lang?.trim().toLowerCase() ?? "";
@@ -333,19 +408,26 @@ export function segmentsToAss(
 ): string {
   const font = resolveFontFamily(look.fontId);
   const isPosterBg = look.layout === "fb_poster_bg";
+  const refScale = isPosterBg
+    ? dims.width / 720
+    : Math.min(dims.width, dims.height) / 720;
   const baseFontSize = isPosterBg
-    ? Math.round((dims.width / 720) * 32 * (look.captionStyle.size / 100))
-    : Math.round((dims.height / 720) * 34 * (look.captionStyle.size / 100));
+    ? Math.round(refScale * 42 * (look.captionStyle.size / 100))
+    : Math.round(refScale * 46 * (look.captionStyle.size / 100));
   const primaryColor = hexToAssColor(look.captionStyle.color);
   const strokeColor = hexToAssColor(look.captionStyle.strokeColor);
   const rawOutline = look.captionStyle.strokeWidth;
   const boldFlag = look.captionStyle.bold === false ? 0 : 1;
   const hasBoxBg = Boolean(look.captionStyle.boxBg);
   const borderStyle = hasBoxBg ? 3 : 1;
-  // In libass BorderStyle=3, OutlineColour is the backdrop box color (alpha 58 = translucent frosted dark pill)
-  const outlineColor = hasBoxBg ? "&H58000000" : strokeColor;
-  const outlineWidth = hasBoxBg ? Math.max(10, rawOutline + 6) : rawOutline;
-  const backColor = hasBoxBg ? "&H78000000" : "&H64000000";
+  // In libass BorderStyle=3, OutlineColour is the backdrop box color (translucent dark pill behind text)
+  const outlineColor = hasBoxBg ? "&H68000000" : strokeColor;
+  const outlineWidth = hasBoxBg
+    ? Math.max(14, rawOutline + 10)
+    : rawOutline > 0
+      ? Math.max(3, rawOutline)
+      : 0;
+  const backColor = hasBoxBg ? "&H78000000" : "&H96000000";
 
   let alignment: number;
   let marginV: number;
@@ -355,13 +437,13 @@ export function segmentsToAss(
     const clamped = Math.max(5, Math.min(94, vPct));
     if (clamped < 38) {
       alignment = 8;
-      marginV = Math.max(18, Math.round(dims.height * (clamped / 100)));
+      marginV = Math.max(24, Math.round(dims.height * (clamped / 100)));
     } else if (clamped <= 62) {
       alignment = 5;
       marginV = 0;
     } else {
       alignment = 2;
-      marginV = Math.max(18, Math.round(dims.height * ((96 - clamped) / 100)));
+      marginV = Math.max(24, Math.round(dims.height * ((96 - clamped) / 100)));
     }
   } else {
     alignment =
@@ -370,14 +452,15 @@ export function segmentsToAss(
         : look.captionStyle.position === "middle"
           ? 5
           : 2;
-    // In fb_poster_bg, keep bottom captions neatly below the centered 16:9 strip (~71% Y) & above FB UI bar
+    // In fb_poster_bg, keep bottom captions neatly below the centered 16:9 strip & above FB UI bar;
+    // in standard layouts, sit comfortably inside the 0.78–0.96 subtitle zone.
     marginV = isPosterBg
       ? look.captionStyle.position === "bottom"
-        ? Math.max(48, Math.round(dims.height * 0.24))
+        ? Math.max(54, Math.round(dims.height * 0.24))
         : look.captionStyle.position === "top"
           ? Math.max(36, Math.round(dims.height * 0.05))
           : 24
-      : Math.max(24, Math.round(dims.height * 0.06));
+      : Math.max(48, Math.round(dims.height * 0.085));
   }
 
   const maxChars = maxCharsPerLine(lang);
@@ -388,7 +471,7 @@ export function segmentsToAss(
 
   const styles: string[] = [
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${outlineWidth},1,${alignment},32,32,${marginV},1`,
+    `Style: Default,${font},${baseFontSize},${primaryColor},&H000000FF,${outlineColor},${backColor},${boldFlag},0,0,0,100,100,0,0,${borderStyle},${outlineWidth},2,${alignment},36,36,${marginV},1`,
   ];
 
   if (isPosterBg) {
@@ -675,24 +758,15 @@ export function buildAudioMixFilter(params: {
   const useSource = hasSourceAudio && look.originalAudio !== "mute";
   const hasNarration = narrationInputIdx !== null;
   const useBgm = bgmInputIdx !== null && look.bgm.preset !== "none" && look.bgm.volume > 0;
+  const duckSourceWithNarration = useSource && hasNarration && look.originalAudio === "duck";
   const autoDuckBgm = hasNarration && useBgm && look.bgm.autoDuck !== false;
+
+  if (useSource && !hasNarration && !useBgm) {
+    return null;
+  }
 
   const filterDefs: string[] = [];
   const labels: string[] = [];
-
-  if (useSource) {
-    const origGain =
-      !hasNarration && !useBgm
-        ? "1.0"
-        : look.originalAudio === "duck"
-          ? (sourceDuckVolume ?? "0.2")
-          : "0.85";
-    if (!hasNarration && !useBgm) {
-      return null;
-    }
-    filterDefs.push(`[0:a]volume=${origGain},aresample=44100[a0]`);
-    labels.push("[a0]");
-  }
 
   if (hasNarration) {
     const boundedApad =
@@ -704,21 +778,45 @@ export function buildAudioMixFilter(params: {
     if (!useSource && !useBgm) {
       return `[${narrationInputIdx}:a]aresample=44100${padNarration && typeof targetDurationSec === "number" && targetDurationSec > 0 ? `,apad=whole_dur=${targetDurationSec.toFixed(2)}` : ""}[ao]`;
     }
-    if (autoDuckBgm) {
-      const narSteps = [
-        "volume=1.0",
-        "aresample=44100",
-        "aformat=channel_layouts=stereo",
-        ...(padNarration && boundedApad ? [boundedApad.replace(/^,/, "")] : []),
-      ].join(",");
-      filterDefs.push(`[${narrationInputIdx}:a]${narSteps},asplit=2[a1][a1sc]`);
+    const narSteps = [
+      "volume=1.0",
+      "aresample=44100",
+      "aformat=channel_layouts=stereo",
+      ...(padNarration && boundedApad ? [boundedApad.replace(/^,/, "")] : []),
+    ].join(",");
+    const splitOutputs = ["[a1]"];
+    if (duckSourceWithNarration) splitOutputs.push("[a1sc_src]");
+    if (autoDuckBgm) splitOutputs.push("[a1sc_bgm]");
+    if (splitOutputs.length > 1) {
+      filterDefs.push(
+        `[${narrationInputIdx}:a]${narSteps},asplit=${splitOutputs.length}${splitOutputs.join("")}`,
+      );
     } else {
-      const narFilter = padNarration
-        ? `[${narrationInputIdx}:a]volume=1.0,aresample=44100${boundedApad}[a1]`
-        : `[${narrationInputIdx}:a]aresample=44100[a1]`;
-      filterDefs.push(narFilter);
+      filterDefs.push(`[${narrationInputIdx}:a]${narSteps}[a1]`);
     }
     labels.push("[a1]");
+  }
+
+  if (useSource) {
+    const origGain =
+      !hasNarration && !useBgm
+        ? "1.0"
+        : look.originalAudio === "duck"
+          ? (sourceDuckVolume ?? DEFAULT_SOURCE_DUCK_VOLUME)
+          : "0.85";
+    if (duckSourceWithNarration) {
+      filterDefs.push(
+        `[0:a]volume=${origGain},${SOURCE_VOCAL_SUPPRESS_FILTER},aresample=44100,aformat=channel_layouts=stereo[a0_pre]`,
+      );
+      filterDefs.push(
+        `[a0_pre][a1sc_src]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=300[a0]`,
+      );
+    } else {
+      filterDefs.push(
+        `[0:a]volume=${origGain},aresample=44100,aformat=channel_layouts=stereo[a0]`,
+      );
+    }
+    labels.push("[a0]");
   }
 
   if (useBgm) {
@@ -731,10 +829,12 @@ export function buildAudioMixFilter(params: {
         `[${bgmInputIdx}:a]volume=${bgmVol},lowpass=f=2400,aresample=44100,aformat=channel_layouts=stereo[abgm_raw]`,
       );
       filterDefs.push(
-        `[abgm_raw][a1sc]sidechaincompress=threshold=0.03:ratio=8:attack=25:release=350[abgm]`,
+        `[abgm_raw][a1sc_bgm]sidechaincompress=threshold=0.03:ratio=8:attack=25:release=350[abgm]`,
       );
     } else {
-      filterDefs.push(`[${bgmInputIdx}:a]volume=${bgmVol},lowpass=f=1200,aresample=44100[abgm]`);
+      filterDefs.push(
+        `[${bgmInputIdx}:a]volume=${bgmVol},lowpass=f=1200,aresample=44100,aformat=channel_layouts=stereo[abgm]`,
+      );
     }
     labels.push("[abgm]");
   }
@@ -745,7 +845,7 @@ export function buildAudioMixFilter(params: {
       ? "first"
       : "longest";
   filterDefs.push(
-    `${labels.join("")}amix=inputs=${labels.length}:duration=${amixDuration}:dropout_transition=2[ao]`,
+    `${labels.join("")}amix=inputs=${labels.length}:duration=${amixDuration}:dropout_transition=2:normalize=0,alimiter=limit=0.96[ao]`,
   );
   return filterDefs.join(";");
 }
@@ -763,14 +863,14 @@ export function buildSourceSubsBlurGraph(
   targetHeight = 720,
   trailingFilters?: string,
 ): string {
-  const needs444 = targetHeight < 450;
+  const needs444 = targetHeight < 560;
   const prefix = needs444 ? "format=yuv444p," : "";
   const suffix = needs444 ? ",format=yuv420p" : "";
   const tail = trailingFilters ? `,${trailingFilters}` : "";
   return [
     `[${inputPad}]split=2[vsub_base][vsub_band]`,
-    `[vsub_band]${prefix}crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3${suffix}[vsub_blur]`,
-    `[vsub_base][vsub_blur]overlay=0:H*0.61${tail}[${outputPad}]`,
+    `[vsub_band]${prefix}crop=iw:ih*0.18:0:ih*0.78,boxblur=24:4,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill${suffix}[vsub_blur]`,
+    `[vsub_base][vsub_blur]overlay=0:H*0.78${tail}[${outputPad}]`,
   ].join(";");
 }
 
@@ -976,14 +1076,6 @@ export function buildServerFfmpegFilter(params: {
     }
   }
 
-  if (bgmInputIndex === null && hasNarration && hasSourceAudio && look.originalAudio !== "mute") {
-    const origGain = look.originalAudio === "duck" ? (sourceDuckVolume ?? "0.2") : "0.85";
-    return {
-      videoFilter,
-      audioFilter: `[0:a]volume=${origGain},aresample=44100[a0];[1:a]volume=1.0,aresample=44100[a1];[a0][a1]amix=inputs=2:duration=longest:dropout_transition=2[ao]`,
-    };
-  }
-
   const audioFilter = buildAudioMixFilter({
     look,
     hasSourceAudio,
@@ -1164,7 +1256,9 @@ export function buildFinalConcatFfmpegArgs(params: {
   skipSpeedScale?: boolean;
   bgmInputSpec?: BgmInputSpec | null;
   enableKeyframeSplit?: boolean;
+  splitSegmentSeconds?: number;
   targetDurationSec?: number;
+  sourceDuckVolume?: string;
 }): string[] {
   const {
     concatListAbsPath,
@@ -1180,7 +1274,9 @@ export function buildFinalConcatFfmpegArgs(params: {
     skipSpeedScale = true,
     bgmInputSpec = null,
     enableKeyframeSplit = true,
+    splitSegmentSeconds,
     targetDurationSec,
+    sourceDuckVolume,
   } = params;
   const assExpr = buildAssFilterExpr(assPathEscaped, fontsDirEscaped);
 
@@ -1257,6 +1353,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     bgmInputIdx: bgmIdx,
     padNarration: true,
     targetDurationSec,
+    sourceDuckVolume,
   });
 
   const filterComplex = audioFilter ? `${videoFilter};${audioFilter}` : videoFilter;
@@ -1270,8 +1367,9 @@ export function buildFinalConcatFfmpegArgs(params: {
   }
 
   args.push("-threads", "2", "-c:v", "libx264", "-preset", preset, "-crf", resolveEncodeCrf(look.quality));
-  if (enableKeyframeSplit) {
-    args.push("-force_key_frames", "expr:gte(t,n_forced*60)");
+  const resolvedSplitSec = splitSegmentSeconds ?? resolveLookSplitSeconds(look);
+  if (enableKeyframeSplit && resolvedSplitSec > 0) {
+    args.push("-force_key_frames", `expr:gte(t,n_forced*${resolvedSplitSec})`);
   }
   if (bgmInputSpec?.type === "file" && !hasConcatAudio && !narrationAbsPath) {
     args.push("-shortest");
@@ -1281,15 +1379,15 @@ export function buildFinalConcatFfmpegArgs(params: {
 }
 
 /**
- * Builds FFmpeg command to auto-split an exported recap MP4 into 1-minute TikTok/Reels parts
- * using `-f segment -segment_time <N>` with `-c copy`.
+ * Builds FFmpeg command to auto-split an exported recap MP4 into optional multi-minute parts
+ * (default 180s = 3m when enabled) using `-f segment -segment_time <N>` with `-c copy`.
  */
 export function buildSegmentSplitFfmpegArgs(params: {
   inputAbsPath: string;
   outputPatternAbsPath: string;
   segmentSeconds?: number;
 }): string[] {
-  const segSec = Math.max(10, Math.round(params.segmentSeconds ?? 60));
+  const segSec = Math.max(10, Math.round(params.segmentSeconds ?? DEFAULT_SPLIT_SECONDS_3MIN));
   return [
     "-y",
     "-i",
@@ -1559,7 +1657,7 @@ export function resolveAudioMixPlan(params: {
     if (!hasNarration && bgmGain === 0) {
       sourceGain = 1.0;
     } else if (effectiveOriginalAudio === "duck") {
-      sourceGain = mode === "DUBBING" ? 0.063 : 0.2;
+      sourceGain = mode === "DUBBING" ? 0.063 : 0.06;
     } else {
       sourceGain = 0.85;
     }
@@ -1571,7 +1669,12 @@ export function resolveAudioMixPlan(params: {
     narrationGain: hasNarration ? 1.0 : 0,
     bgmGain,
     autoDuckBgm,
-    sourceDuckVolume: mode === "DUBBING" && effectiveOriginalAudio === "duck" ? "0.063" : undefined,
+    sourceDuckVolume:
+      effectiveOriginalAudio === "duck"
+        ? mode === "DUBBING"
+          ? "0.063"
+          : DEFAULT_SOURCE_DUCK_VOLUME
+        : undefined,
   };
 }
 
@@ -1668,6 +1771,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
   let videoLabel = "[vo]";
   let audioLabel: string | null = null;
   const keepSourceAudio = mix.sourceGain > 0 && hasSourceAudio;
+  const duckSourceAudio = keepSourceAudio && hasNarration && mix.originalAudioMode === "duck";
 
   if (timeline.isClipped && timeline.clips.length > 0) {
     const vPads: string[] = [];
@@ -1694,15 +1798,25 @@ export function buildBrowserFfmpegWasmArgs(params: {
     if (keepSourceAudio) {
       const pairInputs = vPads.map((vp, idx) => `${vp}${aPads[idx]}`).join("");
       filters.push(`${pairInputs}concat=n=${timeline.clips.length}:v=1:a=1[vcat][acat]`);
-      if (assStep) {
+      if (params.look.blurSourceSubs) {
+        filters.push(
+          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`),
+        );
+      } else if (assStep) {
         filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
       } else {
         filters.push(`[vcat]format=yuv420p[vo]`);
       }
       if (hasNarration) {
-        filters.push(`[acat]volume=${mix.sourceGain}[asrc]`);
-        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[anar]`);
-        filters.push(`[asrc][anar]amix=inputs=2:duration=longest:dropout_transition=2[ao]`);
+        if (duckSourceAudio) {
+          filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo,asplit=2[anar][anar_sc]`);
+          filters.push(`[acat]volume=${mix.sourceGain},${SOURCE_VOCAL_SUPPRESS_FILTER},aresample=44100,aformat=channel_layouts=stereo[asrc_pre]`);
+          filters.push(`[asrc_pre][anar_sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=300[asrc]`);
+        } else {
+          filters.push(`[acat]volume=${mix.sourceGain},aresample=44100,aformat=channel_layouts=stereo[asrc]`);
+          filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo[anar]`);
+        }
+        filters.push(`[asrc][anar]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.96[ao]`);
         audioLabel = "[ao]";
       } else {
         filters.push(`[acat]volume=${mix.sourceGain}[ao]`);
@@ -1710,7 +1824,11 @@ export function buildBrowserFfmpegWasmArgs(params: {
       }
     } else {
       filters.push(`${vPads.join("")}concat=n=${timeline.clips.length}:v=1:a=0[vcat]`);
-      if (assStep) {
+      if (params.look.blurSourceSubs) {
+        filters.push(
+          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`),
+        );
+      } else if (assStep) {
         filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
       } else {
         filters.push(`[vcat]format=yuv420p[vo]`);
@@ -1725,14 +1843,27 @@ export function buildBrowserFfmpegWasmArgs(params: {
       Math.abs((params.look.speed || 1) - 1) > 0.01
         ? `,setpts=${(1 / params.look.speed).toFixed(3)}*PTS`
         : "";
-    filters.push(
-      `[0:v]${baseScale}${mirrorStep}${speedStep}${assStep},fps=24,format=yuv420p[vo]`,
-    );
+    if (params.look.blurSourceSubs) {
+      filters.push(`[0:v]${baseScale}${mirrorStep}${speedStep}[vsub_src]`);
+      filters.push(
+        buildSourceSubsBlurGraph("vsub_src", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}fps=24,format=yuv420p`),
+      );
+    } else {
+      filters.push(
+        `[0:v]${baseScale}${mirrorStep}${speedStep}${assStep},fps=24,format=yuv420p[vo]`,
+      );
+    }
 
     if (keepSourceAudio && hasNarration) {
-      filters.push(`[0:a]volume=${mix.sourceGain},aresample=44100[asrc]`);
-      filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[anar]`);
-      filters.push(`[asrc][anar]amix=inputs=2:duration=first:dropout_transition=2[ao]`);
+      if (duckSourceAudio) {
+        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo,asplit=2[anar][anar_sc]`);
+        filters.push(`[0:a]volume=${mix.sourceGain},${SOURCE_VOCAL_SUPPRESS_FILTER},aresample=44100,aformat=channel_layouts=stereo[asrc_pre]`);
+        filters.push(`[asrc_pre][anar_sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=300[asrc]`);
+      } else {
+        filters.push(`[0:a]volume=${mix.sourceGain},aresample=44100,aformat=channel_layouts=stereo[asrc]`);
+        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo[anar]`);
+      }
+      filters.push(`[asrc][anar]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.96[ao]`);
       audioLabel = "[ao]";
     } else if (hasNarration) {
       filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[ao]`);

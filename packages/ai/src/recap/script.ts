@@ -116,7 +116,7 @@ function buildSystemInstruction(input: {
   const targetLang = languageDisplayName(input.lang);
   const paceHint =
     input.lang === "my"
-      ? `Write roughly 10-12 characters of narration per second of clip length (${guide.myCharRange} total). CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER translate or transliterate names into Burmese script. Use accurate standard Myanmar Unicode spelling and smooth natural spoken storytelling phrasing (no Zawgyi).`
+      ? `Write roughly 10-12 characters of narration per second of clip length (${guide.myCharRange} total). CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER translate or transliterate names into Burmese script. Use accurate standard Myanmar Unicode spelling and warm, expressive spoken storytelling phrasing punctuated with clear ။ sentence stops and ၊ breath pauses (never robotic run-on text or Zawgyi).`
       : `Write roughly 2.2 words of narration per second of clip length (${guide.wordRange} total). Keep character names in original spelling.`;
 
   return [

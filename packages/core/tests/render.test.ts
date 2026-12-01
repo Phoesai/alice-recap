@@ -148,8 +148,10 @@ describe("@alice/core/render", () => {
     expect(filters.videoFilter).toContain("scale=720:1280");
     expect(filters.videoFilter).toContain("hflip");
     expect(filters.videoFilter).toContain("ass='/tmp/captions.ass'");
-    expect(filters.audioFilter).toContain("volume=0.2");
+    expect(filters.audioFilter).toContain("volume=0.06");
+    expect(filters.audioFilter).toContain("sidechaincompress");
     expect(filters.audioFilter).toContain("amix=inputs=2");
+    expect(filters.audioFilter).toContain("normalize=0,alimiter=limit=0.96");
   });
 
   it("generates PostKit .txt with 3 titles, description, and 15 hashtags", () => {
@@ -207,8 +209,10 @@ describe("@alice/core/render", () => {
     const fcIdx = concatArgs.indexOf("-filter_complex");
     const fc = concatArgs[fcIdx + 1]!;
     expect(fc).toContain("ass='/tmp/captions.ass'");
-    expect(fc).toContain("volume=0.2");
+    expect(fc).toContain("volume=0.06");
+    expect(fc).toContain("sidechaincompress");
     expect(fc).toContain("amix=inputs=2:duration=first");
+    expect(fc).toContain("normalize=0,alimiter=limit=0.96");
     expect(concatArgs).toContain("+faststart");
 
     const silentSourceFilter = buildServerFfmpegFilter({
@@ -389,14 +393,14 @@ describe("@alice/core/render", () => {
     expect(fc).toMatch(/fontsdir='[^']*packages\/core\/assets\/fonts'/);
   });
 
-  it("applies targeted bottom-band boxblur=18:3 before ASS subtitles only when blurSourceSubs is enabled", () => {
+  it("applies targeted bottom-band boxblur=24:4 before ASS subtitles only when blurSourceSubs is enabled", () => {
     const offFilter = buildServerFfmpegFilter({
       look: { ...DEFAULT_LOOK, blurSourceSubs: false },
       dims: { width: 1280, height: 720 },
       assPathEscaped: "/tmp/captions.ass",
       hasNarration: false,
     });
-    expect(offFilter.videoFilter).not.toContain("boxblur=18:3");
+    expect(offFilter.videoFilter).not.toContain("boxblur=24:4");
 
     const stdOn = buildServerFfmpegFilter({
       look: { ...DEFAULT_LOOK, blurSourceSubs: true },
@@ -404,9 +408,10 @@ describe("@alice/core/render", () => {
       assPathEscaped: "/tmp/captions.ass",
       hasNarration: true,
     });
-    expect(stdOn.videoFilter).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
-    expect(stdOn.videoFilter).toContain("overlay=0:H*0.61");
-    expect(stdOn.videoFilter.indexOf("boxblur=18:3")).toBeLessThan(
+    expect(stdOn.videoFilter).toContain("crop=iw:ih*0.18:0:ih*0.78,boxblur=24:4");
+    expect(stdOn.videoFilter).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill");
+    expect(stdOn.videoFilter).toContain("overlay=0:H*0.78");
+    expect(stdOn.videoFilter.indexOf("boxblur=24:4")).toBeLessThan(
       stdOn.videoFilter.indexOf("ass='/tmp/captions.ass'"),
     );
 
@@ -416,9 +421,9 @@ describe("@alice/core/render", () => {
       assPathEscaped: "/tmp/captions.ass",
       hasNarration: true,
     });
-    expect(blurFillOn.videoFilter).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
-    expect(blurFillOn.videoFilter).toContain("overlay=0:H*0.61");
-    expect(blurFillOn.videoFilter.indexOf("boxblur=18:3")).toBeLessThan(
+    expect(blurFillOn.videoFilter).toContain("crop=iw:ih*0.18:0:ih*0.78,boxblur=24:4");
+    expect(blurFillOn.videoFilter).toContain("overlay=0:H*0.78");
+    expect(blurFillOn.videoFilter.indexOf("boxblur=24:4")).toBeLessThan(
       blurFillOn.videoFilter.indexOf("ass='/tmp/captions.ass'"),
     );
 
@@ -428,9 +433,9 @@ describe("@alice/core/render", () => {
       assPathEscaped: "/tmp/captions.ass",
       hasNarration: true,
     });
-    expect(posterOn.videoFilter).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
-    expect(posterOn.videoFilter).toContain("overlay=0:H*0.61");
-    expect(posterOn.videoFilter.indexOf("boxblur=18:3")).toBeLessThan(
+    expect(posterOn.videoFilter).toContain("crop=iw:ih*0.18:0:ih*0.78,boxblur=24:4");
+    expect(posterOn.videoFilter).toContain("overlay=0:H*0.78");
+    expect(posterOn.videoFilter.indexOf("boxblur=24:4")).toBeLessThan(
       posterOn.videoFilter.indexOf("ass='/tmp/captions.ass'"),
     );
 
@@ -445,9 +450,9 @@ describe("@alice/core/render", () => {
       preset: "veryfast",
     });
     const concatFc = concatBlurArgs[concatBlurArgs.indexOf("-filter_complex") + 1] ?? "";
-    expect(concatFc).toContain("crop=iw:ih*0.16:0:ih*0.61,boxblur=18:3");
-    expect(concatFc).toContain("overlay=0:H*0.61");
-    expect(concatFc.indexOf("boxblur=18:3")).toBeLessThan(
+    expect(concatFc).toContain("crop=iw:ih*0.18:0:ih*0.78,boxblur=24:4");
+    expect(concatFc).toContain("overlay=0:H*0.78");
+    expect(concatFc.indexOf("boxblur=24:4")).toBeLessThan(
       concatFc.indexOf("ass='/tmp/captions.ass'"),
     );
   });

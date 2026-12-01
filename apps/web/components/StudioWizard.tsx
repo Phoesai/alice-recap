@@ -6,6 +6,7 @@ import { parseKeepNamesGlossary } from "@alice/core/glossary";
 import { type Locale } from "@alice/core/i18n";
 import {
   DEFAULT_LOOK,
+  defaultBlurSourceSubsForMode,
   GENRE_BGM_PRESETS,
   normalizeBgmPreset,
   SUBTITLE_LANGUAGES,
@@ -397,6 +398,7 @@ export function StudioWizard({
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
   const draftHydratedRef = useRef(false);
   const didRestoreDraftRef = useRef(false);
+  const userEditedBlurSubsRef = useRef(false);
   const skipNextDraftSaveRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
   activeJobIdRef.current = activeJobId;
@@ -1587,11 +1589,17 @@ export function StudioWizard({
     } else {
       setCustomizeVoiceLookOpen(true);
     }
+    const autoBlurSubs = defaultBlurSourceSubsForMode(nextMode);
     if (nextMode === "SUBTITLE") {
-      setLook((prev) => ({ ...prev, originalAudio: "keep" }));
+      setLook((prev) => ({
+        ...prev,
+        ...(!userEditedBlurSubsRef.current ? { blurSourceSubs: autoBlurSubs } : {}),
+        originalAudio: "keep",
+      }));
     } else if (nextMode === "AI" || nextMode === "PRO" || nextMode === "DUBBING") {
       setLook((prev) => ({
         ...prev,
+        ...(!userEditedBlurSubsRef.current ? { blurSourceSubs: autoBlurSubs } : {}),
         originalAudio:
           nextMode === "DUBBING"
             ? prev.dubbingVoices?.duckOriginalAudio === false
@@ -1600,6 +1608,11 @@ export function StudioWizard({
             : prev.originalAudio === "keep"
               ? "duck"
               : prev.originalAudio,
+      }));
+    } else {
+      setLook((prev) => ({
+        ...prev,
+        ...(!userEditedBlurSubsRef.current ? { blurSourceSubs: autoBlurSubs } : {}),
       }));
     }
   }
@@ -1639,6 +1652,7 @@ export function StudioWizard({
     setStep(1);
     setAdvancedSourceOpen(false);
     setCustomizeVoiceLookOpen(false);
+    userEditedBlurSubsRef.current = false;
     setAdvancedExportOpen(false);
     setReviewLexiconOpen(false);
     setRenderOverride("auto");
@@ -4848,7 +4862,12 @@ export function StudioWizard({
                     locale={locale}
                     lang={lang}
                     look={look}
-                    onChange={setLook}
+                    onChange={(nextLook) => {
+                      if (nextLook.blurSourceSubs !== look.blurSourceSubs) {
+                        userEditedBlurSubsRef.current = true;
+                      }
+                      setLook(nextLook);
+                    }}
                     fonts={fonts}
                     mode={mode}
                     previewThumbUrl={previewThumbUrl}
@@ -5059,6 +5078,47 @@ export function StudioWizard({
                 </div>
               </div>
             ) : null}
+
+            <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs">
+              <div className="space-y-0.5">
+                <span className="font-semibold text-white/85">{t["studio.splitPartsLabel"]}</span>
+                <p className="text-[11px] text-white/50">
+                  {look.splitMode === "3min"
+                    ? t["studio.splitParts3Min"]
+                    : t["studio.splitPartsOff"]}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1">
+                <button
+                  type="button"
+                  data-testid="split-mode-none"
+                  onClick={() =>
+                    setLook((prev) => ({ ...prev, splitMode: "none", chunkSeconds: 0 }))
+                  }
+                  className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition ${
+                    (look.splitMode ?? "none") !== "3min"
+                      ? "bg-rose-600 text-white"
+                      : "text-white/60 hover:text-white"
+                  }`}
+                >
+                  {t["studio.splitPartsOff"]}
+                </button>
+                <button
+                  type="button"
+                  data-testid="split-mode-3min"
+                  onClick={() =>
+                    setLook((prev) => ({ ...prev, splitMode: "3min", chunkSeconds: 180 }))
+                  }
+                  className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition ${
+                    look.splitMode === "3min"
+                      ? "bg-rose-600 text-white"
+                      : "text-white/60 hover:text-white"
+                  }`}
+                >
+                  {t["studio.splitParts3Min"]}
+                </button>
+              </div>
+            </div>
 
             <div className="flex flex-wrap items-center gap-3">
               {preparedSource?.status === "READY" ? (
@@ -5937,7 +5997,13 @@ export function StudioWizard({
                             >
                               {translate(locale, "studio.downloadPart", {
                                 n: part.index,
-                                sec: Math.round(part.seconds),
+                                sec: (() => {
+                                  const s = Math.max(0, Math.round(part.seconds));
+                                  if (s < 60) return `${s}s`;
+                                  const mins = Math.floor(s / 60);
+                                  const rem = s % 60;
+                                  return `${mins}m ${String(rem).padStart(2, "0")}s`;
+                                })(),
                               })}
                             </button>
                           ))

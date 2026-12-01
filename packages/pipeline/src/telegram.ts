@@ -155,7 +155,7 @@ export async function notifyTelegramJobStage(opts: {
     const durStr = opts.outputSeconds ? `${Math.round(opts.outputSeconds)}s` : "Ready";
     const partsLine =
       opts.splitParts && opts.splitParts.length > 0
-        ? `✂️ 1-Min TikTok/Reels Parts: <b>${opts.splitParts.length} ခု</b>`
+        ? `✂️ Split Video Parts: <b>${opts.splitParts.length} ခု</b>`
         : null;
 
     const lines = [
@@ -163,7 +163,7 @@ export async function notifyTelegramJobStage(opts: {
       `🎬 ${label} (${escapeHtml(opts.mode)} · ${durStr})`,
       partsLine,
       ``,
-      `Web Library ထဲမှာ MP4, 1-Min Split Parts, SRT နှင့် PostKit တွေ ဒေါင်းယူနိုင်ပါပြီ။`,
+      `Web Library ထဲမှာ MP4, Split Video Parts, SRT နှင့် PostKit တွေ ဒေါင်းယူနိုင်ပါပြီ။`,
     ].filter((x): x is string => x !== null);
 
     await sendTelegramMessage({

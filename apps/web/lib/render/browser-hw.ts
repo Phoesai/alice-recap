@@ -161,6 +161,22 @@ function drawVideoFrameWithLook(
     ctx.restore();
   };
 
+  const applyBottomSubBlur = () => {
+    if (!look.blurSourceSubs) return;
+    const bandY = Math.round(height * 0.78);
+    const bandH = Math.max(16, Math.round(height * 0.18));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, bandY, width, bandH);
+    ctx.clip();
+    ctx.filter = "blur(18px) brightness(0.65)";
+    ctx.drawImage(ctx.canvas, 0, bandY, width, bandH, 0, bandY, width, bandH);
+    ctx.filter = "none";
+    ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+    ctx.fillRect(0, bandY, width, bandH);
+    ctx.restore();
+  };
+
   if (look.layout === "fb_poster_bg") {
     const grad = ctx.createLinearGradient(0, 0, 0, height);
     grad.addColorStop(0, "#111827");
@@ -244,6 +260,7 @@ function drawVideoFrameWithLook(
     const dw = vw * fgScale;
     const dh = vh * fgScale;
     drawTransformed((width - dw) / 2, (height - dh) / 2, dw, dh);
+    applyBottomSubBlur();
     return;
   }
 
@@ -251,6 +268,7 @@ function drawVideoFrameWithLook(
   const dw = vw * scale;
   const dh = vh * scale;
   drawTransformed((width - dw) / 2, (height - dh) / 2, dw, dh);
+  applyBottomSubBlur();
 }
 
 function drawCaptionFrame(
@@ -320,8 +338,8 @@ function drawCaptionFrame(
 
   const isPosterBg = look.layout === "fb_poster_bg";
   const basePx = isPosterBg
-    ? Math.round((width / 720) * 30 * (look.captionStyle.size / 100))
-    : Math.round((height / 720) * 32 * (look.captionStyle.size / 100));
+    ? Math.round((width / 720) * 42 * (look.captionStyle.size / 100))
+    : Math.round((Math.min(width, height) / 720) * 46 * (look.captionStyle.size / 100));
   const weight = look.captionStyle.bold === false ? "500" : "700";
 
   ctx.save();
@@ -337,8 +355,8 @@ function drawCaptionFrame(
         : look.captionStyle.position === "middle"
           ? height * 0.5
           : isPosterBg
-            ? height * 0.76
-            : height * 0.84;
+            ? height * 0.78
+            : height * 0.87;
 
   const formatted = look.captionStyle.uppercase ? text.toUpperCase() : text;
   const lines = formatted.split("\n").slice(0, look.captionStyle.maxLines);
@@ -356,8 +374,9 @@ function drawCaptionFrame(
 
   lines.forEach((line, idx) => {
     const lineY = y + idx * (basePx * 1.25);
-    if (look.captionStyle.strokeWidth > 0) {
-      ctx.lineWidth = Math.max(2, look.captionStyle.strokeWidth * 1.5);
+    const strokeW = look.captionStyle.strokeWidth ?? 4;
+    if (strokeW > 0) {
+      ctx.lineWidth = Math.max(2.5, strokeW * 1.6);
       ctx.strokeStyle = look.captionStyle.strokeColor;
       ctx.strokeText(line, width / 2, lineY, width - 48);
     }

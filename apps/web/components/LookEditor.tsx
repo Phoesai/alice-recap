@@ -135,8 +135,8 @@ export function LookEditor({
           : mySample;
   const sampleText = look.captionStyle.uppercase ? sampleTextRaw.toUpperCase() : sampleTextRaw;
   const previewFontPx = Math.max(
-    11,
-    Math.round((isPosterBg ? 12 : 16) * (look.captionStyle.size / 100)),
+    13,
+    Math.round((isPosterBg ? 15 : 20) * (look.captionStyle.size / 100)),
   );
 
   useEffect(() => {
@@ -1494,8 +1494,8 @@ export function LookEditor({
                 )}
                 {look.blurSourceSubs ? (
                   <div
-                    className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/30 backdrop-blur-md"
-                    style={{ top: "61%", height: "16%" }}
+                    className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/45 backdrop-blur-lg"
+                    style={{ top: "78%", height: "18%" }}
                   />
                 ) : null}
                 {look.logo.enabled || look.watermark ? (
@@ -1592,8 +1592,8 @@ export function LookEditor({
 
           {!isPosterBg && look.blurSourceSubs ? (
             <div
-              className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/30 backdrop-blur-md"
-              style={{ top: "61%", height: "16%" }}
+              className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/45 backdrop-blur-lg"
+              style={{ top: "78%", height: "18%" }}
             />
           ) : null}
 

@@ -10,6 +10,14 @@ import { dictionary, translate } from "@/lib/i18n";
 import { IconDownload, IconFilm, IconPlay, IconSliders } from "./Icons";
 import { LookEditor } from "./LookEditor";
 
+function fmtSplitPartDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}m ${String(rem).padStart(2, "0")}s`;
+}
+
 type SourceItem = {
   sourceId: string;
   kind: "LINK" | "UPLOAD";
@@ -570,7 +578,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                         >
                           {translate(locale, "studio.downloadPart", {
                             n: part.index,
-                            sec: Math.round(part.seconds),
+                            sec: fmtSplitPartDuration(part.seconds),
                           })}
                         </button>
                       ))

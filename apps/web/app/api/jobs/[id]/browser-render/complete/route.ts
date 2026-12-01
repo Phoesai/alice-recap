@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
-import { lookSchema } from "@alice/core/look";
+import { lookSchema, resolveLookSplitSeconds } from "@alice/core/look";
 import {
   renderThumbnailJpeg,
   resolveSafeStoragePath,
@@ -177,7 +177,7 @@ export async function POST(
         outDirAbsPath: partsDirAbs,
         relDir: partsRelDir,
         durationSeconds: outDurationSec,
-        segmentSeconds: 60,
+        segmentSeconds: resolveLookSplitSeconds(parsedLook),
         aiMock,
       });
 
@@ -197,7 +197,7 @@ export async function POST(
 
     const nextScript: JobScriptData = {
       ...((job.script as JobScriptData | null) ?? {}),
-      splitParts,
+      splitParts: splitParts.length > 0 ? splitParts : undefined,
     };
 
     await settleJobSuccess(job.id, {

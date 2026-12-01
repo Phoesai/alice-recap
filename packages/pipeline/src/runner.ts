@@ -2,7 +2,7 @@ import path from "node:path";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { decryptApiKey, decryptCookieSecret } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
-import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
+import { DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds, type Look } from "@alice/core/look";
 import { canRerenderJob } from "@alice/core/manual";
 import {
   applyCharacterReplacements,
@@ -22,11 +22,13 @@ import {
   type TranscriptSegment,
 } from "@alice/core/pipeline";
 import {
+  DEFAULT_SOURCE_DUCK_VOLUME,
   generatePostKit,
   resolveEffectiveRenderDimensions,
   resolveVoiceConfig,
   resolveVoiceProsody,
   segmentsToAss,
+  shapeTtsTextForProsody,
 } from "@alice/core/render";
 import { detectCookiePlatformForUrl } from "@alice/core/upload";
 import {
@@ -635,7 +637,7 @@ async function uploadSplitPartsIfRemote(
   }
 }
 
-async function synthesizeJobNarration(params: {
+export async function synthesizeJobNarration(params: {
   jobId: string;
   mode: string;
   lang: string;
@@ -727,7 +729,11 @@ async function synthesizeJobNarration(params: {
 
       const res = await ai.synthesizeTts(
         {
-          text: cue.translatedText.trim() || cue.originalText.trim() || "...",
+          text:
+            shapeTtsTextForProsody(
+              cue.translatedText.trim() || cue.originalText.trim() || "...",
+              lang,
+            ) || "...",
           voiceId: targetVoiceId,
           lang,
           userVoiceProfiles,
@@ -808,7 +814,9 @@ async function synthesizeJobNarration(params: {
       for (const entry of orderedEntries) {
         const res = await ai.synthesizeTts(
           {
-            text: entry.clip.narration!.trim(),
+            text:
+              shapeTtsTextForProsody(entry.clip.narration!.trim(), lang) ||
+              entry.clip.narration!.trim(),
             voiceId: voice.id,
             lang,
             userVoiceProfiles,
@@ -877,10 +885,137 @@ async function synthesizeJobNarration(params: {
     }
   }
 
-  const narrationText = segments
+  if (mode === "AI" && segments.length > 0 && media.alignDubbingAudioClips) {
+    type GroupedNarrationCue = {
+      index: number;
+      start: number;
+      end: number;
+      text: string;
+      segIndices: number[];
+    };
+    const grouped: GroupedNarrationCue[] = [];
+    for (let idx = 0; idx < segments.length; idx += 1) {
+      const seg = segments[idx]!;
+      const line = (seg.translated ?? seg.text ?? "").trim();
+      if (!line) continue;
+      const prev = grouped[grouped.length - 1];
+      const gapFromPrev = prev ? seg.start - prev.end : 999;
+      const combinedLen = prev ? `${prev.text} ${line}`.length : line.length;
+      if (prev && gapFromPrev <= 1.2 && combinedLen <= 220 && prev.segIndices.length < 3) {
+        prev.text = `${prev.text} ${line}`.trim();
+        prev.end = Math.max(prev.end, seg.end);
+        prev.segIndices.push(idx);
+      } else {
+        grouped.push({
+          index: grouped.length,
+          start: Math.max(0, seg.start),
+          end: Math.max(Math.max(0, seg.start) + 0.6, seg.end),
+          text: line,
+          segIndices: [idx],
+        });
+      }
+    }
+
+    if (grouped.length > 0) {
+      const synthCues: Array<{
+        index: number;
+        start: number;
+        end: number;
+        audio: Buffer;
+        estimatedSec: number;
+      }> = [];
+      let provider = "edge";
+      let fallbackNotice: { from: string; to: string; reason: string } | undefined;
+
+      for (const cue of grouped) {
+        const shaped = shapeTtsTextForProsody(cue.text, lang) || cue.text;
+        const res = await ai.synthesizeTts(
+          {
+            text: shaped,
+            voiceId: voice.id,
+            lang,
+            userVoiceProfiles,
+            rate: prosody.effectiveRate,
+            pitch: prosody.pitchHz,
+            genre: prosody.resolvedGenre,
+          },
+          { signal },
+        );
+        provider = res.provider;
+        if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
+        synthCues.push({
+          index: cue.index,
+          start: cue.start,
+          end: cue.end,
+          audio: res.audio,
+          estimatedSec: res.seconds,
+        });
+      }
+
+      const work = store.driver === "r2" ? await createScopedTempDir("alice-ai-nar-") : null;
+      let aligned: Awaited<ReturnType<NonNullable<MediaTools["alignDubbingAudioClips"]>>>;
+      try {
+        const outWavAbsPath = work
+          ? path.join(work.dir, "narration.wav")
+          : resolveSafeStoragePath(narrationRel);
+        aligned = await media.alignDubbingAudioClips({
+          cues: synthCues,
+          mode: "narration",
+          outWavAbsPath,
+          aiMock,
+          signal,
+        });
+        if (work) {
+          await store.writeFileFromPath(narrationRel, outWavAbsPath, { contentType: "audio/wav" });
+        }
+      } finally {
+        await work?.cleanup();
+      }
+
+      const nextSegments = segments.map((s) => ({ ...s }));
+      for (const placed of aligned.placedCues) {
+        const group = grouped[placed.index];
+        if (!group || group.segIndices.length === 0) continue;
+        const count = group.segIndices.length;
+        const span = Math.max(0.4, placed.placedEnd - placed.placedStart);
+        const weights = group.segIndices.map((sIdx) => {
+          const t = (nextSegments[sIdx]?.translated ?? nextSegments[sIdx]?.text ?? "").trim();
+          return Math.max(1, [...t].length);
+        });
+        const totalW = weights.reduce((a, b) => a + b, 0);
+        let cursor = placed.placedStart;
+        for (let j = 0; j < count; j += 1) {
+          const sIdx = group.segIndices[j]!;
+          const segDur = j === count - 1 ? placed.placedEnd - cursor : (span * weights[j]!) / totalW;
+          const segStart = Number(cursor.toFixed(3));
+          const segEnd = Number(Math.max(segStart + 0.25, cursor + segDur).toFixed(3));
+          nextSegments[sIdx] = {
+            ...nextSegments[sIdx]!,
+            start: segStart,
+            end: segEnd,
+          };
+          cursor = segEnd;
+        }
+      }
+
+      return {
+        script: {
+          ...script,
+          segments: nextSegments,
+          narrationSeconds: aligned.totalSeconds,
+        },
+        seconds: aligned.totalSeconds,
+        provider,
+        fallback: fallbackNotice,
+      };
+    }
+  }
+
+  const rawNarrationText = segments
     .map((s) => (s.translated ?? s.text ?? "").trim())
     .filter(Boolean)
     .join(" ");
+  const narrationText = shapeTtsTextForProsody(rawNarrationText, lang) || rawNarrationText;
 
   const ttsRes = await ai.synthesizeTts(
     {
@@ -895,13 +1030,37 @@ async function synthesizeJobNarration(params: {
     { signal },
   );
 
-  await store.writeFile(narrationRel, ttsRes.audio);
+  let finalSeconds = ttsRes.seconds;
+  if (media.masterNarrationAudio) {
+    const work = store.driver === "r2" ? await createScopedTempDir("alice-nar-m-") : null;
+    try {
+      const outWavAbsPath = work
+        ? path.join(work.dir, "narration.wav")
+        : resolveSafeStoragePath(narrationRel);
+      const mastered = await media.masterNarrationAudio({
+        audio: ttsRes.audio,
+        outWavAbsPath,
+        estimatedSec: ttsRes.seconds,
+        aiMock,
+        signal,
+      });
+      if (work) {
+        await store.writeFileFromPath(narrationRel, outWavAbsPath, { contentType: "audio/wav" });
+      }
+      finalSeconds = mastered.totalSeconds;
+    } finally {
+      await work?.cleanup();
+    }
+  } else {
+    await store.writeFile(narrationRel, ttsRes.audio);
+  }
+
   return {
     script: {
       ...script,
-      narrationSeconds: ttsRes.seconds,
+      narrationSeconds: finalSeconds,
     },
-    seconds: ttsRes.seconds,
+    seconds: finalSeconds,
     provider: ttsRes.provider,
     fallback: ttsRes.fallback,
   };
@@ -2548,7 +2707,11 @@ async function executeStageBody(
             }
           : rawLook;
       const sourceDuckVolume =
-        job.mode === "DUBBING" && look.originalAudio === "duck" ? "0.063" : undefined;
+        look.originalAudio === "duck"
+          ? job.mode === "DUBBING"
+            ? "0.063"
+            : DEFAULT_SOURCE_DUCK_VOLUME
+          : undefined;
       const dims = resolveEffectiveRenderDimensions(look);
       const posterRel = look.fbPoster?.bgImagePath?.trim() ?? "";
       const posterBgAbsPath = await resolveOptionalPosterAbs(store, job.userId, posterRel);
@@ -2657,7 +2820,7 @@ async function executeStageBody(
           outDirAbsPath: partsDirAbsPath,
           relDir: partsRelDir,
           durationSeconds: rendered.seconds,
-          segmentSeconds: 60,
+          segmentSeconds: resolveLookSplitSeconds(look),
           aiMock,
           signal,
         });
@@ -2689,7 +2852,7 @@ async function executeStageBody(
 
       const finalScript: JobScriptData = {
         ...currentScript,
-        splitParts,
+        splitParts: splitParts.length > 0 ? splitParts : undefined,
       };
 
       await settleJobSuccess(
@@ -2985,7 +3148,11 @@ export async function rerenderJobWithLook(
         }
       : rawNextLook;
   const sourceDuckVolume =
-    job.mode === "DUBBING" && nextLook.originalAudio === "duck" ? "0.063" : undefined;
+    nextLook.originalAudio === "duck"
+      ? job.mode === "DUBBING"
+        ? "0.063"
+        : DEFAULT_SOURCE_DUCK_VOLUME
+      : undefined;
   const nextLang = opts.lang ?? job.lang;
   const nextVoiceId = opts.voiceId ?? job.voiceId;
   const currentScript = (job.script as JobScriptData | null) ?? {};
@@ -3199,10 +3366,13 @@ export async function rerenderJobWithLook(
         outDirAbsPath: partsDirAbsPath,
         relDir: partsRelDir,
         durationSeconds: rendered.seconds,
-        segmentSeconds: 60,
+        segmentSeconds: resolveLookSplitSeconds(nextLook),
         aiMock,
       });
-      updatedScript = { ...updatedScript, splitParts };
+      updatedScript = {
+        ...updatedScript,
+        splitParts: splitParts.length > 0 ? splitParts : undefined,
+      };
 
       const thumbSeekSec = recapClips?.[0]
         ? Number(((recapClips[0].start + recapClips[0].end) / 2).toFixed(2))
