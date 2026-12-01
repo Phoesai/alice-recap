@@ -5,12 +5,7 @@ import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { sanitizeKeepNamesList } from "@alice/core/glossary";
-import {
-  applyModeLookDefaults,
-  DEFAULT_LOOK,
-  dubbingVoicesSchema,
-  lookSchema,
-} from "@alice/core/look";
+import { DEFAULT_LOOK, dubbingVoicesSchema, lookSchema } from "@alice/core/look";
 import {
   dubbingCueSchema,
   dubbingCuesToSegments,
@@ -27,8 +22,10 @@ import {
 } from "@alice/pipeline";
 import {
   isPrismaConnectivityError,
+  LOCAL_SOLO_USER_ID,
   requireLocalSoloOrAuth,
   requireNotMaintenance,
+  type AuthContext,
 } from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
@@ -77,7 +74,7 @@ const createJobSchema = z.object({
   sourceLang: z.string().trim().min(2).max(16).optional(),
   voiceId: z.string().trim().max(120).optional(),
   fontId: z.string().trim().max(64).optional(),
-  look: z.record(z.unknown()).optional(),
+  look: lookSchema.optional(),
   dubbingVoices: dubbingVoicesSchema.optional(),
   dubbingCues: z.array(dubbingCueSchema).max(5000).optional(),
   movieTitle: z.string().trim().max(255).optional(),
@@ -165,6 +162,151 @@ export async function GET(request: NextRequest) {
   }
 }
 
+type CreateJobBody = z.input<typeof createJobSchema>;
+
+/**
+ * LOCAL_SOLO_MODE (and the dev offline-DB fallback) authenticate every request as the
+ * synthetic LOCAL_SOLO_USER_ID, which intentionally has no Prisma row. Jobs for that
+ * identity live in `.storage/local-jobs`, so the DB user lookup / create transaction
+ * must be skipped — otherwise `tx.user.findUnique` returns null and we answer 401.
+ */
+function isLocalSoloRequestContext(ctx: AuthContext): boolean {
+  if (ctx.user.id !== LOCAL_SOLO_USER_ID) return false;
+  return isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production";
+}
+
+function prismaErrorCode(err: unknown): string {
+  if (!err || typeof err !== "object") return "";
+  const { code, errorCode } = err as { code?: unknown; errorCode?: unknown };
+  if (typeof code === "string") return code;
+  return typeof errorCode === "string" ? errorCode : "";
+}
+
+/**
+ * True for failures that mean "Prisma storage is unavailable right now" (offline local
+ * Postgres, lost connection, or a local DB that has not been migrated yet), as opposed
+ * to logical rejections (credits, plan limits, bans) which must still reach the caller.
+ */
+function isLocalSoloDbUnavailableError(err: unknown): boolean {
+  if (isPrismaConnectivityError(err)) return true;
+  // P2021/P2022 = schema missing, P2024 = pool timeout, P2028 = transaction closed,
+  // P1017 = server closed the connection.
+  if (["P2021", "P2022", "P2024", "P2028", "P1017"].includes(prismaErrorCode(err))) {
+    return true;
+  }
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  return /does not exist in the current database|Timed out fetching a new connection|Server selection timeout|Connection reset by peer|socket hang up/i.test(
+    message,
+  );
+}
+
+/**
+ * Decides whether a failed Prisma job-create should transparently fall back to
+ * `.storage/local-jobs` instead of surfacing a 401/500 to the studio UI.
+ */
+function shouldFallbackToLocalSoloStore(err: unknown): boolean {
+  const soloMode = isLocalSoloModeEnabled();
+  if (!soloMode && process.env.NODE_ENV === "production") return false;
+  // In LOCAL_SOLO_MODE the synthetic user has no DB row; a missing row is expected
+  // here, not proof that the caller is signed out.
+  if (soloMode && err instanceof ApiError && err.code === "AUTH_REQUIRED") return true;
+  return isLocalSoloDbUnavailableError(err);
+}
+
+/**
+ * Persists the job in `.storage/local-jobs` (no Prisma writes), starts the Local Solo
+ * pipeline and answers 201 with the same payload shape as the DB-backed path.
+ */
+async function createLocalSoloJobResponse(input: {
+  ctx: AuthContext;
+  body: CreateJobBody;
+  prepared: LinkSourceRecord | null;
+  preparedMediaRel: string | null;
+  preparedBytes: number | null;
+  effectiveSeconds: number | undefined;
+  resolvedDirectSourceUrl: string | null;
+}): Promise<NextResponse> {
+  const { ctx, body, prepared, preparedMediaRel, preparedBytes, effectiveSeconds } = input;
+  const resolvedDirectSourceUrl = input.resolvedDirectSourceUrl;
+
+  const isPrepared = Boolean(prepared && preparedBytes !== null);
+  const resolvedSourceKind = isPrepared
+    ? prepared?.sourceKind === "AUDIO"
+      ? "AUDIO"
+      : "VIDEO"
+    : body.sourceKind;
+  const defaultPreparedExt = resolvedSourceKind === "AUDIO" ? "wav" : "mp4";
+  const resolvedSourceName = isPrepared
+    ? (body.sourceName ??
+      (prepared?.title
+        ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.${defaultPreparedExt}`
+        : `${(prepared?.platform ?? "video").toLowerCase()}-video.${defaultPreparedExt}`))
+    : (body.sourceName ?? null);
+  const cleanMovieTitle = body.movieTitle
+    ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
+    : undefined;
+  const cleanBurmeseLexicon =
+    Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
+      ? body.burmeseLexicon
+          .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
+          .filter((rule) => rule.from.length > 0)
+      : undefined;
+  const cleanKeepNames = sanitizeKeepNamesList(body.keepNames);
+
+  const localJob = await createLocalSoloJob({
+    userId: ctx.user.id,
+    mode: body.mode,
+    sourceKind: resolvedSourceKind,
+    sourceName: resolvedSourceName,
+    sourceSize: isPrepared ? preparedBytes : (body.sourceSize ?? null),
+    sourceSeconds: effectiveSeconds ?? null,
+    sourceUrl: prepared?.url ? prepared.url : resolvedDirectSourceUrl,
+    sourceLang: body.sourceLang ?? null,
+    lang: body.lang ?? "my",
+    voiceId: body.voiceId ?? null,
+    fontId: body.fontId ?? null,
+    look: body.look,
+    dubbingVoices: body.dubbingVoices,
+    dubbingCues: body.dubbingCues,
+    movieTitle: cleanMovieTitle,
+    movieContext: (body.movieContext ?? null) as JobScriptData["movieContext"] | null,
+    burmeseLexicon: cleanBurmeseLexicon,
+    keepNames: cleanKeepNames,
+    hasLocalBrowserFile: Boolean(body.hasLocalBrowserFile),
+    preferServer: Boolean(body.preferServer),
+    preparedSourceId: prepared?.sourceId ?? null,
+    preparedMediaRel,
+    preparedBytes,
+  });
+
+  // BYOK keys apply to every Local Solo mode: the DB-less pipeline builds its AI
+  // registry from these in-process keys (MANUAL keeps using them directly too).
+  if (body.localByokKeys) {
+    const ephemeral = toEphemeralUserKeys(body.localByokKeys);
+    if (ephemeral) registerEphemeralJobKeys(localJob.id, ephemeral);
+  }
+
+  if (prepared) {
+    await deleteLinkSource(ctx.user.id, prepared.sourceId).catch(() => {});
+  }
+  if (localJob.status === "QUEUED") {
+    startLocalSoloPipeline(ctx.user.id, localJob.id);
+  }
+
+  return NextResponse.json(
+    {
+      job: toPublicLocalSoloJob(localJob),
+      upload: prepared
+        ? { mode: "prepared" }
+        : body.sourceKind === "LINK"
+          ? { mode: "link" }
+          : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
+      offlineDbFallback: true,
+    },
+    { status: 201, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
@@ -173,20 +315,6 @@ export async function POST(request: NextRequest) {
 
     const body = await parseJson(request, createJobSchema);
     const cfg = env();
-
-    const explicitBlurSourceSubs = Boolean(
-      body.look &&
-        typeof body.look === "object" &&
-        "blurSourceSubs" in body.look &&
-        typeof body.look.blurSourceSubs === "boolean",
-    );
-    const parsedRequestLook = lookSchema.parse({
-      ...(body.look ?? DEFAULT_LOOK),
-      ...(body.dubbingVoices ? { dubbingVoices: body.dubbingVoices } : {}),
-    });
-    const resolvedRequestLook = explicitBlurSourceSubs
-      ? parsedRequestLook
-      : applyModeLookDefaults(body.mode, parsedRequestLook);
 
     let prepared: LinkSourceRecord | null = null;
     let preparedMediaRel: string | null = null;
@@ -235,6 +363,20 @@ export async function POST(request: NextRequest) {
     if (effectiveSeconds && effectiveSeconds > maxLenMin * 60) {
       throw new ApiError("PLAN_LIMIT_VIDEO_LENGTH", `Video exceeds ${maxLenMin} minute limit.`, {
         max: maxLenMin,
+      });
+    }
+
+    // In LOCAL_SOLO_MODE / dev offline-DB fallback there is no Prisma user row to look
+    // up: create the job in local storage directly instead of entering the DB transaction.
+    if (isLocalSoloRequestContext(ctx)) {
+      return await createLocalSoloJobResponse({
+        ctx,
+        body,
+        prepared,
+        preparedMediaRel,
+        preparedBytes,
+        effectiveSeconds,
+        resolvedDirectSourceUrl,
       });
     }
 
@@ -323,7 +465,10 @@ export async function POST(request: NextRequest) {
         const cleanMovieTitle = body.movieTitle
           ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
           : undefined;
-        const resolvedLook = resolvedRequestLook;
+        const resolvedLook = lookSchema.parse({
+          ...(body.look ?? DEFAULT_LOOK),
+          ...(body.dubbingVoices ? { dubbingVoices: body.dubbingVoices } : {}),
+        });
         const initialDubbingCues =
           body.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
             ? body.dubbingCues
@@ -428,82 +573,18 @@ export async function POST(request: NextRequest) {
         return created;
       });
     } catch (err) {
-      if (
-        (isLocalSoloModeEnabled() || process.env.NODE_ENV !== "production") &&
-        isPrismaConnectivityError(err)
-      ) {
-        const isPrepared = Boolean(prepared && preparedBytes !== null);
-        const resolvedSourceKind = isPrepared
-          ? (prepared?.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO")
-          : body.sourceKind;
-        const defaultPreparedExt = resolvedSourceKind === "AUDIO" ? "wav" : "mp4";
-        const resolvedSourceName = isPrepared
-          ? body.sourceName ??
-            (prepared?.title
-              ? `${prepared.title.slice(0, 80).replace(/[/\\:*?"<>|]+/g, "_")}.${defaultPreparedExt}`
-              : `${(prepared?.platform ?? "video").toLowerCase()}-video.${defaultPreparedExt}`)
-          : body.sourceName ?? null;
-        const cleanMovieTitle = body.movieTitle
-          ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
-          : undefined;
-        const cleanBurmeseLexicon =
-          Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
-            ? body.burmeseLexicon
-                .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
-                .filter((rule) => rule.from.length > 0)
-            : undefined;
-        const cleanKeepNames = sanitizeKeepNamesList(body.keepNames);
-
-        const localJob = await createLocalSoloJob({
-          userId: ctx.user.id,
-          mode: body.mode,
-          sourceKind: resolvedSourceKind,
-          sourceName: resolvedSourceName,
-          sourceSize: isPrepared ? preparedBytes : body.sourceSize ?? null,
-          sourceSeconds: effectiveSeconds ?? null,
-          sourceUrl: prepared?.url ? prepared.url : resolvedDirectSourceUrl,
-          sourceLang: body.sourceLang ?? null,
-          lang: body.lang ?? "my",
-          voiceId: body.voiceId ?? null,
-          fontId: body.fontId ?? null,
-          look: resolvedRequestLook,
-          dubbingVoices: body.dubbingVoices,
-          dubbingCues: body.dubbingCues,
-          movieTitle: cleanMovieTitle,
-          movieContext: (body.movieContext ?? null) as JobScriptData["movieContext"] | null,
-          burmeseLexicon: cleanBurmeseLexicon,
-          keepNames: cleanKeepNames,
-          hasLocalBrowserFile: Boolean(body.hasLocalBrowserFile),
-          preferServer: Boolean(body.preferServer),
-          preparedSourceId: prepared?.sourceId ?? null,
+      // Offline / unmigrated local Postgres must not block job creation in dev or
+      // LOCAL_SOLO_MODE: persist in local storage instead of returning a 401/500.
+      if (shouldFallbackToLocalSoloStore(err)) {
+        return await createLocalSoloJobResponse({
+          ctx,
+          body,
+          prepared,
           preparedMediaRel,
           preparedBytes,
+          effectiveSeconds,
+          resolvedDirectSourceUrl,
         });
-
-        if (localJob.mode === "MANUAL" && body.localByokKeys) {
-          const ephemeral = toEphemeralUserKeys(body.localByokKeys);
-          if (ephemeral) registerEphemeralJobKeys(localJob.id, ephemeral);
-        }
-
-        if (prepared) {
-          await deleteLinkSource(ctx.user.id, prepared.sourceId).catch(() => {});
-        }
-        if (localJob.status === "QUEUED") {
-          startLocalSoloPipeline(ctx.user.id, localJob.id);
-        }
-
-        return NextResponse.json(
-          {
-            job: toPublicLocalSoloJob(localJob),
-            upload: prepared
-              ? { mode: "prepared" }
-              : body.sourceKind === "LINK"
-                ? { mode: "link" }
-                : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
-            offlineDbFallback: true,
-          },
-          { status: 201, headers: { "Cache-Control": "no-store" } },
-        );
       }
       throw err;
     }
