@@ -208,3 +208,113 @@ export function buildLocalYtDlpCommand(rawUrl?: string | null): string {
   const target = /^https?:\/\//i.test(sanitized) ? sanitized : "<VIDEO_URL>";
   return `yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" "${target}"`;
 }
+
+export type Step1DownloadDisplay = {
+  percent: number;
+  percentLabel: string;
+  speed: string | null;
+  etaDisplay: string;
+  elapsedSec: number;
+};
+
+export function parseLinkDownloadLogTelemetry(detail: string): {
+  percent: number | null;
+  speed: string | null;
+  eta: string | null;
+} | null {
+  const clean = (detail ?? "").trim();
+  if (!clean) return null;
+
+  const rawYt = clean.match(
+    /\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+(?:~\s*[^\s]+|[^\s]+)(?:\s+in\s+[^\s]+)?(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i,
+  );
+  if (rawYt) {
+    const pct = Number.parseFloat(rawYt[1]!);
+    if (Number.isFinite(pct)) {
+      const rounded = Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
+      const speed = rawYt[2] && !/unknown/i.test(rawYt[2]) ? rawYt[2] : null;
+      const eta = rawYt[3] && !/unknown/i.test(rawYt[3]) ? rawYt[3] : rounded >= 100 ? "00:00" : null;
+      return { percent: rounded, speed, eta };
+    }
+  }
+
+  const fmt = clean.match(
+    /(?:Download|TikTok[^\d%]{0,24})?\s*(\d+(?:\.\d+)?)%(?:\s+of\s+(?:~\s*)?[^\s·]+)?(?:\s*·\s*(?!ETA\b)([^·\s]+(?:\/s)?))?(?:\s*·\s*ETA\s+([^\s·]+))?/i,
+  );
+  if (fmt && (clean.includes("%") && (clean.includes("Download") || clean.includes("ETA") || /\/s\b/i.test(clean)))) {
+    const pct = Number.parseFloat(fmt[1]!);
+    const rounded = Number.isFinite(pct)
+      ? Math.max(0, Math.min(100, Math.round(pct * 10) / 10))
+      : null;
+    const speed = fmt[2] && !/^ETA$/i.test(fmt[2]) ? fmt[2] : null;
+    const eta = fmt[3] ?? null;
+    return { percent: rounded, speed, eta };
+  }
+
+  return null;
+}
+
+export function resolveStep1DownloadDisplay(opts: {
+  downloadPercent?: number | null;
+  downloadSpeed?: string | null;
+  downloadEta?: string | null;
+  elapsedSeconds?: number | null;
+  durationSeconds?: number | null;
+  localElapsedSec?: number;
+  logs?: ReadonlyArray<{ detail?: string | null }>;
+}): Step1DownloadDisplay {
+  let logPercent: number | null = null;
+  let logSpeed: string | null = null;
+  let logEta: string | null = null;
+
+  const logs = opts.logs ?? [];
+  for (let i = logs.length - 1; i >= 0; i -= 1) {
+    const parsed = parseLinkDownloadLogTelemetry(logs[i]?.detail ?? "");
+    if (!parsed) continue;
+    if (logPercent === null && parsed.percent !== null) logPercent = parsed.percent;
+    if (!logSpeed && parsed.speed) logSpeed = parsed.speed;
+    if (!logEta && parsed.eta) logEta = parsed.eta;
+    if (logPercent !== null && logSpeed && logEta) break;
+  }
+
+  const srcPct =
+    typeof opts.downloadPercent === "number" && Number.isFinite(opts.downloadPercent)
+      ? Math.max(0, Math.min(100, Math.round(opts.downloadPercent * 10) / 10))
+      : null;
+  const percent =
+    srcPct !== null && logPercent !== null
+      ? Math.max(srcPct, logPercent)
+      : srcPct ?? logPercent ?? 0;
+
+  const percentLabel = Number.isInteger(percent) ? `${percent}%` : `${percent.toFixed(1)}%`;
+  const speed = opts.downloadSpeed || logSpeed || null;
+  const elapsedSec = Math.max(
+    0,
+    Math.round(opts.localElapsedSec ?? 0),
+    typeof opts.elapsedSeconds === "number" && Number.isFinite(opts.elapsedSeconds)
+      ? Math.round(opts.elapsedSeconds)
+      : 0,
+  );
+  const directEta = opts.downloadEta || logEta;
+  const etaDisplay = directEta
+    ? directEta
+    : percent > 0
+      ? `~${
+          computePipelineEta({
+            progressPct: percent,
+            elapsedSec,
+            sourceSeconds: opts.durationSeconds,
+            status: "RUNNING",
+          }).formattedMmSs
+        }`
+      : "--:--";
+
+  return {
+    percent,
+    percentLabel,
+    speed,
+    etaDisplay,
+    elapsedSec,
+  };
+}
+

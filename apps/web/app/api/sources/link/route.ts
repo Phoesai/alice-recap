@@ -18,7 +18,7 @@ import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
-import { startLinkSourceDownload } from "@/lib/link-sources";
+import { startLinkSourceDownload, toPublicSourceRecord } from "@/lib/link-sources";
 import {
   MAX_COOKIE_TEXT_BYTES,
   readUserSourceCookies,
@@ -138,25 +138,16 @@ export async function POST(request: NextRequest) {
       },
     ];
 
+    const pub = toPublicSourceRecord(record);
     return NextResponse.json(
       {
-        sourceId: record.sourceId,
+        sourceId: pub.sourceId,
         status: "downloading",
-        resolvedUrl: record.url,
+        resolvedUrl: pub.url,
         logs: initialLogs,
         source: {
-          sourceId: record.sourceId,
-          status: record.status,
-          platform: record.platform,
-          title: record.title,
-          url: record.url,
-          resolvedUrl: record.url,
-          durationSeconds: record.durationSeconds,
-          bytes: record.bytes,
-          format: record.format,
-          errorCode: record.errorCode,
-          errorReason: record.errorReason ?? null,
-          errorMessage: record.errorMessage,
+          ...pub,
+          resolvedUrl: pub.url,
           logs: initialLogs,
         },
       },

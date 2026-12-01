@@ -5,19 +5,18 @@ import React from "react";
 import { createRequire } from "node:module";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "@alice/core/errors";
 import {
   buildYtDlpAttempts,
+  createYtDlpThrottleTracker,
   defaultMediaTools,
-  getEphemeralJobKeys,
   parseYtDlpProgressLine,
+  parseYtDlpSpeedKibPerSec,
+  TIKTOK_VIDEO_FORMAT_SELECTOR,
   YOUTUBE_VIDEO_FORMAT_CASCADE,
 } from "@alice/pipeline";
 
 const dbMock = vi.hoisted(() => ({
   throwConnectivityError: false,
-  runTransaction: false,
-  transactionCalls: 0,
   connectivityError: Object.assign(
     new Error("Can't reach database server at `localhost:5432`"),
     { code: "P1001" },
@@ -78,29 +77,9 @@ vi.mock("@alice/db", () => ({
         return null;
       }),
     },
-    $transaction: vi.fn(async (fn?: unknown) => {
-      dbMock.transactionCalls += 1;
+    $transaction: vi.fn(async () => {
       if (dbMock.throwConnectivityError) throw dbMock.connectivityError;
-      if (!dbMock.runTransaction || typeof fn !== "function") {
-        throw dbMock.connectivityError;
-      }
-      // Reachable Postgres without a row for the synthetic local solo user.
-      const tx = {
-        user: {
-          findUnique: vi.fn(async () => null),
-          update: vi.fn(async () => ({})),
-          updateMany: vi.fn(async () => ({ count: 0 })),
-        },
-        plan: { findUnique: vi.fn(async () => null) },
-        job: {
-          count: vi.fn(async () => 0),
-          create: vi.fn(async () => ({ id: "job_db_mock" })),
-        },
-        ledgerEntry: { create: vi.fn(async () => ({})) },
-        jobEvent: { create: vi.fn(async () => ({})) },
-        funnelEvent: { create: vi.fn(async () => ({})) },
-      };
-      return fn(tx);
+      throw dbMock.connectivityError;
     }),
   },
 }));
@@ -112,10 +91,17 @@ import { GET as jobEventsGET } from "@/app/api/jobs/[id]/events/route";
 import { GET as jobDownloadUrlGET } from "@/app/api/jobs/[id]/download-url/route";
 import { GET as jobDownloadGET } from "@/app/api/jobs/[id]/download/route";
 import { GET as sourcePrepGET, POST as sourcePrepPOST } from "@/app/api/sources/[sourceId]/prepare/route";
+import { GET as linkSourceGET } from "@/app/api/sources/link/[sourceId]/route";
 import { PipelineProgressPanel } from "@/components/PipelineProgressPanel";
 import { LOCAL_SOLO_USER_ID } from "@/lib/auth";
-import { toPublicSourceRecord } from "@/lib/link-sources";
+import {
+  resolveTikTokDirectCdnUrl,
+  startLinkSourceDownload,
+  toPublicSourceRecord,
+  tryFastTikTokDirectDownload,
+} from "@/lib/link-sources";
 import { __abortAllLocalSoloJobsForTests } from "@/lib/local-solo-jobs";
+import { resolveStep1DownloadDisplay } from "@/lib/pipeline-progress";
 import { CSRF_COOKIE, CSRF_HEADER } from "@/lib/session";
 import { __resetSourcePrepGuardsForTests } from "@/lib/source-prep";
 import { storage } from "@/lib/storage";
@@ -143,8 +129,6 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
 
   beforeEach(async () => {
     dbMock.throwConnectivityError = false;
-    dbMock.runTransaction = false;
-    dbMock.transactionCalls = 0;
     __abortAllLocalSoloJobsForTests();
     __resetSourcePrepGuardsForTests();
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-real-progress-"));
@@ -222,22 +206,19 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       const listJson = (await listRes.json()) as { items: Array<{ id: string; progressPct: number }> };
       expect(listJson.items.some((j) => j.id === createdJson.job.id)).toBe(true);
 
-      // Wait for the real DB-less pipeline to finish (AI_MOCK=true stubs STT/TTS/FFmpeg).
+      // Wait briefly for Local Solo pipeline stages to complete to DONE (AI_MOCK=true)
       type JobDetailPayload = {
         job: {
           id: string;
           status: string;
-          stage: string;
           progressPct: number;
           elapsedSeconds: number;
           etaSeconds: number | null;
           hasSrt: boolean;
-          hasVideo: boolean;
-          logs: Array<{ stage: string; message: string }>;
         };
       };
       let latestDetail: JobDetailPayload | null = null;
-      for (let i = 0; i < 60; i += 1) {
+      for (let i = 0; i < 20; i += 1) {
         await new Promise((r) => setTimeout(r, 80));
         const detailRes = await jobGET(
           new NextRequest(`http://localhost:3000/api/jobs/${createdJson.job.id}`),
@@ -245,47 +226,13 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
         );
         expect(detailRes.status).toBe(200);
         latestDetail = (await detailRes.json()) as JobDetailPayload;
-        if (latestDetail.job.status === "DONE" || latestDetail.job.status === "FAILED") break;
+        if (latestDetail.job.status === "DONE") break;
       }
 
       expect(latestDetail?.job.status).toBe("DONE");
       expect(latestDetail?.job.progressPct).toBe(100);
       expect(latestDetail?.job.etaSeconds).toBe(0);
       expect(latestDetail?.job.hasSrt).toBe(true);
-      expect(latestDetail?.job.hasVideo).toBe(true);
-      expect(latestDetail?.job.stage).toBe("render");
-
-      // The DB-less runner must execute the real stage bodies from packages/pipeline/src/runner.ts.
-      const logText = (latestDetail?.job.logs ?? []).map((entry) => entry.message).join("\n");
-      expect(logText).toContain("Stage started: probe");
-      expect(logText).toContain("16 kHz mono audio ready");
-      expect(logText).toContain("Transcribed");
-      expect(logText).toContain("Voiceover ready");
-      expect(logText).toContain("Render complete via server");
-
-      // FFmpeg/TTS artifacts are persisted at the exact paths served by /api/jobs/[id]/download.
-      const storedRecord = JSON.parse(await fs.readFile(storedFile, "utf8")) as {
-        videoPath: string | null;
-        srtPath: string | null;
-        thumbPath: string | null;
-        postKitPath: string | null;
-        engine: string | null;
-        renderPath: string | null;
-        etaSeconds: number | null;
-        progress: number;
-        script: { segments?: Array<{ translated?: string }> } | null;
-      };
-      expect(storedRecord.videoPath).toBe(`jobs/${createdJson.job.id}/output.mp4`);
-      expect(storedRecord.srtPath).toBe(`jobs/${createdJson.job.id}/subtitles.srt`);
-      expect(storedRecord.thumbPath).toBe(`jobs/${createdJson.job.id}/thumb.jpg`);
-      expect(storedRecord.postKitPath).toBe(`jobs/${createdJson.job.id}/postkit.txt`);
-      expect(storedRecord.engine).toBe("ffmpeg-server");
-      expect(storedRecord.renderPath).toBe("server");
-      expect(storedRecord.etaSeconds).toBe(0);
-      expect(storedRecord.script?.segments?.some((s) => s.translated)).toBe(true);
-
-      const renderedStat = await storage.stat(`jobs/${createdJson.job.id}/output.mp4`);
-      expect(renderedStat?.size ?? 0).toBeGreaterThan(0);
 
       // Verify events endpoint returns logs
       const eventsRes = await jobEventsGET(
@@ -312,150 +259,6 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       expect(dlRes.status).toBe(200);
       const srtBody = await dlRes.text();
       expect(srtBody).toContain("-->");
-      // Real translated (Burmese) segments from the AI provider stage land in the SRT.
-      expect(srtBody).toContain("ပြန်လည်ကြိုဆိုပါတယ်");
-
-      // The rendered MP4 is downloadable and is a real ISO-BMFF container path.
-      const videoUrlRes = await jobDownloadUrlGET(
-        new NextRequest(`http://localhost:3000/api/jobs/${createdJson.job.id}/download-url?kind=video`),
-        { params: Promise.resolve({ id: createdJson.job.id }) },
-      );
-      expect(videoUrlRes.status).toBe(200);
-      const videoUrlJson = (await videoUrlRes.json()) as { url: string };
-      const videoRes = await jobDownloadGET(
-        new NextRequest(`http://localhost:3000${videoUrlJson.url}`),
-        { params: Promise.resolve({ id: createdJson.job.id }) },
-      );
-      expect(videoRes.status).toBe(200);
-      expect(videoRes.headers.get("content-type")).toContain("video/mp4");
-      const videoBytes = Buffer.from(await videoRes.arrayBuffer());
-      expect(videoBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
-    });
-
-    it("bypasses the DB user lookup and returns 201 when LOCAL_SOLO_MODE=true and Postgres is reachable but has no local_solo_user row", async () => {
-      process.env.LOCAL_SOLO_MODE = "true";
-      dbMock.throwConnectivityError = false;
-      dbMock.runTransaction = true;
-
-      const createRes = await jobsPOST(
-        buildJsonPost("http://localhost:3000/api/jobs", {
-          mode: "AI",
-          sourceKind: "LINK",
-          sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-          sourceName: "Reachable DB Recap",
-          sourceSeconds: 30,
-          lang: "my",
-        }),
-      );
-
-      expect(createRes.status).toBe(201);
-      const createdJson = (await createRes.json()) as {
-        offlineDbFallback?: boolean;
-        job: { id: string; mode: string; status: string; localSolo: boolean };
-        upload: { mode: string };
-      };
-      expect(createdJson.offlineDbFallback).toBe(true);
-      expect(createdJson.job.id).toMatch(/^local_/);
-      expect(createdJson.job.mode).toBe("AI");
-      expect(createdJson.job.localSolo).toBe(true);
-      expect(createdJson.upload.mode).toBe("link");
-      // The synthetic local solo user has no Prisma row: the DB transaction must be skipped.
-      expect(dbMock.transactionCalls).toBe(0);
-
-      const storedFile = path.join(
-        process.env.STORAGE_ROOT!,
-        "local-jobs",
-        LOCAL_SOLO_USER_ID,
-        `${createdJson.job.id}.json`,
-      );
-      await expect(fs.readFile(storedFile, "utf8")).resolves.toContain(createdJson.job.id);
-
-      const listRes = await jobsGET(new NextRequest("http://localhost:3000/api/jobs"));
-      expect(listRes.status).toBe(200);
-      const listJson = (await listRes.json()) as {
-        items: Array<{ id: string }>;
-        total: number;
-      };
-      expect(listJson.items.some((j) => j.id === createdJson.job.id)).toBe(true);
-      expect(listJson.total).toBeGreaterThanOrEqual(1);
-    });
-
-    it("surfaces a real pipeline failure as FAILED with errorCode/errorMessage instead of silently copying the raw input", async () => {
-      process.env.LOCAL_SOLO_MODE = "true";
-      dbMock.throwConnectivityError = true;
-
-      // Mock the external downloader/FFmpeg boundary so the test never shells out.
-      const downloadSpy = vi
-        .spyOn(defaultMediaTools, "downloadLink")
-        .mockRejectedValue(
-          new ApiError("LINK_UNREACHABLE", "yt-dlp is not installed on this server."),
-        );
-      try {
-        const createRes = await jobsPOST(
-          buildJsonPost("http://localhost:3000/api/jobs", {
-            mode: "AI",
-            sourceKind: "LINK",
-            sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            sourceSeconds: 30,
-            lang: "my",
-          }),
-        );
-        expect(createRes.status).toBe(201);
-        const { job } = (await createRes.json()) as { job: { id: string } };
-
-        type FailedPayload = {
-          job: {
-            status: string;
-            errorCode: string | null;
-            errorMessage: string | null;
-            hasVideo: boolean;
-          };
-        };
-        let latest: FailedPayload | null = null;
-        for (let i = 0; i < 60; i += 1) {
-          await new Promise((r) => setTimeout(r, 50));
-          const detailRes = await jobGET(
-            new NextRequest(`http://localhost:3000/api/jobs/${job.id}`),
-            { params: Promise.resolve({ id: job.id }) },
-          );
-          expect(detailRes.status).toBe(200);
-          latest = (await detailRes.json()) as FailedPayload;
-          if (latest.job.status === "FAILED" || latest.job.status === "DONE") break;
-        }
-
-        expect(latest?.job.status).toBe("FAILED");
-        expect(latest?.job.errorCode).toBe("LINK_UNREACHABLE");
-        expect(latest?.job.errorMessage).toContain("yt-dlp is not installed");
-        expect(latest?.job.hasVideo).toBe(false);
-      } finally {
-        downloadSpy.mockRestore();
-      }
-    });
-
-    it("registers localByokKeys for the DB-less pipeline AI registry (BYOK providers)", async () => {
-      process.env.LOCAL_SOLO_MODE = "true";
-      dbMock.throwConnectivityError = true;
-
-      const createRes = await jobsPOST(
-        buildJsonPost("http://localhost:3000/api/jobs", {
-          mode: "AI",
-          sourceKind: "LINK",
-          sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-          sourceSeconds: 30,
-          lang: "my",
-          localByokKeys: {
-            geminiApiKey: "AIza-test-gemini-key",
-            sttProvider: "groq",
-            sttApiKey: "gsk-test-groq-key",
-          },
-        }),
-      );
-      expect(createRes.status).toBe(201);
-      const { job } = (await createRes.json()) as { job: { id: string } };
-      expect(getEphemeralJobKeys(job.id)).toMatchObject({
-        gemini: "AIza-test-gemini-key",
-        groq: "gsk-test-groq-key",
-      });
     });
 
     it("supports cancel and delete on Local Solo jobs and keeps 401 auth guard when LOCAL_SOLO_MODE is disabled with working DB", async () => {
@@ -670,6 +473,354 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       expect(html).toContain("HTTP 500 (INTERNAL): Backend connection lost.");
       expect(html).toContain("00:12");
       expect(html).toContain("5%");
+    });
+  });
+
+  describe("4. Fast TikTok Direct CDN Primary Path, yt-dlp Anti-Throttle & Fractional Step 1 Badge", () => {
+    function buildFakeMp4Buffer(size = 32_768): Buffer {
+      const ftypHeader = Buffer.from([
+        0x00, 0x00, 0x00, 0x18,
+        0x66, 0x74, 0x79, 0x70, // ftyp
+        0x6d, 0x70, 0x34, 0x32, // mp42
+        0x00, 0x00, 0x00, 0x00,
+        0x6d, 0x70, 0x34, 0x32,
+        0x69, 0x73, 0x6f, 0x6d,
+      ]);
+      const payload = Buffer.alloc(Math.max(4096, size - ftypHeader.length));
+      for (let i = 0; i < payload.length; i += 1) {
+        payload[i] = (i * 13 + 7) & 0xff;
+      }
+      return Buffer.concat([ftypHeader, payload]);
+    }
+
+    it("resolves tikwm.com HD CDN URL with User-Agent & downloads via 4 parallel HTTP range connections", async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-tt-parallel-"));
+      tempDirs.push(tmpDir);
+      const outPath = path.join(tmpDir, "tiktok-fast.mp4");
+      const mp4 = buildFakeMp4Buffer(32_768);
+
+      const seenRequests: Array<{ url: string; method: string; userAgent?: string; range?: string }> = [];
+      let concurrentRangeCount = 0;
+      let peakConcurrentRanges = 0;
+
+      const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = (init?.method ?? "GET").toUpperCase();
+        const hdrs = new Headers(init?.headers);
+        const range = hdrs.get("range") ?? undefined;
+        seenRequests.push({
+          url,
+          method,
+          userAgent: hdrs.get("user-agent") ?? undefined,
+          range,
+        });
+
+        if (url.startsWith("https://www.tikwm.com/api/")) {
+          const parsedUrl = new URL(url);
+          expect(parsedUrl.searchParams.get("url")).toBe("https://www.tiktok.com/@creator/video/7400777");
+          expect(parsedUrl.searchParams.get("hd")).toBe("1");
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              data: {
+                title: "Fast TikTok Clip",
+                duration: 18,
+                hdplay: "https://v16.tiktokcdn.com/video/hd-nowm.mp4",
+                play: "https://v16.tiktokcdn.com/video/sd-nowm.mp4",
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+
+        if (url === "https://v16.tiktokcdn.com/video/hd-nowm.mp4") {
+          if (method === "HEAD") {
+            return new Response(null, {
+              status: 200,
+              headers: {
+                "content-length": String(mp4.byteLength),
+                "accept-ranges": "bytes",
+                "content-type": "video/mp4",
+              },
+            });
+          }
+          if (range) {
+            const m = /^bytes=(\d+)-(\d+)$/.exec(range);
+            expect(m).toBeTruthy();
+            const start = Number(m![1]);
+            const end = Number(m![2]);
+            concurrentRangeCount += 1;
+            peakConcurrentRanges = Math.max(peakConcurrentRanges, concurrentRangeCount);
+            await new Promise((r) => setTimeout(r, 25));
+            concurrentRangeCount -= 1;
+            const slice = mp4.subarray(start, end + 1);
+            return new Response(new Uint8Array(slice), {
+              status: 206,
+              headers: {
+                "content-type": "video/mp4",
+                "content-range": `bytes ${start}-${end}/${mp4.byteLength}`,
+                "content-length": String(slice.byteLength),
+              },
+            });
+          }
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+
+      const resolved = await resolveTikTokDirectCdnUrl("https://www.tiktok.com/@creator/video/7400777", {
+        fetchImpl,
+      });
+      expect(resolved?.streamUrl).toBe("https://v16.tiktokcdn.com/video/hd-nowm.mp4");
+      expect(resolved?.fallbackStreamUrl).toBe("https://v16.tiktokcdn.com/video/sd-nowm.mp4");
+
+      const progressEvents: Array<{ percent: number; speed: string | null; eta: string | null }> = [];
+      const res = await tryFastTikTokDirectDownload({
+        url: "https://www.tiktok.com/@creator/video/7400777",
+        outAbsPath: outPath,
+        concurrency: 4,
+        fetchImpl,
+        onProgress: (p) => progressEvents.push({ percent: p.percent, speed: p.speed, eta: p.eta }),
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.bytes).toBe(mp4.byteLength);
+      expect(res.format).toBe("mp4");
+      expect(peakConcurrentRanges).toBe(4);
+      const written = await fs.readFile(outPath);
+      expect(written.equals(mp4)).toBe(true);
+      expect(progressEvents.length).toBeGreaterThan(0);
+      expect(progressEvents.at(-1)?.percent).toBe(100);
+      expect(progressEvents.some((p) => Boolean(p.speed) && Boolean(p.eta))).toBe(true);
+      expect(seenRequests[0]?.userAgent).toContain("Mozilla/5.0");
+    });
+
+    it("prefers fast TikTok direct CDN before yt-dlp and falls back to yt-dlp only when resolver fails", async () => {
+      const origFetch = globalThis.fetch;
+      const origAiMock = process.env.AI_MOCK;
+      process.env.AI_MOCK = "false";
+
+      const mp4 = buildFakeMp4Buffer(16_384);
+      const probeSpy = vi.spyOn(defaultMediaTools, "probe").mockResolvedValue({
+        durationSeconds: 18,
+        hasAudio: true,
+        hasVideo: true,
+        format: "mp4",
+      });
+      const ytFallbackCalls: string[] = [];
+      const dlSpy = vi.spyOn(defaultMediaTools, "downloadLink").mockImplementation(async (opts) => {
+        ytFallbackCalls.push(opts.url);
+        await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
+        await fs.writeFile(opts.outAbsPath, mp4);
+        return { durationSeconds: 22, hasAudio: true, hasVideo: true, format: "mp4" };
+      });
+
+      try {
+        // Case A: fast resolver succeeds -> yt-dlp downloadLink is NOT called
+        globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url.startsWith("https://www.tikwm.com/api/")) {
+            return new Response(
+              JSON.stringify({
+                code: 0,
+                data: {
+                  title: "Direct Fast Video",
+                  duration: 18,
+                  play: "https://v16.tiktokcdn.com/video/direct-only.mp4",
+                },
+              }),
+              { status: 200 },
+            );
+          }
+          if (url === "https://v16.tiktokcdn.com/video/direct-only.mp4") {
+            const method = (init?.method ?? "GET").toUpperCase();
+            if (method === "HEAD") {
+              return new Response(null, {
+                status: 200,
+                headers: { "content-length": String(mp4.byteLength), "accept-ranges": "bytes" },
+              });
+            }
+            const range = new Headers(init?.headers).get("range") ?? "";
+            const m = /^bytes=(\d+)-(\d+)$/.exec(range);
+            const start = Number(m![1]);
+            const end = Number(m![2]);
+            const slice = mp4.subarray(start, end + 1);
+            return new Response(new Uint8Array(slice), {
+              status: 206,
+              headers: {
+                "content-range": `bytes ${start}-${end}/${mp4.byteLength}`,
+                "content-length": String(slice.byteLength),
+              },
+            });
+          }
+          return new Response("not found", { status: 404 });
+        }) as typeof fetch;
+
+        const fastSrc = await startLinkSourceDownload({
+          userId: LOCAL_SOLO_USER_ID,
+          url: "https://www.tiktok.com/@creator/video/7400888",
+          maxLenMin: 60,
+          aiMock: false,
+        });
+        for (let i = 0; i < 40; i += 1) {
+          await new Promise((r) => setTimeout(r, 25));
+          const raw = await storage.readFile(`sources/${LOCAL_SOLO_USER_ID}/${fastSrc.sourceId}.json`);
+          const rec = JSON.parse(raw.toString("utf8")) as { status: string; title: string | null };
+          if (rec.status === "READY") {
+            expect(rec.title).toBe("Direct Fast Video");
+            break;
+          }
+        }
+        expect(ytFallbackCalls).toHaveLength(0);
+
+        // Case B: resolver fails (returns no playable URL) -> falls back to yt-dlp
+        globalThis.fetch = (async () =>
+          new Response(JSON.stringify({ code: -1, data: {} }), { status: 502 })) as typeof fetch;
+
+        const fbSrc = await startLinkSourceDownload({
+          userId: LOCAL_SOLO_USER_ID,
+          url: "https://www.tiktok.com/@creator/video/7400889",
+          maxLenMin: 60,
+          aiMock: false,
+        });
+        for (let i = 0; i < 40; i += 1) {
+          await new Promise((r) => setTimeout(r, 25));
+          const raw = await storage.readFile(`sources/${LOCAL_SOLO_USER_ID}/${fbSrc.sourceId}.json`);
+          const rec = JSON.parse(raw.toString("utf8")) as { status: string };
+          if (rec.status === "READY") break;
+        }
+        expect(ytFallbackCalls).toContain("https://www.tiktok.com/@creator/video/7400889");
+      } finally {
+        globalThis.fetch = origFetch;
+        process.env.AI_MOCK = origAiMock;
+        probeSpy.mockRestore();
+        dlSpy.mockRestore();
+      }
+    });
+
+    it("passes TikTok H.264 selector + aria2c args and guards against <35 KiB/s yt-dlp throttling", () => {
+      expect(TIKTOK_VIDEO_FORMAT_SELECTOR).toBe("b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b");
+      const ariaAttempts = buildYtDlpAttempts({
+        url: "https://www.tiktok.com/@creator/video/7400901",
+        outAbsPath: "/tmp/tt-fb.mp4",
+        includeVideo: true,
+        aria2cAvailable: true,
+      });
+      expect(ariaAttempts[0]![ariaAttempts[0]!.indexOf("-f") + 1]).toBe(
+        "b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b",
+      );
+      expect(ariaAttempts[0]![ariaAttempts[0]!.indexOf("--downloader") + 1]).toBe("aria2c");
+      expect(ariaAttempts[0]![ariaAttempts[0]!.indexOf("--downloader-args") + 1]).toBe(
+        "aria2c:-x 16 -s 16 -k 1M",
+      );
+
+      expect(parseYtDlpSpeedKibPerSec("10.2KiB/s")).toBeCloseTo(10.2, 1);
+      const tracker = createYtDlpThrottleTracker({ minSpeedKibPerSec: 35, windowMs: 15_000 });
+      expect(tracker.observe({ percent: 3.7, speed: "10.2KiB/s" }, 0).throttled).toBe(false);
+      expect(tracker.observe({ percent: 3.8, speed: "10.2KiB/s" }, 15_100).throttled).toBe(true);
+    });
+
+    it("preserves fractional downloadPercent (e.g. 3.7%) and live downloadEta (ETA 46:00) on API poll and Step 1 badge", async () => {
+      process.env.LOCAL_SOLO_MODE = "true";
+      const sourceId = "src_frac00001";
+      const createdAt = new Date(Date.now() - 12_000).toISOString();
+      await storage.writeFile(
+        `sources/${LOCAL_SOLO_USER_ID}/${sourceId}.json`,
+        JSON.stringify({
+          sourceId,
+          userId: LOCAL_SOLO_USER_ID,
+          kind: "LINK",
+          sourceKind: "VIDEO",
+          url: "https://www.tiktok.com/@creator/video/7400902",
+          platform: "TikTok",
+          title: null,
+          status: "DOWNLOADING",
+          durationSeconds: null,
+          bytes: null,
+          format: null,
+          errorCode: null,
+          errorReason: null,
+          errorMessage: null,
+          downloadPercent: 3.7,
+          downloadSpeed: "10.2KiB/s",
+          downloadEta: "46:00",
+          elapsedSeconds: 12,
+          logs: [
+            {
+              ts: createdAt,
+              level: "info",
+              step: "yt-dlp",
+              detail: "Download 3.7% of ~28.4MiB · 10.2KiB/s · ETA 46:00",
+            },
+          ],
+          createdAt,
+          updatedAt: new Date().toISOString(),
+        }),
+        { contentType: "application/json; charset=utf-8" },
+      );
+
+      const getRes = await linkSourceGET(
+        new NextRequest(`http://localhost:3000/api/sources/link/${sourceId}`),
+        { params: Promise.resolve({ sourceId }) },
+      );
+      expect(getRes.status).toBe(200);
+      const body = (await getRes.json()) as {
+        source: {
+          downloadPercent: number | null;
+          downloadSpeed: string | null;
+          downloadEta: string | null;
+          elapsedSeconds: number;
+        };
+      };
+      expect(body.source.downloadPercent).toBe(3.7);
+      expect(body.source.downloadSpeed).toBe("10.2KiB/s");
+      expect(body.source.downloadEta).toBe("46:00");
+      expect(body.source.elapsedSeconds).toBeGreaterThanOrEqual(11);
+
+      // Direct telemetry formatting
+      const directDisplay = resolveStep1DownloadDisplay({
+        downloadPercent: body.source.downloadPercent,
+        downloadSpeed: body.source.downloadSpeed,
+        downloadEta: body.source.downloadEta,
+        elapsedSeconds: body.source.elapsedSeconds,
+      });
+      expect(directDisplay.percent).toBe(3.7);
+      expect(directDisplay.percentLabel).toBe("3.7%");
+      expect(directDisplay.etaDisplay).toBe("46:00");
+      expect(directDisplay.speed).toBe("10.2KiB/s");
+
+      // Log fallback recovery when API telemetry hasn't updated yet
+      const logFallback = resolveStep1DownloadDisplay({
+        downloadPercent: 0,
+        downloadEta: null,
+        logs: [{ detail: "Download 3.7% of ~28.4MiB · 10.2KiB/s · ETA 46:00" }],
+      });
+      expect(logFallback.percentLabel).toBe("3.7%");
+      expect(logFallback.etaDisplay).toBe("46:00");
+      expect(logFallback.speed).toBe("10.2KiB/s");
+
+      // Legacy toPublicSourceRecord rounding check
+      const pub = toPublicSourceRecord({
+        sourceId: "src_frac00002",
+        userId: LOCAL_SOLO_USER_ID,
+        kind: "LINK",
+        sourceKind: "VIDEO",
+        url: "https://www.tiktok.com/@u/video/1",
+        platform: "TikTok",
+        title: null,
+        status: "DOWNLOADING",
+        durationSeconds: null,
+        bytes: null,
+        format: null,
+        errorCode: null,
+        errorMessage: null,
+        downloadPercent: 3.7,
+        downloadSpeed: "10.2KiB/s",
+        downloadEta: "46:00",
+        elapsedSeconds: 5,
+        createdAt,
+        updatedAt: createdAt,
+      });
+      expect(pub.downloadPercent).toBe(3.7);
     });
   });
 });

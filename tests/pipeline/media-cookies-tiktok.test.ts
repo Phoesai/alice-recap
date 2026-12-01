@@ -16,20 +16,25 @@ import {
   buildYtDlpExecEnv,
   classifyLinkDownloadError,
   classifyLinkErrorReason,
+  createYtDlpThrottleTracker,
   decodeEnvCookiesB64,
   executeYtDlpWithCookieFallback,
   getEnvCookiesSummary,
+  hasAria2cBinary,
   isAllowedRedNoteStreamUrl,
   isAllowedTikTokStreamUrl,
   isRemoteComponentsFailure,
   isRestrictedYouTubeClient,
+  parseYtDlpSpeedKibPerSec,
   replaceYtDlpFormatSelector,
   resolveEffectiveMediaCookies,
   resolvePlatformEnvCookies,
   resolvePlatformProxyUrl,
   resolveYtDlpBinary,
   shouldRetryCookielessPublic,
+  spawnYtDlpStreaming,
   stripRemoteComponentsArgs,
+  TIKTOK_VIDEO_FORMAT_SELECTOR,
   tryRedNoteFallbackDownload,
   tryTikTokFallbackDownload,
   YOUTUBE_RELAXED_FORMAT_SELECTOR,
@@ -939,5 +944,68 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
     expect(offline.updated).toBe(false);
     expect(offline.version).toBe("2026.11.01");
     expect(offline.binPath).toBe(path.join(tmpRoot, "bin", "yt-dlp"));
+  });
+
+  it("uses compact H.264 selector, auto aria2c when on PATH, and aborts throttled <35 KiB/s >15s yt-dlp runs", async () => {
+    expect(TIKTOK_VIDEO_FORMAT_SELECTOR).toBe("b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b");
+
+    const withoutAria = buildYtDlpAttempts({
+      url: "https://www.tiktok.com/@creator/video/7400999",
+      outAbsPath: "/tmp/tt-compact.mp4",
+      includeVideo: true,
+      aria2cAvailable: false,
+    });
+    for (const args of withoutAria) {
+      expect(args[args.indexOf("-f") + 1]).toBe("b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b");
+      expect(args).not.toContain("--downloader");
+    }
+
+    const withAria = buildYtDlpAttempts({
+      url: "https://www.tiktok.com/@creator/video/7400999",
+      outAbsPath: "/tmp/tt-aria.mp4",
+      includeVideo: true,
+      aria2cAvailable: true,
+    });
+    for (const args of withAria) {
+      expect(args[args.indexOf("--downloader") + 1]).toBe("aria2c");
+      expect(args[args.indexOf("--downloader-args") + 1]).toBe("aria2c:-x 16 -s 16 -k 1M");
+    }
+
+    const tmpBin = await fs.mkdtemp(path.join(os.tmpdir(), "alice-aria2c-"));
+    tempDirs.push(tmpBin);
+    expect(hasAria2cBinary(tmpBin)).toBe(false);
+    const ariaName = process.platform === "win32" ? "aria2c.exe" : "aria2c";
+    await fs.writeFile(path.join(tmpBin, ariaName), "#!/bin/sh\n", "utf8");
+    expect(hasAria2cBinary(tmpBin)).toBe(true);
+
+    // Speed parser + 15s consecutive low-speed watchdog tracker
+    expect(parseYtDlpSpeedKibPerSec("10.2KiB/s")).toBeCloseTo(10.2, 1);
+    expect(parseYtDlpSpeedKibPerSec("2.0MiB/s")).toBeCloseTo(2048, 0);
+
+    const tracker = createYtDlpThrottleTracker({ minSpeedKibPerSec: 35, windowMs: 15_000 });
+    expect(tracker.observe({ percent: 3.7, speed: "10.2KiB/s" }, 1_000).throttled).toBe(false);
+    expect(tracker.observe({ percent: 3.8, speed: "12.0KiB/s" }, 15_500).throttled).toBe(false);
+    // Recovery >=35 KiB/s resets consecutive slow timer
+    expect(tracker.observe({ percent: 4.5, speed: "120.0KiB/s" }, 16_000).throttled).toBe(false);
+    expect(tracker.observe({ percent: 4.6, speed: "10.0KiB/s" }, 20_000).throttled).toBe(false);
+    // Remaining <35 KiB/s for >15s consecutively triggers abort
+    const tripped = tracker.observe({ percent: 4.8, speed: "10.2KiB/s" }, 35_500);
+    expect(tripped.throttled).toBe(true);
+    expect(tripped.lowSpeedElapsedMs).toBeGreaterThan(15_000);
+
+    // Real process abort test via spawnYtDlpStreaming with tight 250ms test window
+    await expect(
+      spawnYtDlpStreaming(
+        process.execPath,
+        [
+          "-e",
+          "console.log('[download]   3.7% of ~ 28.4MiB at  10.2KiB/s ETA 46:00'); setInterval(() => console.log('[download]   3.8% of ~ 28.4MiB at  10.2KiB/s ETA 45:55'), 80);",
+        ],
+        {
+          timeout: 10_000,
+          throttleGuard: { minSpeedKibPerSec: 35, windowMs: 250 },
+        },
+      ),
+    ).rejects.toMatchObject({ code: "ETHROTTLED" });
   });
 });

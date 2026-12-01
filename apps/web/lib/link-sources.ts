@@ -10,8 +10,11 @@ import {
 } from "@alice/core/upload";
 import {
   createScopedTempDir,
+  DEFAULT_BROWSER_USER_AGENT,
+  DEFAULT_TIKTOK_FALLBACK_API_URL,
   detectLinkPlatform,
   defaultMediaTools,
+  isAllowedTikTokStreamUrl,
   parseYtDlpProgressLine,
   probeLinkMeta,
   resolvePlatformEnvCookies,
@@ -19,6 +22,7 @@ import {
   type LinkMeta,
   type ParsedYtDlpProgress,
 } from "@alice/pipeline";
+import { isSafeExternalHttpUrl } from "@alice/core/upload";
 import { randomToken } from "@/lib/session";
 import { readUserSourceCookies } from "@/lib/source-cookies";
 import { resolveSafeStoragePath, storage } from "@/lib/storage";
@@ -94,14 +98,19 @@ function computeElapsedSinceIso(iso: string | undefined): number {
   return Math.max(0, Math.round((Date.now() - startedMs) / 1000));
 }
 
+export function roundProgressPercent(pct: number): number {
+  if (!Number.isFinite(pct)) return 0;
+  return Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
+}
+
 export function toPublicSourceRecord(s: LinkSourceRecord): PublicSourceRecord {
   const derivedPercent =
     typeof s.downloadPercent === "number" && Number.isFinite(s.downloadPercent)
-      ? Math.max(0, Math.min(100, Math.round(s.downloadPercent)))
+      ? roundProgressPercent(s.downloadPercent)
       : s.status === "READY"
         ? 100
         : s.kind === "UPLOAD" && s.totalBytes && s.totalBytes > 0
-          ? Math.min(100, Math.round(((s.receivedBytes ?? 0) / s.totalBytes) * 100))
+          ? Math.min(100, Math.round(((s.receivedBytes ?? 0) / s.totalBytes) * 1000) / 10)
           : s.status === "DOWNLOADING"
             ? 0
             : null;
@@ -623,6 +632,669 @@ export async function appendUploadSourceChunk(opts: {
   });
 }
 
+const TIKTOK_RESOLVE_TIMEOUT_MS = 12_000;
+const TIKTOK_PARALLEL_CHUNKS = 4;
+const MAX_TIKTOK_DIRECT_BYTES = 500 * 1024 * 1024;
+const DIRECT_REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+function formatDownloadSpeedLabel(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "0.0KiB/s";
+  if (bytesPerSec >= 1024 * 1024) {
+    return `${(bytesPerSec / (1024 * 1024)).toFixed(2)}MiB/s`;
+  }
+  return `${(bytesPerSec / 1024).toFixed(1)}KiB/s`;
+}
+
+function formatDownloadEtaClock(remainingSeconds: number): string {
+  if (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0) return "00:00";
+  const clamped = Math.min(359_999, Math.ceil(remainingSeconds));
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = clamped % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function parseDirectContentRange(header: string | null): {
+  start: number;
+  end: number | null;
+  total: number | null;
+} | null {
+  if (!header) return null;
+  const match = /^bytes\s+(\d+)-(\d+|\*)\/(\d+|\*)$/i.exec(header.trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = match[2] === "*" ? null : Number(match[2]);
+  const total = match[3] === "*" ? null : Number(match[3]);
+  if (!Number.isFinite(start)) return null;
+  return {
+    start,
+    end: end !== null && Number.isFinite(end) ? end : null,
+    total: total !== null && Number.isFinite(total) ? total : null,
+  };
+}
+
+export type ResolvedTikTokDirectCdn = {
+  streamUrl: string;
+  fallbackStreamUrl?: string | null;
+  title: string | null;
+  durationSeconds: number | null;
+  extraAllowedHosts: string[];
+};
+
+export async function resolveTikTokDirectCdnUrl(
+  url: string,
+  opts?: {
+    apiUrl?: string | null;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    fetchImpl?: typeof fetch;
+    onLog?: (entry: LinkDownloadLogEntry) => void;
+  },
+): Promise<ResolvedTikTokDirectCdn | null> {
+  const apiBase = (
+    opts?.apiUrl ??
+    process.env.TIKTOK_FALLBACK_API_URL ??
+    DEFAULT_TIKTOK_FALLBACK_API_URL
+  ).trim();
+  if (!apiBase || !isSafeExternalHttpUrl(apiBase)) {
+    return null;
+  }
+
+  let resolverUrl: URL;
+  try {
+    resolverUrl = new URL(apiBase);
+    resolverUrl.searchParams.set("url", url);
+    resolverUrl.searchParams.set("hd", "1");
+  } catch {
+    return null;
+  }
+
+  const timeoutMs = Math.max(1_000, Math.min(20_000, opts?.timeoutMs ?? TIKTOK_RESOLVE_TIMEOUT_MS));
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = opts?.signal
+    ? AbortSignal.any([opts.signal, timeoutSignal])
+    : timeoutSignal;
+  const fetchFn = opts?.fetchImpl ?? fetch;
+
+  try {
+    opts?.onLog?.({
+      ts: new Date().toISOString(),
+      level: "info",
+      step: "tiktok-direct",
+      detail: `Resolving watermark-free TikTok HD CDN stream (${resolverUrl.hostname})...`,
+    });
+
+    const res = await fetchFn(resolverUrl.toString(), {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+        Referer: "https://www.tiktok.com/",
+      },
+      signal: combinedSignal,
+    });
+
+    if (!res.ok) {
+      opts?.onLog?.({
+        ts: new Date().toISOString(),
+        level: "warn",
+        step: "tiktok-direct",
+        detail: `TikTok direct resolver returned HTTP ${res.status}; falling back to yt-dlp.`,
+      });
+      return null;
+    }
+
+    const json = (await res.json().catch(() => null)) as {
+      code?: number;
+      data?: {
+        hdplay?: string;
+        play?: string;
+        title?: string;
+        duration?: number;
+      };
+    } | null;
+
+    if (!json || (typeof json.code === "number" && json.code !== 0)) {
+      opts?.onLog?.({
+        ts: new Date().toISOString(),
+        level: "warn",
+        step: "tiktok-direct",
+        detail: "TikTok direct resolver returned no playable media; falling back to yt-dlp.",
+      });
+      return null;
+    }
+
+    const hdCandidate = json.data?.hdplay?.trim() || "";
+    const sdCandidate = json.data?.play?.trim() || "";
+    const rawCandidate = hdCandidate || sdCandidate;
+    if (!rawCandidate) {
+      opts?.onLog?.({
+        ts: new Date().toISOString(),
+        level: "warn",
+        step: "tiktok-direct",
+        detail: "TikTok direct resolver returned empty hdplay/play URL; falling back to yt-dlp.",
+      });
+      return null;
+    }
+
+    const streamUrl = new URL(rawCandidate, apiBase).toString();
+    const extraAllowedHosts = [new URL(apiBase).hostname.toLowerCase()];
+    if (!isAllowedTikTokStreamUrl(streamUrl, extraAllowedHosts)) {
+      opts?.onLog?.({
+        ts: new Date().toISOString(),
+        level: "warn",
+        step: "tiktok-direct",
+        detail: "Blocked unsafe TikTok CDN stream URL; falling back to yt-dlp.",
+      });
+      return null;
+    }
+
+    let fallbackStreamUrl: string | null = null;
+    if (hdCandidate && sdCandidate && sdCandidate !== hdCandidate) {
+      try {
+        const candidateFallback = new URL(sdCandidate, apiBase).toString();
+        if (
+          candidateFallback !== streamUrl &&
+          isAllowedTikTokStreamUrl(candidateFallback, extraAllowedHosts)
+        ) {
+          fallbackStreamUrl = candidateFallback;
+        }
+      } catch {
+        // ignore invalid secondary URL
+      }
+    }
+
+    const title =
+      typeof json.data?.title === "string" && json.data.title.trim()
+        ? json.data.title.trim()
+        : null;
+    const durationSeconds =
+      typeof json.data?.duration === "number" &&
+      Number.isFinite(json.data.duration) &&
+      json.data.duration > 0
+        ? json.data.duration
+        : null;
+
+    opts?.onLog?.({
+      ts: new Date().toISOString(),
+      level: "ok",
+      step: "tiktok-direct",
+      detail: `Resolved TikTok direct HD MP4 CDN (${new URL(streamUrl).hostname}).`,
+    });
+
+    return {
+      streamUrl,
+      fallbackStreamUrl,
+      title,
+      durationSeconds,
+      extraAllowedHosts,
+    };
+  } catch (err) {
+    if (opts?.signal?.aborted) throw err;
+    opts?.onLog?.({
+      ts: new Date().toISOString(),
+      level: "warn",
+      step: "tiktok-direct",
+      detail: `TikTok direct resolver failed (${err instanceof Error ? sanitizeDiagnosticText(err.message) : "timeout"}); falling back to yt-dlp.`,
+    });
+    return null;
+  }
+}
+
+export async function downloadUrlWithParallelRanges(opts: {
+  streamUrl: string;
+  outAbsPath: string;
+  concurrency?: number;
+  headers?: Record<string, string>;
+  extraAllowedHosts?: string[];
+  maxBytes?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
+  onProgress?: (progress: ParsedYtDlpProgress) => void;
+}): Promise<{ ok: boolean; bytes: number; format: string | null }> {
+  const fetchFn = opts.fetchImpl ?? fetch;
+  const concurrency = Math.max(1, Math.min(8, opts.concurrency ?? TIKTOK_PARALLEL_CHUNKS));
+  const maxBytes = opts.maxBytes ?? MAX_TIKTOK_DIRECT_BYTES;
+  const timeoutMs = Math.max(5_000, Math.min(180_000, opts.timeoutMs ?? 60_000));
+  const extraAllowedHosts = opts.extraAllowedHosts ?? [];
+
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const overallSignal = opts.signal
+    ? AbortSignal.any([opts.signal, timeoutSignal])
+    : timeoutSignal;
+
+  const baseHeaders: Record<string, string> = {
+    "User-Agent": DEFAULT_BROWSER_USER_AGENT,
+    Referer: "https://www.tiktok.com/",
+    Origin: "https://www.tiktok.com",
+    Accept: "*/*",
+    ...(opts.headers ?? {}),
+  };
+
+  const validateTarget = (targetUrl: string): boolean => {
+    if (!isSafeExternalHttpUrl(targetUrl)) return false;
+    return isAllowedTikTokStreamUrl(targetUrl, extraAllowedHosts);
+  };
+
+  let effectiveStreamUrl = opts.streamUrl;
+  let totalBytes: number | null = null;
+  let supportsRanges = false;
+  let directBodyResponse: Response | null = null;
+
+  // Step 1: Resolve redirects & inspect Content-Length / Accept-Ranges via HEAD (fallback to bytes=0-0 GET)
+  for (let hop = 0; hop <= 3; hop += 1) {
+    if (!validateTarget(effectiveStreamUrl)) {
+      return { ok: false, bytes: 0, format: null };
+    }
+    try {
+      const headRes = await fetchFn(effectiveStreamUrl, {
+        method: "HEAD",
+        redirect: "manual",
+        headers: baseHeaders,
+        signal: overallSignal,
+      });
+      if (DIRECT_REDIRECT_STATUS_CODES.has(headRes.status)) {
+        await headRes.body?.cancel?.().catch(() => {});
+        const loc = headRes.headers.get("location")?.trim();
+        if (!loc) return { ok: false, bytes: 0, format: null };
+        effectiveStreamUrl = new URL(loc, effectiveStreamUrl).toString();
+        continue;
+      }
+      if (headRes.ok) {
+        const len = Number(headRes.headers.get("content-length"));
+        const acceptRanges = (headRes.headers.get("accept-ranges") ?? "").toLowerCase();
+        if (Number.isFinite(len) && len > 0) {
+          totalBytes = len;
+        }
+        if (acceptRanges === "bytes") {
+          supportsRanges = true;
+        }
+      }
+      await headRes.body?.cancel?.().catch(() => {});
+      break;
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+      break;
+    }
+  }
+
+  if (!supportsRanges || totalBytes === null || totalBytes <= 0) {
+    for (let hop = 0; hop <= 3; hop += 1) {
+      if (!validateTarget(effectiveStreamUrl)) {
+        return { ok: false, bytes: 0, format: null };
+      }
+      const probeRes = await fetchFn(effectiveStreamUrl, {
+        method: "GET",
+        redirect: "manual",
+        headers: {
+          ...baseHeaders,
+          Range: "bytes=0-0",
+        },
+        signal: overallSignal,
+      });
+      if (DIRECT_REDIRECT_STATUS_CODES.has(probeRes.status)) {
+        await probeRes.body?.cancel?.().catch(() => {});
+        const loc = probeRes.headers.get("location")?.trim();
+        if (!loc) return { ok: false, bytes: 0, format: null };
+        effectiveStreamUrl = new URL(loc, effectiveStreamUrl).toString();
+        continue;
+      }
+      if (probeRes.status === 206) {
+        const cr = parseDirectContentRange(probeRes.headers.get("content-range"));
+        await probeRes.body?.cancel?.().catch(() => {});
+        if (cr?.total && cr.total > 0) {
+          totalBytes = cr.total;
+          supportsRanges = true;
+        }
+      } else if (probeRes.ok) {
+        const cl = Number(probeRes.headers.get("content-length"));
+        if (Number.isFinite(cl) && cl > 0) {
+          totalBytes = cl;
+        }
+        supportsRanges = false;
+        directBodyResponse = probeRes;
+      } else {
+        await probeRes.body?.cancel?.().catch(() => {});
+        return { ok: false, bytes: 0, format: null };
+      }
+      break;
+    }
+  }
+
+  if (totalBytes !== null && totalBytes > maxBytes) {
+    await directBodyResponse?.body?.cancel?.().catch(() => {});
+    throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Video stream exceeds maximum size limit.");
+  }
+
+  await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
+  const partPath = `${opts.outAbsPath}.part-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const startedAtMs = Date.now();
+  let receivedBytes = 0;
+  let lastEmitAtMs = 0;
+  let lastEmitPct = -1;
+
+  const emitProgress = (force = false) => {
+    const now = Date.now();
+    const elapsedSec = Math.max(0.05, (now - startedAtMs) / 1000);
+    const bytesPerSec = receivedBytes / elapsedSec;
+    const rawPct =
+      totalBytes && totalBytes > 0 ? (receivedBytes / totalBytes) * 100 : force ? 100 : 0;
+    const percent = roundProgressPercent(rawPct);
+    const pctDelta = Math.abs(percent - lastEmitPct);
+    if (!force && lastEmitPct >= 0 && now - lastEmitAtMs < 200 && pctDelta < 5) {
+      return;
+    }
+    lastEmitAtMs = now;
+    lastEmitPct = percent;
+    const speed = formatDownloadSpeedLabel(bytesPerSec);
+    const remainingSec =
+      totalBytes && totalBytes > receivedBytes && bytesPerSec > 0
+        ? (totalBytes - receivedBytes) / bytesPerSec
+        : 0;
+    const eta = totalBytes && totalBytes > 0 ? formatDownloadEtaClock(remainingSec) : null;
+    const sizeLabel =
+      totalBytes && totalBytes > 0
+        ? `${(totalBytes / (1024 * 1024)).toFixed(1)}MiB`
+        : null;
+    const percentLabel = Number.isInteger(percent) ? `${percent}%` : `${percent.toFixed(1)}%`;
+    const parts = [`Download ${percentLabel}${sizeLabel ? ` of ${sizeLabel}` : ""}`];
+    parts.push(speed);
+    if (eta) parts.push(`ETA ${eta}`);
+    const parsedProgress: ParsedYtDlpProgress = {
+      percent,
+      percentLabel,
+      size: sizeLabel,
+      speed,
+      eta,
+      formatted: parts.join(" · "),
+    };
+    opts.onProgress?.(parsedProgress);
+    if (force || percent === 100 || pctDelta >= 15) {
+      opts.onLog?.({
+        ts: new Date().toISOString(),
+        level: "info",
+        step: "tiktok-direct",
+        detail: parsedProgress.formatted,
+      });
+    }
+  };
+
+  try {
+    const fh = await fs.open(partPath, "w+");
+    try {
+      if (supportsRanges && totalBytes !== null && totalBytes >= 4096) {
+        const partCount = Math.min(concurrency, Math.max(1, Math.floor(totalBytes / 1024)));
+        const ranges: Array<{ start: number; end: number }> = [];
+        for (let i = 0; i < partCount; i += 1) {
+          const start = Math.floor((totalBytes * i) / partCount);
+          const end =
+            i === partCount - 1
+              ? totalBytes - 1
+              : Math.floor((totalBytes * (i + 1)) / partCount) - 1;
+          if (end >= start) {
+            ranges.push({ start, end });
+          }
+        }
+
+        opts.onLog?.({
+          ts: new Date().toISOString(),
+          level: "info",
+          step: "tiktok-direct",
+          detail: `Downloading TikTok MP4 (${(totalBytes / (1024 * 1024)).toFixed(1)} MB) over ${ranges.length} parallel HTTP range connections...`,
+        });
+
+        await Promise.all(
+          ranges.map(async ({ start, end }) => {
+            const expectedChunkBytes = end - start + 1;
+            let chunkWritten = 0;
+            let lastErr: unknown = null;
+
+            for (let attempt = 1; attempt <= 3; attempt += 1) {
+              if (overallSignal.aborted) {
+                throw overallSignal.reason ?? new DOMException("Aborted", "AbortError");
+              }
+              const reqStart = start + chunkWritten;
+              if (reqStart > end) return;
+              try {
+                const res = await fetchFn(effectiveStreamUrl, {
+                  method: "GET",
+                  redirect: "follow",
+                  headers: {
+                    ...baseHeaders,
+                    Range: `bytes=${reqStart}-${end}`,
+                  },
+                  signal: overallSignal,
+                });
+
+                if (res.status !== 206 && !(res.status === 200 && reqStart === 0 && ranges.length === 1)) {
+                  await res.body?.cancel?.().catch(() => {});
+                  throw new Error(`Unexpected HTTP ${res.status} for byte range ${reqStart}-${end}`);
+                }
+
+                if (res.body && typeof res.body.getReader === "function") {
+                  const reader = res.body.getReader();
+                  while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (!value || value.byteLength === 0) continue;
+                    const remainingInChunk = expectedChunkBytes - chunkWritten;
+                    if (remainingInChunk <= 0) {
+                      await reader.cancel().catch(() => {});
+                      break;
+                    }
+                    const slice =
+                      value.byteLength > remainingInChunk
+                        ? value.subarray(0, remainingInChunk)
+                        : value;
+                    const buf = Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength);
+                    await fh.write(buf, 0, buf.byteLength, start + chunkWritten);
+                    chunkWritten += buf.byteLength;
+                    receivedBytes += buf.byteLength;
+                    emitProgress(false);
+                  }
+                } else {
+                  const raw = Buffer.from(await res.arrayBuffer());
+                  const remainingInChunk = expectedChunkBytes - chunkWritten;
+                  const buf =
+                    raw.byteLength > remainingInChunk ? raw.subarray(0, remainingInChunk) : raw;
+                  if (buf.byteLength > 0) {
+                    await fh.write(buf, 0, buf.byteLength, start + chunkWritten);
+                    chunkWritten += buf.byteLength;
+                    receivedBytes += buf.byteLength;
+                    emitProgress(false);
+                  }
+                }
+
+                if (chunkWritten >= expectedChunkBytes) {
+                  return;
+                }
+                lastErr = new Error(`Truncated range ${start}-${end} at ${chunkWritten}/${expectedChunkBytes}`);
+              } catch (err) {
+                if (opts.signal?.aborted) throw err;
+                lastErr = err;
+              }
+            }
+
+            throw lastErr ?? new Error(`Range chunk ${start}-${end} failed`);
+          }),
+        );
+      } else {
+        // Single-stream fallback when origin server does not support HTTP byte ranges
+        const res =
+          directBodyResponse ??
+          (await fetchFn(effectiveStreamUrl, {
+            method: "GET",
+            redirect: "follow",
+            headers: baseHeaders,
+            signal: overallSignal,
+          }));
+
+        if (!res.ok) {
+          await res.body?.cancel?.().catch(() => {});
+          return { ok: false, bytes: 0, format: null };
+        }
+        if (totalBytes === null) {
+          const cl = Number(res.headers.get("content-length"));
+          if (Number.isFinite(cl) && cl > 0) totalBytes = cl;
+        }
+        if (totalBytes !== null && totalBytes > maxBytes) {
+          await res.body?.cancel?.().catch(() => {});
+          throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Video stream exceeds maximum size limit.");
+        }
+
+        if (res.body && typeof res.body.getReader === "function") {
+          const reader = res.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            if (receivedBytes + value.byteLength > maxBytes) {
+              await reader.cancel().catch(() => {});
+              throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Video stream exceeds maximum size limit.");
+            }
+            const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+            await fh.write(buf, 0, buf.byteLength, receivedBytes);
+            receivedBytes += buf.byteLength;
+            emitProgress(false);
+          }
+        } else {
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.byteLength > maxBytes) {
+            throw new ApiError("UPLOAD_SIZE_EXCEEDED", "Video stream exceeds maximum size limit.");
+          }
+          if (buf.byteLength > 0) {
+            await fh.write(buf, 0, buf.byteLength, 0);
+            receivedBytes += buf.byteLength;
+            emitProgress(false);
+          }
+        }
+      }
+    } finally {
+      await fh.close().catch(() => {});
+    }
+
+    const stat = await fs.stat(partPath).catch(() => null);
+    if (!stat || stat.size <= 1024) {
+      return { ok: false, bytes: 0, format: null };
+    }
+
+    const head = Buffer.alloc(64);
+    const checkFh = await fs.open(partPath, "r");
+    let headBytes = 0;
+    try {
+      ({ bytesRead: headBytes } = await checkFh.read(head, 0, 64, 0));
+    } finally {
+      await checkFh.close();
+    }
+
+    const detectedFormat = detectMediaFormat(head.subarray(0, headBytes), "VIDEO");
+    if (!detectedFormat) {
+      opts.onLog?.({
+        ts: new Date().toISOString(),
+        level: "warn",
+        step: "tiktok-direct",
+        detail: "TikTok CDN stream failed container verification; falling back to yt-dlp.",
+      });
+      return { ok: false, bytes: 0, format: null };
+    }
+
+    emitProgress(true);
+    await fs.rename(partPath, opts.outAbsPath);
+    return {
+      ok: true,
+      bytes: stat.size,
+      format: detectedFormat,
+    };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (opts.signal?.aborted) throw err;
+    opts.onLog?.({
+      ts: new Date().toISOString(),
+      level: "warn",
+      step: "tiktok-direct",
+      detail: `TikTok parallel range download failed (${err instanceof Error ? sanitizeDiagnosticText(err.message) : "error"}); falling back to yt-dlp.`,
+    });
+    return { ok: false, bytes: 0, format: null };
+  } finally {
+    await fs.rm(partPath, { force: true }).catch(() => {});
+  }
+}
+
+export async function tryFastTikTokDirectDownload(opts: {
+  url: string;
+  outAbsPath: string;
+  apiUrl?: string | null;
+  concurrency?: number;
+  timeoutMs?: number;
+  maxBytes?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
+  onProgress?: (progress: ParsedYtDlpProgress) => void;
+}): Promise<{
+  ok: boolean;
+  title: string | null;
+  durationSeconds: number | null;
+  bytes: number;
+  format: string | null;
+}> {
+  const resolved = await resolveTikTokDirectCdnUrl(opts.url, {
+    apiUrl: opts.apiUrl,
+    timeoutMs: opts.timeoutMs ?? TIKTOK_RESOLVE_TIMEOUT_MS,
+    signal: opts.signal,
+    fetchImpl: opts.fetchImpl,
+    onLog: opts.onLog,
+  });
+
+  if (!resolved) {
+    return { ok: false, title: null, durationSeconds: null, bytes: 0, format: null };
+  }
+
+  let dl = await downloadUrlWithParallelRanges({
+    streamUrl: resolved.streamUrl,
+    outAbsPath: opts.outAbsPath,
+    concurrency: opts.concurrency ?? TIKTOK_PARALLEL_CHUNKS,
+    extraAllowedHosts: resolved.extraAllowedHosts,
+    maxBytes: opts.maxBytes,
+    signal: opts.signal,
+    fetchImpl: opts.fetchImpl,
+    onLog: opts.onLog,
+    onProgress: opts.onProgress,
+  });
+
+  if (!dl.ok && resolved.fallbackStreamUrl) {
+    dl = await downloadUrlWithParallelRanges({
+      streamUrl: resolved.fallbackStreamUrl,
+      outAbsPath: opts.outAbsPath,
+      concurrency: opts.concurrency ?? TIKTOK_PARALLEL_CHUNKS,
+      extraAllowedHosts: resolved.extraAllowedHosts,
+      maxBytes: opts.maxBytes,
+      signal: opts.signal,
+      fetchImpl: opts.fetchImpl,
+      onLog: opts.onLog,
+      onProgress: opts.onProgress,
+    });
+  }
+
+  if (!dl.ok) {
+    return { ok: false, title: null, durationSeconds: null, bytes: 0, format: null };
+  }
+
+  return {
+    ok: true,
+    title: resolved.title,
+    durationSeconds: resolved.durationSeconds,
+    bytes: dl.bytes,
+    format: dl.format,
+  };
+}
+
 export async function startLinkSourceDownload(opts: {
   userId: string;
   url: string;
@@ -732,18 +1404,21 @@ export async function startLinkSourceDownload(opts: {
     const parseTelemetryFromDetail = (detail: string) => {
       const rawYt = parseYtDlpProgressLine(detail);
       if (rawYt) {
-        liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, Math.round(rawYt.percent));
+        liveDownloadPercent = Math.max(
+          liveDownloadPercent ?? 0,
+          roundProgressPercent(rawYt.percent),
+        );
         if (rawYt.speed) liveDownloadSpeed = rawYt.speed;
         if (rawYt.eta) liveDownloadEta = rawYt.eta;
         return;
       }
       const fmtMatch = detail.match(
-        /Download\s+(\d+(?:\.\d+)?)%(?:\s+of\s+[^\s·]+)?(?:\s*·\s*([^·\s]+(?:\/s)?))?(?:\s*·\s*ETA\s+([^\s·]+))?/i,
+        /(?:Download|TikTok[^\d%]{0,24})?\s*(\d+(?:\.\d+)?)%(?:\s+of\s+(?:~\s*)?[^\s·]+)?(?:\s*·\s*(?!ETA\b)([^·\s]+(?:\/s)?))?(?:\s*·\s*ETA\s+([^\s·]+))?/i,
       );
       if (fmtMatch) {
         const pct = Number.parseFloat(fmtMatch[1]!);
         if (Number.isFinite(pct)) {
-          liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, Math.min(100, Math.round(pct)));
+          liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, roundProgressPercent(pct));
         }
         if (fmtMatch[2] && !/^ETA$/i.test(fmtMatch[2])) liveDownloadSpeed = fmtMatch[2];
         if (fmtMatch[3]) liveDownloadEta = fmtMatch[3];
@@ -770,7 +1445,10 @@ export async function startLinkSourceDownload(opts: {
     };
 
     const onLiveProgress = (prog: ParsedYtDlpProgress) => {
-      liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, Math.min(100, Math.round(prog.percent)));
+      liveDownloadPercent = Math.max(
+        liveDownloadPercent ?? 0,
+        roundProgressPercent(prog.percent),
+      );
       if (prog.speed) liveDownloadSpeed = prog.speed;
       if (prog.eta) liveDownloadEta = prog.eta;
       if (!settled && !flushTimer) {
@@ -842,31 +1520,73 @@ export async function startLinkSourceDownload(opts: {
         resolvedDbCookies ??
         resolvePlatformEnvCookies(resolvedUrl).cookiesText;
 
-      const [metaInfo, probeResult] = await Promise.all([
-        probeLinkMeta({
-          url: resolvedUrl,
-          cookiesText: effectiveProbeCookies,
-          aiMock: opts.aiMock,
-          signal: controller.signal,
-          onLog: onLiveLog,
-        }).catch(() => ({
-          platform: currentPlatform,
-          title: null,
-          durationSeconds: null,
-        })),
-        defaultMediaTools.downloadLink({
+      let fastDirectResult: {
+        ok: boolean;
+        title: string | null;
+        durationSeconds: number | null;
+        bytes: number;
+        format: string | null;
+      } | null = null;
+
+      if (!opts.aiMock && currentPlatform === "TikTok") {
+        fastDirectResult = await tryFastTikTokDirectDownload({
           url: resolvedUrl,
           outAbsPath: dlOutAbs,
-          maxLenMin: opts.maxLenMin,
-          includeVideo: true,
-          cookiesText: requestCookies,
-          dbCookiesText: resolvedDbCookies,
-          aiMock: opts.aiMock,
+          concurrency: TIKTOK_PARALLEL_CHUNKS,
           signal: controller.signal,
           onLog: onLiveLog,
           onProgress: onLiveProgress,
-        }),
-      ]);
+        }).catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          if (err instanceof Error && err.name === "AbortError") throw err;
+          if (err instanceof ApiError && err.code === "UPLOAD_SIZE_EXCEEDED") throw err;
+          return null;
+        });
+      }
+
+      const [metaInfo, probeResult] = fastDirectResult?.ok
+        ? await (async () => {
+            const probed = await defaultMediaTools.probe({
+              absPath: dlOutAbs,
+              sourceKind: "VIDEO",
+              maxLenMin: opts.maxLenMin,
+              aiMock: false,
+              signal: controller.signal,
+            });
+            return [
+              {
+                platform: currentPlatform,
+                title: fastDirectResult.title,
+                durationSeconds: probed.durationSeconds ?? fastDirectResult.durationSeconds,
+              },
+              probed,
+            ] as const;
+          })()
+        : await Promise.all([
+            probeLinkMeta({
+              url: resolvedUrl,
+              cookiesText: effectiveProbeCookies,
+              aiMock: opts.aiMock,
+              signal: controller.signal,
+              onLog: onLiveLog,
+            }).catch(() => ({
+              platform: currentPlatform,
+              title: null,
+              durationSeconds: null,
+            })),
+            defaultMediaTools.downloadLink({
+              url: resolvedUrl,
+              outAbsPath: dlOutAbs,
+              maxLenMin: opts.maxLenMin,
+              includeVideo: true,
+              cookiesText: requestCookies,
+              dbCookiesText: resolvedDbCookies,
+              aiMock: opts.aiMock,
+              signal: controller.signal,
+              onLog: onLiveLog,
+              onProgress: onLiveProgress,
+            }),
+          ]);
 
       if (controller.signal.aborted || cancelledByUser) {
         throw new DOMException("Cancelled", "AbortError");

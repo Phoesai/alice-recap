@@ -981,7 +981,7 @@ export function classifyLinkErrorReason(stderr: string, isEnoentErr = false): Li
     return "FORMAT_UNAVAILABLE";
   }
   if (
-    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|socket hang up|read timed out|connection reset|unable to download webpage|tls|ssl|stream stalled/i.test(
+    /timed?\s*out|etimedout|econnreset|econnrefused|enotfound|socket hang up|read timed out|connection reset|unable to download webpage|tls|ssl|stream stalled|throttl/i.test(
       text,
     )
   ) {
@@ -1274,6 +1274,24 @@ function isFormatUnavailableDiagnostic(diagnostic: string): boolean {
   );
 }
 
+export const TIKTOK_VIDEO_FORMAT_SELECTOR = "b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b";
+export const DEFAULT_YTDLP_THROTTLE_MIN_KIB_PER_SEC = 35;
+export const DEFAULT_YTDLP_THROTTLE_WINDOW_MS = 15_000;
+
+export function hasAria2cBinary(
+  pathEnv: string | undefined = buildYtDlpExecEnv().PATH,
+  existsImpl: (p: string) => boolean = existsSync,
+): boolean {
+  const binName = process.platform === "win32" ? "aria2c.exe" : "aria2c";
+  const dirs = (pathEnv ?? "").split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    if (existsImpl(path.join(dir, binName))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function buildYtDlpAttempts(opts: {
   url: string;
   outAbsPath: string;
@@ -1281,6 +1299,7 @@ export function buildYtDlpAttempts(opts: {
   cookiesPath?: string | null;
   proxy?: string | null;
   remoteComponents?: boolean;
+  aria2cAvailable?: boolean;
 }): string[][] {
   const platform = detectLinkPlatform(opts.url);
 
@@ -1293,14 +1312,18 @@ export function buildYtDlpAttempts(opts: {
         ? opts.includeVideo
           ? ["-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4"]
           : ["-f", "bestaudio/best"]
-        : opts.includeVideo
-          ? [
-              "-f",
-              "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
-              "--merge-output-format",
-              "mp4",
-            ]
-          : ["-f", "bestaudio/best"];
+        : platform === "TikTok"
+          ? opts.includeVideo
+            ? ["-f", TIKTOK_VIDEO_FORMAT_SELECTOR]
+            : ["-f", "bestaudio/best"]
+          : opts.includeVideo
+            ? [
+                "-f",
+                "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
+                "--merge-output-format",
+                "mp4",
+              ]
+            : ["-f", "bestaudio/best"];
 
   const sharedNetworkArgs = [
     "--force-ipv4",
@@ -1404,6 +1427,10 @@ export function buildYtDlpAttempts(opts: {
   const extraAuthArgs = [...cookieArgs, ...proxyAndHeaderArgs];
 
   if (platform === "TikTok") {
+    const useAria2c = opts.aria2cAvailable ?? hasAria2cBinary();
+    const tiktokAriaArgs = useAria2c
+      ? ["--downloader", "aria2c", "--downloader-args", "aria2c:-x 16 -s 16 -k 1M"]
+      : [];
     return [
       [
         ...sharedNetworkArgs,
@@ -1411,6 +1438,7 @@ export function buildYtDlpAttempts(opts: {
         "chrome",
         "--extractor-args",
         "tiktok:api_hostname=api22-normal-c-useast2a.tiktokv.com,api16-normal-c-useast1a.tiktokv.com",
+        ...tiktokAriaArgs,
         ...extraAuthArgs,
         ...baseFormatArgs,
         ...commonTail,
@@ -1419,12 +1447,14 @@ export function buildYtDlpAttempts(opts: {
         ...sharedNetworkArgs,
         "--impersonate",
         "chrome",
+        ...tiktokAriaArgs,
         ...extraAuthArgs,
         ...baseFormatArgs,
         ...commonTail,
       ],
       [
         ...sharedNetworkArgs,
+        ...tiktokAriaArgs,
         ...extraAuthArgs,
         ...baseFormatArgs,
         ...commonTail,
@@ -1520,12 +1550,103 @@ export function parseYtDlpProgressLine(line: string): ParsedYtDlpProgress | null
   };
 }
 
-async function spawnYtDlpStreaming(
+export function parseYtDlpSpeedKibPerSec(speed: string | null | undefined): number | null {
+  if (!speed) return null;
+  const match = /^\s*~?\s*(\d+(?:\.\d+)?)\s*(B|Ki?B|Mi?B|Gi?B)\/s\s*$/i.exec(speed);
+  if (!match) return null;
+  const value = Number.parseFloat(match[1]!);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const unit = match[2]!.toLowerCase();
+  switch (unit) {
+    case "b":
+      return value / 1024;
+    case "kb":
+      return (value * 1000) / 1024;
+    case "kib":
+      return value;
+    case "mb":
+      return (value * 1000 * 1000) / 1024;
+    case "mib":
+      return value * 1024;
+    case "gb":
+      return (value * 1000 * 1000 * 1000) / 1024;
+    case "gib":
+      return value * 1024 * 1024;
+    default:
+      return null;
+  }
+}
+
+export type YtDlpThrottleGuardOptions = {
+  minSpeedKibPerSec: number;
+  windowMs: number;
+};
+
+export function createYtDlpThrottleTracker(opts?: Partial<YtDlpThrottleGuardOptions>): {
+  observe: (
+    progress: Pick<ParsedYtDlpProgress, "percent" | "speed">,
+    nowMs?: number,
+  ) => {
+    throttled: boolean;
+    speedKibPerSec: number | null;
+    lowSpeedElapsedMs: number;
+    isLowSpeed: boolean;
+  };
+  reset: () => void;
+} {
+  const minSpeed = opts?.minSpeedKibPerSec ?? DEFAULT_YTDLP_THROTTLE_MIN_KIB_PER_SEC;
+  const windowMs = opts?.windowMs ?? DEFAULT_YTDLP_THROTTLE_WINDOW_MS;
+  let progressStarted = false;
+  let lowSpeedSinceMs: number | null = null;
+
+  return {
+    observe(progress, nowMs = Date.now()) {
+      if (progress.percent >= 100) {
+        lowSpeedSinceMs = null;
+        return { throttled: false, speedKibPerSec: null, lowSpeedElapsedMs: 0, isLowSpeed: false };
+      }
+      progressStarted = true;
+      const speedKib = parseYtDlpSpeedKibPerSec(progress.speed);
+      if (speedKib === null) {
+        return {
+          throttled: false,
+          speedKibPerSec: null,
+          lowSpeedElapsedMs: lowSpeedSinceMs === null ? 0 : Math.max(0, nowMs - lowSpeedSinceMs),
+          isLowSpeed: lowSpeedSinceMs !== null,
+        };
+      }
+      if (speedKib >= minSpeed) {
+        lowSpeedSinceMs = null;
+        return { throttled: false, speedKibPerSec: speedKib, lowSpeedElapsedMs: 0, isLowSpeed: false };
+      }
+      if (!progressStarted) {
+        return { throttled: false, speedKibPerSec: speedKib, lowSpeedElapsedMs: 0, isLowSpeed: false };
+      }
+      if (lowSpeedSinceMs === null) {
+        lowSpeedSinceMs = nowMs;
+      }
+      const elapsed = Math.max(0, nowMs - lowSpeedSinceMs);
+      return {
+        throttled: elapsed > windowMs,
+        speedKibPerSec: speedKib,
+        lowSpeedElapsedMs: elapsed,
+        isLowSpeed: true,
+      };
+    },
+    reset() {
+      progressStarted = false;
+      lowSpeedSinceMs = null;
+    },
+  };
+}
+
+export async function spawnYtDlpStreaming(
   file: string,
   args: string[],
   execOpts: {
     timeout: number;
     signal?: AbortSignal;
+    throttleGuard?: YtDlpThrottleGuardOptions;
     onLog?: (entry: LinkDownloadLogEntry) => void;
     onProgress?: (progress: ParsedYtDlpProgress) => void;
   },
@@ -1546,9 +1667,22 @@ async function spawnYtDlpStreaming(
     let stderrPending = "";
     let lastProgressEmitAt = 0;
     let lastEmittedPct = -1;
+    let throttleTimer: ReturnType<typeof setTimeout> | null = null;
+    let killEscalationTimer: ReturnType<typeof setTimeout> | null = null;
+    const throttleTracker = execOpts.throttleGuard
+      ? createYtDlpThrottleTracker(execOpts.throttleGuard)
+      : null;
 
     const cleanup = () => {
       if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (throttleTimer) {
+        clearTimeout(throttleTimer);
+        throttleTimer = null;
+      }
+      if (killEscalationTimer) {
+        clearTimeout(killEscalationTimer);
+        killEscalationTimer = null;
+      }
       execOpts.signal?.removeEventListener("abort", onAbort);
     };
 
@@ -1564,6 +1698,31 @@ async function spawnYtDlpStreaming(
       settled = true;
       cleanup();
       resolve();
+    };
+
+    const abortForThrottle = (reasonDetail: string) => {
+      if (settled) return;
+      const msg = `[ETHROTTLED] ${reasonDetail}`;
+      stderrTail = (stderrTail + (stderrTail ? "\n" : "") + msg).slice(-64_000);
+      emitDownloadLog(execOpts.onLog, "warn", "yt-dlp", reasonDetail);
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      killEscalationTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      }, 400);
+      killEscalationTimer.unref?.();
+      const throttleErr = Object.assign(new Error(reasonDetail), {
+        code: "ETHROTTLED",
+        stderr: stderrTail,
+      });
+      fail(throttleErr);
     };
 
     const onAbort = () => {
@@ -1594,6 +1753,31 @@ async function spawnYtDlpStreaming(
       const parsed = parseYtDlpProgressLine(line);
       if (parsed) {
         const now = Date.now();
+        if (throttleTracker && execOpts.throttleGuard) {
+          const guardState = throttleTracker.observe(parsed, now);
+          if (guardState.throttled) {
+            const minKib = execOpts.throttleGuard.minSpeedKibPerSec;
+            const winSec = Math.round(execOpts.throttleGuard.windowMs / 1000);
+            abortForThrottle(
+              `Aborted throttled yt-dlp attempt (speed ${parsed.speed ?? "unknown"} stayed below ${minKib} KiB/s for >${winSec}s).`,
+            );
+            return;
+          }
+          if (guardState.isLowSpeed && !throttleTimer) {
+            const minKib = execOpts.throttleGuard.minSpeedKibPerSec;
+            const winSec = Math.round(execOpts.throttleGuard.windowMs / 1000);
+            throttleTimer = setTimeout(() => {
+              throttleTimer = null;
+              abortForThrottle(
+                `Aborted stalled/throttled yt-dlp attempt (speed stayed below ${minKib} KiB/s for >${winSec}s).`,
+              );
+            }, execOpts.throttleGuard.windowMs + 50);
+            throttleTimer.unref?.();
+          } else if (!guardState.isLowSpeed && throttleTimer) {
+            clearTimeout(throttleTimer);
+            throttleTimer = null;
+          }
+        }
         const pctDelta = Math.abs(parsed.percent - lastEmittedPct);
         if (
           parsed.percent >= 100 ||
@@ -1662,13 +1846,14 @@ export async function executeYtDlpWithCookieFallback(opts: {
   cookiesPath?: string | null;
   proxy?: string | null;
   remoteComponents?: boolean;
+  throttleGuard?: YtDlpThrottleGuardOptions;
   signal?: AbortSignal;
   onLog?: (entry: LinkDownloadLogEntry) => void;
   onProgress?: (progress: ParsedYtDlpProgress) => void;
   execImpl?: (
     file: string,
     args: string[],
-    execOpts: { timeout: number; signal?: AbortSignal },
+    execOpts: { timeout: number; signal?: AbortSignal; throttleGuard?: YtDlpThrottleGuardOptions },
   ) => Promise<unknown>;
 }): Promise<{
   downloaded: boolean;
@@ -1676,23 +1861,37 @@ export async function executeYtDlpWithCookieFallback(opts: {
   stderrParts: string[];
   lastErr: unknown;
 }> {
+  const platform = detectLinkPlatform(opts.url);
+  const throttleGuard =
+    opts.throttleGuard ??
+    (platform === "TikTok"
+      ? {
+          minSpeedKibPerSec: DEFAULT_YTDLP_THROTTLE_MIN_KIB_PER_SEC,
+          windowMs: DEFAULT_YTDLP_THROTTLE_WINDOW_MS,
+        }
+      : undefined);
   const ytDlpBin = opts.execImpl ? "yt-dlp" : resolveYtDlpBinary();
   const execFn =
     opts.execImpl ??
-    ((file: string, args: string[], execOpts: { timeout: number; signal?: AbortSignal }) =>
+    ((
+      file: string,
+      args: string[],
+      execOpts: { timeout: number; signal?: AbortSignal; throttleGuard?: YtDlpThrottleGuardOptions },
+    ) =>
       spawnYtDlpStreaming(file, args, {
         ...execOpts,
+        throttleGuard: execOpts.throttleGuard ?? throttleGuard,
         onLog: opts.onLog,
         onProgress: opts.onProgress,
       }));
 
-  const platform = detectLinkPlatform(opts.url);
   const stderrParts: string[] = [];
   const diagnosticParts: string[] = [];
   let lastErr: unknown = null;
   let downloaded = false;
   let usedCookielessFallback = false;
   let sawEnoent = false;
+  let sawThrottled = false;
   let remoteComponentsDisabled = false;
 
   const primaryAttempts = buildYtDlpAttempts({
@@ -1721,7 +1920,11 @@ export async function executeYtDlpWithCookieFallback(opts: {
 
     while (true) {
       try {
-        await execFn(ytDlpBin, currentArgs, { timeout: 600_000, signal: opts.signal });
+        await execFn(ytDlpBin, currentArgs, {
+          timeout: 600_000,
+          signal: opts.signal,
+          throttleGuard,
+        });
         downloaded = true;
         emitDownloadLog(
           opts.onLog,
@@ -1745,6 +1948,11 @@ export async function executeYtDlpWithCookieFallback(opts: {
           diagnosticParts.push(err.message);
         }
         const errIsEnoent = isEnoent(err);
+        const errCode =
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { code?: unknown }).code ?? "")
+            : "";
+        const errIsThrottled = errCode === "ETHROTTLED";
         const diag = stderrText || (err instanceof Error ? err.message : "");
         const reason = classifyLinkErrorReason(diag, errIsEnoent);
         const lastLine =
@@ -1762,6 +1970,10 @@ export async function executeYtDlpWithCookieFallback(opts: {
         );
         if (errIsEnoent) {
           sawEnoent = true;
+          break;
+        }
+        if (errIsThrottled) {
+          sawThrottled = true;
           break;
         }
 
@@ -1809,13 +2021,14 @@ export async function executeYtDlpWithCookieFallback(opts: {
       }
     }
 
-    if (downloaded || sawEnoent) {
+    if (downloaded || sawEnoent || sawThrottled) {
       break;
     }
   }
 
   if (
     !downloaded &&
+    !sawThrottled &&
     shouldRetryCookielessPublic({
       url: opts.url,
       stderr: diagnosticParts.join("\n"),
@@ -1840,7 +2053,11 @@ export async function executeYtDlpWithCookieFallback(opts: {
         describeYtDlpAttempt(opts.url, args, i, publicAttempts.length),
       );
       try {
-        await execFn(ytDlpBin, args, { timeout: 600_000, signal: opts.signal });
+        await execFn(ytDlpBin, args, {
+          timeout: 600_000,
+          signal: opts.signal,
+          throttleGuard,
+        });
         downloaded = true;
         usedCookielessFallback = true;
         emitDownloadLog(opts.onLog, "ok", "yt-dlp-public", "Cookieless fallback download succeeded.");
@@ -1856,6 +2073,13 @@ export async function executeYtDlpWithCookieFallback(opts: {
           stderrParts.push(stderrText);
         }
         const errIsEnoent = isEnoent(err);
+        const errCode =
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { code?: unknown }).code ?? "")
+            : "";
+        if (errCode === "ETHROTTLED") {
+          break;
+        }
         const reason = classifyLinkErrorReason(stderrText, errIsEnoent);
         const lastLine =
           stderrText

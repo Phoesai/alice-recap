@@ -7,6 +7,7 @@ import {
   deleteLinkSource,
   getLinkSourceMediaAbsPath,
   readLinkSource,
+  toPublicSourceRecord,
 } from "@/lib/link-sources";
 import { streamStorageResponse } from "@/lib/stream-storage";
 
@@ -37,23 +38,13 @@ export async function GET(
       });
     }
 
+    const pub = toPublicSourceRecord(record);
     return NextResponse.json(
       {
-        logs: record.logs ?? [],
+        logs: pub.logs,
         source: {
-          sourceId: record.sourceId,
-          status: record.status,
-          platform: record.platform,
-          title: record.title,
-          url: record.url,
-          resolvedUrl: record.url,
-          durationSeconds: record.durationSeconds,
-          bytes: record.bytes,
-          format: record.format,
-          errorCode: record.errorCode,
-          errorReason: record.errorReason ?? null,
-          errorMessage: record.errorMessage,
-          logs: record.logs ?? [],
+          ...pub,
+          resolvedUrl: pub.url,
         },
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },

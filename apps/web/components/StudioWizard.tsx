@@ -52,6 +52,7 @@ import {
   buildLocalYtDlpCommand,
   computePipelineEta,
   formatClockMmSs,
+  resolveStep1DownloadDisplay,
   type PipelineLogLine,
 } from "@/lib/pipeline-progress";
 import { runRenderLadder } from "@/lib/render/ladder";
@@ -3573,19 +3574,18 @@ export function StudioWizard({
 
                 {/* Step 1 Download progress (real 0-100% + speed + Elapsed + ETA) */}
                 {preparedSource?.status === "DOWNLOADING" ? (() => {
-                  const dlPct = Math.max(0, Math.min(100, preparedSource.downloadPercent ?? 0));
-                  const dlEtaDisplay = preparedSource.downloadEta
-                    ? preparedSource.downloadEta
-                    : dlPct > 0
-                      ? `~${
-                          computePipelineEta({
-                            progressPct: dlPct,
-                            elapsedSec: step1DownloadElapsedSec,
-                            sourceSeconds: preparedSource.durationSeconds,
-                            status: "RUNNING",
-                          }).formattedMmSs
-                        }`
-                      : "--:--";
+                  const dlDisplay = resolveStep1DownloadDisplay({
+                    downloadPercent: preparedSource.downloadPercent,
+                    downloadSpeed: preparedSource.downloadSpeed,
+                    downloadEta: preparedSource.downloadEta,
+                    elapsedSeconds: preparedSource.elapsedSeconds,
+                    durationSeconds: preparedSource.durationSeconds,
+                    localElapsedSec: step1DownloadElapsedSec,
+                    logs: linkLogs,
+                  });
+                  const dlPct = dlDisplay.percent;
+                  const dlEtaDisplay = dlDisplay.etaDisplay;
+                  const dlSpeed = dlDisplay.speed;
                   return (
                     <div
                       data-testid="step1-download-card"
@@ -3597,19 +3597,19 @@ export function StudioWizard({
                           {t["studio.linkDownloading"]} ({preparedSource.platform})
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
-                          {preparedSource.downloadSpeed ? (
+                          {dlSpeed ? (
                             <span
                               data-testid="step1-download-speed"
                               className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-white/85"
                             >
-                              {t["studio.step1DownloadSpeed"]} {preparedSource.downloadSpeed}
+                              {t["studio.step1DownloadSpeed"]} {dlSpeed}
                             </span>
                           ) : null}
                           <span
                             data-testid="step1-download-elapsed"
                             className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-white/80"
                           >
-                            {t["studio.step1ElapsedLabel"]} {formatClockMmSs(step1DownloadElapsedSec)}
+                            {t["studio.step1ElapsedLabel"]} {formatClockMmSs(dlDisplay.elapsedSec)}
                           </span>
                           <span
                             data-testid="step1-download-eta"
@@ -3621,7 +3621,7 @@ export function StudioWizard({
                             data-testid="step1-download-pct"
                             className="rounded-md border border-fuchsia-500/45 bg-fuchsia-500/20 px-2 py-0.5 text-[11px] font-bold text-white"
                           >
-                            {dlPct}%
+                            {dlDisplay.percentLabel}
                           </span>
                         </div>
                       </div>
