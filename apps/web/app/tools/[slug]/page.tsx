@@ -3,8 +3,8 @@ import { notFound, redirect } from "next/navigation";
 export const dynamic = "force-dynamic";
 
 const TOOL_DESTINATIONS: Record<string, string> = {
-  voice: "/voices",
-  analyzer: "/studio?mode=AI",
+  voice: "/tools/voice",
+  analyzer: "/tools/analyzer",
   thumbnail: "/thumbnail",
   story: "/creator?mode=story",
   content: "/creator?mode=social",

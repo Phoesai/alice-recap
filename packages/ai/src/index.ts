@@ -17,6 +17,8 @@ export * from "./translate/openrouter";
 export * from "./tts/edge";
 export * from "./tts/gemini";
 export * from "./tts/provider";
+export * from "./voiceover";
+export * from "./video-analyzer";
 export * from "./dubbing/script";
 export * from "./recap/script";
 export * from "./recap/movie-context";

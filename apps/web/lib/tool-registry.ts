@@ -79,7 +79,7 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
   },
   {
     id: "analyzer",
-    href: "/analyzer",
+    href: "/tools/analyzer",
     category: "video",
     i18nTitleKey: "hub.tool.analyzer.title",
     i18nDescKey: "hub.tool.analyzer.desc",
@@ -91,7 +91,7 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
   },
   {
     id: "voices",
-    href: "/voices",
+    href: "/tools/voice",
     category: "audio",
     i18nTitleKey: "hub.tool.voices.title",
     i18nDescKey: "hub.tool.voices.desc",
@@ -135,7 +135,7 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
     nextSteps: [
       { toolId: "images", href: "/images", i18nTitleKey: "hub.tool.images.title" },
       { toolId: "thumbnail", href: "/thumbnail", i18nTitleKey: "hub.tool.thumbnail.title" },
-      { toolId: "voices", href: "/voices", i18nTitleKey: "hub.tool.voices.title" },
+      { toolId: "voices", href: "/tools/voice", i18nTitleKey: "hub.tool.voices.title" },
     ],
   },
   {

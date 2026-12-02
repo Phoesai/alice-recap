@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  generateTextWithFailover,
   normalizeAiEnginePreference,
   resolveAiProviderOrder,
   sanitizeEnvValue,
@@ -45,6 +46,60 @@ describe("shared AI gateway preference and payload sanitation", () => {
         type: "OBJECT",
         properties: { ok: { type: "BOOLEAN" } },
       },
+    });
+  });
+
+  it("passes sampled keyframes to Gemini vision requests as inline image data", async () => {
+    const payloads: Array<Record<string, unknown>> = [];
+    await generateTextWithFailover({
+      systemPrompt: "Return JSON.",
+      userPrompt: "Describe the sampled video frame.",
+      userImages: [{ mimeType: "image/jpeg", dataBase64: "aGVsbG8=" }],
+      keys: { geminiKey: "test-gemini-key" },
+      responseMimeType: "application/json",
+      fetchImpl: async (_input, init) => {
+        payloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    const contents = payloads[0]?.contents as Array<{ parts: Array<Record<string, unknown>> }>;
+    expect(contents[0]?.parts).toContainEqual({ text: "Describe the sampled video frame." });
+    expect(contents[0]?.parts).toContainEqual({
+      inlineData: { mimeType: "image/jpeg", data: "aGVsbG8=" },
+    });
+  });
+
+  it("passes sampled keyframes to OpenAI-compatible vision requests as data URLs", async () => {
+    const payloads: Array<Record<string, unknown>> = [];
+    await generateTextWithFailover({
+      userPrompt: "Describe the sampled video frame.",
+      userImages: [{ mimeType: "image/png", dataBase64: "aGVsbG8=" }],
+      keys: {
+        openaiCompatKey: "test-openai-key",
+        openaiCompatBaseUrl: "https://openai.example/v1",
+      },
+      providerOrder: ["openai-compat"],
+      fetchImpl: async (_input, init) => {
+        payloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "{}" } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    const messages = payloads[0]?.messages as Array<{
+      role: string;
+      content: Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    }>;
+    expect(messages[0]?.content[0]).toEqual({ type: "text", text: "Describe the sampled video frame." });
+    expect(messages[0]?.content[1]).toEqual({
+      type: "image_url",
+      image_url: { url: "data:image/png;base64,aGVsbG8=" },
     });
   });
 });

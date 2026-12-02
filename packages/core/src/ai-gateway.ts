@@ -59,6 +59,10 @@ export interface AiGatewayAttempt {
 export interface GenerateTextFailoverParams {
   systemPrompt?: string;
   userPrompt: string;
+  userImages?: Array<{
+    mimeType: "image/jpeg" | "image/png" | "image/webp";
+    dataBase64: string;
+  }>;
   keys?: AiGatewayKeys;
   envMap?: Record<string, string | undefined>;
   providerPreference?: AiEnginePreference | string | null;
@@ -636,6 +640,14 @@ function buildProviderPlan(
 ): ProviderPlanEntry[] {
   const temperature = params.temperature ?? 0.25;
   const maxTokens = params.maxTokens;
+  const userImages = (params.userImages ?? [])
+    .slice(0, 8)
+    .filter(
+      (image) =>
+        image.dataBase64.length > 0 &&
+        image.dataBase64.length <= 2_500_000 &&
+        /^[A-Za-z0-9+/]+={0,2}$/.test(image.dataBase64),
+    );
   const order = resolveAiProviderOrder({
     providerPreference: params.providerPreference,
     providerOrder: params.providerOrder,
@@ -671,6 +683,12 @@ function buildProviderPlan(
                           ? `${params.systemPrompt}\n\n${params.userPrompt}`
                           : params.userPrompt,
                     },
+                    ...userImages.map((image) => ({
+                      inlineData: {
+                        mimeType: image.mimeType,
+                        data: image.dataBase64,
+                      },
+                    })),
                   ],
                 },
               ],
@@ -741,11 +759,26 @@ function buildProviderPlan(
       provider: opts.provider,
       model: opts.model,
       async call(timeoutMs) {
-        const messages: Array<{ role: "system" | "user"; content: string }> = [];
+        type OpenAiMessageContent =
+          | string
+          | Array<
+              | { type: "text"; text: string }
+              | { type: "image_url"; image_url: { url: string } }
+            >;
+        const messages: Array<{ role: "system" | "user"; content: OpenAiMessageContent }> = [];
         if (params.systemPrompt) {
           messages.push({ role: "system", content: params.systemPrompt });
         }
-        messages.push({ role: "user", content: params.userPrompt });
+        const userContent: OpenAiMessageContent = userImages.length > 0
+          ? [
+              { type: "text", text: params.userPrompt },
+              ...userImages.map((image) => ({
+                type: "image_url" as const,
+                image_url: { url: `data:${image.mimeType};base64,${image.dataBase64}` },
+              })),
+            ]
+          : params.userPrompt;
+        messages.push({ role: "user", content: userContent });
 
         const res = await fetchWithAttemptTimeout(
           fetchFn,

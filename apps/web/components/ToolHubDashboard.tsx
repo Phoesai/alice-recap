@@ -171,12 +171,12 @@ export function ToolHubDashboard({
           </div>
 
           <a
-            href="/voices"
+            href="/tools/voice"
             onClick={() => handleLaunch("voices")}
             className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-100 transition hover:border-emerald-400/60 hover:bg-emerald-500/20"
           >
             <span>{t["hub.workflowStep3"]}</span>
-            <span className="font-mono text-[10px] text-emerald-200/80">/voices →</span>
+            <span className="font-mono text-[10px] text-emerald-200/80">/tools/voice →</span>
           </a>
 
           <a

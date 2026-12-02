@@ -167,7 +167,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(enHtml).toContain('href="/creator"');
     expect(enHtml).toContain('href="/images"');
     expect(enHtml).toContain('href="/thumbnail"');
-    expect(enHtml).toContain('href="/voices"');
+    expect(enHtml).toContain('href="/tools/voice"');
     expect(enHtml).toContain('href="/studio"');
     expect(enHtml).toContain('data-testid="hub-recent-tools"');
     expect(enHtml).toContain("All (9)");
