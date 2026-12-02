@@ -86,6 +86,7 @@ export function LookEditor({
   const [previewMuted, setPreviewMuted] = useState(true);
   const [videoTime, setVideoTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
+  const [previewVideoSize, setPreviewVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bgmPreviewPlaying, setBgmPreviewPlaying] = useState(false);
   const previewFrameRef = useRef<HTMLDivElement | null>(null);
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -206,6 +207,7 @@ export function LookEditor({
   useEffect(() => {
     setPreviewPlaying(false);
     setVideoTime(0);
+    setPreviewVideoSize(null);
   }, [previewVideoUrl]);
 
   function togglePreviewPlayback() {
@@ -240,8 +242,33 @@ export function LookEditor({
 
   const activeVerticalPct =
     typeof look.captionStyle.verticalPct === "number"
-      ? look.captionStyle.verticalPct
+      ? Math.max(8, Math.min(92, look.captionStyle.verticalPct))
       : defaultVerticalPct(look.captionStyle.position, isPosterBg);
+  const previewAspectByRatio: Record<Look["ratio"], number> = {
+    "9:16": 9 / 16,
+    "4:5": 4 / 5,
+    "1:1": 1,
+    "16:9": 16 / 9,
+    original: previewVideoSize
+      ? previewVideoSize.width / Math.max(1, previewVideoSize.height)
+      : 16 / 9,
+  };
+  const previewCanvasAspect = isPosterBg ? 9 / 16 : previewAspectByRatio[look.ratio];
+  const previewSourceAspect = previewVideoSize
+    ? previewVideoSize.width / Math.max(1, previewVideoSize.height)
+    : previewCanvasAspect;
+  const blurRegionHeight = isPosterBg
+    ? Math.min(1, previewCanvasAspect * (9 / 16))
+    : isBlurFill
+      ? Math.min(1, previewCanvasAspect / Math.max(0.01, previewSourceAspect))
+      : 1;
+  const blurRegionTop = (1 - blurRegionHeight) / 2;
+  const blurBandY = Math.max(0, Math.min(98, look.blurBandY ?? 78));
+  const blurBandHeight = Math.max(2, Math.min(100 - blurBandY, look.blurBandHeight ?? 18));
+  const blurBandPreviewStyle = {
+    top: `${(blurRegionTop + (blurRegionHeight * blurBandY) / 100) * 100}%`,
+    height: `${blurRegionHeight * blurBandHeight}%`,
+  };
 
   const captionBold = look.captionStyle.bold !== false;
   const captionBoxBg = Boolean(look.captionStyle.boxBg);
@@ -263,7 +290,7 @@ export function LookEditor({
   }
 
   function setCaptionVerticalPct(pct: number) {
-    const clamped = Math.max(6, Math.min(92, Math.round(pct)));
+    const clamped = Math.max(8, Math.min(92, Math.round(pct)));
     const nextPos: Look["captionStyle"]["position"] =
       clamped < 38 ? "top" : clamped <= 62 ? "middle" : "bottom";
     onChange({
@@ -283,6 +310,13 @@ export function LookEditor({
     if (rect.height <= 0) return;
     const rawPct = ((clientY - rect.top) / rect.height) * 100;
     setCaptionVerticalPct(rawPct);
+  }
+
+  function handlePreviewVideoMetadata(video: HTMLVideoElement) {
+    setVideoDuration(video.duration || 0);
+    if (video.videoWidth > 0 && video.videoHeight > 0) {
+      setPreviewVideoSize({ width: video.videoWidth, height: video.videoHeight });
+    }
   }
 
   async function handleUploadPoster(file: File | null) {
@@ -465,8 +499,8 @@ export function LookEditor({
   };
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[1.05fr_1.15fr]">
-      <div className="space-y-4">
+    <div data-testid="look-editor" className="grid min-w-0 items-start gap-4 lg:gap-6 lg:grid-cols-[1.05fr_1.15fr]">
+      <div className="order-2 min-w-0 space-y-4 lg:order-1">
         {/* Layout Switcher: Standard Frame vs Blur-Fill vs Facebook 9:16 Poster-Background Composite */}
         <div className="studio-subcard space-y-3 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1027,7 +1061,7 @@ export function LookEditor({
                   key={preset.pct}
                   type="button"
                   onClick={() => setCaptionVerticalPct(preset.pct)}
-                  className={`rounded-lg border px-2 py-0.5 text-[11px] transition ${
+                  className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] transition ${
                     Math.abs(activeVerticalPct - preset.pct) <= 3
                       ? "border-rose-500/60 bg-rose-500/20 text-white"
                       : "border-white/10 bg-black/40 text-white/60 hover:text-white"
@@ -1041,12 +1075,12 @@ export function LookEditor({
 
           <input
             type="range"
-            min={6}
+            min={8}
             max={92}
             step={1}
             value={activeVerticalPct}
             onChange={(e) => setCaptionVerticalPct(Number(e.target.value))}
-            className="w-full accent-rose-500"
+            className="w-full touch-pan-x accent-rose-500"
           />
 
           <div className="flex flex-wrap items-center gap-5 pt-0.5 text-xs text-white/85">
@@ -1107,6 +1141,47 @@ export function LookEditor({
               </label>
             ) : null}
           </div>
+          {look.blurSourceSubs ? (
+            <div data-testid="blur-band-controls" className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              <label className="block min-w-0 space-y-1.5 text-xs">
+                <span className="flex items-center justify-between gap-2 text-white/70">
+                  <span>{t["studio.blurBandTopLabel"]}</span>
+                  <span className="shrink-0 tabular-nums text-white/90">{blurBandY}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={98}
+                  step={1}
+                  value={blurBandY}
+                  onChange={(e) => {
+                    const nextY = Number(e.target.value);
+                    onChange({
+                      ...look,
+                      blurBandY: nextY,
+                      blurBandHeight: Math.min(look.blurBandHeight ?? 18, 100 - nextY),
+                    });
+                  }}
+                  className="w-full touch-pan-x accent-rose-500"
+                />
+              </label>
+              <label className="block min-w-0 space-y-1.5 text-xs">
+                <span className="flex items-center justify-between gap-2 text-white/70">
+                  <span>{t["studio.blurBandHeightLabel"]}</span>
+                  <span className="shrink-0 tabular-nums text-white/90">{blurBandHeight}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={2}
+                  max={Math.max(2, 100 - blurBandY)}
+                  step={1}
+                  value={blurBandHeight}
+                  onChange={(e) => onChange({ ...look, blurBandHeight: Number(e.target.value) })}
+                  className="w-full touch-pan-x accent-rose-500"
+                />
+              </label>
+            </div>
+          ) : null}
         </div>
 
         {!compact ? (
@@ -1348,7 +1423,7 @@ export function LookEditor({
       </div>
 
       {/* Large Interactive Touch-Draggable Live Preview Canvas Panel */}
-      <div className="studio-subcard flex flex-col items-center space-y-3 p-4 sm:p-5 lg:sticky lg:top-6">
+      <div className="studio-subcard order-1 flex min-w-0 flex-col items-center space-y-3 p-3.5 sm:p-5 lg:order-2 lg:sticky lg:top-6">
         <div className="flex w-full items-center justify-between text-xs text-white/60">
           <span className="flex items-center gap-1.5 font-medium">
             <span className="h-2 w-2 rounded-full bg-rose-500" />
@@ -1462,7 +1537,7 @@ export function LookEditor({
                     loop
                     playsInline
                     preload="metadata"
-                    onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+                    onLoadedMetadata={(e) => handlePreviewVideoMetadata(e.currentTarget)}
                     onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
                     onEnded={() => setPreviewPlaying(false)}
                     className="h-full w-full object-cover transition-transform duration-150"
@@ -1495,7 +1570,7 @@ export function LookEditor({
                 {look.blurSourceSubs ? (
                   <div
                     className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/45 backdrop-blur-lg"
-                    style={{ top: "78%", height: "18%" }}
+                    style={{ top: `${blurBandY}%`, height: `${blurBandHeight}%` }}
                   />
                 ) : null}
                 {look.logo.enabled || look.watermark ? (
@@ -1543,7 +1618,7 @@ export function LookEditor({
                     loop
                     playsInline
                     preload="metadata"
-                    onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+                    onLoadedMetadata={(e) => handlePreviewVideoMetadata(e.currentTarget)}
                     onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
                     onEnded={() => setPreviewPlaying(false)}
                     className="max-h-full w-full object-contain transition-transform duration-150"
@@ -1571,7 +1646,7 @@ export function LookEditor({
               loop
               playsInline
               preload="metadata"
-              onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+              onLoadedMetadata={(e) => handlePreviewVideoMetadata(e.currentTarget)}
               onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
               onEnded={() => setPreviewPlaying(false)}
               className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-150"
@@ -1593,7 +1668,7 @@ export function LookEditor({
           {!isPosterBg && look.blurSourceSubs ? (
             <div
               className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/45 backdrop-blur-lg"
-              style={{ top: "78%", height: "18%" }}
+              style={blurBandPreviewStyle}
             />
           ) : null}
 

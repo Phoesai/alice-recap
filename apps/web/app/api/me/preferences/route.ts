@@ -4,6 +4,10 @@ import { prisma } from "@alice/db";
 import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import {
+  AI_ENGINE_PREFERENCES,
+  normalizeAiEnginePreference,
+} from "@alice/core/ai-gateway";
+import {
   isPrismaConnectivityError,
   requireAuth,
   requireLocalSoloOrAuth,
@@ -19,6 +23,8 @@ const prefsSchema = z.object({
   font: z.string().trim().min(1).max(64).optional(),
   voice: z.string().trim().min(1).max(64).optional(),
   quality: z.enum(["720p", "1080p"]).optional(),
+  aiProvider: z.enum(AI_ENGINE_PREFERENCES).optional(),
+  preferAudio: z.boolean().optional(),
   look: lookSchema.optional(),
 });
 
@@ -43,6 +49,10 @@ export async function GET(request: NextRequest) {
           font: typeof rawPrefs.font === "string" ? rawPrefs.font : DEFAULT_LOOK.fontId,
           voice: typeof rawPrefs.voice === "string" ? rawPrefs.voice : "my-nilar",
           quality: rawPrefs.quality === "720p" ? "720p" : "1080p",
+          aiProvider: normalizeAiEnginePreference(
+            typeof rawPrefs.aiProvider === "string" ? rawPrefs.aiProvider : undefined,
+          ),
+          preferAudio: typeof rawPrefs.preferAudio === "boolean" ? rawPrefs.preferAudio : true,
           look: lookSchema.safeParse(rawPrefs.look).success
             ? lookSchema.parse(rawPrefs.look)
             : DEFAULT_LOOK,
@@ -71,11 +81,22 @@ export async function PUT(request: NextRequest) {
     if (body.font) nextLook.fontId = body.font;
     if (body.quality) nextLook.quality = body.quality;
 
+    const nextAiProvider =
+      body.aiProvider !== undefined
+        ? normalizeAiEnginePreference(body.aiProvider)
+        : normalizeAiEnginePreference(
+            typeof currentPrefs.aiProvider === "string" ? currentPrefs.aiProvider : undefined,
+          );
+    const nextPreferAudio =
+      body.preferAudio ??
+      (typeof currentPrefs.preferAudio === "boolean" ? currentPrefs.preferAudio : true);
     const mergedPrefs = {
       ...currentPrefs,
       font: body.font ?? nextLook.fontId,
       voice: body.voice ?? (typeof currentPrefs.voice === "string" ? currentPrefs.voice : "my-nilar"),
       quality: body.quality ?? nextLook.quality,
+      aiProvider: nextAiProvider,
+      preferAudio: nextPreferAudio,
       look: nextLook,
     };
 

@@ -18,6 +18,7 @@ import {
   type RecapPlan,
 } from "@alice/core/pipeline";
 import { CircuitBreaker, providerBreaker } from "./circuit-breaker";
+import { withProviderTimeout } from "./provider-fetch";
 import { KeyPool, redactSecrets, resolveKeysFromEnv } from "./key-pool";
 import {
   mockRecapScriptAdapter,
@@ -90,6 +91,8 @@ export type ProviderRegistryConfig = {
   onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
   keyPoolNow?: () => number;
   fetchImpl?: typeof fetch;
+  /** Per-provider fetch timeout in milliseconds (default 60 seconds). */
+  providerTimeoutMs?: number;
   breaker?: CircuitBreaker;
   cache?: TranslationCacheStore;
   sttAdapters?: SttAdapter[];
@@ -195,6 +198,7 @@ function buildPoolErrorInput(err: unknown, pool: KeyPool): unknown {
 export function createAiRegistry(config?: ProviderRegistryConfig) {
   const aiMock = config?.aiMock ?? process.env.AI_MOCK !== "false";
   const nowFn = config?.keyPoolNow ?? Date.now;
+  const registryFetch = withProviderTimeout(config?.fetchImpl ?? fetch, config?.providerTimeoutMs);
 
   const groqRawKeys =
     config?.groqApiKeys !== undefined
@@ -313,7 +317,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           fn: (apiKey) =>
             createGroqSttAdapter({
               apiKey,
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }).transcribe(input, callOpts),
         });
       },
@@ -321,7 +325,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         const key = keyOverride ?? groqPool.pickFirstValidKey()?.rawKey ?? "";
         return createGroqSttAdapter({
           apiKey: key,
-          fetchImpl: config?.fetchImpl,
+          fetchImpl: registryFetch,
         }).healthCheck(keyOverride);
       },
     };
@@ -340,7 +344,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           fn: (apiKey) =>
             createGeminiSttAdapter({
               apiKey,
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }).transcribe(input, callOpts),
         });
       },
@@ -348,7 +352,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         const key = keyOverride ?? geminiPool.pickFirstValidKey()?.rawKey ?? "";
         return createGeminiSttAdapter({
           apiKey: key,
-          fetchImpl: config?.fetchImpl,
+          fetchImpl: registryFetch,
         }).healthCheck(keyOverride);
       },
     };
@@ -367,7 +371,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           fn: (apiKey) =>
             createGeminiTranslateAdapter({
               apiKey,
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }).translate(input, callOpts),
         });
       },
@@ -375,7 +379,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         const key = keyOverride ?? geminiPool.pickFirstValidKey()?.rawKey ?? "";
         return createGeminiTranslateAdapter({
           apiKey: key,
-          fetchImpl: config?.fetchImpl,
+          fetchImpl: registryFetch,
         }).healthCheck(keyOverride);
       },
     };
@@ -394,7 +398,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           fn: (apiKey) =>
             createGroqTranslateAdapter({
               apiKey,
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }).translate(input, callOpts),
         });
       },
@@ -402,7 +406,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         const key = keyOverride ?? groqPool.pickFirstValidKey()?.rawKey ?? "";
         return createGroqTranslateAdapter({
           apiKey: key,
-          fetchImpl: config?.fetchImpl,
+          fetchImpl: registryFetch,
         }).healthCheck(keyOverride);
       },
     };
@@ -421,7 +425,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           fn: (apiKey) =>
             createGeminiTtsAdapter({
               apiKey,
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }).synthesize(input, callOpts),
         });
       },
@@ -455,7 +459,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           createGroqSttAdapter({
             apiKey: opts.userKeys.groq,
             id: "user-groq",
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
           }),
         );
       }
@@ -464,7 +468,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           createAssemblyAiSttAdapter({
             apiKey: opts.userKeys.assemblyai,
             id: "user-assemblyai",
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
           }),
         );
       }
@@ -473,7 +477,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           createGeminiSttAdapter({
             apiKey: opts.userKeys.gemini,
             id: "user-gemini",
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
           }),
         );
       }
@@ -490,13 +494,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     if (assemblyKey) {
       entries.push({
         key: "assemblyai",
-        adapter: createAssemblyAiSttAdapter({ apiKey: assemblyKey, fetchImpl: config?.fetchImpl }),
+        adapter: createAssemblyAiSttAdapter({ apiKey: assemblyKey, fetchImpl: registryFetch }),
       });
     }
     if (openaiKey) {
       entries.push({
         key: "openai",
-        adapter: createOpenAiSttAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }),
+        adapter: createOpenAiSttAdapter({ apiKey: openaiKey, fetchImpl: registryFetch }),
       });
     }
     if (geminiPool.size > 0) {
@@ -559,7 +563,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             createGeminiTranslateAdapter({
               apiKey: opts.userKeys.gemini,
               id: "user-gemini",
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }),
           );
         } else if (p === "groq" && opts.userKeys?.groq) {
@@ -567,7 +571,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             createGroqTranslateAdapter({
               apiKey: opts.userKeys.groq,
               id: "user-groq",
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }),
           );
         } else if (p === "openrouter" && opts.userKeys?.openrouter) {
@@ -575,7 +579,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             createOpenRouterTranslateAdapter({
               apiKey: opts.userKeys.openrouter,
               id: "user-openrouter",
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }),
           );
         } else if (p === "openai" && (opts.userKeys?.openai || opts.userKeys?.openaiBaseUrl)) {
@@ -584,7 +588,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
               apiKey: opts.userKeys.openai ?? "",
               baseUrl: opts.userKeys.openaiBaseUrl,
               id: "user-openai",
-              fetchImpl: config?.fetchImpl,
+              fetchImpl: registryFetch,
             }),
           );
         }
@@ -606,7 +610,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           createOpenRouterTranslateAdapter({
             apiKey: openrouterKey,
             id: "openrouter",
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
           }),
         );
       } else if (p === "openai" && (openaiKey || openaiBaseUrl)) {
@@ -614,14 +618,14 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           createOpenAiTranslateAdapter({
             apiKey: openaiKey,
             baseUrl: openaiBaseUrl,
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
           }),
         );
       }
     }
     if (deepseekKey) {
       chain.push(
-        createDeepSeekTranslateAdapter({ apiKey: deepseekKey, fetchImpl: config?.fetchImpl }),
+        createDeepSeekTranslateAdapter({ apiKey: deepseekKey, fetchImpl: registryFetch }),
       );
     }
     if (chain.length === 0) {
@@ -982,7 +986,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             fn: (apiKey) =>
               createGeminiRecapAdapter({
                 apiKey,
-                fetchImpl: config?.fetchImpl,
+                fetchImpl: registryFetch,
                 throwOnHttpError: true,
               }).plan(input, opts),
           });
@@ -1000,7 +1004,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
                 apiKey,
                 model: groqModelId,
                 supportsVision: false,
-                fetchImpl: config?.fetchImpl,
+                fetchImpl: registryFetch,
                 throwOnHttpError: true,
               }).plan(input, opts),
           });
@@ -1012,7 +1016,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             model: openrouterModelId,
             extraHeaders: { "X-Title": "ALICE Recap Studio" },
             supportsVision: true,
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
             throwOnHttpError: true,
           }).plan(input, opts);
         } else if (provider === "openai") {
@@ -1022,7 +1026,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             apiKey: openaiKey,
             model: openaiModelId,
             supportsVision: true,
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
             throwOnHttpError: true,
           }).plan(input, opts);
         } else if (provider === "deepseek") {
@@ -1032,7 +1036,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             apiKey: deepseekKey,
             model: "deepseek-chat",
             supportsVision: false,
-            fetchImpl: config?.fetchImpl,
+            fetchImpl: registryFetch,
             throwOnHttpError: true,
           }).plan(input, opts);
         }
@@ -1099,7 +1103,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       providerOrder: config?.providerOrder,
       onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
       cache,
-      fetchImpl: config?.fetchImpl,
+      fetchImpl: registryFetch,
       signal: opts?.signal,
     });
   }
@@ -1123,7 +1127,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       providerPreference: opts?.providerPreference,
       providerOrder: config?.providerOrder,
       onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
-      fetchImpl: config?.fetchImpl,
+      fetchImpl: registryFetch,
       signal: opts?.signal,
     });
   }
@@ -1148,7 +1152,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       providerPreference: opts?.providerPreference ?? input.providerPreference,
       providerOrder: config?.providerOrder,
       onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent ?? input.onProviderEvent, ev),
-      fetchImpl: config?.fetchImpl,
+      fetchImpl: registryFetch,
       signal: opts?.signal ?? input.signal,
     });
   }
@@ -1161,14 +1165,14 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       ...input,
       aiMock,
       geminiPool,
-      fetchImpl: config?.fetchImpl,
+      fetchImpl: registryFetch,
       signal: opts?.signal ?? input.signal,
     });
   }
 
   const ttsProviderRegistry = createTtsProviderRegistry({
     providers: config?.ttsProviders,
-    fetchImpl: config?.fetchImpl,
+    fetchImpl: registryFetch,
   });
 
   async function generateDubbingScript(
@@ -1194,7 +1198,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       providerPreference: opts?.providerPreference,
       providerOrder: config?.providerOrder,
       onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
-      fetchImpl: config?.fetchImpl,
+      fetchImpl: registryFetch,
       signal: opts?.signal,
     });
   }

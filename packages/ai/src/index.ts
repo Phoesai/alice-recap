@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./provider-fetch";
 export * from "./circuit-breaker";
 export * from "./gemini-models";
 export * from "./translate-cache";

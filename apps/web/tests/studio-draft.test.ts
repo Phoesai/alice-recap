@@ -14,6 +14,8 @@ import {
 import { ByokLocalDrawer } from "@/components/ByokLocalDrawer";
 import { RenderEnginePicker } from "@/components/RenderEnginePicker";
 import { StudioWizard } from "@/components/StudioWizard";
+import { LookEditor } from "@/components/LookEditor";
+import { DEFAULT_LOOK } from "@alice/core/look";
 import { dictionary } from "@/lib/i18n";
 
 const webRequire = createRequire(new URL("../package.json", import.meta.url));
@@ -112,6 +114,25 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     ]);
   });
 
+  it("renders the mobile-first live preview before controls and exposes source-blur coordinate sliders", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LookEditor, {
+        locale: "en",
+        lang: "en",
+        look: { ...DEFAULT_LOOK, blurSourceSubs: true },
+        onChange: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="look-editor"');
+    expect(html).toContain('data-testid="blur-band-controls"');
+    expect(html).toContain("Blur band start (Y)");
+    expect(html).toContain("Blur band height");
+    expect(html).toContain("order-1");
+    expect(html).toContain("lg:order-2");
+    expect(html).toContain('type="range" min="0" max="98"');
+    expect(html).toContain('type="range" min="2" max="22"');
+  });
+
   it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {
     const htmlEn = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en" }));
 
@@ -160,6 +181,8 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlStep2).toContain("SUBTITLE");
     expect(htmlStep2).toContain("PRO");
     expect(htmlStep2).toContain("DUBBING");
+    expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');
+    expect(htmlStep2).toContain('<option value="groq">Groq</option>');
     expect(htmlStep2).toContain('data-testid="customize-voice-look-toggle"');
     expect(htmlStep2).toContain("Voice, BGM &amp; Look (Optional)");
     expect(htmlStep2).toContain('aria-expanded="false"');
@@ -171,6 +194,8 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
       React.createElement(StudioWizard, { locale: "en", initialStep: 3 }),
     );
     expect(htmlStep3).toContain("Start processing");
+    expect(htmlStep3).toContain('data-testid="split-mode-none"');
+    expect(htmlStep3).toContain('data-testid="split-mode-3min"');
     expect(htmlStep3).toContain('data-testid="advanced-export-toggle"');
     expect(htmlStep3).toContain("Advanced / Render &amp; Burmese Lexicon");
     expect(htmlStep3).toContain('aria-expanded="false"');

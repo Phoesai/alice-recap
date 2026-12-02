@@ -116,6 +116,28 @@ const REGION_BLOCK_RE =
 const SECRET_TOKEN_RE =
   /(?:AIza[0-9A-Za-z_-]{15,}|AQ\.[0-9A-Za-z_-]{12,}(?:\.[0-9A-Za-z_-]+)*|gsk_[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,})/g;
 
+const SUPPORTED_GEMINI_GENERATION_CONFIG_KEYS = new Set([
+  "temperature",
+  "topP",
+  "topK",
+  "candidateCount",
+  "maxOutputTokens",
+  "stopSequences",
+  "responseMimeType",
+  "responseSchema",
+  "responseJsonSchema",
+  "responseModalities",
+  "mediaResolution",
+  "speechConfig",
+  "audioTimestamp",
+  "thinkingConfig",
+  "seed",
+  "presencePenalty",
+  "frequencyPenalty",
+  "responseLogprobs",
+  "logprobs",
+]);
+
 const UNSUPPORTED_GEMINI_SCHEMA_KEYS = new Set([
   "$schema",
   "$id",
@@ -186,7 +208,7 @@ function sanitizeGeminiParts(parts: unknown): Array<Record<string, unknown>> {
     if (!rawPart || typeof rawPart !== "object") continue;
     const part = rawPart as Record<string, unknown>;
     if (typeof part.text === "string") {
-      if (part.text.length > 0) {
+      if (part.text.trim().length > 0) {
         valid.push({ text: part.text });
       }
       continue;
@@ -235,7 +257,11 @@ export function sanitizeGeminiRequestBody(
     const cfg = rawBody.generationConfig as Record<string, unknown>;
     const cleanCfg: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(cfg)) {
-      if (v === undefined || v === null) continue;
+      if (
+        v === undefined ||
+        v === null ||
+        !SUPPORTED_GEMINI_GENERATION_CONFIG_KEYS.has(k)
+      ) continue;
       if (typeof v === "number" && !Number.isFinite(v)) continue;
       if (k === "responseMimeType") {
         if (typeof v === "string" && v.trim()) {
@@ -243,8 +269,8 @@ export function sanitizeGeminiRequestBody(
         }
         continue;
       }
-      if (k === "responseSchema" && typeof v === "object") {
-        cleanCfg.responseSchema = sanitizeSchemaNode(v);
+      if ((k === "responseSchema" || k === "responseJsonSchema") && typeof v === "object") {
+        cleanCfg[k] = sanitizeSchemaNode(v);
         continue;
       }
       cleanCfg[k] = v;

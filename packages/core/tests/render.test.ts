@@ -316,6 +316,7 @@ describe("@alice/core/render", () => {
     );
     expect(ass).toContain("Style: Default,Padauk Book,");
     expect(ass).toContain(",&H78000000,0,0,0,0,100,100,0,0,3,");
+    expect(ass).toContain("{\\an5\\pos(360,947)}");
 
     const blurFilter = buildServerFfmpegFilter({
       look: blurLook,
@@ -455,6 +456,17 @@ describe("@alice/core/render", () => {
     expect(concatFc.indexOf("boxblur=24:4")).toBeLessThan(
       concatFc.indexOf("ass='/tmp/captions.ass'"),
     );
+  });
+
+  it("moves the source-subtitle blur band from custom Look coordinates", () => {
+    const filter = buildServerFfmpegFilter({
+      look: { ...DEFAULT_LOOK, blurSourceSubs: true, blurBandY: 60, blurBandHeight: 25 },
+      dims: { width: 1280, height: 720 },
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: false,
+    });
+    expect(filter.videoFilter).toContain("crop=iw:ih*0.25:0:ih*0.6,boxblur=24:4");
+    expect(filter.videoFilter).toContain("overlay=0:H*0.6");
   });
 
   it("plans PRO recapClips timelines, DUBBING -24 dB audio mix, browser-first routing, and ffmpeg.wasm args", () => {

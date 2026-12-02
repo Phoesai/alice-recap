@@ -486,6 +486,8 @@
   "studio.zoomLabel": "Zoom ချဲ့",
   "studio.mirrorLabel": "ဘယ်ညာ ပြောင်းပြန်",
   "studio.blurSourceSubsLabel": "မူရင်းစာတန်း ဝါးဖုံးမည် (အောက်ပိုင်း Blur)",
+  "studio.blurBandTopLabel": "Blur စတင်မည့်နေရာ (Y)",
+  "studio.blurBandHeightLabel": "Blur အမြင့်",
   "studio.speedLabel": "အမြန်နှုန်း",
   "studio.randCropLabel": "ဘေးဖြတ် Anti-dup (px)",
   "studio.colorLabel": "စာသား အရောင်",

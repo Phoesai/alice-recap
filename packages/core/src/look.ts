@@ -100,6 +100,9 @@ export const lookSchema = z.object({
   mirror: z.boolean().default(false),
   randCropPx: z.number().int().min(0).max(20).default(0),
   blurSourceSubs: z.boolean().default(false),
+  /** Original-subtitle blur band coordinates in final-source-frame percentages. */
+  blurBandY: z.number().min(0).max(98).default(78),
+  blurBandHeight: z.number().min(2).max(100).default(18),
   speed: z.number().min(0.5).max(2).default(1),
   voiceGenre: z.enum(VOICE_GENRES).default("auto"),
   speechRate: z.number().min(0.75).max(1.75).default(1),

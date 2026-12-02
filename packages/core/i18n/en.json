@@ -486,6 +486,8 @@
   "studio.zoomLabel": "Zoom",
   "studio.mirrorLabel": "Mirror horizontal",
   "studio.blurSourceSubsLabel": "Blur original hardcoded subtitles (bottom band)",
+  "studio.blurBandTopLabel": "Blur band start (Y)",
+  "studio.blurBandHeightLabel": "Blur band height",
   "studio.speedLabel": "Speed",
   "studio.randCropLabel": "Anti-dup crop (px)",
   "studio.colorLabel": "Text colour",

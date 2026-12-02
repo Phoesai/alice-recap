@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOK, lookSchema } from "../src/look.js";
+import { DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds } from "../src/look.js";
 
 describe("lookSchema", () => {
   it("fills defaults", () => {
@@ -28,6 +28,24 @@ describe("lookSchema", () => {
     expect(posterLook.fbPoster.titleTag).toBe("Lucky Strike (2026)");
     expect(posterLook.fbPoster.clipGrade).toBe("noir_bw");
   });
+  it("defaults source-blur coordinates and preserves split preferences in the Look payload", () => {
+    expect(DEFAULT_LOOK.blurBandY).toBe(78);
+    expect(DEFAULT_LOOK.blurBandHeight).toBe(18);
+    expect(resolveLookSplitSeconds({ splitMode: "none", chunkSeconds: 180 })).toBe(0);
+
+    const customized = lookSchema.parse({
+      blurBandY: 62,
+      blurBandHeight: 24,
+      splitMode: "3min",
+      chunkSeconds: 180,
+      captionStyle: { verticalPct: 72 },
+    });
+    expect(customized.blurBandY).toBe(62);
+    expect(customized.blurBandHeight).toBe(24);
+    expect(customized.captionStyle.verticalPct).toBe(72);
+    expect(resolveLookSplitSeconds(customized)).toBe(180);
+  });
+
   it("accepts a full object", () => {
     const look = lookSchema.parse({
       ratio: "9:16",

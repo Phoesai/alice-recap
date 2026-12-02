@@ -750,7 +750,7 @@ export function StudioWizard({
     void (async () => {
       const [fRes, pRes, meRes, cookieRes] = await Promise.all([
         apiFetch<{ fonts: FontOption[] }>("/api/fonts"),
-        apiFetch<{ prefs: { look?: Look; voice?: string } }>("/api/me/preferences"),
+        apiFetch<{ prefs: { look?: Look; voice?: string; aiProvider?: AiEngineChoice; preferAudio?: boolean } }>("/api/me/preferences"),
         apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me"),
         apiFetch<{
           hasCookies: boolean;
@@ -783,6 +783,12 @@ export function StudioWizard({
         }
         if (pRes.data.prefs?.voice && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
           setVoiceId(pRes.data.prefs.voice);
+        }
+        if (!window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
+          setAiProvider(normalizeAiEngineChoice(pRes.data.prefs?.aiProvider));
+          if (typeof pRes.data.prefs?.preferAudio === "boolean") {
+            setPreferAudio(pRes.data.prefs.preferAudio);
+          }
         }
       }
       if (meRes.ok && meRes.data.wallet) {
@@ -2404,6 +2410,8 @@ export function StudioWizard({
         font: look.fontId,
         voice: voiceId === "none" ? undefined : voiceId,
         quality: look.quality,
+        aiProvider,
+        preferAudio,
         look,
       }),
     });
@@ -3199,7 +3207,7 @@ export function StudioWizard({
     ) : null;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5 sm:space-y-8">
       {isInAppBrowser ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-200">
           <span className="flex items-center gap-2">
@@ -3216,7 +3224,7 @@ export function StudioWizard({
         </div>
       ) : null}
 
-      <section className="studio-card space-y-6 p-6 sm:p-7">
+      <section className="studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">{t["studio.title"]}</h1>
@@ -3257,7 +3265,7 @@ export function StudioWizard({
         </div>
 
         {/* Streamlined 3-step Cloud-First stepper */}
-        <div data-testid="studio-wizard-steps" className="grid grid-cols-3 gap-1.5 sm:gap-2 border-b border-white/10 pb-4">
+        <div data-testid="studio-wizard-steps" className="grid grid-cols-3 gap-1 border-b border-white/10 pb-3 sm:gap-2 sm:pb-4">
           {stepsMeta.map((s) => {
             const Icon = s.icon;
             const active = step === s.num;
@@ -3267,7 +3275,9 @@ export function StudioWizard({
                 key={s.num}
                 type="button"
                 onClick={() => setStep(s.num)}
-                className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 rounded-xl border px-2 py-2 sm:px-3 text-center sm:text-left text-xs sm:text-sm font-medium transition ${
+                aria-label={s.label}
+                title={s.label}
+                className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl border px-1.5 py-2.5 text-center text-[10px] font-medium transition sm:justify-start sm:gap-2 sm:px-3 sm:py-2 sm:text-left sm:text-sm ${
                   active
                     ? "border-rose-500/60 bg-gradient-to-r from-rose-500/20 to-fuchsia-500/10 text-white shadow-sm shadow-rose-500/15"
                     : passed
@@ -3286,7 +3296,7 @@ export function StudioWizard({
                 >
                   {passed ? <IconCheck className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
                 </span>
-                <span className="whitespace-nowrap leading-tight">{s.label}</span>
+                <span className="min-w-0 whitespace-nowrap leading-tight">{s.label}</span>
               </button>
             );
           })}
@@ -4293,7 +4303,7 @@ export function StudioWizard({
             ) : null}
             <div
               data-testid="step2-ai-engine-picker"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2 text-xs"
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-xs sm:px-3.5"
             >
               <span className="font-medium text-white/75">{t["studio.aiEngineLabel"]}</span>
               <select
@@ -4316,7 +4326,7 @@ export function StudioWizard({
                     }
                   }
                 }}
-                className="studio-input !w-auto min-w-[200px] !py-1.5 !text-xs"
+                className="studio-input !w-full min-w-0 !py-1.5 !text-xs sm:!w-auto sm:min-w-[200px]"
               >
                 <option value="auto">{t["studio.aiEngineAuto"]}</option>
                 <option value="gemini">{t["studio.aiEngineGemini"]}</option>
@@ -5148,14 +5158,14 @@ export function StudioWizard({
                     : t["studio.splitPartsOff"]}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1">
+              <div className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1 sm:w-auto">
                 <button
                   type="button"
                   data-testid="split-mode-none"
                   onClick={() =>
                     setLook((prev) => ({ ...prev, splitMode: "none", chunkSeconds: 0 }))
                   }
-                  className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition ${
+                  className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${
                     (look.splitMode ?? "none") !== "3min"
                       ? "bg-rose-600 text-white"
                       : "text-white/60 hover:text-white"
@@ -5169,7 +5179,7 @@ export function StudioWizard({
                   onClick={() =>
                     setLook((prev) => ({ ...prev, splitMode: "3min", chunkSeconds: 180 }))
                   }
-                  className={`rounded-lg px-3 py-1.5 text-[11px] font-medium transition ${
+                  className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${
                     look.splitMode === "3min"
                       ? "bg-rose-600 text-white"
                       : "text-white/60 hover:text-white"

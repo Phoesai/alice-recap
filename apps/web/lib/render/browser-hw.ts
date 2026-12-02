@@ -161,19 +161,26 @@ function drawVideoFrameWithLook(
     ctx.restore();
   };
 
-  const applyBottomSubBlur = () => {
+  const applyBottomSubBlur = (region: { x: number; y: number; width: number; height: number }) => {
     if (!look.blurSourceSubs) return;
-    const bandY = Math.round(height * 0.78);
-    const bandH = Math.max(16, Math.round(height * 0.18));
+    const bandStartPct = Math.max(0, Math.min(98, look.blurBandY ?? 78)) / 100;
+    const bandHeightPct = Math.max(
+      2,
+      Math.min(100 - bandStartPct * 100, look.blurBandHeight ?? 18),
+    ) / 100;
+    const bandY = Math.max(region.y, Math.min(region.y + region.height, Math.round(region.y + region.height * bandStartPct)));
+    const bandBottom = Math.min(region.y + region.height, Math.round(region.y + region.height * (bandStartPct + bandHeightPct)));
+    const bandH = Math.max(1, bandBottom - bandY);
+    if (bandH <= 0 || region.width <= 0) return;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, bandY, width, bandH);
+    ctx.rect(region.x, bandY, region.width, bandH);
     ctx.clip();
     ctx.filter = "blur(18px) brightness(0.65)";
-    ctx.drawImage(ctx.canvas, 0, bandY, width, bandH, 0, bandY, width, bandH);
+    ctx.drawImage(ctx.canvas, region.x, bandY, region.width, bandH, region.x, bandY, region.width, bandH);
     ctx.filter = "none";
     ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
-    ctx.fillRect(0, bandY, width, bandH);
+    ctx.fillRect(region.x, bandY, region.width, bandH);
     ctx.restore();
   };
 
@@ -206,6 +213,7 @@ function drawVideoFrameWithLook(
       w: width,
       h: stripH,
     });
+    applyBottomSubBlur({ x: 0, y: stripY, width, height: stripH });
 
     const fontFamily = resolveFontFamily(look.fontId);
     if (look.fbPoster.hookLine1.trim()) {
@@ -259,8 +267,10 @@ function drawVideoFrameWithLook(
     const fgScale = Math.min(width / vw, height / vh);
     const dw = vw * fgScale;
     const dh = vh * fgScale;
-    drawTransformed((width - dw) / 2, (height - dh) / 2, dw, dh);
-    applyBottomSubBlur();
+    const fgX = (width - dw) / 2;
+    const fgY = (height - dh) / 2;
+    drawTransformed(fgX, fgY, dw, dh);
+    applyBottomSubBlur({ x: fgX, y: fgY, width: dw, height: dh });
     return;
   }
 
@@ -268,7 +278,7 @@ function drawVideoFrameWithLook(
   const dw = vw * scale;
   const dh = vh * scale;
   drawTransformed((width - dw) / 2, (height - dh) / 2, dw, dh);
-  applyBottomSubBlur();
+  applyBottomSubBlur({ x: 0, y: 0, width, height });
 }
 
 function drawCaptionFrame(
@@ -347,9 +357,10 @@ function drawCaptionFrame(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
+  const subtitleY = look.captionStyle.verticalPct;
   const y =
-    typeof look.captionStyle.verticalPct === "number" && Number.isFinite(look.captionStyle.verticalPct)
-      ? height * (Math.max(8, Math.min(92, look.captionStyle.verticalPct)) / 100)
+    typeof subtitleY === "number" && Number.isFinite(subtitleY)
+      ? height * (Math.max(8, Math.min(92, subtitleY)) / 100)
       : look.captionStyle.position === "top"
         ? height * 0.14
         : look.captionStyle.position === "middle"

@@ -3,6 +3,7 @@ import {
   sanitizeEnvValue,
   sanitizeGeminiRequestBody,
 } from "@alice/core/ai-gateway";
+import { DEFAULT_AI_PROVIDER_TIMEOUT_MS, fetchWithProviderTimeout } from "./provider-fetch";
 
 /**
  * Shared Gemini generateContent caller with:
@@ -155,8 +156,17 @@ export async function callGeminiGenerateContent(opts: {
   preferredModel?: string;
   body: unknown;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<{ res: Response; modelUsed: string }> {
   const cleanKey = sanitizeEnvValue(opts.apiKey) ?? opts.apiKey.trim();
+  const timeoutMs = Math.max(250, Math.min(120_000, opts.timeoutMs ?? DEFAULT_AI_PROVIDER_TIMEOUT_MS));
+  const timedFetch: typeof fetch = (input, init) =>
+    fetchWithProviderTimeout(
+      opts.fetchFn,
+      input,
+      { ...init, signal: init?.signal ?? opts.signal },
+      timeoutMs,
+    );
   const key = cacheKey(opts.tier, cleanKey);
   const cached = resolvedCache.get(key);
   const activeCached = cached && cached.expiresAt > Date.now() ? cached.model : null;
@@ -191,7 +201,7 @@ export async function callGeminiGenerateContent(opts: {
       model,
     )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
 
-    const res = await opts.fetchFn(url, {
+    const res = await timedFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: bodyJson,
@@ -213,11 +223,10 @@ export async function callGeminiGenerateContent(opts: {
           cleanBodyObj as Record<string, unknown>,
         );
         if (plainBody) {
-          const retryRes = await opts.fetchFn(url, {
+          const retryRes = await timedFetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(plainBody),
-            signal: opts.signal,
           });
           if (retryRes.ok) {
             resolvedCache.set(key, { model, expiresAt: Date.now() + CACHE_TTL_MS });
@@ -255,7 +264,7 @@ export async function callGeminiGenerateContent(opts: {
 
   // Every candidate returned 404 or model-invalid 400 -> query `/v1beta/models` dynamically
   const discovered = await discoverLiveGeminiModel({
-    fetchFn: opts.fetchFn,
+    fetchFn: timedFetch,
     apiKey: cleanKey,
     tier: opts.tier,
     signal: opts.signal,
@@ -265,7 +274,7 @@ export async function callGeminiGenerateContent(opts: {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       discovered,
     )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
-    const res = await opts.fetchFn(url, {
+    const res = await timedFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: bodyJson,

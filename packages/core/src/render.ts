@@ -432,9 +432,11 @@ export function segmentsToAss(
   let alignment: number;
   let marginV: number;
   const vPct = look.captionStyle.verticalPct;
+  let subtitlePositionOverride = "";
 
   if (typeof vPct === "number" && Number.isFinite(vPct)) {
-    const clamped = Math.max(5, Math.min(94, vPct));
+    const clamped = Math.max(8, Math.min(92, vPct));
+    subtitlePositionOverride = `{\\an5\\pos(${Math.round(dims.width / 2)},${Math.round(dims.height * (clamped / 100))})}`;
     if (clamped < 38) {
       alignment = 8;
       marginV = Math.max(24, Math.round(dims.height * (clamped / 100)));
@@ -606,7 +608,7 @@ export function segmentsToAss(
       const wrapped = wrappedParts.slice(0, 3).map(escapeAssText).join("\\N");
       if (wrapped) {
         lines.push(
-          `Dialogue: 0,${formatAssTimestamp(cue.startMs / 1000)},${formatAssTimestamp(cue.endMs / 1000)},Default,,0,0,0,,${wrapped}`,
+          `Dialogue: 0,${formatAssTimestamp(cue.startMs / 1000)},${formatAssTimestamp(cue.endMs / 1000)},Default,,0,0,0,,${subtitlePositionOverride}${wrapped}`,
         );
       }
     }
@@ -617,7 +619,7 @@ export function segmentsToAss(
           .map(escapeAssText)
           .join("\\N");
         lines.push(
-          `Dialogue: 0,${formatAssTimestamp(cue.startMs / 1000)},${formatAssTimestamp(cue.endMs / 1000)},Default,,0,0,0,,${wrapped}`,
+          `Dialogue: 0,${formatAssTimestamp(cue.startMs / 1000)},${formatAssTimestamp(cue.endMs / 1000)},Default,,0,0,0,,${subtitlePositionOverride}${wrapped}`,
         );
       } else {
         const splitCues = splitSubtitleCue(cue, {
@@ -630,7 +632,7 @@ export function segmentsToAss(
         for (const sc of splitCues) {
           const wrapped = sc.text.split("\n").map(escapeAssText).join("\\N");
           lines.push(
-            `Dialogue: 0,${formatAssTimestamp(sc.startMs / 1000)},${formatAssTimestamp(sc.endMs / 1000)},Default,,0,0,0,,${wrapped}`,
+            `Dialogue: 0,${formatAssTimestamp(sc.startMs / 1000)},${formatAssTimestamp(sc.endMs / 1000)},Default,,0,0,0,,${subtitlePositionOverride}${wrapped}`,
           );
         }
       }
@@ -651,7 +653,7 @@ export function segmentsToAss(
           : sc.text.split("\n");
       const wrapped = cueLines.map(escapeAssText).join("\\N");
       lines.push(
-        `Dialogue: 0,${formatAssTimestamp(sc.startMs / 1000)},${formatAssTimestamp(sc.endMs / 1000)},Default,,0,0,0,,${wrapped}`,
+        `Dialogue: 0,${formatAssTimestamp(sc.startMs / 1000)},${formatAssTimestamp(sc.endMs / 1000)},Default,,0,0,0,,${subtitlePositionOverride}${wrapped}`,
       );
     }
   }
@@ -862,15 +864,24 @@ export function buildSourceSubsBlurGraph(
   outputPad: string,
   targetHeight = 720,
   trailingFilters?: string,
+  blurBandY = 78,
+  blurBandHeight = 18,
 ): string {
+  const safeY = Math.max(0, Math.min(98, Number.isFinite(blurBandY) ? blurBandY : 78));
+  const safeHeight = Math.max(
+    2,
+    Math.min(100 - safeY, Number.isFinite(blurBandHeight) ? blurBandHeight : 18),
+  );
+  const yRatio = String(Number((safeY / 100).toFixed(4)));
+  const heightRatio = String(Number((safeHeight / 100).toFixed(4)));
   const needs444 = targetHeight < 560;
   const prefix = needs444 ? "format=yuv444p," : "";
   const suffix = needs444 ? ",format=yuv420p" : "";
   const tail = trailingFilters ? `,${trailingFilters}` : "";
   return [
     `[${inputPad}]split=2[vsub_base][vsub_band]`,
-    `[vsub_band]${prefix}crop=iw:ih*0.18:0:ih*0.78,boxblur=24:4,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill${suffix}[vsub_blur]`,
-    `[vsub_base][vsub_blur]overlay=0:H*0.78${tail}[${outputPad}]`,
+    `[vsub_band]${prefix}crop=iw:ih*${heightRatio}:0:ih*${yRatio},boxblur=24:4,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill${suffix}[vsub_blur]`,
+    `[vsub_base][vsub_blur]overlay=0:H*${yRatio}${tail}[${outputPad}]`,
   ].join(";");
 }
 
@@ -922,7 +933,7 @@ function buildPosterCompositeVideoFilter(params: {
   const fgGraph = look.blurSourceSubs
     ? [
         `[0:v]${fgExpr}[vfg_raw]`,
-        buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height),
+        buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height, undefined, look.blurBandY, look.blurBandHeight),
       ]
     : [`[0:v]${fgExpr}[vfg]`];
 
@@ -958,7 +969,7 @@ function buildPosterCompositeVideoFilter(params: {
     ...(look.blurSourceSubs
       ? [
           `[vsrc_fg]${fgExpr}[vfg_raw]`,
-          buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height),
+          buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height, undefined, look.blurBandY, look.blurBandHeight),
         ]
       : [`[vsrc_fg]${fgExpr}[vfg]`]),
     `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,${assExpr},fps=30,format=yuv420p[vo]`,
@@ -1050,7 +1061,7 @@ export function buildServerFfmpegFilter(params: {
       ...(look.blurSourceSubs
         ? [
             `[vsrc_fg]${fgSteps.join(",")}[vfg_raw]`,
-            buildSourceSubsBlurGraph("vfg_raw", "vfg", 0),
+            buildSourceSubsBlurGraph("vfg_raw", "vfg", 0, undefined, look.blurBandY, look.blurBandHeight),
           ]
         : [`[vsrc_fg]${fgSteps.join(",")}[vfg]`]),
       `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,${assExpr},fps=30[vo]`,
@@ -1067,7 +1078,7 @@ export function buildServerFfmpegFilter(params: {
       const preAss = vChain.length > 0 ? vChain.join(",") : "null";
       videoFilter = [
         `[0:v]${preAss}[vsub_src]`,
-        buildSourceSubsBlurGraph("vsub_src", "vo", dims.height, `${assExpr},fps=30`),
+        buildSourceSubsBlurGraph("vsub_src", "vo", dims.height, `${assExpr},fps=30`, look.blurBandY, look.blurBandHeight),
       ].join(";");
     } else {
       vChain.push(assExpr);
@@ -1177,7 +1188,7 @@ export function buildClipExtractFfmpegArgs(params: {
       ...timingSteps,
     ].join(",");
     const fgBranch = look.blurSourceSubs
-      ? `[vsrc_fg]${fgScale}[vfg_raw];${buildSourceSubsBlurGraph("vfg_raw", "vfg", 0)}`
+      ? `[vsrc_fg]${fgScale}[vfg_raw];${buildSourceSubsBlurGraph("vfg_raw", "vfg", 0, undefined, look.blurBandY, look.blurBandHeight)}`
       : `[vsrc_fg]${fgScale}[vfg]`;
     args.push(
       "-filter_complex",
@@ -1330,7 +1341,7 @@ export function buildFinalConcatFfmpegArgs(params: {
       if (vChain.length > 0) {
         videoFilter = [
           `[0:v]${vChain.join(",")}[vsub_src]`,
-          buildSourceSubsBlurGraph("vsub_src", "vo", targetDims.height, `${assExpr},fps=30,format=yuv420p`),
+          buildSourceSubsBlurGraph("vsub_src", "vo", targetDims.height, `${assExpr},fps=30,format=yuv420p`, look.blurBandY, look.blurBandHeight),
         ].join(";");
       } else {
         videoFilter = buildSourceSubsBlurGraph(
@@ -1338,6 +1349,8 @@ export function buildFinalConcatFfmpegArgs(params: {
           "vo",
           targetDims.height,
           `${assExpr},fps=30,format=yuv420p`,
+          look.blurBandY,
+          look.blurBandHeight,
         );
       }
     } else {
@@ -1800,7 +1813,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
       filters.push(`${pairInputs}concat=n=${timeline.clips.length}:v=1:a=1[vcat][acat]`);
       if (params.look.blurSourceSubs) {
         filters.push(
-          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`),
+          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight),
         );
       } else if (assStep) {
         filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
@@ -1826,7 +1839,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
       filters.push(`${vPads.join("")}concat=n=${timeline.clips.length}:v=1:a=0[vcat]`);
       if (params.look.blurSourceSubs) {
         filters.push(
-          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`),
+          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight),
         );
       } else if (assStep) {
         filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
@@ -1846,7 +1859,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
     if (params.look.blurSourceSubs) {
       filters.push(`[0:v]${baseScale}${mirrorStep}${speedStep}[vsub_src]`);
       filters.push(
-        buildSourceSubsBlurGraph("vsub_src", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}fps=24,format=yuv420p`),
+        buildSourceSubsBlurGraph("vsub_src", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}fps=24,format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight),
       );
     } else {
       filters.push(
