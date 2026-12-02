@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import type { Segment, SttAdapter } from "../types";
 
@@ -18,12 +19,13 @@ export function createAssemblyAiSttAdapter(opts: {
   pollIntervalMs?: number;
 }): SttAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
   const pollMs = opts.pollIntervalMs ?? 2000;
 
   return {
     id: opts.id ?? "assemblyai",
     async transcribe(input, callOpts) {
-      if (!opts.apiKey) {
+      if (!apiKey) {
         throw new ApiError(
           opts.id === "user-assemblyai" ? "KEY_INVALID_ASSEMBLYAI" : "STT_FAILED",
           "AssemblyAI API key missing",
@@ -37,7 +39,7 @@ export function createAssemblyAiSttAdapter(opts: {
       const uploadRes = await fetchFn("https://api.assemblyai.com/v2/upload", {
         method: "POST",
         headers: {
-          authorization: opts.apiKey,
+          authorization: apiKey,
           "content-type": "application/octet-stream",
         },
         body: bodyBytes,
@@ -65,7 +67,7 @@ export function createAssemblyAiSttAdapter(opts: {
       const createRes = await fetchFn("https://api.assemblyai.com/v2/transcript", {
         method: "POST",
         headers: {
-          authorization: opts.apiKey,
+          authorization: apiKey,
           "content-type": "application/json",
         },
         body: JSON.stringify({
@@ -93,7 +95,7 @@ export function createAssemblyAiSttAdapter(opts: {
       for (let i = 0; i < 90; i += 1) {
         if (callOpts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const pollRes = await fetchFn(`https://api.assemblyai.com/v2/transcript/${created.id}`, {
-          headers: { authorization: opts.apiKey },
+          headers: { authorization: apiKey },
           signal: callOpts?.signal,
         });
         if (!pollRes.ok) throw new ApiError("STT_FAILED", `AssemblyAI poll HTTP ${pollRes.status}`);
@@ -141,7 +143,7 @@ export function createAssemblyAiSttAdapter(opts: {
     },
 
     async healthCheck(keyOverride?: string) {
-      const key = keyOverride ?? opts.apiKey;
+      const key = sanitizeEnvValue(keyOverride) ?? apiKey;
       if (!key) return { ok: false, message: "Missing key" };
       const res = await fetchFn("https://api.assemblyai.com/v2/transcript?limit=1", {
         headers: { authorization: key },

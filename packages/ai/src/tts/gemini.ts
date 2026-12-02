@@ -1,3 +1,4 @@
+import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { callGeminiGenerateContent } from "../gemini-models";
 import { redactSecrets } from "../key-pool";
@@ -30,17 +31,18 @@ export function createGeminiTtsAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): TtsAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {
     id: "gemini",
     async synthesize(input, callOpts) {
-      if (!opts.apiKey) {
+      if (!apiKey) {
         throw new ApiError("TTS_FAILED", "Gemini API key missing for TTS fallback");
       }
 
       const { res } = await callGeminiGenerateContent({
         fetchFn,
-        apiKey: opts.apiKey,
+        apiKey,
         tier: "tts",
         preferredModel: opts.model,
         body: {

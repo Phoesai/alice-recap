@@ -1,10 +1,24 @@
+import {
+  normalizeGeminiModelId,
+  sanitizeEnvValue,
+  sanitizeGeminiRequestBody,
+} from "@alice/core/ai-gateway";
+
 /**
- * Shared Gemini generateContent caller with automatic HTTP 404 model fallback
- * and `/v1beta/models` live discovery so deprecated model IDs never break STT,
- * translation, PRO recap planning, or TTS fallback.
+ * Shared Gemini generateContent caller with:
+ * - `.env` quote/model sanitization (defaults invalid `GEMINI_MODEL` to tier baseline)
+ * - `generationConfig` / `responseSchema` / `systemInstruction` payload sanitization
+ * - Automatic HTTP 400 schema/instruction recovery and HTTP 404/400 model fallback
+ * - `/v1beta/models` live discovery
  */
 
 export type GeminiModelTier = "flash" | "lite" | "tts";
+
+const TIER_DEFAULT_MODEL: Record<GeminiModelTier, string> = {
+  flash: "gemini-2.5-flash",
+  lite: "gemini-2.5-flash-lite",
+  tts: "gemini-2.5-flash-preview-tts",
+};
 
 const STATIC_CANDIDATES: Record<GeminiModelTier, readonly string[]> = {
   flash: [
@@ -37,6 +51,55 @@ const CACHE_TTL_MS = 60 * 60 * 1000;
 
 function cacheKey(tier: GeminiModelTier, apiKey: string): string {
   return `${tier}:${apiKey.slice(-8)}`;
+}
+
+function buildPlainInstructionFallbackBody(
+  body: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const cfg = (body.generationConfig ?? {}) as Record<string, unknown>;
+  const hasStructuredConstraint =
+    Boolean(cfg.responseMimeType) ||
+    Boolean(cfg.responseSchema) ||
+    Boolean(body.systemInstruction);
+  if (!hasStructuredConstraint) return null;
+
+  const sysParts = ((body.systemInstruction as { parts?: Array<{ text?: string }> } | undefined)?.parts ?? [])
+    .map((p) => p.text?.trim() ?? "")
+    .filter(Boolean);
+  const sysPrefix = sysParts.length > 0 ? `${sysParts.join("\n")}\n\n` : "";
+
+  const nextContents = Array.isArray(body.contents)
+    ? body.contents.map((entry, idx) => {
+        if (idx !== 0 || !entry || typeof entry !== "object") return entry;
+        const obj = entry as { role?: string; parts?: Array<Record<string, unknown>> };
+        const parts = Array.isArray(obj.parts) ? [...obj.parts] : [];
+        if (sysPrefix) {
+          const textIdx = parts.findIndex((p) => typeof p.text === "string");
+          if (textIdx >= 0) {
+            parts[textIdx] = { ...parts[textIdx], text: `${sysPrefix}${parts[textIdx]!.text}` };
+          } else {
+            parts.unshift({ text: sysPrefix.trim() });
+          }
+        }
+        return { ...obj, parts };
+      })
+    : body.contents;
+
+  const nextCfg: Record<string, unknown> = { ...cfg };
+  delete nextCfg.responseMimeType;
+  delete nextCfg.responseSchema;
+
+  const out: Record<string, unknown> = {
+    ...body,
+    contents: nextContents,
+  };
+  delete out.systemInstruction;
+  if (Object.keys(nextCfg).length > 0) {
+    out.generationConfig = nextCfg;
+  } else {
+    delete out.generationConfig;
+  }
+  return out;
 }
 
 async function discoverLiveGeminiModel(opts: {
@@ -93,28 +156,40 @@ export async function callGeminiGenerateContent(opts: {
   body: unknown;
   signal?: AbortSignal;
 }): Promise<{ res: Response; modelUsed: string }> {
-  const key = cacheKey(opts.tier, opts.apiKey);
+  const cleanKey = sanitizeEnvValue(opts.apiKey) ?? opts.apiKey.trim();
+  const key = cacheKey(opts.tier, cleanKey);
   const cached = resolvedCache.get(key);
   const activeCached = cached && cached.expiresAt > Date.now() ? cached.model : null;
 
-  const envOverride = process.env.GEMINI_MODEL?.trim() || undefined;
+  const rawEnvModel = sanitizeEnvValue(process.env.GEMINI_MODEL);
+  const envOverride = rawEnvModel
+    ? normalizeGeminiModelId(rawEnvModel, TIER_DEFAULT_MODEL[opts.tier])
+    : undefined;
+  const preferredClean = opts.preferredModel
+    ? normalizeGeminiModelId(opts.preferredModel, TIER_DEFAULT_MODEL[opts.tier])
+    : undefined;
+
   const rawList = [
     activeCached,
-    opts.preferredModel,
+    preferredClean,
     envOverride,
     ...STATIC_CANDIDATES[opts.tier],
   ].filter((v): v is string => Boolean(v && v.trim()));
   const candidates = Array.from(new Set(rawList));
 
-  const bodyJson = JSON.stringify(opts.body);
+  const cleanBodyObj =
+    opts.body && typeof opts.body === "object" && !Array.isArray(opts.body)
+      ? sanitizeGeminiRequestBody(opts.body as Record<string, unknown>)
+      : opts.body;
+  const bodyJson = JSON.stringify(cleanBodyObj);
   let lastRes: Response | null = null;
-  let lastModel = candidates[0] ?? "gemini-2.5-flash";
+  let lastModel = candidates[0] ?? TIER_DEFAULT_MODEL[opts.tier];
 
   for (const model of candidates) {
     lastModel = model;
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
-    )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
+    )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
 
     const res = await opts.fetchFn(url, {
       method: "POST",
@@ -123,6 +198,49 @@ export async function callGeminiGenerateContent(opts: {
       signal: opts.signal,
     });
     lastRes = res;
+
+    if (res.status === 400) {
+      const errPreview = await res.clone().text().catch(() => "");
+      if (
+        cleanBodyObj &&
+        typeof cleanBodyObj === "object" &&
+        !Array.isArray(cleanBodyObj) &&
+        /response_mime_type|response_schema|json mode|system.?instruction|developer instruction|not enabled for this model/i.test(
+          errPreview,
+        )
+      ) {
+        const plainBody = buildPlainInstructionFallbackBody(
+          cleanBodyObj as Record<string, unknown>,
+        );
+        if (plainBody) {
+          const retryRes = await opts.fetchFn(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(plainBody),
+            signal: opts.signal,
+          });
+          if (retryRes.ok) {
+            resolvedCache.set(key, { model, expiresAt: Date.now() + CACHE_TTL_MS });
+          }
+          if (retryRes.status !== 404) {
+            return { res: retryRes, modelUsed: model };
+          }
+        }
+      }
+
+      if (
+        /unknown model|unexpected model|invalid model|model.*not found|not supported for generateContent/i.test(
+          errPreview,
+        )
+      ) {
+        if (activeCached === model) {
+          resolvedCache.delete(key);
+        }
+        continue;
+      }
+
+      return { res, modelUsed: model };
+    }
 
     if (res.status !== 404) {
       if (res.ok) {
@@ -135,10 +253,10 @@ export async function callGeminiGenerateContent(opts: {
     }
   }
 
-  // Every static candidate returned 404 -> query `/v1beta/models` dynamically
+  // Every candidate returned 404 or model-invalid 400 -> query `/v1beta/models` dynamically
   const discovered = await discoverLiveGeminiModel({
     fetchFn: opts.fetchFn,
-    apiKey: opts.apiKey,
+    apiKey: cleanKey,
     tier: opts.tier,
     signal: opts.signal,
   });
@@ -146,7 +264,7 @@ export async function callGeminiGenerateContent(opts: {
   if (discovered && !candidates.includes(discovered)) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       discovered,
-    )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
+    )}:generateContent?key=${encodeURIComponent(cleanKey)}`;
     const res = await opts.fetchFn(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

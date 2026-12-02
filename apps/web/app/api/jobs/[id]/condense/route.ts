@@ -102,15 +102,18 @@ export async function POST(
     }
 
     const ai = createAiRegistry({ aiMock: env().AI_MOCK });
-    const condensed = await ai.condenseScript({
-      title: existingPlan?.title ?? currentScript.movieTitle ?? job.sourceName ?? "Video Recap",
-      hook: existingPlan?.hook ?? "",
-      items,
-      targetSeconds,
-      lang: job.lang,
-      speechRate: prosody.effectiveRate,
-      movieContext: currentScript.movieContext ?? undefined,
-    });
+    const condensed = await ai.condenseScript(
+      {
+        title: existingPlan?.title ?? currentScript.movieTitle ?? job.sourceName ?? "Video Recap",
+        hook: existingPlan?.hook ?? "",
+        items,
+        targetSeconds,
+        lang: job.lang,
+        speechRate: prosody.effectiveRate,
+        movieContext: currentScript.movieContext ?? undefined,
+      },
+      { providerPreference: currentScript.aiProvider },
+    );
 
     const itemMap = new Map(condensed.items.map((it) => [it.index, it.text]));
 

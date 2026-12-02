@@ -61,7 +61,7 @@ async function runSavedKeyTranslationJob(params: {
       style,
       ...(effectiveKeepNames.length > 0 ? { keepNames: effectiveKeepNames } : {}),
     },
-    { mode: "MANUAL", userKeys },
+    { mode: "MANUAL", userKeys, providerPreference: freshScript.aiProvider },
   );
 
   await prisma.$transaction(async (tx) => {

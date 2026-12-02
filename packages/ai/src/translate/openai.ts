@@ -1,5 +1,6 @@
-import { normalizeOpenAiCompatBaseUrl } from "@alice/core/ai-gateway";
+import { normalizeOpenAiCompatBaseUrl, sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
+import { redactSecrets } from "../key-pool";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
 
@@ -13,13 +14,19 @@ export function createOpenAiTranslateAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
-  const model = opts.model ?? DEFAULT_MODEL;
-  const baseUrl = normalizeOpenAiCompatBaseUrl(opts.baseUrl);
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
+  const model =
+    sanitizeEnvValue(opts.model) ??
+    sanitizeEnvValue(process.env.OPENAI_MODEL) ??
+    DEFAULT_MODEL;
+  const baseUrl = normalizeOpenAiCompatBaseUrl(
+    sanitizeEnvValue(opts.baseUrl) ?? sanitizeEnvValue(process.env.OPENAI_BASE_URL),
+  );
 
   return {
     id: opts.id ?? "openai",
     async translate(input, callOpts) {
-      if (!opts.apiKey && !opts.baseUrl) {
+      if (!apiKey && !opts.baseUrl && !process.env.OPENAI_BASE_URL) {
         throw new ApiError("TRANSLATE_UNREACHABLE", "OpenAI API key missing for translate");
       }
 
@@ -34,7 +41,7 @@ export function createOpenAiTranslateAdapter(opts: {
         const res = await fetchFn(`${baseUrl}/chat/completions`, {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${opts.apiKey || "local-compat"}`,
+            Authorization: `Bearer ${apiKey || "local-compat"}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -50,15 +57,23 @@ export function createOpenAiTranslateAdapter(opts: {
         });
 
         if (res.status === 429) {
+          const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
           const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "15", 10);
           throw new ApiError("RATE_LIMITED_PROVIDER", "OpenAI translate rate limit", {
             provider: "openai",
+            httpStatus: 429,
             retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 15,
+            detail,
           });
         }
 
         if (!res.ok) {
-          throw new ApiError("TRANSLATE_UNREACHABLE", `OpenAI translate HTTP ${res.status}`);
+          const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+          throw new ApiError("TRANSLATE_UNREACHABLE", `OpenAI translate HTTP ${res.status}`, {
+            provider: "openai",
+            httpStatus: res.status,
+            detail,
+          });
         }
 
         const data = (await res.json()) as {
@@ -73,8 +88,10 @@ export function createOpenAiTranslateAdapter(opts: {
     },
 
     async healthCheck(keyOverride?: string) {
-      const key = keyOverride ?? opts.apiKey;
-      if (!key && !opts.baseUrl) return { ok: false, message: "Missing key" };
+      const key = sanitizeEnvValue(keyOverride) ?? apiKey;
+      if (!key && !opts.baseUrl && !process.env.OPENAI_BASE_URL) {
+        return { ok: false, message: "Missing key" };
+      }
       const res = await fetchFn(`${baseUrl}/models`, {
         headers: { Authorization: `Bearer ${key || "local-compat"}` },
       }).catch(() => null);

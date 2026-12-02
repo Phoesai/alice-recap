@@ -193,7 +193,7 @@ export function ByokLocalDrawer({
                 autoComplete="off"
                 value={geminiInput}
                 onChange={(e) => setGeminiInput(e.target.value)}
-                placeholder="AIza..."
+                placeholder="AIza... or AQ...."
                 className="studio-input font-mono !text-xs"
               />
             </label>

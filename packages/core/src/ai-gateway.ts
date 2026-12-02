@@ -1,20 +1,34 @@
 export const AI_FAILOVER_PROVIDERS = [
   "gemini",
-  "openrouter",
   "groq",
+  "openrouter",
   "openai-compat",
 ] as const;
 
 export type AiFailoverProviderId = (typeof AI_FAILOVER_PROVIDERS)[number];
 
+export const AI_ENGINE_PREFERENCES = [
+  "auto",
+  "gemini",
+  "groq",
+  "openrouter",
+  "openai",
+] as const;
+
+export type AiEnginePreference = (typeof AI_ENGINE_PREFERENCES)[number];
+
 export interface AiGatewayKeys {
   geminiKey?: string;
+  geminiKeys?: string[];
   geminiModel?: string;
   openrouterKey?: string;
+  openrouterKeys?: string[];
   openrouterModel?: string;
   groqKey?: string;
+  groqKeys?: string[];
   groqModel?: string;
   openaiCompatKey?: string;
+  openaiCompatKeys?: string[];
   openaiCompatBaseUrl?: string;
   openaiCompatModel?: string;
 }
@@ -26,6 +40,9 @@ export type AiFailoverFailureReason =
   | "region_blocked"
   | "network_error"
   | "empty_response"
+  | "invalid_json"
+  | "bad_request"
+  | "model_not_found"
   | "auth_error"
   | "provider_error";
 
@@ -44,12 +61,19 @@ export interface GenerateTextFailoverParams {
   userPrompt: string;
   keys?: AiGatewayKeys;
   envMap?: Record<string, string | undefined>;
+  providerPreference?: AiEnginePreference | string | null;
+  providerOrder?: readonly string[] | string | null;
   temperature?: number;
   maxTokens?: number;
   responseMimeType?: "application/json" | "text/plain";
+  validateJson?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  onAttempt?: (
+    attempt: AiGatewayAttempt,
+    info: { index: number; total: number; nextProvider?: AiFailoverProviderId },
+  ) => void;
 }
 
 export interface GenerateTextFailoverResult {
@@ -79,7 +103,7 @@ export class AiGatewayFailoverError extends Error {
   }
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 const DEFAULT_OPENROUTER_MODEL = "google/gemini-2.0-flash-001";
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
 const DEFAULT_OPENAI_COMPAT_MODEL = "gpt-4o-mini";
@@ -89,17 +113,283 @@ const DEFAULT_TIMEOUT_MS = 25_000;
 const REGION_BLOCK_RE =
   /region|country|location|geo[-_ ]?block|not available in your|not supported in your|user location is not supported/i;
 
+const SECRET_TOKEN_RE =
+  /(?:AIza[0-9A-Za-z_-]{15,}|AQ\.[0-9A-Za-z_-]{12,}(?:\.[0-9A-Za-z_-]+)*|gsk_[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,})/g;
+
+const UNSUPPORTED_GEMINI_SCHEMA_KEYS = new Set([
+  "$schema",
+  "$id",
+  "$ref",
+  "$defs",
+  "definitions",
+  "additionalProperties",
+  "patternProperties",
+  "default",
+  "examples",
+]);
+
+/**
+ * Strips whitespace, carriage returns, and matching wrapping single/double quotes
+ * from `.env` values or copy-pasted API keys.
+ */
+export function sanitizeEnvValue(raw?: string | null): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  let cleaned = raw.replace(/\r/g, "").trim();
+  while (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned || undefined;
+}
+
+/**
+ * Normalizes and validates a Gemini model ID.
+ * Falls back to `fallback` (default `gemini-2.5-flash`) if empty or malformed.
+ */
+export function normalizeGeminiModelId(
+  raw?: string | null,
+  fallback = DEFAULT_GEMINI_MODEL,
+): string {
+  const cleaned = sanitizeEnvValue(raw)?.replace(/^models\//i, "").trim();
+  if (!cleaned) return fallback;
+  if (!/^gemini-[a-z0-9._-]+$/i.test(cleaned)) {
+    return fallback;
+  }
+  if (/^gemini-(?:1\.[05]|2\.0-flash-exp)/i.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
+function sanitizeSchemaNode(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map((item) => sanitizeSchemaNode(item));
+  }
+  if (!node || typeof node !== "object") {
+    return node;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+    if (UNSUPPORTED_GEMINI_SCHEMA_KEYS.has(key) || val === undefined) continue;
+    out[key] = sanitizeSchemaNode(val);
+  }
+  return out;
+}
+
+function sanitizeGeminiParts(parts: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(parts)) return [];
+  const valid: Array<Record<string, unknown>> = [];
+  for (const rawPart of parts) {
+    if (!rawPart || typeof rawPart !== "object") continue;
+    const part = rawPart as Record<string, unknown>;
+    if (typeof part.text === "string") {
+      if (part.text.length > 0) {
+        valid.push({ text: part.text });
+      }
+      continue;
+    }
+    if (part.inlineData || part.fileData) {
+      valid.push(part);
+    }
+  }
+  return valid;
+}
+
+/**
+ * Sanitizes a Gemini `generateContent` request payload to prevent preventable HTTP 400
+ * errors caused by empty text parts, empty `systemInstruction`, invalid `generationConfig`
+ * numbers, or unsupported JSON-Schema keywords inside `responseSchema`.
+ */
+export function sanitizeGeminiRequestBody(
+  rawBody: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+
+  if (rawBody.systemInstruction && typeof rawBody.systemInstruction === "object") {
+    const sys = rawBody.systemInstruction as Record<string, unknown>;
+    const sysParts = sanitizeGeminiParts(sys.parts);
+    if (sysParts.length > 0) {
+      out.systemInstruction = { parts: sysParts };
+    }
+  }
+
+  if (Array.isArray(rawBody.contents)) {
+    const cleanContents: Array<Record<string, unknown>> = [];
+    for (const rawEntry of rawBody.contents) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as Record<string, unknown>;
+      const cleanParts = sanitizeGeminiParts(entry.parts);
+      if (cleanParts.length === 0) continue;
+      cleanContents.push({
+        ...(typeof entry.role === "string" && entry.role.trim() ? { role: entry.role.trim() } : {}),
+        parts: cleanParts,
+      });
+    }
+    out.contents = cleanContents;
+  }
+
+  if (rawBody.generationConfig && typeof rawBody.generationConfig === "object") {
+    const cfg = rawBody.generationConfig as Record<string, unknown>;
+    const cleanCfg: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(cfg)) {
+      if (v === undefined || v === null) continue;
+      if (typeof v === "number" && !Number.isFinite(v)) continue;
+      if (k === "responseMimeType") {
+        if (typeof v === "string" && v.trim()) {
+          cleanCfg.responseMimeType = v.trim();
+        }
+        continue;
+      }
+      if (k === "responseSchema" && typeof v === "object") {
+        cleanCfg.responseSchema = sanitizeSchemaNode(v);
+        continue;
+      }
+      cleanCfg[k] = v;
+    }
+    if (Object.keys(cleanCfg).length > 0) {
+      out.generationConfig = cleanCfg;
+    }
+  }
+
+  for (const [k, v] of Object.entries(rawBody)) {
+    if (k === "systemInstruction" || k === "contents" || k === "generationConfig") continue;
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+
+  return out;
+}
+
+export function normalizeAiEnginePreference(
+  raw?: string | null,
+): AiEnginePreference {
+  const clean = sanitizeEnvValue(raw)?.toLowerCase();
+  if (clean === "gemini" || clean === "google") return "gemini";
+  if (clean === "groq") return "groq";
+  if (clean === "openrouter") return "openrouter";
+  if (
+    clean === "openai" ||
+    clean === "openai-compat" ||
+    clean === "openai_compat" ||
+    clean === "openai-compatible"
+  ) {
+    return "openai";
+  }
+  return "auto";
+}
+
+export function normalizeAiFailoverProviderId(
+  raw?: string | null,
+): AiFailoverProviderId | null {
+  const clean = sanitizeEnvValue(raw)?.toLowerCase();
+  if (!clean) return null;
+  if (clean === "gemini" || clean === "google") return "gemini";
+  if (clean === "groq") return "groq";
+  if (clean === "openrouter") return "openrouter";
+  if (
+    clean === "openai" ||
+    clean === "openai-compat" ||
+    clean === "openai_compat" ||
+    clean === "openai-compatible"
+  ) {
+    return "openai-compat";
+  }
+  return null;
+}
+
+export function resolveAiProviderOrder(opts?: {
+  providerPreference?: string | null;
+  providerOrder?: readonly string[] | string | null;
+  envMap?: Record<string, string | undefined>;
+}): AiFailoverProviderId[] {
+  const envMap =
+    opts?.envMap ?? (typeof process !== "undefined" ? process.env : {});
+
+  const parseOrderList = (
+    raw: readonly string[] | string | null | undefined,
+  ): AiFailoverProviderId[] => {
+    if (!raw) return [];
+    const tokens = Array.isArray(raw) ? raw : String(raw).split(/[\s,;]+/);
+    const out: AiFailoverProviderId[] = [];
+    for (const token of tokens) {
+      const normalized = normalizeAiFailoverProviderId(token);
+      if (normalized && !out.includes(normalized)) {
+        out.push(normalized);
+      }
+    }
+    return out;
+  };
+
+  let base = parseOrderList(opts?.providerOrder);
+  if (base.length === 0) {
+    base = parseOrderList(envMap.AI_PROVIDER_ORDER);
+  }
+  if (base.length === 0) {
+    base = [...AI_FAILOVER_PROVIDERS];
+  } else {
+    // Keep explicitly listed providers first, then append any omitted canonical backups
+    // unless caller explicitly picked a single-provider restriction? Always having backups
+    // ensures configured fallback providers still rescue failures unless omitted keys exist.
+    for (const fallbackProvider of AI_FAILOVER_PROVIDERS) {
+      if (!base.includes(fallbackProvider)) {
+        base.push(fallbackProvider);
+      }
+    }
+  }
+
+  const prefRaw = sanitizeEnvValue(opts?.providerPreference)?.toLowerCase();
+  if (prefRaw && prefRaw !== "auto") {
+    const preferred = normalizeAiFailoverProviderId(prefRaw);
+    if (preferred) {
+      return [preferred, ...base.filter((p) => p !== preferred)];
+    }
+  }
+
+  return base;
+}
+
 function firstNonEmpty(...values: Array<string | undefined | null>): string | undefined {
   for (const raw of values) {
-    if (typeof raw !== "string") continue;
-    const trimmed = raw.trim();
-    if (trimmed) return trimmed;
+    const cleaned = sanitizeEnvValue(raw);
+    if (cleaned) return cleaned;
   }
   return undefined;
 }
 
+function collectNumberedEnvKeys(
+  envMap: Record<string, string | undefined>,
+  prefix: string,
+  extraValues: Array<string | undefined | null> = [],
+): string[] {
+  const list: string[] = [];
+  const push = (raw: string | undefined | null) => {
+    const cleaned = sanitizeEnvValue(raw);
+    if (cleaned && !list.includes(cleaned)) {
+      list.push(cleaned);
+    }
+  };
+  for (const val of extraValues) {
+    push(val);
+  }
+  const csv = sanitizeEnvValue(envMap[`${prefix}S`]);
+  if (csv) {
+    for (const part of csv.split(",")) {
+      push(part);
+    }
+  }
+  for (let i = 1; i <= 20; i += 1) {
+    push(envMap[`${prefix}_${i}`]);
+  }
+  push(envMap[prefix]);
+  return list;
+}
+
 export function normalizeOpenAiCompatBaseUrl(raw?: string | null): string {
-  const clean = (raw ?? "").trim();
+  const clean = sanitizeEnvValue(raw) ?? "";
   if (!clean) return DEFAULT_OPENAI_COMPAT_BASE_URL;
   try {
     const parsed = new URL(clean);
@@ -119,32 +409,42 @@ export function resolveAiGatewayKeys(
   keys?: AiGatewayKeys,
   envMap: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
 ): AiGatewayKeys {
-  const geminiKey = firstNonEmpty(
+  const geminiKeys = collectNumberedEnvKeys(envMap, "GEMINI_API_KEY", [
     keys?.geminiKey,
-    envMap.GEMINI_API_KEY,
+    ...(keys?.geminiKeys ?? []),
     envMap.GOOGLE_API_KEY,
-    envMap.GEMINI_API_KEYS?.split(",")[0],
-    envMap.GEMINI_API_KEY_1,
-  );
-  const openrouterKey = firstNonEmpty(keys?.openrouterKey, envMap.OPENROUTER_API_KEY);
-  const groqKey = firstNonEmpty(
+  ]);
+  const groqKeys = collectNumberedEnvKeys(envMap, "GROQ_API_KEY", [
     keys?.groqKey,
-    envMap.GROQ_API_KEY,
-    envMap.GROQ_API_KEYS?.split(",")[0],
-    envMap.GROQ_API_KEY_1,
-  );
-  const openaiCompatKey = firstNonEmpty(keys?.openaiCompatKey, envMap.OPENAI_API_KEY);
+    ...(keys?.groqKeys ?? []),
+  ]);
+  const openrouterKeys = collectNumberedEnvKeys(envMap, "OPENROUTER_API_KEY", [
+    keys?.openrouterKey,
+    ...(keys?.openrouterKeys ?? []),
+  ]);
+  const openaiCompatKeys = collectNumberedEnvKeys(envMap, "OPENAI_API_KEY", [
+    keys?.openaiCompatKey,
+    ...(keys?.openaiCompatKeys ?? []),
+  ]);
+
+  const geminiKey = geminiKeys[0];
+  const groqKey = groqKeys[0];
+  const openrouterKey = openrouterKeys[0];
+  const openaiCompatKey = openaiCompatKeys[0];
   const rawCompatBaseUrl = firstNonEmpty(keys?.openaiCompatBaseUrl, envMap.OPENAI_BASE_URL);
 
   return {
-    ...(geminiKey ? { geminiKey } : {}),
-    geminiModel: firstNonEmpty(keys?.geminiModel, envMap.GEMINI_MODEL) ?? DEFAULT_GEMINI_MODEL,
-    ...(openrouterKey ? { openrouterKey } : {}),
+    ...(geminiKey ? { geminiKey, geminiKeys } : {}),
+    geminiModel: normalizeGeminiModelId(
+      firstNonEmpty(keys?.geminiModel, envMap.GEMINI_MODEL),
+      DEFAULT_GEMINI_MODEL,
+    ),
+    ...(openrouterKey ? { openrouterKey, openrouterKeys } : {}),
     openrouterModel:
       firstNonEmpty(keys?.openrouterModel, envMap.OPENROUTER_MODEL) ?? DEFAULT_OPENROUTER_MODEL,
-    ...(groqKey ? { groqKey } : {}),
+    ...(groqKey ? { groqKey, groqKeys } : {}),
     groqModel: firstNonEmpty(keys?.groqModel, envMap.GROQ_MODEL) ?? DEFAULT_GROQ_MODEL,
-    ...(openaiCompatKey ? { openaiCompatKey } : {}),
+    ...(openaiCompatKey ? { openaiCompatKey, openaiCompatKeys } : {}),
     ...(rawCompatBaseUrl
       ? { openaiCompatBaseUrl: normalizeOpenAiCompatBaseUrl(rawCompatBaseUrl) }
       : {}),
@@ -161,7 +461,7 @@ export function classifyHttpFailoverStatus(
   if (status === 429) {
     return { retryable: true, reason: "rate_limit" };
   }
-  if (status === 503 || status === 502 || status === 504 || status === 500) {
+  if (status === 503 || status === 502 || status === 504 || status === 500 || status >= 500) {
     return { retryable: true, reason: "service_unavailable" };
   }
   if (status === 408) {
@@ -171,9 +471,15 @@ export function classifyHttpFailoverStatus(
     return { retryable: true, reason: "region_blocked" };
   }
   if (status === 401 || status === 403) {
-    return { retryable: false, reason: "auth_error" };
+    return { retryable: true, reason: "auth_error" };
   }
-  return { retryable: status >= 500, reason: "provider_error" };
+  if (status === 404) {
+    return { retryable: true, reason: "model_not_found" };
+  }
+  if (status === 400) {
+    return { retryable: true, reason: "bad_request" };
+  }
+  return { retryable: true, reason: "provider_error" };
 }
 
 export function isFailoverTriggerError(err: unknown): {
@@ -201,12 +507,16 @@ export function isFailoverTriggerError(err: unknown): {
 }
 
 function redactKeysFromText(text: string, keys: AiGatewayKeys): string {
-  let clean = text;
+  let clean = text.replace(SECRET_TOKEN_RE, "[REDACTED]");
   const secrets = [
     keys.geminiKey,
+    ...(keys.geminiKeys ?? []),
     keys.openrouterKey,
+    ...(keys.openrouterKeys ?? []),
     keys.groqKey,
+    ...(keys.groqKeys ?? []),
     keys.openaiCompatKey,
+    ...(keys.openaiCompatKeys ?? []),
   ];
   for (const s of secrets) {
     if (s && s.length >= 4) {
@@ -214,6 +524,41 @@ function redactKeysFromText(text: string, keys: AiGatewayKeys): string {
     }
   }
   return clean.slice(0, 300);
+}
+
+function looksLikeValidJsonText(rawText: string): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    JSON.parse(unfenced);
+    return true;
+  } catch {
+    const firstBrace = unfenced.indexOf("{");
+    const lastBrace = unfenced.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        JSON.parse(unfenced.slice(firstBrace, lastBrace + 1));
+        return true;
+      } catch {
+        // ignore
+      }
+    }
+    const firstBracket = unfenced.indexOf("[");
+    const lastBracket = unfenced.lastIndexOf("]");
+    if (firstBracket >= 0 && lastBracket > firstBracket) {
+      try {
+        JSON.parse(unfenced.slice(firstBracket, lastBracket + 1));
+        return true;
+      } catch {
+        // ignore
+      }
+    }
+    return false;
+  }
 }
 
 async function fetchWithAttemptTimeout(
@@ -265,48 +610,99 @@ function buildProviderPlan(
 ): ProviderPlanEntry[] {
   const temperature = params.temperature ?? 0.25;
   const maxTokens = params.maxTokens;
+  const order = resolveAiProviderOrder({
+    providerPreference: params.providerPreference,
+    providerOrder: params.providerOrder,
+    envMap: params.envMap,
+  });
   const plan: ProviderPlanEntry[] = [];
 
-  if (resolved.geminiKey) {
-    const model = resolved.geminiModel ?? DEFAULT_GEMINI_MODEL;
-    const apiKey = resolved.geminiKey;
-    plan.push({
-      provider: "gemini",
-      model,
-      async call(timeoutMs) {
-        const res = await fetchWithAttemptTimeout(
-          fetchFn,
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ...(params.systemPrompt
+  const pushGeminiEntries = () => {
+    const geminiKeys =
+      resolved.geminiKeys && resolved.geminiKeys.length > 0
+        ? resolved.geminiKeys
+        : resolved.geminiKey
+          ? [resolved.geminiKey]
+          : [];
+    const model = normalizeGeminiModelId(resolved.geminiModel, DEFAULT_GEMINI_MODEL);
+    for (const apiKey of geminiKeys) {
+      plan.push({
+        provider: "gemini",
+        model,
+        async call(timeoutMs) {
+          const buildBody = (plainFallback: boolean) =>
+            sanitizeGeminiRequestBody({
+              ...(!plainFallback && params.systemPrompt
                 ? { systemInstruction: { parts: [{ text: params.systemPrompt }] } }
                 : {}),
-              contents: [{ role: "user", parts: [{ text: params.userPrompt }] }],
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text:
+                        plainFallback && params.systemPrompt
+                          ? `${params.systemPrompt}\n\n${params.userPrompt}`
+                          : params.userPrompt,
+                    },
+                  ],
+                },
+              ],
               generationConfig: {
                 temperature,
                 ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
-                ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
+                ...(!plainFallback && params.responseMimeType
+                  ? { responseMimeType: params.responseMimeType }
+                  : {}),
               },
-            }),
-          },
-          timeoutMs,
-          params.signal,
-        );
-        if (!res.ok) {
-          const detail = redactKeysFromText(await res.text().catch(() => ""), resolved);
-          return { status: res.status, ok: false, detail };
-        }
-        const json = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-        return { status: res.status, ok: true, text };
-      },
-    });
-  }
+            });
+
+          let res = await fetchWithAttemptTimeout(
+            fetchFn,
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(buildBody(false)),
+            },
+            timeoutMs,
+            params.signal,
+          );
+
+          if (res.status === 400 && (params.responseMimeType || params.systemPrompt)) {
+            const previewErr = await res.clone().text().catch(() => "");
+            if (
+              /response_mime_type|json mode|system.?instruction|developer instruction|not enabled/i.test(
+                previewErr,
+              )
+            ) {
+              res = await fetchWithAttemptTimeout(
+                fetchFn,
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(buildBody(true)),
+                },
+                timeoutMs,
+                params.signal,
+              );
+            }
+          }
+
+          if (!res.ok) {
+            const detail = redactKeysFromText(await res.text().catch(() => ""), resolved);
+            return { status: res.status, ok: false, detail };
+          }
+          const json = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+          return { status: res.status, ok: true, text };
+        },
+      });
+    }
+  };
 
   const pushOpenAiStyle = (opts: {
     provider: "openrouter" | "groq" | "openai-compat";
@@ -362,42 +758,71 @@ function buildProviderPlan(
     });
   };
 
-  if (resolved.openrouterKey) {
-    pushOpenAiStyle({
-      provider: "openrouter",
-      url: "https://openrouter.ai/api/v1/chat/completions",
-      apiKey: resolved.openrouterKey,
-      model: resolved.openrouterModel ?? DEFAULT_OPENROUTER_MODEL,
-      extraHeaders: { "X-Title": "ALICE Recap Studio" },
-    });
-  }
-
-  if (resolved.groqKey) {
-    pushOpenAiStyle({
-      provider: "groq",
-      url: "https://api.groq.com/openai/v1/chat/completions",
-      apiKey: resolved.groqKey,
-      model: resolved.groqModel ?? DEFAULT_GROQ_MODEL,
-    });
-  }
-
-  if (resolved.openaiCompatKey || resolved.openaiCompatBaseUrl) {
-    const base = normalizeOpenAiCompatBaseUrl(resolved.openaiCompatBaseUrl);
-    pushOpenAiStyle({
-      provider: "openai-compat",
-      url: `${base}/chat/completions`,
-      apiKey: resolved.openaiCompatKey || "local-compat",
-      model: resolved.openaiCompatModel ?? DEFAULT_OPENAI_COMPAT_MODEL,
-    });
+  for (const provider of order) {
+    if (provider === "gemini") {
+      pushGeminiEntries();
+    } else if (provider === "groq") {
+      const groqKeys =
+        resolved.groqKeys && resolved.groqKeys.length > 0
+          ? resolved.groqKeys
+          : resolved.groqKey
+            ? [resolved.groqKey]
+            : [];
+      for (const apiKey of groqKeys) {
+        pushOpenAiStyle({
+          provider: "groq",
+          url: "https://api.groq.com/openai/v1/chat/completions",
+          apiKey,
+          model: resolved.groqModel ?? DEFAULT_GROQ_MODEL,
+        });
+      }
+    } else if (provider === "openrouter") {
+      const openrouterKeys =
+        resolved.openrouterKeys && resolved.openrouterKeys.length > 0
+          ? resolved.openrouterKeys
+          : resolved.openrouterKey
+            ? [resolved.openrouterKey]
+            : [];
+      for (const apiKey of openrouterKeys) {
+        pushOpenAiStyle({
+          provider: "openrouter",
+          url: "https://openrouter.ai/api/v1/chat/completions",
+          apiKey,
+          model: resolved.openrouterModel ?? DEFAULT_OPENROUTER_MODEL,
+          extraHeaders: { "X-Title": "ALICE Recap Studio" },
+        });
+      }
+    } else if (provider === "openai-compat") {
+      const compatKeys =
+        resolved.openaiCompatKeys && resolved.openaiCompatKeys.length > 0
+          ? resolved.openaiCompatKeys
+          : resolved.openaiCompatKey
+            ? [resolved.openaiCompatKey]
+            : [];
+      if (compatKeys.length > 0 || resolved.openaiCompatBaseUrl) {
+        const base = normalizeOpenAiCompatBaseUrl(resolved.openaiCompatBaseUrl);
+        const keysToUse = compatKeys.length > 0 ? compatKeys : ["local-compat"];
+        for (const apiKey of keysToUse) {
+          pushOpenAiStyle({
+            provider: "openai-compat",
+            url: `${base}/chat/completions`,
+            apiKey,
+            model: resolved.openaiCompatModel ?? DEFAULT_OPENAI_COMPAT_MODEL,
+          });
+        }
+      }
+    }
   }
 
   return plan;
 }
 
 /**
- * Generates text across configured AI providers with automatic failover in priority order:
- * Gemini -> OpenRouter -> Groq -> OpenAI-compatible.
- * Automatically fails over on HTTP 429, 503, timeouts, or region-block errors.
+ * Generates text across configured AI providers with automatic failover honoring
+ * `AI_PROVIDER_ORDER` (default: Gemini -> Groq -> OpenRouter -> OpenAI-compatible)
+ * or an explicit per-request `providerPreference` (Step 2 AI Engine).
+ * Automatically fails over on HTTP 400, 401, 403, 404, 408, 429, 5xx, timeouts,
+ * region blocks, empty text, or invalid JSON responses.
  */
 export async function generateTextWithFailover(
   params: GenerateTextFailoverParams,
@@ -406,11 +831,13 @@ export async function generateTextWithFailover(
   const timeoutMs = Math.max(250, Math.min(120_000, params.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   const resolved = resolveAiGatewayKeys(params.keys, params.envMap);
   const plan = buildProviderPlan(resolved, params, fetchFn);
+  const shouldValidateJson =
+    params.validateJson ?? params.responseMimeType === "application/json";
 
   if (plan.length === 0) {
     throw new AiGatewayFailoverError(
       "GEMINI_KEY_NEEDED",
-      "No AI provider key configured. Add Gemini, OpenRouter, Groq, or an OpenAI-compatible key.",
+      "No AI provider key configured. Add Gemini, Groq, OpenRouter, or an OpenAI-compatible key.",
       [],
     );
   }
@@ -422,19 +849,36 @@ export async function generateTextWithFailover(
       throw new DOMException("Aborted", "AbortError");
     }
     const entry = plan[idx]!;
+    const nextProvider = idx < plan.length - 1 ? plan[idx + 1]?.provider : undefined;
     const started = Date.now();
     try {
       const outcome = await entry.call(timeoutMs);
       const durationMs = Date.now() - started;
 
       if (outcome.ok && outcome.text && outcome.text.trim()) {
-        attempts.push({
+        if (shouldValidateJson && !looksLikeValidJsonText(outcome.text)) {
+          const attempt: AiGatewayAttempt = {
+            provider: entry.provider,
+            model: entry.model,
+            ok: false,
+            status: outcome.status,
+            reason: "invalid_json",
+            detail: "Provider returned non-JSON response",
+            durationMs,
+          };
+          attempts.push(attempt);
+          params.onAttempt?.(attempt, { index: idx, total: plan.length, nextProvider });
+          continue;
+        }
+        const attempt: AiGatewayAttempt = {
           provider: entry.provider,
           model: entry.model,
           ok: true,
           status: outcome.status,
           durationMs,
-        });
+        };
+        attempts.push(attempt);
+        params.onAttempt?.(attempt, { index: idx, total: plan.length });
         return {
           text: outcome.text,
           providerUsed: entry.provider,
@@ -445,7 +889,7 @@ export async function generateTextWithFailover(
       }
 
       if (outcome.ok && (!outcome.text || !outcome.text.trim())) {
-        attempts.push({
+        const attempt: AiGatewayAttempt = {
           provider: entry.provider,
           model: entry.model,
           ok: false,
@@ -453,12 +897,14 @@ export async function generateTextWithFailover(
           reason: "empty_response",
           detail: "Provider returned empty text",
           durationMs,
-        });
+        };
+        attempts.push(attempt);
+        params.onAttempt?.(attempt, { index: idx, total: plan.length, nextProvider });
         continue;
       }
 
       const classified = classifyHttpFailoverStatus(outcome.status, outcome.detail);
-      attempts.push({
+      const attempt: AiGatewayAttempt = {
         provider: entry.provider,
         model: entry.model,
         ok: false,
@@ -466,14 +912,12 @@ export async function generateTextWithFailover(
         reason: classified.reason,
         detail: outcome.detail,
         durationMs,
-      });
+      };
+      attempts.push(attempt);
+      params.onAttempt?.(attempt, { index: idx, total: plan.length, nextProvider });
 
-      const hasMore = idx < plan.length - 1;
-      if (!hasMore) break;
-      // Fail over on 429 / 503 / timeout / region block / 5xx; also allow failover on auth_error if backup providers exist
-      if (classified.retryable || hasMore) {
-        continue;
-      }
+      if (idx >= plan.length - 1) break;
+      continue;
     } catch (err) {
       if (params.signal?.aborted) {
         throw err;
@@ -484,14 +928,16 @@ export async function generateTextWithFailover(
         err instanceof Error ? err.message : String(err),
         resolved,
       );
-      attempts.push({
+      const attempt: AiGatewayAttempt = {
         provider: entry.provider,
         model: entry.model,
         ok: false,
         reason: classified.reason,
         detail,
         durationMs,
-      });
+      };
+      attempts.push(attempt);
+      params.onAttempt?.(attempt, { index: idx, total: plan.length, nextProvider });
     }
   }
 

@@ -130,6 +130,8 @@ export type UserApiKeys = {
   assemblyai?: string;
   gemini?: string;
   openrouter?: string;
+  openai?: string;
+  openaiBaseUrl?: string;
 };
 
 export async function getDecryptedUserKeys(userId: string): Promise<UserApiKeys> {

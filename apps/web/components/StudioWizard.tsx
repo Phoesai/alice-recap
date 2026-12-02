@@ -67,9 +67,11 @@ import {
   DEFAULT_STUDIO_UI_STATE,
   isMissingSourceNotFound,
   migrateLegacyStudioStep,
+  normalizeAiEngineChoice,
   normalizeRenderOverrideMode,
   sanitizeBurmeseLexiconRules,
   STUDIO_DRAFT_STORAGE_KEY,
+  type AiEngineChoice,
   type BurmeseLexiconRule,
   type RenderOverrideMode,
   type StudioStep,
@@ -217,6 +219,7 @@ type SourcePrepState = {
   elapsedSeconds?: number;
   etaSeconds?: number | null;
   startedAt?: string;
+  providerNote?: string | null;
   errorCode: string | null;
   errorMessage: string | null;
 };
@@ -315,6 +318,7 @@ export function StudioWizard({
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING">("MANUAL");
   const [lang, setLang] = useState<"my" | "en">("my");
+  const [aiProvider, setAiProvider] = useState<AiEngineChoice>("auto");
   const [preferAudio, setPreferAudio] = useState(true);
   const [voiceId, setVoiceId] = useState("my-nilar");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
@@ -613,6 +617,7 @@ export function StudioWizard({
           preparedSourceId?: string | null;
           mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
           lang?: "my" | "en";
+          aiProvider?: AiEngineChoice;
           preferAudio?: boolean;
           voiceId?: string;
           look?: Look;
@@ -635,6 +640,7 @@ export function StudioWizard({
         }
         if (parsed.mode) setMode(parsed.mode);
         if (parsed.lang === "my" || parsed.lang === "en") setLang(parsed.lang);
+        if (parsed.aiProvider) setAiProvider(normalizeAiEngineChoice(parsed.aiProvider));
         if (typeof parsed.preferAudio === "boolean") setPreferAudio(parsed.preferAudio);
         if (parsed.voiceId) setVoiceId(parsed.voiceId);
         if (parsed.renderOverride) {
@@ -810,6 +816,7 @@ export function StudioWizard({
           preparedSourceId: preparedSource?.sourceId ?? null,
           mode,
           lang,
+          aiProvider,
           preferAudio,
           voiceId,
           look,
@@ -831,6 +838,7 @@ export function StudioWizard({
     preparedSource?.sourceId,
     mode,
     lang,
+    aiProvider,
     preferAudio,
     voiceId,
     look,
@@ -909,8 +917,10 @@ export function StudioWizard({
       prepLang: "my" | "en",
       retry = false,
       titleHint?: string,
+      prepEngine?: AiEngineChoice,
     ) => {
-      const key = `${srcId}:${prepMode}:${prepLang}`;
+      const effectiveEngine = prepEngine ?? aiProvider;
+      const key = `${srcId}:${prepMode}:${prepLang}:${effectiveEngine}`;
       if (!retry && lastPrepKeyRef.current === key) return;
       lastPrepKeyRef.current = key;
       const currentLocalByok = prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
@@ -921,6 +931,7 @@ export function StudioWizard({
           body: JSON.stringify({
             mode: prepMode,
             lang: prepLang,
+            aiProvider: effectiveEngine,
             retry,
             ...(titleHint?.trim() ? { movieTitle: titleHint.trim() } : {}),
             ...(currentLocalByok ? { localByokKeys: currentLocalByok } : {}),
@@ -947,17 +958,26 @@ export function StudioWizard({
         }
       }
     },
-    [recoverFromStaleDraftSource],
+    [aiProvider, recoverFromStaleDraftSource],
   );
 
   // Step 2/3 automatic background preparation once Step 1 source is READY
   useEffect(() => {
     if (preparedSource?.status !== "READY" || step < 2) return;
     const timer = setTimeout(() => {
-      void triggerSourcePrep(preparedSource.sourceId, mode, lang, false, movieTitle);
+      void triggerSourcePrep(preparedSource.sourceId, mode, lang, false, movieTitle, aiProvider);
     }, 200);
     return () => clearTimeout(timer);
-  }, [preparedSource?.sourceId, preparedSource?.status, step, mode, lang, movieTitle, triggerSourcePrep]);
+  }, [
+    preparedSource?.sourceId,
+    preparedSource?.status,
+    step,
+    mode,
+    lang,
+    aiProvider,
+    movieTitle,
+    triggerSourcePrep,
+  ]);
 
   // Poll Step 2/3 background preparation status while RUNNING
   useEffect(() => {
@@ -2201,7 +2221,7 @@ export function StudioWizard({
     setMovieLookupLoading(true);
     const res = await apiFetch<{ movieContext: MovieContext }>("/api/sources/movie-context", {
       method: "POST",
-      body: JSON.stringify({ title: clean }),
+      body: JSON.stringify({ title: clean, aiProvider }),
     });
     setMovieLookupLoading(false);
     if (!res.ok) {
@@ -2448,6 +2468,7 @@ export function StudioWizard({
         sourceName: cleanName,
         sourceSeconds: src.durationSeconds ?? probedDuration,
         lang,
+        aiProvider,
         voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
@@ -2590,6 +2611,7 @@ export function StudioWizard({
         ...(parsedKeepNames.length > 0 ? { keepNames: parsedKeepNames } : {}),
         ...(localKeys ? { localByokKeys: localKeys } : {}),
         lang,
+        aiProvider,
         voiceId: resolvedVoice,
         fontId: look.fontId,
         look,
@@ -3126,7 +3148,7 @@ export function StudioWizard({
               <button
                 type="button"
                 onClick={() =>
-                  void triggerSourcePrep(preparedSource.sourceId, mode, lang, true)
+                  void triggerSourcePrep(preparedSource.sourceId, mode, lang, true, movieTitle, aiProvider)
                 }
                 className="studio-btn-primary !px-2.5 !py-1 !text-[11px]"
               >
@@ -3166,6 +3188,9 @@ export function StudioWizard({
               </span>
             ))}
           </div>
+        ) : null}
+        {sourcePrep.providerNote ? (
+          <p className="text-[11px] text-amber-200/85">{sourcePrep.providerNote}</p>
         ) : null}
         {sourcePrep.status === "FAILED" && sourcePrep.errorMessage ? (
           <p className="text-[11px] text-rose-300">{sourcePrep.errorMessage}</p>
@@ -4260,11 +4285,46 @@ export function StudioWizard({
                       lang,
                       true,
                       movieTitle,
+                      aiProvider,
                     );
                   }
                 }}
               />
             ) : null}
+            <div
+              data-testid="step2-ai-engine-picker"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2 text-xs"
+            >
+              <span className="font-medium text-white/75">{t["studio.aiEngineLabel"]}</span>
+              <select
+                aria-label={t["studio.aiEngineLabel"]}
+                value={aiProvider}
+                onChange={(e) => {
+                  const nextEngine = normalizeAiEngineChoice(e.target.value);
+                  setAiProvider(nextEngine);
+                  if (preparedSource?.status === "READY") {
+                    lastPrepKeyRef.current = null;
+                    if (sourcePrep?.status === "FAILED") {
+                      void triggerSourcePrep(
+                        preparedSource.sourceId,
+                        mode,
+                        lang,
+                        true,
+                        movieTitle,
+                        nextEngine,
+                      );
+                    }
+                  }
+                }}
+                className="studio-input !w-auto min-w-[200px] !py-1.5 !text-xs"
+              >
+                <option value="auto">{t["studio.aiEngineAuto"]}</option>
+                <option value="gemini">{t["studio.aiEngineGemini"]}</option>
+                <option value="groq">{t["studio.aiEngineGroq"]}</option>
+                <option value="openrouter">{t["studio.aiEngineOpenRouter"]}</option>
+                <option value="openai">{t["studio.aiEngineOpenAI"]}</option>
+              </select>
+            </div>
             {prepStatusBanner}
 
             {/* Collapsed-by-default Voice, BGM & Look (Optional) drawer */}

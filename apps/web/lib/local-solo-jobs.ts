@@ -6,6 +6,10 @@ import {
   inferHeuristicMovieContext,
   type Segment,
 } from "@alice/ai";
+import {
+  normalizeAiEnginePreference,
+  type AiEnginePreference,
+} from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import {
   applyModeLookDefaults,
@@ -295,6 +299,7 @@ export async function createLocalSoloJob(opts: {
   dubbingCues?: DubbingCue[];
   movieTitle?: string | null;
   movieContext?: JobScriptData["movieContext"] | null;
+  aiProvider?: AiEnginePreference;
   burmeseLexicon?: Array<{ from: string; to: string }>;
   keepNames?: string[];
   hasLocalBrowserFile?: boolean;
@@ -326,7 +331,10 @@ export async function createLocalSoloJob(opts: {
     ? rawLook
     : applyModeLookDefaults(opts.mode, rawLook);
 
+  const normalizedAiProvider =
+    opts.aiProvider !== undefined ? normalizeAiEnginePreference(opts.aiProvider) : undefined;
   const initialScript: JobScriptData = {
+    ...(normalizedAiProvider ? { aiProvider: normalizedAiProvider } : {}),
     ...(opts.movieTitle ? { movieTitle: opts.movieTitle } : {}),
     ...(opts.movieContext ? { movieContext: opts.movieContext } : {}),
     ...(opts.hasLocalBrowserFile ? { clientLocalVideo: true } : {}),
@@ -356,6 +364,7 @@ export async function createLocalSoloJob(opts: {
       jobId,
       mode: opts.mode,
       lang: opts.lang ?? "my",
+      aiProvider: normalizedAiProvider,
     }).catch(() => null);
     if (copied?.srtPath) copiedSrtPath = copied.srtPath;
     if (copied?.script) {
@@ -823,7 +832,32 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
       const ephKeys = getEphemeralJobKeys(jobId);
       const userKeys =
         dbUserKeys || ephKeys ? { ...(dbUserKeys ?? {}), ...(ephKeys ?? {}) } : undefined;
-      const ai = createAiRegistry({ aiMock: false });
+      const ai = createAiRegistry({
+        aiMock: false,
+        onProviderEvent: (ev) => {
+          const stageName =
+            ev.operation === "stt"
+              ? "transcribe"
+              : ev.operation === "translate"
+                ? "translate"
+                : "recap-script";
+          void patchLocalJob(userId, jobId, (rec) =>
+            appendLogToRecord(rec, {
+              stage: stageName,
+              status: "RUNNING",
+              level: ev.status === "failover" || ev.status === "failed" ? "warn" : "info",
+              message: ev.message,
+              meta: {
+                operation: ev.operation,
+                provider: ev.provider,
+                ...(ev.nextProvider ? { nextProvider: ev.nextProvider } : {}),
+                ...(typeof ev.httpStatus === "number" ? { httpStatus: ev.httpStatus } : {}),
+                ...(ev.reason ? { reason: ev.reason } : {}),
+              },
+            }),
+          ).catch(() => {});
+        },
+      });
 
       // Stage 2: Real audio extraction
       job = await checkActive();
@@ -914,7 +948,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             durationHintSec: sourceDurationSec,
             languageCode: job.sourceLang ?? undefined,
           },
-          { userKeys, signal: controller.signal },
+          { userKeys, providerPreference: currentScript.aiProvider, signal: controller.signal },
         );
         segments = sttRes.segments;
         if (sttRes.language) sourceLanguage = sttRes.language;
@@ -958,7 +992,10 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
         resolvedMovieContext =
           typeof ai.lookupMovieContext === "function"
             ? await ai
-                .lookupMovieContext({ title: cleanTitle }, { signal: controller.signal })
+                .lookupMovieContext(
+                  { title: cleanTitle },
+                  { providerPreference: currentScript.aiProvider, signal: controller.signal },
+                )
                 .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"))
             : inferHeuristicMovieContext(cleanTitle, "heuristic");
       }
@@ -982,7 +1019,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             targetLang: job.lang,
             movieContext: resolvedMovieContext ?? undefined,
           },
-          { signal: controller.signal },
+          { providerPreference: currentScript.aiProvider, signal: controller.signal },
         );
         const dubbingCues = rawCues.map((c) => ({
           ...c,
@@ -1007,7 +1044,12 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               movieContext: resolvedMovieContext ?? undefined,
               keepNames,
             },
-            { mode: job.mode, userKeys, signal: controller.signal },
+            {
+              mode: job.mode,
+              userKeys,
+              providerPreference: currentScript.aiProvider,
+              signal: controller.signal,
+            },
           );
           segments = trRes.segments.map((s) => ({
             ...s,
@@ -1043,7 +1085,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               movieContext: resolvedMovieContext ?? undefined,
               targetLength: look.targetLength,
             },
-            { signal: controller.signal },
+            { providerPreference: currentScript.aiProvider, signal: controller.signal },
           );
           const localizedPlan =
             job.mode === "PRO"
@@ -1055,7 +1097,12 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
                   titleHint: cleanTitle,
                   movieContext: resolvedMovieContext ?? undefined,
                   translateFn: (trInput) =>
-                    ai.translate(trInput, { mode: job!.mode, userKeys, signal: controller.signal }),
+                    ai.translate(trInput, {
+                      mode: job!.mode,
+                      userKeys,
+                      providerPreference: currentScript.aiProvider,
+                      signal: controller.signal,
+                    }),
                 }).catch(() => rawPlan)
               : rawPlan;
           const cleanPlan = {

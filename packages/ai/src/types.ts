@@ -73,7 +73,7 @@ export type RecapKeyframe = {
 };
 
 export interface RecapScriptAdapter {
-  id: "gemini" | "groq" | "mock";
+  id: "gemini" | "groq" | "openrouter" | "openai" | "deepseek" | "mock";
   plan(
     input: {
       segments: Segment[];
@@ -88,6 +88,26 @@ export interface RecapScriptAdapter {
     opts?: { signal?: AbortSignal },
   ): Promise<RecapPlan>;
 }
+
+export type AiProviderOperation =
+  | "stt"
+  | "translate"
+  | "recap-script"
+  | "condense"
+  | "movie-context"
+  | "hooks"
+  | "dubbing"
+  | "tts";
+
+export type AiProviderDiagnosticEvent = {
+  operation: AiProviderOperation;
+  provider: string;
+  nextProvider?: string;
+  status: "attempt" | "failover" | "success" | "failed";
+  httpStatus?: number;
+  reason?: string;
+  message: string;
+};
 
 export type ProviderErrorDetails = {
   retryAfterSec?: number;

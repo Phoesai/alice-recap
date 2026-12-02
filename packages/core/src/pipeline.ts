@@ -332,6 +332,8 @@ export type RecapPlan = {
   order: number[];
   title: string;
   hook: string;
+  /** Provider ID that produced this plan (e.g. "gemini", "groq", "openrouter", "openai", "deepseek", "fallback"). */
+  provider?: string;
   /** True when visual keyframes / video frames were analyzed (PRO mode). */
   visualAnalyzed?: boolean;
   /** Storytelling narration segments aligned to the cut output timeline [0 .. recapSeconds]. */

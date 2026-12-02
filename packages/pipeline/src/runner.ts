@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { AiEnginePreference } from "@alice/core/ai-gateway";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { decryptApiKey, decryptCookieSecret } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
@@ -439,10 +440,23 @@ export function abortRunningJob(jobId: string): boolean {
 }
 
 function hasProDirectLlmKey(): boolean {
-  if (process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEYS?.trim()) return true;
-  if (process.env.OPENROUTER_API_KEY?.trim() || process.env.OPENROUTER_API_KEYS?.trim()) return true;
+  if (
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEYS?.trim() ||
+    process.env.GOOGLE_API_KEY?.trim() ||
+    process.env.GROQ_API_KEY?.trim() ||
+    process.env.GROQ_API_KEYS?.trim() ||
+    process.env.OPENROUTER_API_KEY?.trim() ||
+    process.env.OPENROUTER_API_KEYS?.trim() ||
+    process.env.OPENAI_API_KEY?.trim() ||
+    process.env.OPENAI_BASE_URL?.trim() ||
+    process.env.DEEPSEEK_API_KEY?.trim()
+  ) {
+    return true;
+  }
   for (let i = 1; i <= 20; i += 1) {
     if (process.env[`GEMINI_API_KEY_${i}`]?.trim()) return true;
+    if (process.env[`GROQ_API_KEY_${i}`]?.trim()) return true;
     if (process.env[`OPENROUTER_API_KEY_${i}`]?.trim()) return true;
   }
   return false;
@@ -453,11 +467,12 @@ async function ensureSecondarySubtitles(params: {
   voiceLang: string;
   subtitleLang: Look["subtitleLang"];
   mode: string;
+  providerPreference?: AiEnginePreference | string | null;
   movieContext?: MovieContext | null;
   ai: AiRegistry;
   signal?: AbortSignal;
 }): Promise<TranscriptSegment[]> {
-  const { segments, voiceLang, subtitleLang, mode, movieContext, ai, signal } = params;
+  const { segments, voiceLang, subtitleLang, mode, providerPreference, movieContext, ai, signal } = params;
   if (
     !subtitleLang ||
     subtitleLang === "none" ||
@@ -494,7 +509,7 @@ async function ensureSecondarySubtitles(params: {
         style: "literal",
         movieContext: movieContext ?? undefined,
       },
-      { mode, signal },
+      { mode, providerPreference, signal },
     );
     return segments.map((s, idx) => ({
       ...s,
@@ -512,6 +527,7 @@ export type BurmeseLexiconRule = {
 
 export type JobScriptData = {
   sourceLanguage?: string;
+  aiProvider?: AiEnginePreference;
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
   segments?: TranscriptSegment[];
@@ -1398,7 +1414,31 @@ async function executeStageBody(
   opts?: { signal?: AbortSignal; deps?: PipelineDeps },
 ): Promise<{ nextStage: PipelineStage | null; status: JobStatus }> {
   const db = opts?.deps?.db ?? defaultPrisma;
-  const ai = opts?.deps?.ai ?? createAiRegistry({ aiMock: opts?.deps?.aiMock });
+  const ai =
+    opts?.deps?.ai ??
+    createAiRegistry({
+      aiMock: opts?.deps?.aiMock,
+      onProviderEvent: (ev) => {
+        void db.jobEvent
+          .create({
+            data: {
+              jobId,
+              stage,
+              status: "RUNNING",
+              level: ev.status === "failover" || ev.status === "failed" ? "warn" : "info",
+              message: ev.message,
+              meta: {
+                operation: ev.operation,
+                provider: ev.provider,
+                ...(ev.nextProvider ? { nextProvider: ev.nextProvider } : {}),
+                ...(typeof ev.httpStatus === "number" ? { httpStatus: ev.httpStatus } : {}),
+                ...(ev.reason ? { reason: ev.reason } : {}),
+              },
+            },
+          })
+          .catch(() => {});
+      },
+    });
   const media = opts?.deps?.media ?? defaultMediaTools;
   const store = opts?.deps?.store ?? defaultStorage;
   const aiMock = opts?.deps?.aiMock ?? process.env.AI_MOCK !== "false";
@@ -1804,13 +1844,19 @@ async function executeStageBody(
           ? { ...(dbOrMockKeys ?? {}), ...(ephemeralKeys ?? {}) }
           : undefined;
 
+      const sttScript = (job.script as JobScriptData | null) ?? {};
       const sttRes = await ai.transcribe(
         {
           audio: audioBuf,
           languageCode: job.sourceLang ?? undefined,
           durationHintSec: job.sourceSeconds ?? 30,
         },
-        { mode: job.mode, userKeys, signal },
+        {
+          mode: job.mode,
+          userKeys,
+          providerPreference: sttScript.aiProvider,
+          signal,
+        },
       );
 
       if (sttRes.fallback) {
@@ -1953,7 +1999,10 @@ async function executeStageBody(
         resolvedMovieContext =
           typeof ai.lookupMovieContext === "function"
             ? await ai
-                .lookupMovieContext({ title: cleanTitle }, { signal })
+                .lookupMovieContext(
+                  { title: cleanTitle },
+                  { providerPreference: currentScript.aiProvider, signal },
+                )
                 .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"))
             : inferHeuristicMovieContext(cleanTitle, "heuristic");
       }
@@ -1979,7 +2028,7 @@ async function executeStageBody(
           movieContext: resolvedMovieContext ?? undefined,
           keepNames: currentScript.keepNames,
         },
-        { mode: job.mode, userKeys, signal },
+        { mode: job.mode, userKeys, providerPreference: currentScript.aiProvider, signal },
       );
 
       if (trRes.fallback) {
@@ -2090,7 +2139,10 @@ async function executeStageBody(
           resolvedMovieContext =
             typeof ai.lookupMovieContext === "function"
               ? await ai
-                  .lookupMovieContext({ title: cleanTitle }, { signal })
+                  .lookupMovieContext(
+                    { title: cleanTitle },
+                    { providerPreference: currentScript.aiProvider, signal },
+                  )
                   .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"))
               : inferHeuristicMovieContext(cleanTitle, "heuristic");
         }
@@ -2101,7 +2153,7 @@ async function executeStageBody(
             targetLang: job.lang,
             movieContext: resolvedMovieContext ?? undefined,
           },
-          { signal },
+          { providerPreference: currentScript.aiProvider, signal },
         );
         const dubbingCues = applyLexiconToDubbingCues(
           rawDubbingCues,
@@ -2203,7 +2255,10 @@ async function executeStageBody(
         resolvedMovieContext =
           typeof ai.lookupMovieContext === "function"
             ? await ai
-                .lookupMovieContext({ title: cleanTitle }, { signal })
+                .lookupMovieContext(
+                  { title: cleanTitle },
+                  { providerPreference: currentScript.aiProvider, signal },
+                )
                 .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"))
             : inferHeuristicMovieContext(cleanTitle, "heuristic");
       }
@@ -2235,7 +2290,7 @@ async function executeStageBody(
           movieContext: resolvedMovieContext ?? undefined,
           targetLength: look.targetLength,
         },
-        { signal },
+        { providerPreference: currentScript.aiProvider, signal },
       );
 
       const localizedPlan = isPro
@@ -2246,7 +2301,12 @@ async function executeStageBody(
             targetLang: job.lang,
             titleHint: cleanTitle,
             movieContext: resolvedMovieContext ?? undefined,
-            translateFn: (trInput) => ai.translate(trInput, { mode: job.mode, signal }),
+            translateFn: (trInput) =>
+              ai.translate(trInput, {
+                mode: job.mode,
+                providerPreference: currentScript.aiProvider,
+                signal,
+              }),
           }).catch(() => rawPlan)
         : rawPlan;
       const plan = applyLexiconToPlan(localizedPlan, currentScript.burmeseLexicon);
@@ -2277,7 +2337,7 @@ async function executeStageBody(
                 movieContext: resolvedMovieContext ?? undefined,
                 keepNames: currentScript.keepNames,
               },
-              { mode: job.mode, signal },
+              { mode: job.mode, providerPreference: currentScript.aiProvider, signal },
             )
             .catch(() => null);
           if (trRes) baseForRemap = trRes.segments;
@@ -2441,6 +2501,7 @@ async function executeStageBody(
         voiceLang: job.lang,
         subtitleLang: look.subtitleLang,
         mode: job.mode,
+        providerPreference: currentScript.aiProvider,
         movieContext: currentScript.movieContext,
         ai,
         signal,
@@ -3283,6 +3344,7 @@ export async function rerenderJobWithLook(
     voiceLang: nextLang,
     subtitleLang: nextLook.subtitleLang,
     mode: job.mode,
+    providerPreference: updatedScript.aiProvider,
     movieContext: updatedScript.movieContext,
     ai,
   });

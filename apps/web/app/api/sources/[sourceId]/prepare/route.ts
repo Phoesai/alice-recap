@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { AI_ENGINE_PREFERENCES } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
 const prepareSchema = z.object({
   mode: z.enum(["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"]),
   lang: z.enum(["my", "en"]).default("my"),
+  aiProvider: z.enum(AI_ENGINE_PREFERENCES).optional(),
   movieTitle: z.string().trim().max(255).optional(),
   retry: z.boolean().optional(),
   localByokKeys: localByokKeysSchema.optional(),
@@ -76,6 +78,7 @@ export async function POST(
       sourceId,
       mode: parsed.data.mode,
       lang: parsed.data.lang,
+      aiProvider: parsed.data.aiProvider,
       movieTitle: parsed.data.movieTitle,
       forceRetry: parsed.data.retry,
       ephemeralKeys:

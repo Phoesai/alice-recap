@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import {
+  normalizeOpenAiCompatBaseUrl,
+  resolveAiProviderOrder,
+  sanitizeEnvValue,
+} from "@alice/core/ai-gateway";
 import { ApiError, type ErrorCode } from "@alice/core/errors";
 import {
   sanitizeKeepNamesList,
@@ -30,7 +35,10 @@ import {
   type GeneratePosterHooksParams,
 } from "./recap/hooks";
 import { lookupMovieContext as runMovieContextLookup } from "./recap/movie-context";
-import { createGeminiRecapAdapter } from "./recap/script";
+import {
+  createGeminiRecapAdapter,
+  createOpenAiCompatibleRecapAdapter,
+} from "./recap/script";
 import { createAssemblyAiSttAdapter } from "./stt/assemblyai";
 import { createGeminiSttAdapter } from "./stt/gemini";
 import { createGroqSttAdapter } from "./stt/groq";
@@ -57,6 +65,7 @@ import {
 } from "./tts/provider";
 import { generateDubbingScript as runGenerateDubbingScript } from "./dubbing/script";
 import type {
+  AiProviderDiagnosticEvent,
   RecapScriptAdapter,
   Segment,
   SttAdapter,
@@ -71,11 +80,14 @@ export type ProviderRegistryConfig = {
   groqKeyPool?: KeyPool;
   assemblyAiApiKey?: string;
   openaiApiKey?: string;
+  openaiBaseUrl?: string;
   geminiApiKey?: string;
   geminiApiKeys?: readonly string[];
   geminiKeyPool?: KeyPool;
   deepseekApiKey?: string;
   openrouterApiKey?: string;
+  providerOrder?: readonly string[] | string;
+  onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
   keyPoolNow?: () => number;
   fetchImpl?: typeof fetch;
   breaker?: CircuitBreaker;
@@ -96,7 +108,7 @@ export type FallbackNotice = {
 function parseKeyList(raw: string): string[] {
   return raw
     .split(/[,\n]/)
-    .map((entry) => entry.trim())
+    .map((entry) => sanitizeEnvValue(entry) ?? "")
     .filter((entry) => entry.length > 0);
 }
 
@@ -104,13 +116,13 @@ function resolveGroqKeysFromEnv(env: Record<string, string | undefined>): string
   const collected: string[] = [];
   const seen = new Set<string>();
   const add = (raw: string | undefined) => {
-    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    const trimmed = sanitizeEnvValue(raw) ?? "";
     if (!trimmed || seen.has(trimmed)) return;
     seen.add(trimmed);
     collected.push(trimmed);
   };
 
-  const listVal = env.GROQ_API_KEYS?.trim();
+  const listVal = sanitizeEnvValue(env.GROQ_API_KEYS);
   if (listVal) {
     for (const part of parseKeyList(listVal)) {
       add(part);
@@ -186,7 +198,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
   const groqRawKeys =
     config?.groqApiKeys !== undefined
-      ? config.groqApiKeys.map((k) => k.trim()).filter(Boolean)
+      ? config.groqApiKeys.map((k) => sanitizeEnvValue(k) ?? "").filter(Boolean)
       : config?.groqApiKey !== undefined
         ? parseKeyList(config.groqApiKey)
         : resolveGroqKeysFromEnv(process.env);
@@ -197,12 +209,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       now: nowFn,
     });
 
-  const assemblyKey = config?.assemblyAiApiKey ?? process.env.ASSEMBLYAI_API_KEY ?? "";
-  const openaiKey = config?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "";
+  const assemblyKey = sanitizeEnvValue(config?.assemblyAiApiKey ?? process.env.ASSEMBLYAI_API_KEY) ?? "";
+  const openaiKey = sanitizeEnvValue(config?.openaiApiKey ?? process.env.OPENAI_API_KEY) ?? "";
+  const openaiBaseUrl = sanitizeEnvValue(config?.openaiBaseUrl ?? process.env.OPENAI_BASE_URL);
 
   const geminiRawKeys =
     config?.geminiApiKeys !== undefined
-      ? config.geminiApiKeys.map((k) => k.trim()).filter(Boolean)
+      ? config.geminiApiKeys.map((k) => sanitizeEnvValue(k) ?? "").filter(Boolean)
       : config?.geminiApiKey !== undefined
         ? parseKeyList(config.geminiApiKey)
         : resolveKeysFromEnv(process.env).map((k) => k.rawKey);
@@ -213,10 +226,26 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       now: nowFn,
     });
 
-  const deepseekKey = config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY ?? "";
-  const openrouterKey = config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "";
+  const deepseekKey = sanitizeEnvValue(config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY) ?? "";
+  const openrouterKey = sanitizeEnvValue(config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY) ?? "";
   const breaker = config?.breaker ?? providerBreaker;
   const cache = config?.cache ?? resolveDefaultTranslationCache({ aiMock });
+
+  function emitDiagnostic(
+    cb: ((ev: AiProviderDiagnosticEvent) => void) | undefined,
+    ev: AiProviderDiagnosticEvent,
+  ) {
+    const fn = cb ?? config?.onProviderEvent;
+    if (!fn) return;
+    try {
+      fn({
+        ...ev,
+        message: redactSecrets(ev.message),
+      });
+    } catch {
+      // never fail pipeline on diagnostic log sink
+    }
+  }
 
   async function executeWithKeyPool<T>(params: {
     pool: KeyPool;
@@ -402,6 +431,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
   function resolveSttChain(opts?: {
     mode?: string;
     userKeys?: { groq?: string; assemblyai?: string; gemini?: string };
+    providerPreference?: string | null;
   }): SttAdapter[] {
     if (config?.sttAdapters && config.sttAdapters.length > 0) {
       return config.sttAdapters;
@@ -453,25 +483,33 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       return chain;
     }
 
-    const chain: SttAdapter[] = [];
+    const entries: Array<{ key: string; adapter: SttAdapter }> = [];
     if (groqPool.size > 0) {
-      chain.push(createPoolBackedGroqSttAdapter());
+      entries.push({ key: "groq", adapter: createPoolBackedGroqSttAdapter() });
     }
     if (assemblyKey) {
-      chain.push(
-        createAssemblyAiSttAdapter({ apiKey: assemblyKey, fetchImpl: config?.fetchImpl }),
-      );
+      entries.push({
+        key: "assemblyai",
+        adapter: createAssemblyAiSttAdapter({ apiKey: assemblyKey, fetchImpl: config?.fetchImpl }),
+      });
     }
     if (openaiKey) {
-      chain.push(createOpenAiSttAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }));
+      entries.push({
+        key: "openai",
+        adapter: createOpenAiSttAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }),
+      });
     }
     if (geminiPool.size > 0) {
-      chain.push(createPoolBackedGeminiSttAdapter());
+      entries.push({ key: "gemini", adapter: createPoolBackedGeminiSttAdapter() });
     }
-    if (chain.length === 0) {
+    if (entries.length === 0) {
       throw new ApiError("STT_FAILED", "No STT provider key configured.");
     }
-    return chain;
+    const pref = sanitizeEnvValue(opts?.providerPreference)?.toLowerCase();
+    if (pref === "gemini" || pref === "openai") {
+      entries.sort((a, b) => (a.key === pref ? -1 : b.key === pref ? 1 : 0));
+    }
+    return entries.map((e) => e.adapter);
   }
 
   function resolveTranslateChain(opts?: {
@@ -483,63 +521,73 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       openai?: string;
       openaiBaseUrl?: string;
     };
+    providerPreference?: string | null;
   }): TranslateAdapter[] {
     if (config?.translateAdapters && config.translateAdapters.length > 0) {
       return config.translateAdapters;
     }
+    const ordered = resolveAiProviderOrder({
+      providerPreference: opts?.providerPreference,
+      providerOrder: config?.providerOrder,
+    }).map((p) => (p === "openai-compat" ? "openai" : p));
+
     if (aiMock && !config?.fetchImpl) {
-      if (opts?.mode === "MANUAL" && opts.userKeys?.gemini) {
-        return [{ ...mockTranslateAdapter, id: "user-gemini" }];
-      }
-      if (opts?.mode === "MANUAL" && opts.userKeys?.openrouter) {
-        return [{ ...mockTranslateAdapter, id: "user-openrouter" }];
-      }
-      if (opts?.mode === "MANUAL" && opts.userKeys?.groq) {
-        return [{ ...mockTranslateAdapter, id: "user-groq" }];
-      }
-      if (opts?.mode === "MANUAL" && (opts.userKeys?.openai || opts.userKeys?.openaiBaseUrl)) {
-        return [{ ...mockTranslateAdapter, id: "user-openai" }];
+      if (opts?.mode === "MANUAL") {
+        for (const p of ordered) {
+          if (p === "gemini" && opts.userKeys?.gemini) {
+            return [{ ...mockTranslateAdapter, id: "user-gemini" }];
+          }
+          if (p === "groq" && opts.userKeys?.groq) {
+            return [{ ...mockTranslateAdapter, id: "user-groq" }];
+          }
+          if (p === "openrouter" && opts.userKeys?.openrouter) {
+            return [{ ...mockTranslateAdapter, id: "user-openrouter" }];
+          }
+          if (p === "openai" && (opts.userKeys?.openai || opts.userKeys?.openaiBaseUrl)) {
+            return [{ ...mockTranslateAdapter, id: "user-openai" }];
+          }
+        }
       }
       return [mockTranslateAdapter];
     }
+
     if (opts?.mode === "MANUAL") {
       const chain: TranslateAdapter[] = [];
-      if (opts.userKeys?.gemini) {
-        chain.push(
-          createGeminiTranslateAdapter({
-            apiKey: opts.userKeys.gemini,
-            id: "user-gemini",
-            fetchImpl: config?.fetchImpl,
-          }),
-        );
-      }
-      if (opts.userKeys?.openrouter) {
-        chain.push(
-          createOpenRouterTranslateAdapter({
-            apiKey: opts.userKeys.openrouter,
-            id: "user-openrouter",
-            fetchImpl: config?.fetchImpl,
-          }),
-        );
-      }
-      if (opts.userKeys?.groq) {
-        chain.push(
-          createGroqTranslateAdapter({
-            apiKey: opts.userKeys.groq,
-            id: "user-groq",
-            fetchImpl: config?.fetchImpl,
-          }),
-        );
-      }
-      if (opts.userKeys?.openai || opts.userKeys?.openaiBaseUrl) {
-        chain.push(
-          createOpenAiTranslateAdapter({
-            apiKey: opts.userKeys.openai ?? "",
-            baseUrl: opts.userKeys.openaiBaseUrl,
-            id: "user-openai",
-            fetchImpl: config?.fetchImpl,
-          }),
-        );
+      for (const p of ordered) {
+        if (p === "gemini" && opts.userKeys?.gemini) {
+          chain.push(
+            createGeminiTranslateAdapter({
+              apiKey: opts.userKeys.gemini,
+              id: "user-gemini",
+              fetchImpl: config?.fetchImpl,
+            }),
+          );
+        } else if (p === "groq" && opts.userKeys?.groq) {
+          chain.push(
+            createGroqTranslateAdapter({
+              apiKey: opts.userKeys.groq,
+              id: "user-groq",
+              fetchImpl: config?.fetchImpl,
+            }),
+          );
+        } else if (p === "openrouter" && opts.userKeys?.openrouter) {
+          chain.push(
+            createOpenRouterTranslateAdapter({
+              apiKey: opts.userKeys.openrouter,
+              id: "user-openrouter",
+              fetchImpl: config?.fetchImpl,
+            }),
+          );
+        } else if (p === "openai" && (opts.userKeys?.openai || opts.userKeys?.openaiBaseUrl)) {
+          chain.push(
+            createOpenAiTranslateAdapter({
+              apiKey: opts.userKeys.openai ?? "",
+              baseUrl: opts.userKeys.openaiBaseUrl,
+              id: "user-openai",
+              fetchImpl: config?.fetchImpl,
+            }),
+          );
+        }
       }
       if (chain.length === 0) {
         throw new ApiError("GEMINI_KEY_NEEDED", "Add your Gemini key in Settings.");
@@ -548,27 +596,32 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     }
 
     const chain: TranslateAdapter[] = [];
-    if (geminiPool.size > 0) {
-      chain.push(createPoolBackedGeminiTranslateAdapter());
-    }
-    if (groqPool.size > 0) {
-      chain.push(createPoolBackedGroqTranslateAdapter());
-    }
-    if (openaiKey) {
-      chain.push(createOpenAiTranslateAdapter({ apiKey: openaiKey, fetchImpl: config?.fetchImpl }));
+    for (const p of ordered) {
+      if (p === "gemini" && geminiPool.size > 0) {
+        chain.push(createPoolBackedGeminiTranslateAdapter());
+      } else if (p === "groq" && groqPool.size > 0) {
+        chain.push(createPoolBackedGroqTranslateAdapter());
+      } else if (p === "openrouter" && openrouterKey) {
+        chain.push(
+          createOpenRouterTranslateAdapter({
+            apiKey: openrouterKey,
+            id: "openrouter",
+            fetchImpl: config?.fetchImpl,
+          }),
+        );
+      } else if (p === "openai" && (openaiKey || openaiBaseUrl)) {
+        chain.push(
+          createOpenAiTranslateAdapter({
+            apiKey: openaiKey,
+            baseUrl: openaiBaseUrl,
+            fetchImpl: config?.fetchImpl,
+          }),
+        );
+      }
     }
     if (deepseekKey) {
       chain.push(
         createDeepSeekTranslateAdapter({ apiKey: deepseekKey, fetchImpl: config?.fetchImpl }),
-      );
-    }
-    if (openrouterKey) {
-      chain.push(
-        createOpenRouterTranslateAdapter({
-          apiKey: openrouterKey,
-          id: "openrouter",
-          fetchImpl: config?.fetchImpl,
-        }),
       );
     }
     if (chain.length === 0) {
@@ -582,6 +635,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     opts?: {
       mode?: string;
       userKeys?: { groq?: string; assemblyai?: string; gemini?: string };
+      providerPreference?: string | null;
+      onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
       signal?: AbortSignal;
     },
   ): Promise<{
@@ -594,9 +649,22 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     let firstFailure: { id: string; err: unknown } | null = null;
     let skippedReason: { id: string; reason: string } | null = null;
 
-    for (const adapter of chain) {
+    for (let adapterIdx = 0; adapterIdx < chain.length; adapterIdx += 1) {
+      const adapter = chain[adapterIdx]!;
+      const hasRemainingBackup = adapterIdx < chain.length - 1;
+      const nextAdapter = chain[adapterIdx + 1];
       if (!breaker.canRequest(adapter.id)) {
         if (!skippedReason) skippedReason = { id: adapter.id, reason: "circuit_open" };
+        if (nextAdapter) {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "stt",
+            provider: adapter.id,
+            nextProvider: nextAdapter.id,
+            status: "failover",
+            reason: "circuit_open",
+            message: `STT provider ${adapter.id} skipped (circuit open) — switching to ${nextAdapter.id}`,
+          });
+        }
         continue;
       }
 
@@ -620,18 +688,34 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         return { ...result, provider: adapter.id, fallback };
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") throw err;
-        // User invalid key or silent audio should fail cleanly without tripping global managed breaker
         if (
           err instanceof ApiError &&
           (err.code === "SOURCE_NO_AUDIO" ||
-            err.code === "KEY_INVALID_GROQ" ||
-            err.code === "KEY_INVALID_ASSEMBLYAI" ||
-            err.code === "GEMINI_KEY_NEEDED")
+            (!hasRemainingBackup &&
+              (err.code === "KEY_INVALID_GROQ" ||
+                err.code === "KEY_INVALID_ASSEMBLYAI" ||
+                err.code === "GEMINI_KEY_NEEDED")))
         ) {
           throw err;
         }
         breaker.recordFailure(adapter.id);
         if (!firstFailure) firstFailure = { id: adapter.id, err };
+        const httpStatus =
+          err instanceof ApiError && typeof err.details?.httpStatus === "number"
+            ? err.details.httpStatus
+            : undefined;
+        const reason = err instanceof ApiError ? err.code : "provider_error";
+        if (nextAdapter) {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "stt",
+            provider: adapter.id,
+            nextProvider: nextAdapter.id,
+            status: "failover",
+            httpStatus,
+            reason,
+            message: `STT provider ${adapter.id} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}) — switching to ${nextAdapter.id}`,
+          });
+        }
       }
     }
 
@@ -660,6 +744,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         openai?: string;
         openaiBaseUrl?: string;
       };
+      providerPreference?: string | null;
+      onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
       signal?: AbortSignal;
     },
   ): Promise<{
@@ -731,8 +817,19 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     for (let adapterIdx = 0; adapterIdx < chain.length; adapterIdx += 1) {
       const adapter = chain[adapterIdx]!;
       const hasRemainingBackup = adapterIdx < chain.length - 1;
+      const nextAdapter = chain[adapterIdx + 1];
       if (!breaker.canRequest(adapter.id)) {
         if (!skippedReason) skippedReason = { id: adapter.id, reason: "circuit_open" };
+        if (nextAdapter) {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "translate",
+            provider: adapter.id,
+            nextProvider: nextAdapter.id,
+            status: "failover",
+            reason: "circuit_open",
+            message: `Translate provider ${adapter.id} skipped (circuit open) — switching to ${nextAdapter.id}`,
+          });
+        }
         continue;
       }
 
@@ -801,6 +898,22 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         }
         breaker.recordFailure(adapter.id);
         if (!firstFailure) firstFailure = { id: adapter.id, err };
+        const httpStatus =
+          err instanceof ApiError && typeof err.details?.httpStatus === "number"
+            ? err.details.httpStatus
+            : undefined;
+        const reason = err instanceof ApiError ? err.code : "provider_error";
+        if (nextAdapter) {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "translate",
+            provider: adapter.id,
+            nextProvider: nextAdapter.id,
+            status: "failover",
+            httpStatus,
+            reason,
+            message: `Translate provider ${adapter.id} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}) — switching to ${nextAdapter.id}`,
+          });
+        }
       }
     }
 
@@ -813,7 +926,11 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
   async function planRecap(
     input: Parameters<RecapScriptAdapter["plan"]>[0],
-    opts?: { signal?: AbortSignal },
+    opts?: {
+      providerPreference?: string | null;
+      onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
+      signal?: AbortSignal;
+    },
   ): Promise<RecapPlan> {
     if (config?.recapAdapter) {
       return config.recapAdapter.plan(input, opts);
@@ -823,44 +940,164 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     }
     const cleanFallbackTitle =
       sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
-    if (geminiPool.size === 0) {
-      return buildFallbackRecapPlan(input.durationSeconds, cleanFallbackTitle);
-    }
     const isPro = input.mode === "PRO";
     const hasVisualFrames = isPro && Boolean(input.keyframes && input.keyframes.length > 0);
-    const modelId = isPro || hasVisualFrames ? "gemini-2.5-flash" : "gemini-2.5-flash-lite";
-    try {
-      return await executeWithKeyPool({
-        pool: geminiPool,
-        modelId,
-        providerLabel: "Gemini",
-        providerId: "gemini",
-        exhaustedCode: "TRANSLATE_UNREACHABLE",
-        fn: (apiKey) =>
-          createGeminiRecapAdapter({
-            apiKey,
+    const geminiModelId = isPro || hasVisualFrames ? "gemini-2.5-flash" : "gemini-2.5-flash-lite";
+    const groqModelId = sanitizeEnvValue(process.env.GROQ_MODEL) ?? "llama-3.3-70b-versatile";
+    const openrouterModelId =
+      sanitizeEnvValue(process.env.OPENROUTER_MODEL) ?? "google/gemini-2.0-flash-001";
+    const openaiModelId = sanitizeEnvValue(process.env.OPENAI_MODEL) ?? "gpt-4o-mini";
+    const compatBaseUrl = normalizeOpenAiCompatBaseUrl(openaiBaseUrl);
+
+    const ordered = resolveAiProviderOrder({
+      providerPreference: opts?.providerPreference,
+      providerOrder: config?.providerOrder,
+    }).map((p) => (p === "openai-compat" ? "openai" : p));
+
+    const providers: string[] = [];
+    for (const p of ordered) {
+      if (p === "gemini" && geminiPool.size > 0) providers.push("gemini");
+      else if (p === "groq" && groqPool.size > 0) providers.push("groq");
+      else if (p === "openrouter" && openrouterKey) providers.push("openrouter");
+      else if (p === "openai" && (openaiKey || openaiBaseUrl)) providers.push("openai");
+    }
+    if (deepseekKey && !providers.includes("deepseek")) providers.push("deepseek");
+
+    if (providers.length === 0) {
+      return buildFallbackRecapPlan(input.durationSeconds, cleanFallbackTitle, input.targetLength);
+    }
+
+    for (let i = 0; i < providers.length; i += 1) {
+      const provider = providers[i]!;
+      const nextProvider = providers[i + 1];
+      try {
+        let planOut: RecapPlan | undefined;
+        if (provider === "gemini") {
+          planOut = await executeWithKeyPool({
+            pool: geminiPool,
+            modelId: geminiModelId,
+            providerLabel: "Gemini",
+            providerId: "gemini",
+            exhaustedCode: "TRANSLATE_UNREACHABLE",
+            fn: (apiKey) =>
+              createGeminiRecapAdapter({
+                apiKey,
+                fetchImpl: config?.fetchImpl,
+                throwOnHttpError: true,
+              }).plan(input, opts),
+          });
+        } else if (provider === "groq") {
+          planOut = await executeWithKeyPool({
+            pool: groqPool,
+            modelId: groqModelId,
+            providerLabel: "Groq",
+            providerId: "groq",
+            exhaustedCode: "TRANSLATE_UNREACHABLE",
+            fn: (apiKey) =>
+              createOpenAiCompatibleRecapAdapter({
+                id: "groq",
+                url: "https://api.groq.com/openai/v1/chat/completions",
+                apiKey,
+                model: groqModelId,
+                supportsVision: false,
+                fetchImpl: config?.fetchImpl,
+                throwOnHttpError: true,
+              }).plan(input, opts),
+          });
+        } else if (provider === "openrouter") {
+          planOut = await createOpenAiCompatibleRecapAdapter({
+            id: "openrouter",
+            url: "https://openrouter.ai/api/v1/chat/completions",
+            apiKey: openrouterKey,
+            model: openrouterModelId,
+            extraHeaders: { "X-Title": "ALICE Recap Studio" },
+            supportsVision: true,
             fetchImpl: config?.fetchImpl,
             throwOnHttpError: true,
-          }).plan(input, opts),
-      });
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-      return buildFallbackRecapPlan(input.durationSeconds, cleanFallbackTitle);
+          }).plan(input, opts);
+        } else if (provider === "openai") {
+          planOut = await createOpenAiCompatibleRecapAdapter({
+            id: "openai",
+            url: `${compatBaseUrl}/chat/completions`,
+            apiKey: openaiKey,
+            model: openaiModelId,
+            supportsVision: true,
+            fetchImpl: config?.fetchImpl,
+            throwOnHttpError: true,
+          }).plan(input, opts);
+        } else if (provider === "deepseek") {
+          planOut = await createOpenAiCompatibleRecapAdapter({
+            id: "deepseek",
+            url: "https://api.deepseek.com/chat/completions",
+            apiKey: deepseekKey,
+            model: "deepseek-chat",
+            supportsVision: false,
+            fetchImpl: config?.fetchImpl,
+            throwOnHttpError: true,
+          }).plan(input, opts);
+        }
+        if (planOut) {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "recap-script",
+            provider,
+            status: "success",
+            message: `Recap script generated with ${provider}`,
+          });
+          return { ...planOut, provider };
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        const httpStatus =
+          err instanceof ApiError && typeof err.details?.httpStatus === "number"
+            ? err.details.httpStatus
+            : undefined;
+        const reason = err instanceof ApiError ? err.code : "provider_error";
+        if (nextProvider) {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "recap-script",
+            provider,
+            nextProvider,
+            status: "failover",
+            httpStatus,
+            reason,
+            message: `Recap script provider ${provider} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}) — switching to ${nextProvider}`,
+          });
+        } else {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "recap-script",
+            provider,
+            status: "failed",
+            httpStatus,
+            reason,
+            message: `Recap script provider ${provider} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}) — falling back to timestamp summary`,
+          });
+        }
+      }
     }
+
+    return buildFallbackRecapPlan(input.durationSeconds, cleanFallbackTitle, input.targetLength);
   }
 
   async function lookupMovieContext(
     input: { title: string },
-    opts?: { signal?: AbortSignal },
+    opts?: {
+      providerPreference?: string | null;
+      onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
+      signal?: AbortSignal;
+    },
   ): Promise<MovieContext> {
     return runMovieContextLookup({
       title: input.title,
       aiMock,
       geminiPool,
       groqPool,
-      openaiKey: config?.openaiApiKey ?? process.env.OPENAI_API_KEY?.trim(),
-      deepseekKey: config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim(),
-      openrouterKey: config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY?.trim(),
+      openaiKey,
+      openaiBaseUrl,
+      deepseekKey,
+      openrouterKey,
+      providerPreference: opts?.providerPreference,
+      providerOrder: config?.providerOrder,
+      onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
       cache,
       fetchImpl: config?.fetchImpl,
       signal: opts?.signal,
@@ -869,15 +1106,23 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
   async function condenseScript(
     input: CondenseScriptInput,
-    opts?: { signal?: AbortSignal },
+    opts?: {
+      providerPreference?: string | null;
+      onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
+      signal?: AbortSignal;
+    },
   ) {
     return condenseRecapScript(input, {
       aiMock,
       geminiPool,
       groqPool,
-      openaiKey: config?.openaiApiKey ?? process.env.OPENAI_API_KEY?.trim(),
-      deepseekKey: config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim(),
-      openrouterKey: config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY?.trim(),
+      openaiKey,
+      openaiBaseUrl,
+      deepseekKey,
+      openrouterKey,
+      providerPreference: opts?.providerPreference,
+      providerOrder: config?.providerOrder,
+      onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
       fetchImpl: config?.fetchImpl,
       signal: opts?.signal,
     });
@@ -885,16 +1130,24 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
   async function generateHooks(
     input: Omit<GeneratePosterHooksParams, "aiMock" | "geminiPool" | "groqPool" | "fetchImpl">,
-    opts?: { signal?: AbortSignal },
+    opts?: {
+      providerPreference?: string | null;
+      onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
+      signal?: AbortSignal;
+    },
   ) {
     return runPosterHooks({
       ...input,
       aiMock,
       geminiPool,
       groqPool,
-      openaiKey: config?.openaiApiKey ?? process.env.OPENAI_API_KEY?.trim(),
-      deepseekKey: config?.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY?.trim(),
-      openrouterKey: config?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY?.trim(),
+      openaiKey,
+      openaiBaseUrl,
+      deepseekKey,
+      openrouterKey,
+      providerPreference: opts?.providerPreference ?? input.providerPreference,
+      providerOrder: config?.providerOrder,
+      onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent ?? input.onProviderEvent, ev),
       fetchImpl: config?.fetchImpl,
       signal: opts?.signal ?? input.signal,
     });
@@ -924,13 +1177,23 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       targetLang: string;
       movieContext?: MovieContext;
     },
-    opts?: { signal?: AbortSignal },
+    opts?: {
+      providerPreference?: string | null;
+      onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
+      signal?: AbortSignal;
+    },
   ) {
     return runGenerateDubbingScript(input.segments, input.targetLang, input.movieContext, {
       aiMock,
       geminiPool,
       groqPool,
+      openaiKey,
+      openaiBaseUrl,
+      deepseekKey,
       openrouterKey,
+      providerPreference: opts?.providerPreference,
+      providerOrder: config?.providerOrder,
+      onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
       fetchImpl: config?.fetchImpl,
       signal: opts?.signal,
     });
@@ -1094,7 +1357,7 @@ export async function validateProviderApiKey(opts: {
   aiMock?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<{ ok: boolean; message?: string }> {
-  const clean = opts.apiKey.trim();
+  const clean = sanitizeEnvValue(opts.apiKey) ?? "";
   if (clean.length < 8) {
     return { ok: false, message: "Key is too short" };
   }

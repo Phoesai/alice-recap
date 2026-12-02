@@ -1,3 +1,4 @@
+import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import type { TargetLength } from "@alice/core/look";
@@ -46,7 +47,7 @@ function languageDisplayName(lang: string): string {
 
 /**
  * Condenses very long transcripts (e.g. 1-hour+ films) into timestamped beats
- * so Gemini receives the complete narrative arc without blowing context limits.
+ * so LLMs receive the complete narrative arc without blowing context limits.
  */
 function condenseTranscriptForPrompt(segments: readonly Segment[], maxEntries = 220): Array<{
   start: number;
@@ -192,6 +193,40 @@ function buildUserParts(
   return parts;
 }
 
+function buildJsonPayloadText(
+  input: {
+    segments: Segment[];
+    durationSeconds: number;
+    mode: "AI" | "PRO";
+    lang: string;
+    keyframes?: RecapKeyframe[];
+    titleHint?: string;
+    movieContext?: MovieContext;
+  },
+  isPro: boolean,
+): string {
+  const cleanHint =
+    sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || input.titleHint;
+  const keyframes = isPro ? input.keyframes ?? [] : [];
+  return JSON.stringify({
+    titleHint: cleanHint,
+    movieContext: input.movieContext
+      ? {
+          title: input.movieContext.title,
+          genre: input.movieContext.genre,
+          vibeSummary: input.movieContext.vibeSummary,
+          characters: input.movieContext.characters,
+          plotContext: input.movieContext.plotContext,
+        }
+      : undefined,
+    duration: Number(input.durationSeconds.toFixed(2)),
+    mode: input.mode,
+    lang: input.lang,
+    keyframeTimestampsSec: keyframes.map((k) => Number(k.timestampSec.toFixed(1))),
+    transcript: condenseTranscriptForPrompt(input.segments),
+  });
+}
+
 export function createGeminiRecapAdapter(opts: {
   apiKey: string;
   model?: string;
@@ -199,6 +234,7 @@ export function createGeminiRecapAdapter(opts: {
   throwOnHttpError?: boolean;
 }): RecapScriptAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {
     id: "gemini",
@@ -206,7 +242,12 @@ export function createGeminiRecapAdapter(opts: {
       const fallbackTitle =
         sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
       const targetLength = input.targetLength ?? "standard";
-      if (!opts.apiKey) {
+      if (!apiKey) {
+        if (opts.throwOnHttpError) {
+          throw new ApiError("TRANSLATE_UNREACHABLE", "Gemini API key missing", {
+            provider: "gemini",
+          });
+        }
         return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
       }
 
@@ -224,12 +265,13 @@ export function createGeminiRecapAdapter(opts: {
       });
       const userParts = buildUserParts(input, isPro);
       const maxAttempts = isPro ? 2 : 1;
+      let lastError: unknown = null;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
           const { res } = await callGeminiGenerateContent({
             fetchFn,
-            apiKey: opts.apiKey,
+            apiKey,
             tier: isPro || hasVisualFrames ? "flash" : "lite",
             preferredModel: opts.model ?? model,
             body: {
@@ -304,13 +346,154 @@ export function createGeminiRecapAdapter(opts: {
           if (validateRecapPlan(candidate, input.durationSeconds)) {
             return candidate;
           }
+          lastError = new ApiError("TRANSLATE_UNREACHABLE", "Gemini recap plan failed validation", {
+            provider: "gemini",
+          });
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
           if (err instanceof ApiError && opts.throwOnHttpError) throw err;
-          // Retry once on PRO JSON/validation failure before falling back (§11.5)
+          lastError = err;
+          // Retry once on PRO JSON/validation failure before failing over/falling back (§11.5)
         }
       }
 
+      if (opts.throwOnHttpError && lastError) {
+        if (lastError instanceof ApiError) throw lastError;
+        throw new ApiError(
+          "TRANSLATE_UNREACHABLE",
+          lastError instanceof Error ? lastError.message : "Gemini recap plan failed",
+          { provider: "gemini" },
+        );
+      }
+
+      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
+    },
+  };
+}
+
+export function createOpenAiCompatibleRecapAdapter(opts: {
+  id: "groq" | "openrouter" | "openai" | "deepseek";
+  url: string;
+  apiKey: string;
+  model: string;
+  extraHeaders?: Record<string, string>;
+  supportsVision?: boolean;
+  fetchImpl?: typeof fetch;
+  throwOnHttpError?: boolean;
+}): RecapScriptAdapter {
+  const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
+
+  return {
+    id: opts.id,
+    async plan(input, callOpts): Promise<RecapPlan> {
+      const fallbackTitle =
+        sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
+      const targetLength = input.targetLength ?? "standard";
+      if (!apiKey && opts.id !== "openai") {
+        throw new ApiError("TRANSLATE_UNREACHABLE", `${opts.id} API key missing`, {
+          provider: opts.id,
+        });
+      }
+
+      const isPro = input.mode === "PRO";
+      const keyframes = isPro && opts.supportsVision ? (input.keyframes ?? []).slice(0, 6) : [];
+      const hasVisualFrames = keyframes.length > 0;
+      const system = buildSystemInstruction({
+        mode: input.mode,
+        lang: input.lang,
+        durationSeconds: input.durationSeconds,
+        hasVisualFrames,
+        movieContext: input.movieContext,
+        targetLength,
+      });
+      const jsonText = buildJsonPayloadText(input, isPro);
+
+      const userContent:
+        | string
+        | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> =
+        hasVisualFrames
+          ? [
+              ...keyframes.map((kf) => ({
+                type: "image_url" as const,
+                image_url: { url: `data:${kf.mimeType};base64,${kf.dataBase64}` },
+              })),
+              { type: "text" as const, text: jsonText },
+            ]
+          : jsonText;
+
+      const sendRequest = async (includeJsonFormat: boolean, forceTextOnly: boolean) =>
+        fetchFn(opts.url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey || "local-compat"}`,
+            "Content-Type": "application/json",
+            ...(opts.extraHeaders ?? {}),
+          },
+          body: JSON.stringify({
+            model: opts.model,
+            temperature: isPro ? 0.45 : 0.3,
+            ...(includeJsonFormat ? { response_format: { type: "json_object" } } : {}),
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: forceTextOnly ? jsonText : userContent },
+            ],
+          }),
+          signal: callOpts?.signal,
+        });
+
+      let res = await sendRequest(true, false);
+      if (res.status === 400) {
+        const preview = await res.clone().text().catch(() => "");
+        const needsPlainText = /image_url|vision|multimodal/i.test(preview);
+        const needsNoFormat = /response_format|json_object|unsupported/i.test(preview);
+        if (needsPlainText || needsNoFormat) {
+          res = await sendRequest(!needsNoFormat, needsPlainText);
+        }
+      }
+
+      if (!res.ok) {
+        const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        if (res.status === 429) {
+          const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "15", 10);
+          throw new ApiError("RATE_LIMITED_PROVIDER", `${opts.id} recap rate limited`, {
+            provider: opts.id,
+            httpStatus: 429,
+            retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 15,
+            detail,
+          });
+        }
+        throw new ApiError("TRANSLATE_UNREACHABLE", `${opts.id} recap HTTP ${res.status}`, {
+          provider: opts.id,
+          httpStatus: res.status,
+          detail,
+        });
+      }
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const raw = data.choices?.[0]?.message?.content ?? "";
+      const parsedRaw = recapPlanSchema.parse(extractJsonObject(raw));
+      const candidate: RecapPlan = {
+        keep: parsedRaw.keep,
+        order:
+          parsedRaw.order && parsedRaw.order.length > 0
+            ? parsedRaw.order
+            : parsedRaw.keep.map((_, i) => i),
+        title: parsedRaw.title || fallbackTitle,
+        hook: parsedRaw.hook || "",
+        visualAnalyzed: hasVisualFrames,
+      };
+      const normalized = normalizeRecapPlan(candidate, input.durationSeconds, targetLength);
+      if (normalized) return normalized;
+      if (validateRecapPlan(candidate, input.durationSeconds)) return candidate;
+
+      if (opts.throwOnHttpError) {
+        throw new ApiError("TRANSLATE_UNREACHABLE", `${opts.id} recap returned invalid intervals`, {
+          provider: opts.id,
+        });
+      }
       return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
     },
   };

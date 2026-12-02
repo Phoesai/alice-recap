@@ -257,7 +257,7 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
       expect(hasAnyLocalByokKey(readLocalByokKeys(storage))).toBe(false);
     });
 
-    it("fails over automatically Gemini (429) -> OpenRouter (503) -> Groq (timeout) -> OpenAI-compatible (200)", async () => {
+    it("fails over automatically Gemini (429) -> Groq (timeout) -> OpenRouter (503) -> OpenAI-compatible (200) and honors AI_PROVIDER_ORDER", async () => {
       const calls: string[] = [];
       const mockFetch: typeof fetch = async (input, init) => {
         const url = String(input);
@@ -313,6 +313,27 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
       expect(res.text).toBe('{"ok":true,"from":"compat"}');
       expect(calls).toHaveLength(4);
       expect(res.attempts.map((a) => [a.provider, a.reason ?? "ok"])).toEqual([
+        ["gemini", "rate_limit"],
+        ["groq", "timeout"],
+        ["openrouter", "service_unavailable"],
+        ["openai-compat", "ok"],
+      ]);
+
+      const customOrdered = await generateTextWithFailover({
+        systemPrompt: "Return JSON",
+        userPrompt: "Hello",
+        timeoutMs: 250,
+        fetchImpl: mockFetch,
+        envMap: { AI_PROVIDER_ORDER: "gemini,openrouter,groq,openai" },
+        keys: {
+          geminiKey: "gem-secret-1111",
+          openrouterKey: "or-secret-2222",
+          groqKey: "groq-secret-3333",
+          openaiCompatKey: "compat-secret-4444",
+          openaiCompatBaseUrl: "https://compat.local/v1",
+        },
+      });
+      expect(customOrdered.attempts.map((a) => [a.provider, a.reason ?? "ok"])).toEqual([
         ["gemini", "rate_limit"],
         ["openrouter", "service_unavailable"],
         ["groq", "timeout"],

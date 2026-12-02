@@ -1,3 +1,4 @@
+import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { callGeminiGenerateContent } from "../gemini-models";
 import { redactSecrets } from "../key-pool";
@@ -13,11 +14,12 @@ export function createGeminiTranslateAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {
     id: opts.id ?? "gemini",
     async translate(input, callOpts) {
-      if (!opts.apiKey) {
+      if (!apiKey) {
         throw new ApiError(
           opts.id === "user-gemini" ? "GEMINI_KEY_NEEDED" : "TRANSLATE_UNREACHABLE",
           "Gemini API key missing",
@@ -34,7 +36,7 @@ export function createGeminiTranslateAdapter(opts: {
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
         const { res } = await callGeminiGenerateContent({
           fetchFn,
-          apiKey: opts.apiKey,
+          apiKey,
           tier: "lite",
           preferredModel: opts.model,
           body: {
@@ -92,13 +94,31 @@ export function createGeminiTranslateAdapter(opts: {
     },
 
     async healthCheck(keyOverride?: string) {
-      const key = keyOverride ?? opts.apiKey;
+      const key = sanitizeEnvValue(keyOverride) ?? apiKey;
       if (!key) return { ok: false, message: "Missing key" };
       const res = await fetchFn(
         `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
       ).catch(() => null);
       if (!res) return { ok: false, message: "Network error" };
-      return res.ok ? { ok: true } : { ok: false, message: `HTTP ${res.status}` };
+      if (res.ok) return { ok: true };
+      if (res.status === 400 || res.status === 403 || res.status === 404) {
+        const probe = await callGeminiGenerateContent({
+          fetchFn,
+          apiKey: key,
+          tier: "lite",
+          body: {
+            contents: [{ role: "user", parts: [{ text: "OK" }] }],
+            generationConfig: { maxOutputTokens: 2 },
+          },
+        }).catch(() => null);
+        if (probe?.res.ok) {
+          return { ok: true };
+        }
+        if (probe) {
+          return { ok: false, message: `HTTP ${probe.res.status}` };
+        }
+      }
+      return { ok: false, message: `HTTP ${res.status}` };
     },
   };
 }

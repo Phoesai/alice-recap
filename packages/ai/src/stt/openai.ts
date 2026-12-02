@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import type { Segment, SttAdapter } from "../types";
 
@@ -33,12 +34,13 @@ export function createOpenAiSttAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): SttAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
   const model = opts.model ?? "whisper-1";
 
   return {
     id: "openai",
     async transcribe(input, callOpts) {
-      if (!opts.apiKey) {
+      if (!apiKey) {
         throw new ApiError("STT_FAILED", "OpenAI API key missing");
       }
 
@@ -54,7 +56,7 @@ export function createOpenAiSttAdapter(opts: {
 
       const res = await fetchFn("https://api.openai.com/v1/audio/transcriptions", {
         method: "POST",
-        headers: { Authorization: `Bearer ${opts.apiKey}` },
+        headers: { Authorization: `Bearer ${apiKey}` },
         body: form,
         signal: callOpts?.signal,
       });
@@ -101,7 +103,7 @@ export function createOpenAiSttAdapter(opts: {
     },
 
     async healthCheck(keyOverride?: string) {
-      const key = keyOverride ?? opts.apiKey;
+      const key = sanitizeEnvValue(keyOverride) ?? apiKey;
       if (!key) return { ok: false, message: "Missing key" };
       const res = await fetchFn("https://api.openai.com/v1/models", {
         headers: { Authorization: `Bearer ${key}` },

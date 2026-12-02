@@ -1,6 +1,12 @@
+import {
+  normalizeOpenAiCompatBaseUrl,
+  resolveAiProviderOrder,
+  sanitizeEnvValue,
+} from "@alice/core/ai-gateway";
 import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
 import { callGeminiGenerateContent } from "../gemini-models";
-import type { KeyPool } from "../key-pool";
+import { redactSecrets, type KeyPool } from "../key-pool";
+import type { AiProviderDiagnosticEvent } from "../types";
 
 export interface PosterHooksResult {
   titleTag: string;
@@ -18,8 +24,12 @@ export interface GeneratePosterHooksParams {
   geminiPool?: KeyPool;
   groqPool?: KeyPool;
   openaiKey?: string;
+  openaiBaseUrl?: string;
   deepseekKey?: string;
   openrouterKey?: string;
+  providerPreference?: string | null;
+  providerOrder?: readonly string[] | string | null;
+  onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
 }
@@ -162,7 +172,6 @@ export function buildFallbackPosterHooks(params: {
   let hookLine1 = picked.hookLine1;
   let hookLine2 = picked.hookLine2;
 
-  // On odd variation seeds with a recognized character or title, weave in bespoke specificity
   if (leadChar && seed % 3 === 1) {
     hookLine1 =
       params.lang === "en"
@@ -229,6 +238,45 @@ function tryParseHookJson(
   }
 }
 
+async function callOpenAiCompatibleHooks(params: {
+  url: string;
+  apiKey: string;
+  model: string;
+  extraHeaders?: Record<string, string>;
+  system: string;
+  user: string;
+  fetchFn: typeof fetch;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; status: number; text: string | null }> {
+  const res = await params.fetchFn(params.url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${params.apiKey}`,
+      "Content-Type": "application/json",
+      ...(params.extraHeaders ?? {}),
+    },
+    body: JSON.stringify({
+      model: params.model,
+      temperature: 0.75,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: params.system },
+        { role: "user", content: params.user },
+      ],
+    }),
+    signal: params.signal,
+  });
+  if (!res.ok) return { ok: false, status: res.status, text: null };
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return {
+    ok: true,
+    status: res.status,
+    text: data.choices?.[0]?.message?.content?.trim() || null,
+  };
+}
+
 export async function generatePosterHooks(
   params: GeneratePosterHooksParams,
 ): Promise<PosterHooksResult> {
@@ -260,11 +308,40 @@ export async function generatePosterHooks(
     variation: params.variationSeed ?? 0,
   });
 
-  if (params.geminiPool && params.geminiPool.size > 0) {
-    const picked = params.geminiPool.pickKeyForModel("gemini-2.5-flash-lite");
-    if (picked) {
-      params.geminiPool.recordKeyModelRequest(picked.id, "gemini-2.5-flash-lite");
-      try {
+  const openaiKey = sanitizeEnvValue(params.openaiKey);
+  const openrouterKey = sanitizeEnvValue(params.openrouterKey);
+  const deepseekKey = sanitizeEnvValue(params.deepseekKey);
+  const compatBaseUrl = normalizeOpenAiCompatBaseUrl(
+    sanitizeEnvValue(params.openaiBaseUrl) ?? sanitizeEnvValue(process.env.OPENAI_BASE_URL),
+  );
+
+  const ordered = resolveAiProviderOrder({
+    providerPreference: params.providerPreference,
+    providerOrder: params.providerOrder,
+  }).map((p) => (p === "openai-compat" ? "openai" : p));
+
+  const providers: string[] = [];
+  for (const p of ordered) {
+    if (p === "gemini" && params.geminiPool && params.geminiPool.size > 0) providers.push("gemini");
+    else if (p === "groq" && params.groqPool && params.groqPool.size > 0) providers.push("groq");
+    else if (p === "openrouter" && openrouterKey) providers.push("openrouter");
+    else if (p === "openai" && (openaiKey || sanitizeEnvValue(params.openaiBaseUrl))) providers.push("openai");
+  }
+  if (deepseekKey && !providers.includes("deepseek")) providers.push("deepseek");
+
+  for (let i = 0; i < providers.length; i += 1) {
+    const provider = providers[i]!;
+    const nextProvider = providers[i + 1];
+    let httpStatus: number | undefined;
+    let failureReason: string | undefined;
+
+    try {
+      let rawText: string | null = null;
+
+      if (provider === "gemini" && params.geminiPool) {
+        const picked = params.geminiPool.pickKeyForModel("gemini-2.5-flash-lite");
+        if (!picked) continue;
+        params.geminiPool.recordKeyModelRequest(picked.id, "gemini-2.5-flash-lite");
         const { res } = await callGeminiGenerateContent({
           fetchFn,
           apiKey: picked.rawKey,
@@ -279,23 +356,111 @@ export async function generatePosterHooks(
           },
           signal: params.signal,
         });
+        httpStatus = res.status;
         if (res.status === 429 || res.status >= 500) {
           params.geminiPool.markKeyCooldown(picked.id, "gemini-2.5-flash-lite", 60_000);
+          failureReason = `HTTP ${res.status}`;
         } else if (res.ok) {
           const data = (await res.json()) as {
             candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
           };
-          const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-          const parsed = tryParseHookJson(raw, fallback.titleTag, params.lang);
-          if (parsed) {
-            return { ...parsed, provider: "gemini" };
-          }
+          rawText = data.candidates?.[0]?.content?.parts?.[0]?.text ?? null;
+        } else {
+          failureReason = `HTTP ${res.status}`;
         }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") throw err;
+      } else if (provider === "groq" && params.groqPool) {
+        const picked = params.groqPool.pickKeyForModel("llama-3.3-70b-versatile");
+        if (!picked) continue;
+        optsSafeRecord(params.groqPool, picked.id);
+        const out = await callOpenAiCompatibleHooks({
+          url: "https://api.groq.com/openai/v1/chat/completions",
+          apiKey: picked.rawKey,
+          model: sanitizeEnvValue(process.env.GROQ_MODEL) ?? "llama-3.3-70b-versatile",
+          system,
+          user: userPayload,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
+      } else if (provider === "openrouter" && openrouterKey) {
+        const out = await callOpenAiCompatibleHooks({
+          url: "https://openrouter.ai/api/v1/chat/completions",
+          apiKey: openrouterKey,
+          model: sanitizeEnvValue(process.env.OPENROUTER_MODEL) ?? "google/gemini-2.0-flash-001",
+          extraHeaders: { "X-Title": "ALICE Recap Studio" },
+          system,
+          user: userPayload,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
+      } else if (provider === "openai") {
+        const out = await callOpenAiCompatibleHooks({
+          url: `${compatBaseUrl}/chat/completions`,
+          apiKey: openaiKey || "local-compat",
+          model: sanitizeEnvValue(process.env.OPENAI_MODEL) ?? "gpt-4o-mini",
+          system,
+          user: userPayload,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
+      } else if (provider === "deepseek" && deepseekKey) {
+        const out = await callOpenAiCompatibleHooks({
+          url: "https://api.deepseek.com/chat/completions",
+          apiKey: deepseekKey,
+          model: "deepseek-chat",
+          system,
+          user: userPayload,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
       }
+
+      if (rawText) {
+        const parsed = tryParseHookJson(rawText, fallback.titleTag, params.lang);
+        if (parsed) {
+          params.onProviderEvent?.({
+            operation: "hooks",
+            provider,
+            status: "success",
+            message: `Hooks generated via ${provider}`,
+          });
+          return { ...parsed, provider };
+        }
+      }
+
+      if (!failureReason) failureReason = "invalid_or_empty_json";
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      failureReason = err instanceof Error ? redactSecrets(err.message) : "error";
+    }
+
+    if (nextProvider) {
+      params.onProviderEvent?.({
+        operation: "hooks",
+        provider,
+        nextProvider,
+        status: "failover",
+        httpStatus,
+        reason: failureReason,
+        message: `Poster hook generator ${provider} failed (${failureReason ?? "error"}) — switching to ${nextProvider}`,
+      });
     }
   }
 
   return fallback;
+}
+
+function optsSafeRecord(pool: KeyPool, keyId: string) {
+  pool.recordKeyModelRequest(keyId, "llama-3.3-70b-versatile");
 }

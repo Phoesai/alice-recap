@@ -1,7 +1,18 @@
+import type { AiEnginePreference } from "@alice/core/ai-gateway";
+
 export const STUDIO_DRAFT_STORAGE_KEY = "alice_studio_draft_v1";
 
 export type StudioStep = 1 | 2 | 3;
 export type RenderOverrideMode = "auto" | "webcodecs" | "wasm" | "server";
+export type AiEngineChoice = AiEnginePreference;
+
+export function normalizeAiEngineChoice(raw: unknown): AiEngineChoice {
+  if (raw === "gemini" || raw === "groq" || raw === "openrouter" || raw === "openai") {
+    return raw;
+  }
+  if (raw === "openai-compat") return "openai";
+  return "auto";
+}
 
 export function normalizeRenderOverrideMode(raw: unknown): RenderOverrideMode {
   if (raw === "webcodecs" || raw === "wasm" || raw === "server" || raw === "auto") {

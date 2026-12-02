@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
 import {
+  normalizeOpenAiCompatBaseUrl,
+  resolveAiProviderOrder,
+  sanitizeEnvValue,
+} from "@alice/core/ai-gateway";
+import {
   movieContextSchema,
   sanitizeMovieTitle,
   type MovieContext,
 } from "@alice/core/pipeline";
 import { callGeminiGenerateContent } from "../gemini-models";
-import type { KeyPool } from "../key-pool";
+import { redactSecrets, type KeyPool } from "../key-pool";
 import { extractJsonObject } from "../translate/common";
 import type { TranslationCacheStore } from "../translate-cache";
+import type { AiProviderDiagnosticEvent } from "../types";
 
 const MOVIE_CTX_TTL_SEC = 30 * 24 * 60 * 60;
 
@@ -184,16 +190,18 @@ async function callOpenAiCompatibleJson(params: {
   url: string;
   apiKey: string;
   model: string;
+  extraHeaders?: Record<string, string>;
   system: string;
   user: string;
   fetchFn: typeof fetch;
   signal?: AbortSignal;
-}): Promise<string | null> {
+}): Promise<{ ok: boolean; status: number; text: string | null; detail?: string }> {
   const res = await params.fetchFn(params.url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${params.apiKey}`,
       "Content-Type": "application/json",
+      ...(params.extraHeaders ?? {}),
     },
     body: JSON.stringify({
       model: params.model,
@@ -206,11 +214,18 @@ async function callOpenAiCompatibleJson(params: {
     }),
     signal: params.signal,
   });
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 200));
+    return { ok: false, status: res.status, text: null, detail };
+  }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
-  return data.choices?.[0]?.message?.content?.trim() || null;
+  return {
+    ok: true,
+    status: res.status,
+    text: data.choices?.[0]?.message?.content?.trim() || null,
+  };
 }
 
 export async function lookupMovieContext(params: {
@@ -219,8 +234,12 @@ export async function lookupMovieContext(params: {
   geminiPool?: KeyPool;
   groqPool?: KeyPool;
   openaiKey?: string;
+  openaiBaseUrl?: string;
   deepseekKey?: string;
   openrouterKey?: string;
+  providerPreference?: string | null;
+  providerOrder?: readonly string[] | string | null;
+  onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
   cache?: TranslationCacheStore;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
@@ -259,14 +278,41 @@ export async function lookupMovieContext(params: {
   const fetchFn = params.fetchImpl ?? fetch;
   const system = buildMovieContextPrompt();
   const user = JSON.stringify({ title: cleanTitle });
-  let rawText: string | null = null;
 
-  // 1. Try Gemini pool (lite tier)
-  if (!rawText && params.geminiPool && params.geminiPool.size > 0) {
-    const picked = params.geminiPool.pickKeyForModel("gemini-2.5-flash-lite");
-    if (picked) {
-      params.geminiPool.recordKeyModelRequest(picked.id, "gemini-2.5-flash-lite");
-      try {
+  const openaiKey = sanitizeEnvValue(params.openaiKey);
+  const openrouterKey = sanitizeEnvValue(params.openrouterKey);
+  const deepseekKey = sanitizeEnvValue(params.deepseekKey);
+  const compatBaseUrl = normalizeOpenAiCompatBaseUrl(
+    sanitizeEnvValue(params.openaiBaseUrl) ?? sanitizeEnvValue(process.env.OPENAI_BASE_URL),
+  );
+
+  const ordered = resolveAiProviderOrder({
+    providerPreference: params.providerPreference,
+    providerOrder: params.providerOrder,
+  }).map((p) => (p === "openai-compat" ? "openai" : p));
+
+  const providers: string[] = [];
+  for (const p of ordered) {
+    if (p === "gemini" && params.geminiPool && params.geminiPool.size > 0) providers.push("gemini");
+    else if (p === "groq" && params.groqPool && params.groqPool.size > 0) providers.push("groq");
+    else if (p === "openrouter" && openrouterKey) providers.push("openrouter");
+    else if (p === "openai" && (openaiKey || sanitizeEnvValue(params.openaiBaseUrl))) providers.push("openai");
+  }
+  if (deepseekKey && !providers.includes("deepseek")) providers.push("deepseek");
+
+  for (let i = 0; i < providers.length; i += 1) {
+    const provider = providers[i]!;
+    const nextProvider = providers[i + 1];
+    let httpStatus: number | undefined;
+    let failureReason: string | undefined;
+
+    try {
+      let rawText: string | null = null;
+
+      if (provider === "gemini" && params.geminiPool) {
+        const picked = params.geminiPool.pickKeyForModel("gemini-2.5-flash-lite");
+        if (!picked) continue;
+        params.geminiPool.recordKeyModelRequest(picked.id, "gemini-2.5-flash-lite");
         const { res } = await callGeminiGenerateContent({
           fetchFn,
           apiKey: picked.rawKey,
@@ -281,82 +327,107 @@ export async function lookupMovieContext(params: {
           },
           signal: params.signal,
         });
+        httpStatus = res.status;
         if (res.ok) {
           const data = (await res.json()) as {
             candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
           };
           rawText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
-        } else if (res.status === 429) {
-          params.geminiPool.markKeyCooldown(picked.id, "gemini-2.5-flash-lite", 30_000);
+        } else {
+          if (res.status === 429) {
+            params.geminiPool.markKeyCooldown(picked.id, "gemini-2.5-flash-lite", 30_000);
+          }
+          failureReason = `HTTP ${res.status}`;
         }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") throw err;
+      } else if (provider === "groq" && params.groqPool) {
+        const picked = params.groqPool.pickKeyForModel("llama-3.3-70b-versatile");
+        if (!picked) continue;
+        params.groqPool.recordKeyModelRequest(picked.id, "llama-3.3-70b-versatile");
+        const out = await callOpenAiCompatibleJson({
+          url: "https://api.groq.com/openai/v1/chat/completions",
+          apiKey: picked.rawKey,
+          model: sanitizeEnvValue(process.env.GROQ_MODEL) ?? "llama-3.3-70b-versatile",
+          system,
+          user,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
+      } else if (provider === "openrouter" && openrouterKey) {
+        const out = await callOpenAiCompatibleJson({
+          url: "https://openrouter.ai/api/v1/chat/completions",
+          apiKey: openrouterKey,
+          model: sanitizeEnvValue(process.env.OPENROUTER_MODEL) ?? "google/gemini-2.0-flash-001",
+          extraHeaders: { "X-Title": "ALICE Recap Studio" },
+          system,
+          user,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
+      } else if (provider === "openai") {
+        const out = await callOpenAiCompatibleJson({
+          url: `${compatBaseUrl}/chat/completions`,
+          apiKey: openaiKey || "local-compat",
+          model: sanitizeEnvValue(process.env.OPENAI_MODEL) ?? "gpt-4o-mini",
+          system,
+          user,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
+      } else if (provider === "deepseek" && deepseekKey) {
+        const out = await callOpenAiCompatibleJson({
+          url: "https://api.deepseek.com/chat/completions",
+          apiKey: deepseekKey,
+          model: "deepseek-chat",
+          system,
+          user,
+          fetchFn,
+          signal: params.signal,
+        });
+        httpStatus = out.status;
+        if (out.ok) rawText = out.text;
+        else failureReason = `HTTP ${out.status}`;
       }
-    }
-  }
 
-  // 2. Fallback to Groq pool
-  if (!rawText && params.groqPool && params.groqPool.size > 0) {
-    const picked = params.groqPool.pickKeyForModel("llama-3.3-70b-versatile");
-    if (picked) {
-      params.groqPool.recordKeyModelRequest(picked.id, "llama-3.3-70b-versatile");
-      rawText = await callOpenAiCompatibleJson({
-        url: "https://api.groq.com/openai/v1/chat/completions",
-        apiKey: picked.rawKey,
-        model: "llama-3.3-70b-versatile",
-        system,
-        user,
-        fetchFn,
-        signal: params.signal,
-      }).catch(() => null);
-    }
-  }
-
-  // 3. Fallback to OpenAI / DeepSeek / OpenRouter
-  if (!rawText && params.openaiKey) {
-    rawText = await callOpenAiCompatibleJson({
-      url: "https://api.openai.com/v1/chat/completions",
-      apiKey: params.openaiKey,
-      model: "gpt-4o-mini",
-      system,
-      user,
-      fetchFn,
-      signal: params.signal,
-    }).catch(() => null);
-  }
-  if (!rawText && params.deepseekKey) {
-    rawText = await callOpenAiCompatibleJson({
-      url: "https://api.deepseek.com/chat/completions",
-      apiKey: params.deepseekKey,
-      model: "deepseek-chat",
-      system,
-      user,
-      fetchFn,
-      signal: params.signal,
-    }).catch(() => null);
-  }
-  if (!rawText && params.openrouterKey) {
-    rawText = await callOpenAiCompatibleJson({
-      url: "https://openrouter.ai/api/v1/chat/completions",
-      apiKey: params.openrouterKey,
-      model: "google/gemini-2.0-flash-exp:free",
-      system,
-      user,
-      fetchFn,
-      signal: params.signal,
-    }).catch(() => null);
-  }
-
-  if (rawText) {
-    try {
-      const parsed = extractJsonObject(rawText);
-      const ctx = normalizeCandidateContext(parsed, cleanTitle);
-      if (params.cache) {
-        await params.cache.set(cacheKey, JSON.stringify(ctx), MOVIE_CTX_TTL_SEC).catch(() => {});
+      if (rawText) {
+        const parsed = extractJsonObject(rawText);
+        const ctx = normalizeCandidateContext(parsed, cleanTitle);
+        if (params.cache) {
+          await params.cache.set(cacheKey, JSON.stringify(ctx), MOVIE_CTX_TTL_SEC).catch(() => {});
+        }
+        params.onProviderEvent?.({
+          operation: "movie-context",
+          provider,
+          status: "success",
+          message: `Movie context resolved via ${provider}`,
+        });
+        return ctx;
       }
-      return ctx;
-    } catch {
-      // fall through to heuristic
+
+      if (!failureReason) failureReason = "invalid_or_empty_json";
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      failureReason = err instanceof Error ? redactSecrets(err.message) : "error";
+    }
+
+    if (nextProvider) {
+      params.onProviderEvent?.({
+        operation: "movie-context",
+        provider,
+        nextProvider,
+        status: "failover",
+        httpStatus,
+        reason: failureReason,
+        message: `Movie context provider ${provider} failed (${failureReason ?? "error"}) — switching to ${nextProvider}`,
+      });
     }
   }
 

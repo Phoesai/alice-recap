@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AI_ENGINE_PREFERENCES } from "@alice/core/ai-gateway";
 import { localByokKeysSchema } from "./byok-local";
 
 export const CREATOR_MODES = ["story", "social"] as const;
@@ -41,6 +42,7 @@ export const creatorGenerateRequestSchema = z.object({
   aspectRatio: z.enum(CREATOR_ASPECT_RATIOS).default("9:16"),
   byokGeminiKey: z.string().trim().max(512).optional(),
   localByokKeys: localByokKeysSchema.optional(),
+  aiProvider: z.enum(AI_ENGINE_PREFERENCES).optional(),
 });
 
 export type CreatorGenerateRequest = z.infer<typeof creatorGenerateRequestSchema>;

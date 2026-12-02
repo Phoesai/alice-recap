@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { normalizeOpenAiCompatBaseUrl, type AiGatewayKeys } from "@alice/core/ai-gateway";
+import {
+  normalizeOpenAiCompatBaseUrl,
+  sanitizeEnvValue,
+  type AiGatewayKeys,
+} from "@alice/core/ai-gateway";
 
 export const BYOK_LOCAL_STORAGE_KEY = "alice_byok_keys_v1";
 
@@ -55,24 +59,27 @@ export function sanitizeLocalByokKeys(
     raw?.sttProvider === "assemblyai" || raw?.sttProvider === "none"
       ? raw.sttProvider
       : "groq";
-  const geminiRaw =
-    typeof raw?.geminiApiKey === "string" && raw.geminiApiKey.trim()
-      ? raw.geminiApiKey
-      : typeof raw?.geminiKey === "string"
-        ? raw.geminiKey
-        : "";
-  const openrouterKey = typeof raw?.openrouterKey === "string" ? raw.openrouterKey.trim() : "";
-  const groqKey = typeof raw?.groqKey === "string" ? raw.groqKey.trim() : "";
+  const geminiSan =
+    typeof raw?.geminiApiKey === "string" ? sanitizeEnvValue(raw.geminiApiKey) : "";
+  const geminiLegacySan =
+    typeof raw?.geminiKey === "string" ? sanitizeEnvValue(raw.geminiKey) : "";
+  const geminiRaw = geminiSan || geminiLegacySan || "";
+  const openrouterKey =
+    typeof raw?.openrouterKey === "string" ? (sanitizeEnvValue(raw.openrouterKey) ?? "") : "";
+  const groqKey =
+    typeof raw?.groqKey === "string" ? (sanitizeEnvValue(raw.groqKey) ?? "") : "";
   const openaiCompatKey =
-    typeof raw?.openaiCompatKey === "string" ? raw.openaiCompatKey.trim() : "";
+    typeof raw?.openaiCompatKey === "string" ? (sanitizeEnvValue(raw.openaiCompatKey) ?? "") : "";
   const rawCompatUrl =
-    typeof raw?.openaiCompatBaseUrl === "string" ? raw.openaiCompatBaseUrl.trim() : "";
+    typeof raw?.openaiCompatBaseUrl === "string"
+      ? (sanitizeEnvValue(raw.openaiCompatBaseUrl) ?? "")
+      : "";
   const openaiCompatBaseUrl = rawCompatUrl ? normalizeOpenAiCompatBaseUrl(rawCompatUrl) : "";
 
   return {
-    geminiApiKey: geminiRaw.trim(),
+    geminiApiKey: geminiRaw,
     sttProvider: provider,
-    sttApiKey: typeof raw?.sttApiKey === "string" ? raw.sttApiKey.trim() : "",
+    sttApiKey: typeof raw?.sttApiKey === "string" ? (sanitizeEnvValue(raw.sttApiKey) ?? "") : "",
     ...(openrouterKey ? { openrouterKey } : {}),
     ...(groqKey ? { groqKey } : {}),
     ...(openaiCompatKey ? { openaiCompatKey } : {}),
@@ -170,13 +177,13 @@ export function toAiGatewayKeys(
   input?: z.infer<typeof localByokKeysSchema> | null,
 ): AiGatewayKeys {
   if (!input) return {};
-  const gemini = (input.geminiApiKey ?? input.geminiKey ?? "").trim();
-  const openrouter = input.openrouterKey?.trim() ?? "";
+  const gemini = sanitizeEnvValue(input.geminiApiKey ?? input.geminiKey ?? "");
+  const openrouter = sanitizeEnvValue(input.openrouterKey);
   const groq =
-    input.groqKey?.trim() ||
-    (input.sttProvider === "groq" ? input.sttApiKey?.trim() ?? "" : "");
-  const openaiKey = input.openaiCompatKey?.trim() ?? "";
-  const openaiBaseUrl = input.openaiCompatBaseUrl?.trim() ?? "";
+    sanitizeEnvValue(input.groqKey) ||
+    (input.sttProvider === "groq" ? sanitizeEnvValue(input.sttApiKey) : "");
+  const openaiKey = sanitizeEnvValue(input.openaiCompatKey);
+  const openaiBaseUrl = sanitizeEnvValue(input.openaiCompatBaseUrl);
 
   return {
     ...(gemini ? { geminiKey: gemini } : {}),
@@ -203,13 +210,13 @@ export function toEphemeralUserKeys(
     }
   | undefined {
   if (!input) return undefined;
-  const gemini = (input.geminiApiKey ?? input.geminiKey ?? "").trim();
-  const stt = input.sttApiKey?.trim();
+  const gemini = sanitizeEnvValue(input.geminiApiKey ?? input.geminiKey ?? "");
+  const stt = sanitizeEnvValue(input.sttApiKey);
   const sttProvider = input.sttProvider ?? "groq";
-  const openrouter = input.openrouterKey?.trim();
-  const groqText = input.groqKey?.trim();
-  const openai = input.openaiCompatKey?.trim();
-  const openaiBaseUrl = input.openaiCompatBaseUrl?.trim();
+  const openrouter = sanitizeEnvValue(input.openrouterKey);
+  const groqText = sanitizeEnvValue(input.groqKey);
+  const openai = sanitizeEnvValue(input.openaiCompatKey);
+  const openaiBaseUrl = sanitizeEnvValue(input.openaiCompatBaseUrl);
 
   const out: {
     groq?: string;

@@ -5,6 +5,10 @@ import {
   inferHeuristicMovieContext,
   type Segment,
 } from "@alice/ai";
+import {
+  normalizeAiEnginePreference,
+  type AiEnginePreference,
+} from "@alice/core/ai-gateway";
 import { isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import {
@@ -39,6 +43,7 @@ export type SourcePrepManifest = {
   userId: string;
   mode: SourcePrepMode;
   lang: "my" | "en";
+  aiProvider?: AiEnginePreference;
   status: SourcePrepStatus;
   stage: SourcePrepStage;
   completedStages: SourcePrepStage[];
@@ -56,6 +61,7 @@ export type SourcePrepManifest = {
   elapsedSeconds?: number;
   etaSeconds?: number | null;
   startedAt?: string;
+  providerNote?: string | null;
   script?: JobScriptData;
   errorCode: string | null;
   errorMessage: string | null;
@@ -124,13 +130,23 @@ export function __resetSourcePrepGuardsForTests(): void {
   userQuotaLockTail.clear();
 }
 
-function prepPaths(userId: string, sourceId: string, mode?: SourcePrepMode, lang?: "my" | "en") {
+function prepPaths(
+  userId: string,
+  sourceId: string,
+  mode?: SourcePrepMode,
+  lang?: "my" | "en",
+  aiProvider?: AiEnginePreference,
+) {
   const baseDir = path.posix.join("sources", userId);
   const manifestRel = path.posix.join(baseDir, `${sourceId}.prep.json`);
   const wavRel = path.posix.join(baseDir, `${sourceId}.wav`);
   const sttRel = path.posix.join(baseDir, `${sourceId}.stt.json`);
+  const providerSuffix =
+    aiProvider && aiProvider !== "auto" ? `.${aiProvider}` : "";
   const modeLangRel =
-    mode && lang ? path.posix.join(baseDir, `${sourceId}.prep.${mode}.${lang}.json`) : null;
+    mode && lang
+      ? path.posix.join(baseDir, `${sourceId}.prep.${mode}.${lang}${providerSuffix}.json`)
+      : null;
   const srtRel =
     mode && lang ? path.posix.join(baseDir, `${sourceId}.${mode}.${lang}.srt`) : null;
 
@@ -164,10 +180,23 @@ async function readJsonSafe<T>(relPath: string | null): Promise<T | null> {
 }
 
 function hasProDirectLlmKey(): boolean {
-  if (process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEYS?.trim()) return true;
-  if (process.env.OPENROUTER_API_KEY?.trim() || process.env.OPENROUTER_API_KEYS?.trim()) return true;
+  if (
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEYS?.trim() ||
+    process.env.GOOGLE_API_KEY?.trim() ||
+    process.env.GROQ_API_KEY?.trim() ||
+    process.env.GROQ_API_KEYS?.trim() ||
+    process.env.OPENROUTER_API_KEY?.trim() ||
+    process.env.OPENROUTER_API_KEYS?.trim() ||
+    process.env.OPENAI_API_KEY?.trim() ||
+    process.env.OPENAI_BASE_URL?.trim() ||
+    process.env.DEEPSEEK_API_KEY?.trim()
+  ) {
+    return true;
+  }
   for (let i = 1; i <= 20; i += 1) {
     if (process.env[`GEMINI_API_KEY_${i}`]?.trim()) return true;
+    if (process.env[`GROQ_API_KEY_${i}`]?.trim()) return true;
     if (process.env[`OPENROUTER_API_KEY_${i}`]?.trim()) return true;
   }
   return false;
@@ -260,6 +289,7 @@ export function toPublicPrep(m: SourcePrepManifest | null) {
     sourceId: m.sourceId,
     mode: m.mode,
     lang: m.lang,
+    aiProvider: m.aiProvider ?? "auto",
     status: m.status,
     stage: m.stage,
     completedStages: m.completedStages,
@@ -277,6 +307,7 @@ export function toPublicPrep(m: SourcePrepManifest | null) {
     elapsedSeconds,
     etaSeconds: etaInfo.remainingSeconds,
     startedAt: startIso,
+    providerNote: m.providerNote ?? null,
     errorCode: m.errorCode,
     errorMessage: m.errorMessage,
     updatedAt: m.updatedAt,
@@ -288,11 +319,13 @@ export async function startSourcePrep(opts: {
   sourceId: string;
   mode: SourcePrepMode;
   lang: "my" | "en";
+  aiProvider?: AiEnginePreference;
   movieTitle?: string;
   forceRetry?: boolean;
   ephemeralKeys?: UserApiKeys;
 }): Promise<SourcePrepManifest> {
-  const dedupeKey = `${opts.userId}:${opts.sourceId}:${opts.mode}:${opts.lang}`;
+  const aiProvider = normalizeAiEnginePreference(opts.aiProvider);
+  const dedupeKey = `${opts.userId}:${opts.sourceId}:${opts.mode}:${opts.lang}:${aiProvider}`;
   if (!opts.forceRetry) {
     const existingStart = inflightStartByTarget.get(dedupeKey);
     if (existingStart) {
@@ -300,7 +333,7 @@ export async function startSourcePrep(opts: {
     }
   }
 
-  const startPromise = startSourcePrepInner(opts);
+  const startPromise = startSourcePrepInner({ ...opts, aiProvider });
   if (!opts.forceRetry) {
     inflightStartByTarget.set(dedupeKey, startPromise);
   }
@@ -318,6 +351,7 @@ async function startSourcePrepInner(opts: {
   sourceId: string;
   mode: SourcePrepMode;
   lang: "my" | "en";
+  aiProvider: AiEnginePreference;
   movieTitle?: string;
   forceRetry?: boolean;
   ephemeralKeys?: UserApiKeys;
@@ -327,18 +361,18 @@ async function startSourcePrepInner(opts: {
     throw new ApiError("JOB_NOT_READY", "Source media is still preparing.");
   }
 
-  const paths = prepPaths(opts.userId, opts.sourceId, opts.mode, opts.lang);
-  const targetKey = `${opts.sourceId}:${opts.mode}:${opts.lang}`;
+  const paths = prepPaths(opts.userId, opts.sourceId, opts.mode, opts.lang, opts.aiProvider);
+  const targetKey = `${opts.sourceId}:${opts.mode}:${opts.lang}:${opts.aiProvider}`;
   const cleanTitle = sanitizeMovieTitle(opts.movieTitle || source.title || "") || undefined;
 
-  // If this exact mode+lang prep is already running, return current manifest without charging quota
+  // If this exact mode+lang+engine prep is already running, return current manifest without charging quota
   const currentRunning = activePrepKeys.get(opts.sourceId);
   if (currentRunning === targetKey && !opts.forceRetry) {
     const cur = await readJsonSafe<SourcePrepManifest>(paths.manifestRel);
     if (cur && cur.status === "RUNNING") return cur;
   }
 
-  // Return immediately if exact mode+lang checkpoint already succeeded (0 AI cost)
+  // Return immediately if exact mode+lang+engine checkpoint already succeeded (0 AI cost)
   if (!opts.forceRetry && paths.modeLangRel) {
     const cached = await readJsonSafe<SourcePrepManifest>(paths.modeLangRel);
     if (cached && cached.status === "READY") {
@@ -354,7 +388,12 @@ async function startSourcePrepInner(opts: {
       ? { ...(dbKeys ?? {}), ...(opts.ephemeralKeys ?? {}) }
       : undefined;
   const hasByokKeys = Boolean(
-    userKeys?.groq || userKeys?.assemblyai || userKeys?.gemini || userKeys?.openrouter,
+    userKeys?.groq ||
+      userKeys?.assemblyai ||
+      userKeys?.gemini ||
+      userKeys?.openrouter ||
+      userKeys?.openai ||
+      userKeys?.openaiBaseUrl,
   );
   const isByokManual = opts.mode === "MANUAL" && hasByokKeys;
   const sourceCooldownKey = `${opts.userId}:${opts.sourceId}`;
@@ -466,6 +505,7 @@ async function startSourcePrepInner(opts: {
     userId: opts.userId,
     mode: opts.mode,
     lang: opts.lang,
+    aiProvider: opts.aiProvider,
     status: "RUNNING",
     stage: "extract",
     completedStages: [],
@@ -478,6 +518,7 @@ async function startSourcePrepInner(opts: {
     elapsedSeconds: 0,
     etaSeconds: null,
     startedAt: startedIso,
+    providerNote: null,
     errorCode: null,
     errorMessage: null,
     updatedAt: startedIso,
@@ -486,7 +527,6 @@ async function startSourcePrepInner(opts: {
 
   const runAsync = async () => {
     const aiMock = cfg.AI_MOCK;
-    const ai = createAiRegistry({ aiMock });
     const signal = controller.signal;
     const { mediaRel } = getLinkSourceMediaAbsPath(opts.userId, opts.sourceId);
 
@@ -506,6 +546,17 @@ async function startSourcePrepInner(opts: {
       }).remainingSeconds;
       await writeJsonAtomic(paths.manifestRel, state);
     };
+
+    const ai = createAiRegistry({
+      aiMock,
+      onProviderEvent: (ev) => {
+        if (ev.status === "failover" || ev.status === "failed") {
+          void saveProgress({ providerNote: ev.message }).catch(() => {});
+        } else if (ev.status === "success" && state.providerNote) {
+          void saveProgress({ providerNote: ev.message }).catch(() => {});
+        }
+      },
+    });
 
     try {
       if (signal.aborted) return;
@@ -583,7 +634,7 @@ async function startSourcePrepInner(opts: {
         const admin = isUnlimitedAdmin(user as never);
 
         if (opts.mode === "MANUAL") {
-          const hasSttKey = Boolean(userKeys?.groq || userKeys?.assemblyai);
+          const hasSttKey = Boolean(userKeys?.groq || userKeys?.assemblyai || userKeys?.gemini);
           if (!aiMock && !hasSttKey) {
             await saveProgress({ status: "READY", stage: "extract" });
             return;
@@ -607,7 +658,7 @@ async function startSourcePrepInner(opts: {
             audio: audioBuf,
             durationHintSec: state.durationSeconds ?? 60,
           },
-          { mode: opts.mode, userKeys, signal },
+          { mode: opts.mode, userKeys, providerPreference: opts.aiProvider, signal },
         );
         stt = {
           language: sttRes.language,
@@ -623,6 +674,7 @@ async function startSourcePrepInner(opts: {
 
       let script: JobScriptData = {
         sourceLanguage: stt.language,
+        aiProvider: opts.aiProvider,
         ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
         segments: stt.segments,
       };
@@ -638,7 +690,13 @@ async function startSourcePrepInner(opts: {
 
       // For MANUAL mode without user LLM key, stop cleanly after transcribe with downloadable .srt
       if (opts.mode === "MANUAL") {
-        const hasLlmKey = Boolean(userKeys?.gemini || userKeys?.openrouter);
+        const hasLlmKey = Boolean(
+          userKeys?.gemini ||
+            userKeys?.groq ||
+            userKeys?.openrouter ||
+            userKeys?.openai ||
+            userKeys?.openaiBaseUrl,
+        );
         if (!aiMock && !hasLlmKey) {
           const preview = pickSampleCaption(script, opts.lang);
           state.script = script;
@@ -662,7 +720,10 @@ async function startSourcePrepInner(opts: {
           opts.mode === "MANUAL"
             ? inferHeuristicMovieContext(cleanTitle, "heuristic")
             : await ai
-                .lookupMovieContext({ title: cleanTitle }, { signal })
+                .lookupMovieContext(
+                  { title: cleanTitle },
+                  { providerPreference: opts.aiProvider, signal },
+                )
                 .catch(() => inferHeuristicMovieContext(cleanTitle, "heuristic"));
       }
       if (resolvedMovieContext) {
@@ -687,7 +748,7 @@ async function startSourcePrepInner(opts: {
             style: opts.mode === "SUBTITLE" ? "literal" : "recap",
             movieContext: resolvedMovieContext ?? undefined,
           },
-          { mode: opts.mode, userKeys, signal },
+          { mode: opts.mode, userKeys, providerPreference: opts.aiProvider, signal },
         );
         if (signal.aborted) return;
         script = {
@@ -715,13 +776,14 @@ async function startSourcePrepInner(opts: {
             targetLang: opts.lang,
             movieContext: resolvedMovieContext ?? undefined,
           },
-          { signal },
+          { providerPreference: opts.aiProvider, signal },
         );
         if (signal.aborted) return;
 
         const dubbedSegs = dubbingCuesToSegments(dubbingCues);
         script = {
           sourceLanguage: stt.language,
+          aiProvider: opts.aiProvider,
           ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
           ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
           sourceSegments: stt.segments,
@@ -772,7 +834,7 @@ async function startSourcePrepInner(opts: {
             titleHint: cleanTitle ?? source.title ?? undefined,
             movieContext: resolvedMovieContext ?? undefined,
           },
-          { signal },
+          { providerPreference: opts.aiProvider, signal },
         );
         if (signal.aborted) return;
 
@@ -784,7 +846,12 @@ async function startSourcePrepInner(opts: {
               targetLang: opts.lang,
               titleHint: cleanTitle,
               movieContext: resolvedMovieContext ?? undefined,
-              translateFn: (trInput) => ai.translate(trInput, { mode: opts.mode, signal }),
+              translateFn: (trInput) =>
+                ai.translate(trInput, {
+                  mode: opts.mode,
+                  providerPreference: opts.aiProvider,
+                  signal,
+                }),
             }).catch(() => rawPlan)
           : rawPlan;
         if (signal.aborted) return;
@@ -796,6 +863,7 @@ async function startSourcePrepInner(opts: {
           planRes.narrationSegments = recapSegs;
           script = {
             sourceLanguage: stt.language,
+            aiProvider: opts.aiProvider,
             ...(cleanTitle ? { movieTitle: cleanTitle } : {}),
             ...(resolvedMovieContext ? { movieContext: resolvedMovieContext } : {}),
             sourceSegments,
@@ -864,6 +932,7 @@ export async function copySourcePrepToJob(opts: {
   jobId: string;
   mode: string;
   lang: string;
+  aiProvider?: AiEnginePreference;
 }): Promise<{
   hasAudio: boolean;
   prepCopied: boolean;
@@ -881,7 +950,12 @@ export async function copySourcePrepToJob(opts: {
   activePrepKeys.delete(opts.sourceId);
   lastPrepSwitchBySource.delete(`${opts.userId}:${opts.sourceId}`);
 
-  const paths = prepPaths(opts.userId, opts.sourceId, mode, lang);
+  const basePaths = prepPaths(opts.userId, opts.sourceId, mode, lang);
+  const manifest = await readJsonSafe<SourcePrepManifest>(basePaths.manifestRel);
+  const resolvedAiProvider = normalizeAiEnginePreference(
+    opts.aiProvider ?? manifest?.aiProvider,
+  );
+  const paths = prepPaths(opts.userId, opts.sourceId, mode, lang, resolvedAiProvider);
   const jobRelDir = path.posix.join("jobs", opts.jobId);
 
   let hasAudio = false;
@@ -902,26 +976,34 @@ export async function copySourcePrepToJob(opts: {
     }
   }
 
-  const cachedModeLang = await readJsonSafe<SourcePrepManifest>(paths.modeLangRel);
+  const cachedModeLang =
+    (await readJsonSafe<SourcePrepManifest>(paths.modeLangRel)) ??
+    (paths.modeLangRel !== basePaths.modeLangRel
+      ? await readJsonSafe<SourcePrepManifest>(basePaths.modeLangRel)
+      : null);
   const cachedStt = await readJsonSafe<CachedSttData>(paths.sttRel);
 
   let prepCopied = false;
   let script: JobScriptData | null = null;
 
   if (cachedModeLang?.status === "READY" && cachedModeLang.script) {
-    script = cachedModeLang.script;
+    script = {
+      ...cachedModeLang.script,
+      ...(resolvedAiProvider !== "auto" ? { aiProvider: resolvedAiProvider } : {}),
+    };
     await writeJsonAtomic(path.posix.join(jobRelDir, "prep.json"), {
       mode,
       lang,
       completedStages: cachedModeLang.completedStages,
       durationSeconds: cachedModeLang.durationSeconds,
       sourceLanguage: cachedModeLang.sourceLanguage,
-      script: cachedModeLang.script,
+      script,
     });
     prepCopied = true;
   } else if (cachedStt && Array.isArray(cachedStt.segments) && cachedStt.segments.length > 0) {
     script = {
       sourceLanguage: cachedStt.language,
+      ...(resolvedAiProvider !== "auto" ? { aiProvider: resolvedAiProvider } : {}),
       segments: cachedStt.segments,
     };
     await writeJsonAtomic(path.posix.join(jobRelDir, "prep.json"), {

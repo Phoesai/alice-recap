@@ -245,7 +245,7 @@ const NETWORK_MESSAGE_REGEX =
 const TIMEOUT_MESSAGE_REGEX = /timed out|timeout|ETIMEDOUT/i;
 
 const INVALID_KEY_REGEX =
-  /API_KEY_INVALID|API key not valid|API key expired|PERMISSION_DENIED|UNAUTHENTICATED/i;
+  /API_KEY_INVALID|API key not valid|API key expired|invalid api key|PERMISSION_DENIED|UNAUTHENTICATED|SERVICE_DISABLED|API has not been used/i;
 
 const MODEL_ERROR_REGEX =
   /NOT_FOUND|is not found for API version|not supported for generateContent|does not support the requested/i;
@@ -261,7 +261,8 @@ const HTTP_STATUS_REGEX = /\b(400|401|403|404|429|500|502|503|504)\b/;
 const RETRY_DELAY_JSON_REGEX = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i;
 const RETRY_DELAY_TEXT_REGEX = /retry(?:\s+in|\s+after)?\s+(\d+(?:\.\d+)?)\s*s/i;
 
-const GOOGLE_KEY_REGEX = /AIza[0-9A-Za-z_-]{15,}/g;
+const GOOGLE_KEY_REGEX =
+  /(?:AIza[0-9A-Za-z_-]{15,}|AQ\.[0-9A-Za-z_-]{12,}(?:\.[0-9A-Za-z_-]+)*)/g;
 const OPENAI_STYLE_KEY_REGEX = /\bsk-[A-Za-z0-9_-]{16,}/g;
 const GROQ_KEY_REGEX = /\bgsk_[A-Za-z0-9]{16,}/g;
 
@@ -269,8 +270,36 @@ const GROQ_KEY_REGEX = /\bgsk_[A-Za-z0-9]{16,}/g;
 // Pure helpers (no pool instance required)
 // ---------------------------------------------------------------------------
 
+export function sanitizeApiKeyValue(rawKey?: string | null): string {
+  if (typeof rawKey !== 'string') return '';
+  let cleaned = rawKey.replace(/\r/g, '').trim();
+  const stripWrappingQuotes = (val: string): string => {
+    let cur = val.trim();
+    while (
+      cur.length >= 2 &&
+      ((cur.startsWith('"') && cur.endsWith('"')) ||
+        (cur.startsWith("'") && cur.endsWith("'")))
+    ) {
+      cur = cur.slice(1, -1).trim();
+    }
+    return cur;
+  };
+  cleaned = stripWrappingQuotes(cleaned);
+  cleaned = cleaned.replace(/^Bearer\s+/i, '');
+  cleaned = stripWrappingQuotes(cleaned);
+  return cleaned;
+}
+
+export function isGoogleApiKeyFormat(rawKey?: string | null): boolean {
+  const cleaned = sanitizeApiKeyValue(rawKey);
+  return (
+    /^AIza[0-9A-Za-z_-]{15,}$/.test(cleaned) ||
+    /^AQ\.[0-9A-Za-z_-]{12,}(?:\.[0-9A-Za-z_-]+)*$/.test(cleaned)
+  );
+}
+
 export function maskApiKey(rawKey: string): string {
-  const trimmed = (rawKey ?? '').trim();
+  const trimmed = sanitizeApiKeyValue(rawKey);
   if (trimmed.length <= 4) return '****';
   return `****${trimmed.slice(-4)}`;
 }
@@ -430,26 +459,29 @@ export function resolveKeysFromEnv(
   const rawList: Array<{ raw: string; source: string }> = [];
   const cap = Math.max(1, Math.floor(maxKeys));
 
-  const commaKeys = env.GEMINI_API_KEYS?.trim();
+  const commaKeys = sanitizeApiKeyValue(env.GEMINI_API_KEYS);
   if (commaKeys) {
     const parts = commaKeys
       .split(',')
-      .map((s) => s.trim())
+      .map((s) => sanitizeApiKeyValue(s))
       .filter(Boolean);
     parts.forEach((raw, idx) => {
       rawList.push({ raw, source: `GEMINI_API_KEYS[${idx + 1}]` });
     });
   } else {
     for (let i = 1; i <= cap; i++) {
-      const val = env[`GEMINI_API_KEY_${i}`]?.trim();
+      const val = sanitizeApiKeyValue(env[`GEMINI_API_KEY_${i}`]);
       if (val) {
         rawList.push({ raw: val, source: `GEMINI_API_KEY_${i}` });
       }
     }
     if (rawList.length === 0) {
-      const single = env.GEMINI_API_KEY?.trim();
+      const single = sanitizeApiKeyValue(env.GEMINI_API_KEY) || sanitizeApiKeyValue(env.GOOGLE_API_KEY);
       if (single) {
-        rawList.push({ raw: single, source: 'GEMINI_API_KEY' });
+        rawList.push({
+          raw: single,
+          source: sanitizeApiKeyValue(env.GEMINI_API_KEY) ? 'GEMINI_API_KEY' : 'GOOGLE_API_KEY',
+        });
       }
     }
   }
@@ -464,7 +496,7 @@ function buildKeyEntries(
   const seen = new Set<string>();
   const resolved: LoadedApiKey[] = [];
   for (const item of rawList) {
-    const raw = item.raw?.trim();
+    const raw = sanitizeApiKeyValue(item.raw);
     if (!raw || seen.has(raw)) continue;
     seen.add(raw);
     const index = resolved.length + 1;

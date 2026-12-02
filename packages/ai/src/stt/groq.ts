@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { redactSecrets } from "../key-pool";
 import type { Segment, SttAdapter } from "../types";
@@ -34,11 +35,12 @@ export function createGroqSttAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): SttAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {
     id: opts.id ?? "groq",
     async transcribe(input, callOpts) {
-      if (!opts.apiKey) {
+      if (!apiKey) {
         throw new ApiError(
           opts.id === "user-groq" ? "KEY_INVALID_GROQ" : "STT_FAILED",
           "Groq API key missing",
@@ -57,7 +59,7 @@ export function createGroqSttAdapter(opts: {
 
       const res = await fetchFn("https://api.groq.com/openai/v1/audio/transcriptions", {
         method: "POST",
-        headers: { Authorization: `Bearer ${opts.apiKey}` },
+        headers: { Authorization: `Bearer ${apiKey}` },
         body: form,
         signal: callOpts?.signal,
       });
@@ -120,7 +122,7 @@ export function createGroqSttAdapter(opts: {
     },
 
     async healthCheck(keyOverride?: string) {
-      const key = keyOverride ?? opts.apiKey;
+      const key = sanitizeEnvValue(keyOverride) ?? apiKey;
       if (!key) return { ok: false, message: "Missing key" };
       const res = await fetchFn("https://api.groq.com/openai/v1/models", {
         headers: { Authorization: `Bearer ${key}` },

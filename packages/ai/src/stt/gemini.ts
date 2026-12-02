@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import { callGeminiGenerateContent } from "../gemini-models";
@@ -141,11 +142,12 @@ export function createGeminiSttAdapter(opts: {
   fetchImpl?: typeof fetch;
 }): SttAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
+  const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {
     id: opts.id ?? "gemini",
     async transcribe(input, callOpts) {
-      if (!opts.apiKey) {
+      if (!apiKey) {
         throw new ApiError(
           opts.id === "user-gemini" ? "GEMINI_KEY_NEEDED" : "STT_FAILED",
           "Gemini API key missing",
@@ -168,7 +170,7 @@ export function createGeminiSttAdapter(opts: {
                 mimeType,
                 fileUri: await uploadAudioToGeminiFiles({
                   fetchFn,
-                  apiKey: opts.apiKey,
+                  apiKey,
                   audioBuf,
                   mimeType,
                   signal: callOpts?.signal,
@@ -191,7 +193,7 @@ export function createGeminiSttAdapter(opts: {
 
       const { res } = await callGeminiGenerateContent({
         fetchFn,
-        apiKey: opts.apiKey,
+        apiKey,
         tier: "flash",
         preferredModel: opts.model,
         body: {
@@ -291,7 +293,7 @@ export function createGeminiSttAdapter(opts: {
     },
 
     async healthCheck(keyOverride?: string) {
-      const key = keyOverride ?? opts.apiKey;
+      const key = sanitizeEnvValue(keyOverride) ?? apiKey;
       if (!key) return { ok: false, message: "Missing key" };
       const res = await fetchFn(
         `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
