@@ -134,7 +134,6 @@ describe("Preference API endpoints", () => {
     const patch = await PATCH(
       makeRequest("PATCH", {
         brandTheme: "terracotta-amber",
-        colorMode: "light",
         language: "en",
         aiProvider: "groq",
       }),
@@ -145,7 +144,6 @@ describe("Preference API endpoints", () => {
     expect(saved.persisted).toBe(true);
     expect(saved.preferences).toEqual({
       brandTheme: "terracotta-amber",
-      colorMode: "light",
       language: "en",
       aiProvider: "groq",
     });
@@ -169,7 +167,7 @@ describe("Preference API endpoints", () => {
       beta: false,
       locale: "my",
       emailVerified: null,
-      prefs: { voice: "my-nilar", brandTheme: "terracotta-amber", aiProvider: "groq" },
+      prefs: { voice: "my-nilar", brandTheme: "terracotta-amber", colorMode: "dark", aiProvider: "groq" },
       banned: false,
     };
     const sessionId = "sess_preferences_123456789012345678901234";
@@ -180,20 +178,18 @@ describe("Preference API endpoints", () => {
     expect(current.source).toBe("user");
     expect(current.preferences).toEqual({
       brandTheme: "terracotta-amber",
-      colorMode: "dark",
       language: "my",
       aiProvider: "groq",
     });
 
     const patchRes = await PATCH(
-      makeRequest("PATCH", { colorMode: "light", language: "en" }, sessionId),
+      makeRequest("PATCH", { brandTheme: "cobalt-gold", language: "en" }, sessionId),
     );
     expect(patchRes.status).toBe(200);
     const updated = await patchRes.json();
     expect(updated.source).toBe("user");
     expect(updated.preferences).toEqual({
-      brandTheme: "terracotta-amber",
-      colorMode: "light",
+      brandTheme: "cobalt-gold",
       language: "en",
       aiProvider: "groq",
     });
@@ -205,7 +201,8 @@ describe("Preference API endpoints", () => {
     expect(write?.where?.id).toBe("user_preferences_1");
     expect(write?.data?.locale).toBe("en");
     expect(write?.data?.prefs?.voice).toBe("my-nilar");
-    expect(write?.data?.prefs?.colorMode).toBe("light");
+    expect(write?.data?.prefs?.brandTheme).toBe("cobalt-gold");
+    expect(write?.data?.prefs).not.toHaveProperty("colorMode");
   });
 
   it("round-trips saved Studio AI-provider and audio preferences", async () => {

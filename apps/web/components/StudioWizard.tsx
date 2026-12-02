@@ -4221,32 +4221,20 @@ export function StudioWizard({
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={mode === m}
+                    data-testid={`studio-mode-${m.toLowerCase()}`}
                     onClick={() => handleSelectMode(m)}
-                    className={`rounded-2xl border p-4 text-left transition ${
-                      mode === m
-                        ? "border-rose-500/70 bg-gradient-to-br from-rose-500/15 to-fuchsia-500/5 shadow-lg shadow-rose-500/10"
-                        : "border-white/10 bg-black/35 hover:border-white/25"
+                    className={`studio-card w-full rounded-2xl p-4 text-left transition hover:border-[var(--alice-primary)] ${
+                      mode === m ? "ring-2 ring-[var(--alice-primary)]" : ""
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 font-semibold text-white">
-                        <Icon className={`h-4 w-4 ${mode === m ? "text-rose-400" : "text-white/60"}`} />
+                      <span className="inline-flex items-center gap-2 font-semibold text-[var(--alice-fg)]">
+                        <Icon className={`h-4 w-4 ${mode === m ? "text-[var(--alice-primary)]" : "text-[var(--alice-muted)]"}`} />
                         {m}
                       </span>
                       <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                            m === "PRO"
-                              ? "bg-fuchsia-500/20 text-fuchsia-200"
-                              : m === "AI"
-                                ? "bg-rose-500/20 text-rose-200"
-                                : m === "DUBBING"
-                                  ? "bg-violet-500/20 text-violet-200"
-                                  : m === "SUBTITLE"
-                                    ? "bg-sky-500/20 text-sky-200"
-                                    : "bg-white/10 text-white/70"
-                          }`}
-                        >
+                        <span className="alice-status-pill rounded-full px-2 py-0.5 text-[10px] font-medium">
                           {m === "PRO"
                             ? "Visual Recap + Cuts"
                             : m === "AI"
@@ -4261,20 +4249,20 @@ export function StudioWizard({
                         mode === "PRO" &&
                         typeof sourcePrep?.clipCount === "number" &&
                         sourcePrep.clipCount > 0 ? (
-                          <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                          <span className="studio-subcard rounded-full px-2 py-0.5 text-[10px] font-medium">
                             {translate(locale, "studio.proClipCount", {
                               count: sourcePrep.clipCount,
                             })}
                           </span>
                         ) : null}
                         {locked ? (
-                          <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
+                          <span className="alice-accent-chip rounded-full px-2.5 py-0.5 text-[10px] font-medium">
                             {t["plans.buy"]}
                           </span>
                         ) : null}
                       </div>
                     </div>
-                    <p className="mt-2 text-xs leading-relaxed text-white/65">
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--alice-muted)]">
                       {t[`studio.modeDesc.${m}`]}
                     </p>
                   </button>

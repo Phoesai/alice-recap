@@ -230,33 +230,27 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
   return (
     <div className="studio-card relative overflow-hidden p-5">
       {/* Header chrome */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--alice-border)] pb-3 text-xs">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            aria-pressed={viewMode === "recap"}
             onClick={() => handleSelectMode("recap")}
-            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-              viewMode === "recap"
-                ? "bg-rose-500 text-white shadow-sm shadow-rose-500/30"
-                : "bg-white/5 text-white/60 hover:text-white"
-            }`}
+            className="alice-theme-segment rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
           >
             {t["landing.demoTabRecap"]}
           </button>
           <button
             type="button"
+            aria-pressed={viewMode === "original"}
             onClick={() => handleSelectMode("original")}
-            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-              viewMode === "original"
-                ? "bg-white/20 text-white"
-                : "bg-white/5 text-white/60 hover:text-white"
-            }`}
+            className="alice-theme-segment rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
           >
             {t["landing.demoTabOriginal"]}
           </button>
         </div>
 
-        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-medium text-emerald-200">
+        <span className="alice-status-pill rounded-full px-2.5 py-0.5 text-[10px] font-medium">
           {t["landing.demoBadge"]}
         </span>
       </div>
@@ -265,7 +259,7 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
       <div className="mt-4 grid items-start gap-4 sm:grid-cols-[170px_1fr]">
         {/* Real playable 9:16 demo video container */}
         <div className="relative mx-auto w-[168px] space-y-2">
-          <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-white/15 bg-black shadow-2xl">
+          <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-[var(--alice-border)] bg-[var(--alice-bg)] shadow-2xl">
             <video
               ref={videoRef}
               src={viewMode === "recap" ? "/demo/recap-demo.webm" : "/demo/original-clip.webm"}
@@ -285,7 +279,7 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
 
             {/* Synced ASS-style live caption overlay */}
             {activeCue ? (
-              <div className="pointer-events-none absolute inset-x-2 bottom-7 rounded-lg bg-black/70 px-2 py-1.5 text-center text-[10px] font-semibold leading-snug text-amber-300 shadow backdrop-blur-sm">
+              <div className="alice-landing-caption pointer-events-none absolute inset-x-2 bottom-7 rounded-lg px-2 py-1.5 text-center text-[10px] font-semibold leading-snug shadow backdrop-blur-sm">
                 {activeCue}
               </div>
             ) : null}
@@ -295,15 +289,15 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
               type="button"
               onClick={() => void togglePlay(false)}
               aria-label={playing ? "Pause demo" : "Play demo"}
-              className={`absolute inset-0 flex items-center justify-center transition ${
-                playing ? "bg-transparent opacity-0 group-hover:bg-black/30 group-hover:opacity-100" : "bg-black/35"
+              className={`alice-landing-scrim absolute inset-0 flex items-center justify-center transition ${
+                playing ? "bg-transparent opacity-0 group-hover:opacity-100" : ""
               }`}
             >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-rose-500/90 text-white shadow-lg shadow-rose-500/35">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--alice-border)] bg-[var(--alice-primary)] text-[var(--alice-primary-contrast)] shadow-lg">
                 {playing ? (
                   <span className="flex gap-1">
-                    <span className="h-3.5 w-1 rounded bg-white" />
-                    <span className="h-3.5 w-1 rounded bg-white" />
+                    <span className="h-3.5 w-1 rounded bg-[var(--alice-primary-contrast)]" />
+                    <span className="h-3.5 w-1 rounded bg-[var(--alice-primary-contrast)]" />
                   </span>
                 ) : (
                   <IconPlay className="ml-0.5 h-5 w-5" />
@@ -321,24 +315,24 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
                   const pct = (e.clientX - rect.left) / Math.max(1, rect.width);
                   handleSeek(pct);
                 }}
-                className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20"
+                className="alice-landing-timeline h-1.5 flex-1 overflow-hidden rounded-full"
               >
                 <span
-                  className="block h-full bg-gradient-to-r from-rose-500 to-amber-400"
+                  className="block h-full bg-[var(--alice-accent)]"
                   style={{ width: `${progressPct}%` }}
                 />
               </button>
               <button
                 type="button"
                 onClick={handleToggleMute}
-                className="rounded bg-black/70 px-1.5 py-0.5 font-mono text-[9px] text-white/80 hover:text-white"
+                className="rounded bg-[var(--alice-bg)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--alice-fg)]"
               >
                 {muted ? "MUTE" : "VOL"}
               </button>
             </div>
           </div>
 
-          <p className="text-center font-mono text-[10px] text-white/45">
+          <p className="text-center font-mono text-[10px] text-[var(--alice-muted)]">
             {currentTime.toFixed(1)}s / {duration.toFixed(0)}s
           </p>
         </div>
@@ -346,12 +340,12 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
         {/* Interactive Voice Sample Switcher + Real Export Breakdown */}
         <div className="space-y-3 text-xs">
           <div className="studio-subcard space-y-2 p-3">
-            <div className="flex items-center justify-between text-[11px] text-white/55">
-              <span className="flex items-center gap-1.5 font-medium text-white/80">
-                <IconMic className="h-3.5 w-3.5 text-rose-400" />
+            <div className="flex items-center justify-between text-[11px] text-[var(--alice-muted)]">
+              <span className="flex items-center gap-1.5 font-medium text-[var(--alice-fg)]">
+                <IconMic className="h-3.5 w-3.5 text-[var(--alice-primary)]" />
                 {t["landing.demoVoicesLabel"]}
               </span>
-              <span className="font-mono text-[10px] text-emerald-300">Edge TTS</span>
+              <span className="alice-status-pill rounded-full px-2 py-0.5 font-mono text-[10px]">Edge TTS</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {DEMO_VOICES.map((v) => {
@@ -361,11 +355,8 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
                     key={v.id}
                     type="button"
                     onClick={() => handleSelectVoice(v.id)}
-                    className={`rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
-                      active
-                        ? "border-rose-500/60 bg-rose-500/20 font-medium text-white"
-                        : "border-white/10 bg-black/30 text-white/65 hover:border-white/25 hover:text-white"
-                    }`}
+                    aria-pressed={active}
+                    className="alice-theme-segment w-full rounded-lg px-2 py-1.5 text-left text-[11px] transition"
                   >
                     {v.label}
                   </button>
@@ -375,30 +366,24 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
           </div>
 
           <div className="studio-subcard space-y-1.5 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] text-white/50">
-              <IconSparkles className="h-3.5 w-3.5 text-amber-400" />
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--alice-muted)]">
+              <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-accent)]" />
               <span>{t["landing.demoPipelineLabel"]}</span>
             </div>
-            <p className="font-medium text-white">{t["landing.demoPipelineStats"]}</p>
+            <p className="font-medium text-[var(--alice-fg)]">{t["landing.demoPipelineStats"]}</p>
             <div className="flex flex-wrap gap-1.5 pt-1">
-              <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-white/80">
-                BGM + @ALICE
-              </span>
-              <span className="rounded bg-fuchsia-500/15 px-2 py-0.5 text-[10px] text-fuchsia-200">
-                1-Min Split Parts
-              </span>
-              <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200">
-                Script Review
-              </span>
+              <span className="studio-subcard rounded px-2 py-0.5 text-[10px]">BGM + @ALICE</span>
+              <span className="studio-subcard rounded px-2 py-0.5 text-[10px]">1-Min Split Parts</span>
+              <span className="studio-subcard rounded px-2 py-0.5 text-[10px]">Script Review</span>
             </div>
           </div>
 
           <div className="studio-subcard flex items-center justify-between p-3">
-            <span className="flex items-center gap-1.5 text-white/65">
-              <IconFilm className="h-3.5 w-3.5 text-sky-400" />
+            <span className="flex items-center gap-1.5 text-[var(--alice-muted)]">
+              <IconFilm className="h-3.5 w-3.5 text-[var(--alice-primary)]" />
               {t["landing.demoExportLabel"]}
             </span>
-            <span className="font-mono text-[11px] font-medium text-white">
+            <span className="font-mono text-[11px] font-medium text-[var(--alice-fg)]">
               MP4 · Part 1..N · SRT
             </span>
           </div>

@@ -3,7 +3,6 @@
 import {
   APP_PREFERENCES_STORAGE_KEY,
   BRAND_THEME_COOKIE,
-  COLOR_MODE_COOKIE,
   DEFAULT_APP_PREFERENCES,
   normalizeAppPreferences,
   type AppPreferences,
@@ -65,10 +64,8 @@ export function ThemeProvider({
     if (typeof document !== "undefined") {
       const root = document.documentElement;
       root.dataset.brandTheme = next.brandTheme;
-      root.dataset.colorMode = next.colorMode;
       root.lang = next.language;
       writePreferenceCookie(BRAND_THEME_COOKIE, next.brandTheme);
-      writePreferenceCookie(COLOR_MODE_COOKIE, next.colorMode);
       writePreferenceCookie(LOCALE_COOKIE, next.language);
     }
 

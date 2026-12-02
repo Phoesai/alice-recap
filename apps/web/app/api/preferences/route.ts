@@ -18,7 +18,6 @@ export const dynamic = "force-dynamic";
 const preferencesPatchSchema = z
   .object({
     brandTheme: z.enum(["cobalt-gold", "terracotta-amber"]).optional(),
-    colorMode: z.enum(["light", "dark"]).optional(),
     language: z.enum(["my", "en"]).optional(),
     aiProvider: z.enum(["auto", "gemini", "groq", "openrouter"]).optional(),
   })
@@ -112,7 +111,12 @@ export async function PATCH(request: NextRequest) {
       return response(preferences, "anonymous", false);
     }
 
-    const mergedPrefs = { ...(currentResult.rawPrefs ?? {}), ...preferences };
+    const mergedPrefs: Record<string, unknown> = {
+      ...(currentResult.rawPrefs ?? {}),
+      ...preferences,
+    };
+    // Drop the retired independent light/dark preference from existing user records.
+    delete mergedPrefs.colorMode;
     try {
       await prisma.user.update({
         where: { id: currentResult.userId },

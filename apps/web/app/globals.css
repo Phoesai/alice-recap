@@ -12,73 +12,43 @@
 }
 
 :root,
-html[data-brand-theme="cobalt-gold"][data-color-mode="dark"] {
+html[data-brand-theme="cobalt-gold"] {
   color-scheme: dark;
   --alice-primary: #0248C1;
   --alice-accent: #F8D613;
-  --alice-bg: #0D1119;
-  --alice-surface: #161C28;
-  --alice-surface-raised: #1E2636;
-  --alice-card: #161C28;
-  --alice-fg: #F4F6FB;
-  --alice-muted: #A4B0C4;
-  --alice-border: rgba(255, 255, 255, 0.11);
-  --alice-shadow: rgba(0, 0, 0, 0.42);
-  --alice-primary-contrast: #FFFFFF;
+  --alice-bg: #1A1A1A;
+  --alice-surface: #1A1A1A;
+  --alice-surface-raised: color-mix(in srgb, #1A1A1A 88%, #FBFCFC);
+  --alice-card: #1A1A1A;
+  --alice-fg: #FBFCFC;
+  --alice-muted: color-mix(in srgb, #FBFCFC 68%, #1A1A1A);
+  --alice-border: color-mix(in srgb, #FBFCFC 16%, transparent);
+  --alice-shadow: color-mix(in srgb, #1A1A1A 68%, transparent);
+  --alice-primary-contrast: #FBFCFC;
+  --alice-accent-contrast: #1A1A1A;
 }
 
-html[data-brand-theme="cobalt-gold"][data-color-mode="light"] {
-  color-scheme: light;
-  --alice-primary: #0248C1;
-  --alice-accent: #F8D613;
-  --alice-bg: #F5F8FC;
-  --alice-surface: #FFFFFF;
-  --alice-surface-raised: #EDF2FA;
-  --alice-card: #FFFFFF;
-  --alice-fg: #142036;
-  --alice-muted: #52617A;
-  --alice-border: rgba(2, 72, 193, 0.16);
-  --alice-shadow: rgba(10, 34, 80, 0.10);
-  --alice-primary-contrast: #FFFFFF;
-}
-
-html[data-brand-theme="terracotta-amber"][data-color-mode="dark"] {
-  color-scheme: dark;
-  --alice-primary: #EC6426;
-  --alice-accent: #F8A91F;
-  --alice-bg: #26120B;
-  --alice-surface: #3B1B10;
-  --alice-surface-raised: #4D2416;
-  --alice-card: #3B1B10;
-  --alice-fg: #FFF2E9;
-  --alice-muted: #DFB9A3;
-  --alice-border: rgba(255, 232, 214, 0.16);
-  --alice-shadow: rgba(20, 7, 3, 0.45);
-  --alice-primary-contrast: #FFFFFF;
-}
-
-html[data-brand-theme="terracotta-amber"][data-color-mode="light"] {
+html[data-brand-theme="terracotta-amber"] {
   color-scheme: light;
   --alice-primary: #EC6426;
   --alice-accent: #F8A91F;
-  --alice-bg: #FFF7F1;
+  --alice-bg: #FDE3CF;
   --alice-surface: #FDE3CF;
-  --alice-surface-raised: #FCECE0;
-  --alice-card: #FFFFFF;
-  --alice-fg: #3B2115;
-  --alice-muted: #7A5440;
-  --alice-border: rgba(156, 65, 25, 0.18);
-  --alice-shadow: rgba(104, 51, 25, 0.10);
-  --alice-primary-contrast: #FFFFFF;
+  --alice-surface-raised: color-mix(in srgb, #FDE3CF 90%, #632713);
+  --alice-card: #FDE3CF;
+  --alice-fg: #632713;
+  --alice-muted: color-mix(in srgb, #632713 70%, #FDE3CF);
+  --alice-border: color-mix(in srgb, #632713 23%, transparent);
+  --alice-shadow: color-mix(in srgb, #632713 18%, transparent);
+  --alice-primary-contrast: #FBFCFC;
+  --alice-accent-contrast: #632713;
 }
 
 html,
 body {
   min-height: 100%;
   background-color: var(--alice-bg);
-  background-image:
-    radial-gradient(ellipse 80% 48% at 12% -12%, color-mix(in srgb, var(--alice-primary) 13%, transparent), transparent 63%),
-    radial-gradient(ellipse 62% 42% at 92% 0%, color-mix(in srgb, var(--alice-accent) 9%, transparent), transparent 60%);
+  background-image: none;
   background-attachment: fixed;
   color: var(--alice-fg);
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Myanmar", "Noto Sans Thai", sans-serif;
@@ -91,37 +61,17 @@ body {
   color: var(--alice-fg);
 }
 
-/* Burmese / Thai safe vertical rhythm for stacked vowel marks */
+/* Burmese / Thai need a little more line height than Latin. */
 :lang(my),
 :lang(th) {
-  line-height: 1.75;
+  line-height: 1.72;
 }
 
-:lang(my) button,
-:lang(my) a,
-:lang(my) span[class*="rounded-full"],
-:lang(my) span[class*="badge"] {
-  line-height: 1.65 !important;
-}
-
-/* =========================================================
-   HEADER & NAVIGATION (NO VERTICAL WRAPPING)
-   ========================================================= */
 .alice-app-header {
   color: var(--alice-fg);
   border-color: var(--alice-border);
-  background: color-mix(in srgb, var(--alice-bg) 92%, transparent);
+  background: color-mix(in srgb, var(--alice-bg) 91%, transparent);
   box-shadow: 0 8px 28px -22px var(--alice-shadow);
-  backdrop-filter: blur(14px);
-}
-
-.alice-app-header a,
-.alice-app-header button,
-.alice-nav-link,
-.alice-theme-control,
-.alice-status-pill {
-  white-space: nowrap !important;
-  flex-shrink: 0 !important;
 }
 
 .alice-app-main {
@@ -143,25 +93,23 @@ body {
 
 .alice-nav-link {
   color: var(--alice-muted);
-  padding: 0.4rem 0.65rem;
-  font-size: 0.8125rem;
 }
 
 .alice-nav-link:hover {
   color: var(--alice-fg);
-  background: color-mix(in srgb, var(--alice-primary) 9%, transparent);
+  background: color-mix(in srgb, var(--alice-primary) 8%, transparent);
 }
 
 .alice-nav-active {
   color: var(--alice-primary);
-  background: color-mix(in srgb, var(--alice-primary) 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alice-primary) 22%, transparent);
+  background: color-mix(in srgb, var(--alice-primary) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alice-primary) 18%, transparent);
 }
 
 .alice-theme-control {
   color: var(--alice-fg);
   border: 1px solid var(--alice-border);
-  background: color-mix(in srgb, var(--alice-surface) 88%, transparent);
+  background: color-mix(in srgb, var(--alice-surface) 84%, transparent);
 }
 
 .alice-theme-control:hover {
@@ -177,9 +125,8 @@ body {
 
 .alice-bottom-nav {
   border-color: var(--alice-border);
-  background: color-mix(in srgb, var(--alice-bg) 95%, transparent);
+  background: color-mix(in srgb, var(--alice-bg) 94%, transparent);
   box-shadow: 0 -12px 34px -24px var(--alice-shadow);
-  backdrop-filter: blur(14px);
 }
 
 .alice-bottom-tab {
@@ -196,62 +143,94 @@ body {
 }
 
 .alice-brand-mark {
-  color: #FFFFFF !important;
+  color: var(--alice-primary-contrast) !important;
 }
 
-/* =========================================================
-   LIGHT MODE CONTRAST RESCUE (HEADER + MAIN WORKSPACE)
-   ========================================================= */
-html[data-color-mode="light"] .alice-app-header [class*="text-white"],
-html[data-color-mode="light"] .alice-menu-surface [class*="text-white"] {
+.alice-theme-choice {
+  color: var(--alice-muted);
+  border: 1px solid transparent;
+}
+
+.alice-theme-choice:hover,
+.alice-theme-choice[aria-pressed="true"] {
+  color: var(--alice-fg);
+  border-color: color-mix(in srgb, var(--alice-primary) 38%, var(--alice-border));
+  background: color-mix(in srgb, var(--alice-primary) 14%, var(--alice-card));
+}
+
+.alice-theme-choice-compact,
+.alice-theme-choice-short {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .alice-theme-choice-full {
+    display: none;
+  }
+
+  .alice-theme-choice-short {
+    display: inline;
+  }
+}
+
+@media (max-width: 360px) {
+  .alice-theme-choice-short {
+    display: none;
+  }
+
+  .alice-theme-choice-compact {
+    display: inline;
+  }
+}
+
+.alice-landing-caption {
+  color: var(--alice-accent-contrast);
+  background: color-mix(in srgb, var(--alice-accent) 92%, var(--alice-card));
+}
+
+.alice-landing-scrim:not(.opacity-0) {
+  background: color-mix(in srgb, var(--alice-bg) 42%, transparent);
+}
+
+.alice-landing-timeline {
+  background: color-mix(in srgb, var(--alice-fg) 18%, transparent);
+}
+
+.alice-theme-segment {
+  border: 1px solid var(--alice-border);
+  background: var(--alice-card);
+  color: var(--alice-muted);
+}
+
+.alice-theme-segment:hover,
+.alice-theme-segment[aria-pressed="true"] {
+  border-color: var(--alice-primary);
+  background: var(--alice-primary);
+  color: var(--alice-primary-contrast);
+}
+
+.alice-accent-chip {
+  color: var(--alice-accent-contrast);
+  border: 1px solid color-mix(in srgb, var(--alice-accent) 68%, var(--alice-border));
+  background: var(--alice-accent);
+}
+
+.alice-app-header [class~="text-white"],
+.alice-menu-surface [class~="text-white"] {
   color: var(--alice-fg) !important;
 }
 
-html[data-color-mode="light"] .alice-app-header .alice-brand-mark {
-  color: #FFFFFF !important;
-}
-
-html[data-color-mode="light"] .alice-app-header .alice-nav-active {
-  color: var(--alice-primary) !important;
-}
-
-/* Rescue legacy dark-only card & text utilities inside Studio/Library/Tools */
-html[data-color-mode="light"] .alice-app-main [class*="bg-zinc-9"],
-html[data-color-mode="light"] .alice-app-main [class*="bg-slate-9"],
-html[data-color-mode="light"] .alice-app-main [class*="bg-neutral-9"],
-html[data-color-mode="light"] .alice-app-main [class*="bg-black/"] {
-  background-color: var(--alice-card) !important;
-  border-color: var(--alice-border) !important;
-}
-
-html[data-color-mode="light"] .alice-app-main [class*="bg-white/"] {
-  background-color: var(--alice-surface-raised) !important;
-}
-
-html[data-color-mode="light"] .alice-app-main [class*="border-white/"] {
-  border-color: var(--alice-border) !important;
-}
-
-html[data-color-mode="light"] .alice-app-main [class*="text-white"]:not(.studio-btn-primary):not(.hub-hero-gradient):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-emerald-"]):not([class*="bg-green-"]):not([class*="bg-blue-"]):not([class*="bg-indigo-"]):not([class*="bg-purple-"]):not([class*="bg-orange-"]):not([class*="bg-red-"]) {
-  color: var(--alice-fg) !important;
-}
-
-html[data-color-mode="light"] .alice-app-main [class*="text-zinc-1"],
-html[data-color-mode="light"] .alice-app-main [class*="text-zinc-2"],
-html[data-color-mode="light"] .alice-app-main [class*="text-slate-2"] {
-  color: var(--alice-fg) !important;
-}
-
-html[data-color-mode="light"] .alice-app-main [class*="text-zinc-3"],
-html[data-color-mode="light"] .alice-app-main [class*="text-zinc-4"],
-html[data-color-mode="light"] .alice-app-main [class*="text-zinc-5"],
-html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
+.alice-app-header [class*="text-white/"],
+.alice-menu-surface [class*="text-white/"] {
   color: var(--alice-muted) !important;
 }
 
-/* =========================================================
-   COMPACT, BALANCED HOME HUB & HELP CENTER CARDS
-   ========================================================= */
+.alice-app-header .studio-btn-primary,
+.alice-app-header .studio-btn-primary * {
+  color: var(--alice-primary-contrast) !important;
+}
+
+/* Mobile-native Home Hub / Help Center surfaces */
 .hub-page-card,
 .help-page-card {
   color: var(--alice-fg);
@@ -261,27 +240,9 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
 }
 
 .hub-feature-card,
+.hub-creative-card,
 .help-tutorial-card,
 .help-social-card {
-  color: var(--alice-fg);
-  border: 1px solid var(--alice-border);
-  background: var(--alice-card);
-  padding: 0.95rem 1.1rem !important;
-  border-radius: 1rem;
-  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
-}
-
-/* Eliminate giant empty square cards on /hub */
-.hub-creative-card {
-  aspect-ratio: auto !important;
-  min-height: 124px !important;
-  height: auto !important;
-  display: flex !important;
-  flex-direction: column !important;
-  justify-content: space-between !important;
-  gap: 0.75rem !important;
-  padding: 1rem 1.125rem !important;
-  border-radius: 1rem !important;
   color: var(--alice-fg);
   border: 1px solid var(--alice-border);
   background: var(--alice-card);
@@ -293,28 +254,38 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
 .help-tutorial-card:hover,
 .help-social-card:hover {
   transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--alice-primary) 50%, var(--alice-border));
-  box-shadow: 0 16px 32px -22px var(--alice-shadow);
+  border-color: color-mix(in srgb, var(--alice-primary) 46%, var(--alice-border));
+  box-shadow: 0 18px 34px -24px var(--alice-shadow);
 }
 
 .hub-hero-gradient {
-  color: #FFFFFF !important;
-  background:
-    linear-gradient(110deg, rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.24)),
-    linear-gradient(135deg, var(--alice-primary) 0%, color-mix(in srgb, var(--alice-primary) 82%, #10131A) 75%, color-mix(in srgb, var(--alice-primary) 70%, var(--alice-accent)) 100%);
+  color: var(--alice-primary-contrast);
+  background: var(--alice-primary);
 }
 
-.hub-hero-gradient * {
-  color: #FFFFFF;
+.hub-hero-glow {
+  background: color-mix(in srgb, var(--alice-primary-contrast) 12%, transparent);
 }
 
-.hub-hero-gradient span[class*="rounded-full"] {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 0.45rem !important;
-  padding: 0.3rem 0.75rem !important;
-  line-height: 1.65 !important;
-  white-space: nowrap !important;
+.hub-hero-pill,
+.hub-hero-credit-panel,
+.hub-hero-action {
+  color: var(--alice-primary-contrast);
+  border: 1px solid color-mix(in srgb, var(--alice-primary-contrast) 30%, transparent);
+  background: color-mix(in srgb, var(--alice-primary-contrast) 12%, transparent);
+}
+
+.hub-hero-status-dot {
+  background: var(--alice-accent);
+}
+
+.hub-hero-overline,
+.hub-hero-credit-label {
+  color: color-mix(in srgb, var(--alice-primary-contrast) 78%, transparent);
+}
+
+.hub-hero-subtitle {
+  color: color-mix(in srgb, var(--alice-primary-contrast) 88%, transparent);
 }
 
 .hub-card-muted,
@@ -324,25 +295,22 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
 
 .hub-icon-tile,
 .help-icon-tile {
-  color: var(--alice-primary);
-  background: color-mix(in srgb, var(--alice-primary) 12%, var(--alice-surface));
-  border: 1px solid color-mix(in srgb, var(--alice-primary) 18%, transparent);
+  color: var(--alice-primary-contrast);
+  background: var(--alice-primary);
 }
 
 .hub-accent-chip {
-  color: color-mix(in srgb, var(--alice-accent) 82%, #3b2d00);
-  background: color-mix(in srgb, var(--alice-accent) 25%, transparent);
-  border: 1px solid color-mix(in srgb, var(--alice-accent) 44%, transparent);
+  color: var(--alice-accent-contrast);
+  background: var(--alice-accent);
+  border: 1px solid color-mix(in srgb, var(--alice-accent) 74%, var(--alice-border));
 }
 
-/* =========================================================
-   MODERN STUDIO UTILITY SURFACES
-   ========================================================= */
+/* Modern studio utility surfaces */
 .studio-card {
   border-radius: 1rem;
   border: 1px solid var(--alice-border);
   color: var(--alice-fg);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--alice-card) 97%, transparent) 0%, color-mix(in srgb, var(--alice-surface) 92%, transparent) 100%);
+  background: var(--alice-card);
   box-shadow: 0 20px 45px -24px var(--alice-shadow), inset 0 1px 0 0 color-mix(in srgb, var(--alice-fg) 6%, transparent);
   backdrop-filter: blur(12px);
 }
@@ -351,14 +319,14 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
   border-radius: 0.75rem;
   border: 1px solid var(--alice-border);
   color: var(--alice-fg);
-  background: color-mix(in srgb, var(--alice-surface-raised) 86%, transparent);
+  background: var(--alice-surface-raised);
 }
 
 .studio-input {
   width: 100%;
   border-radius: 0.625rem;
   border: 1px solid var(--alice-border);
-  background-color: var(--alice-card);
+  background-color: color-mix(in srgb, var(--alice-bg) 88%, var(--alice-surface));
   padding: 0.55rem 0.8rem;
   font-size: 0.875rem;
   color: var(--alice-fg);
@@ -369,7 +337,7 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
 .studio-input:focus {
   border-color: color-mix(in srgb, var(--alice-primary) 68%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--alice-primary) 18%, transparent);
-  background-color: var(--alice-card);
+  background-color: var(--alice-surface);
 }
 
 .studio-btn-primary {
@@ -379,18 +347,18 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
   gap: 0.45rem;
   border-radius: 0.625rem;
   border: 1px solid color-mix(in srgb, var(--alice-accent) 36%, var(--alice-primary));
-  background: linear-gradient(135deg, var(--alice-primary) 0%, color-mix(in srgb, var(--alice-primary) 86%, #111827) 100%);
+  background: var(--alice-primary);
   padding: 0.55rem 1.05rem;
   font-size: 0.875rem;
   font-weight: 600;
-  color: var(--alice-primary-contrast) !important;
-  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--alice-primary) 52%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  color: var(--alice-primary-contrast);
+  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--alice-primary) 42%, transparent), inset 0 1px 0 color-mix(in srgb, var(--alice-primary-contrast) 20%, transparent);
   transition: transform 120ms ease, filter 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
 .studio-btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
-  box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--alice-primary) 66%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--alice-primary) 52%, transparent), inset 0 1px 0 color-mix(in srgb, var(--alice-primary-contrast) 24%, transparent);
 }
 
 .studio-btn-primary:active:not(:disabled) {
@@ -409,7 +377,7 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
   gap: 0.45rem;
   border-radius: 0.625rem;
   border: 1px solid var(--alice-border);
-  background: var(--alice-card);
+  background: color-mix(in srgb, var(--alice-surface) 72%, transparent);
   padding: 0.5rem 0.9rem;
   font-size: 0.8125rem;
   font-weight: 500;
@@ -418,8 +386,8 @@ html[data-color-mode="light"] .alice-app-main [class*="text-slate-4"] {
 }
 
 .studio-btn-secondary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--alice-primary) 8%, var(--alice-surface));
-  border-color: color-mix(in srgb, var(--alice-primary) 34%, var(--alice-border));
+  background: color-mix(in srgb, var(--alice-primary) 7%, var(--alice-surface));
+  border-color: color-mix(in srgb, var(--alice-primary) 30%, var(--alice-border));
   color: var(--alice-fg);
 }
 
@@ -447,6 +415,7 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
+/* The controls remain readable at 200% zoom and on narrow phones. */
 @media (max-width: 360px) {
   .alice-hide-xs {
     display: none !important;
@@ -464,6 +433,7 @@ a:focus-visible {
   }
 }
 
+/* Custom scrollbar follows the selected surface palette. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

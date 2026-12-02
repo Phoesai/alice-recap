@@ -3,7 +3,6 @@ import { cookies } from "next/headers";
 import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
 import {
   BRAND_THEME_COOKIE,
-  COLOR_MODE_COOKIE,
   normalizeAppPreferences,
 } from "@alice/core/theme";
 import { Footer } from "@/components/Footer";
@@ -30,7 +29,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
   const initialPreferences = normalizeAppPreferences({
     brandTheme: cookieStore.get(BRAND_THEME_COOKIE)?.value,
-    colorMode: cookieStore.get(COLOR_MODE_COOKIE)?.value,
     language: locale,
   });
 
@@ -38,7 +36,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html
       lang={locale}
       data-brand-theme={initialPreferences.brandTheme}
-      data-color-mode={initialPreferences.colorMode}
     >
       <body className="flex min-h-screen flex-col antialiased">
         <ThemeProvider initialPreferences={initialPreferences}>

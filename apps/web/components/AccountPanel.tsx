@@ -67,13 +67,13 @@ export function AccountPanel({ locale }: { locale: Locale }) {
   }
 
   if (loading) {
-    return <p className="text-sm text-white/60">{t["common.loading"]}</p>;
+    return <p className="text-sm text-[var(--alice-muted)]">{t["common.loading"]}</p>;
   }
 
   if (!me?.user) {
     return (
       <div className="studio-card mx-auto max-w-md space-y-4 p-6">
-        <p className="text-sm text-white/70">{t.errors.AUTH_REQUIRED}</p>
+        <p className="text-sm text-[var(--alice-fg)]">{t.errors.AUTH_REQUIRED}</p>
         <button type="button" onClick={() => router.push("/login")} className="studio-btn-primary">
           {t["auth.signin"]}
         </button>
@@ -87,19 +87,19 @@ export function AccountPanel({ locale }: { locale: Locale }) {
     <div className="mx-auto max-w-2xl space-y-6">
       <section className="studio-card p-6">
         <div className="flex flex-wrap items-center gap-4">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-fuchsia-600 text-xl font-bold text-white shadow-lg shadow-rose-500/20">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--alice-primary)] text-xl font-bold text-[var(--alice-primary-contrast)] shadow-lg">
             {initial}
           </div>
           <div className="min-w-0 flex-1 space-y-1">
-            <p className="text-xs text-white/50">{t["auth.signedInAs"]}</p>
-            <h1 className="truncate text-xl font-bold text-white">{me.user.email}</h1>
+            <p className="text-xs text-[var(--alice-muted)]">{t["auth.signedInAs"]}</p>
+            <h1 className="truncate text-xl font-bold text-[var(--alice-fg)]">{me.user.email}</h1>
           </div>
           {me.user.role === "ADMIN" ? (
             <a
               href="/admin"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
+              className="studio-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
             >
-              <IconShield className="h-3.5 w-3.5" />
+              <IconShield className="h-3.5 w-3.5 text-[var(--alice-primary)]" />
               {t["admin.title"]} →
             </a>
           ) : null}
@@ -107,30 +107,30 @@ export function AccountPanel({ locale }: { locale: Locale }) {
 
         <div className="mt-5 grid gap-3 sm:grid-cols-3">
           <div className="studio-subcard p-3.5">
-            <p className="text-[11px] text-white/50">{t["auth.planLabel"]}</p>
-            <p className="mt-1 text-base font-semibold uppercase text-white">{me.user.planId}</p>
+            <p className="text-[11px] text-[var(--alice-muted)]">{t["auth.planLabel"]}</p>
+            <p className="mt-1 text-base font-semibold uppercase text-[var(--alice-fg)]">{me.user.planId}</p>
           </div>
           <div className="studio-subcard p-3.5">
-            <p className="flex items-center gap-1 text-[11px] text-white/50">
-              <IconWallet className="h-3.5 w-3.5 text-rose-400" />
+            <p className="flex items-center gap-1 text-[11px] text-[var(--alice-muted)]">
+              <IconWallet className="h-3.5 w-3.5 text-[var(--alice-primary)]" />
               {t["credit.balance"]}
             </p>
-            <p className="mt-1 text-base font-semibold tabular-nums text-white">
+            <p className="mt-1 text-base font-semibold tabular-nums text-[var(--alice-fg)]">
               {me.wallet?.unlimited || me.user.role === "ADMIN" ? (
-                <span className="text-emerald-300">∞ {t["admin.adminUnlimitedBadge"]}</span>
+                <span>∞ {t["admin.adminUnlimitedBadge"]}</span>
               ) : (
                 `${me.user.credits} ${t["common.credits"]}`
               )}
             </p>
           </div>
           <div className="studio-subcard p-3.5">
-            <p className="text-[11px] text-white/50">{t["auth.roleLabel"]}</p>
-            <p className="mt-1 text-base font-semibold text-white">{me.user.role}</p>
+            <p className="text-[11px] text-[var(--alice-muted)]">{t["auth.roleLabel"]}</p>
+            <p className="mt-1 text-base font-semibold text-[var(--alice-fg)]">{me.user.role}</p>
           </div>
         </div>
 
         {me.wallet?.manualOnly ? (
-          <p className="mt-3 text-xs text-amber-300/80">{t["free.manualOnly"]}</p>
+          <p className="alice-accent-chip mt-3 inline-flex rounded-lg px-3 py-2 text-xs">{t["free.manualOnly"]}</p>
         ) : null}
       </section>
 
@@ -138,20 +138,20 @@ export function AccountPanel({ locale }: { locale: Locale }) {
         <h2 className="text-base font-semibold">{t["auth.changePassword"]}</h2>
 
         {pwError ? (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200">
+          <div className="studio-subcard rounded-xl px-3.5 py-2.5 text-sm">
             {pwError}
           </div>
         ) : null}
         {pwStatus ? (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-200">
-            <IconCheck className="h-4 w-4 text-emerald-400" />
+          <div className="studio-subcard flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm">
+            <IconCheck className="h-4 w-4 text-[var(--alice-primary)]" />
             <span>{pwStatus}</span>
           </div>
         ) : null}
 
         <form onSubmit={onChangePassword} className="space-y-4">
           <label className="block space-y-1.5 text-xs">
-            <span className="font-medium text-white/75">{t["auth.currentPassword"]}</span>
+            <span className="font-medium text-[var(--alice-fg)]">{t["auth.currentPassword"]}</span>
             <input
               type="password"
               value={currentPw}
@@ -160,7 +160,7 @@ export function AccountPanel({ locale }: { locale: Locale }) {
             />
           </label>
           <label className="block space-y-1.5 text-xs">
-            <span className="font-medium text-white/75">{t["auth.newPassword"]}</span>
+            <span className="font-medium text-[var(--alice-fg)]">{t["auth.newPassword"]}</span>
             <input
               type="password"
               required

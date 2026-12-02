@@ -94,34 +94,34 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
   return (
     <div className="mx-auto max-w-5xl space-y-6" data-testid="mobile-home-hub">
       <section className="hub-hero-gradient relative overflow-hidden rounded-[1.75rem] p-5 shadow-xl sm:p-7">
-        <div className="pointer-events-none absolute -right-8 -top-10 h-40 w-40 rounded-full bg-white/10 blur-2xl" />
+        <div className="hub-hero-glow pointer-events-none absolute -right-8 -top-10 h-40 w-40 rounded-full blur-2xl" />
         <div className="relative flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-xl space-y-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/12 px-3 py-1 text-[11px] font-semibold text-white">
-              <span className="h-2 w-2 rounded-full bg-emerald-300 shadow-[0_0_10px_rgba(110,231,183,0.8)]" />
+            <span className="hub-hero-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-semibold">
+              <span className="hub-hero-status-dot h-2 w-2 rounded-full" />
               {status}
             </span>
-            <p className="pt-1 text-xs font-semibold uppercase tracking-[0.16em] text-white/75">
+            <p className="hub-hero-overline pt-1 text-xs font-semibold uppercase tracking-[0.16em]">
               {t["hub.home.eyebrow"]}
             </p>
-            <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[var(--alice-primary-contrast)] sm:text-3xl">
               {t["hub.home.title"]}
             </h1>
-            <p className="max-w-lg text-sm leading-relaxed text-white/80">
+            <p className="hub-hero-subtitle max-w-lg text-sm leading-relaxed">
               {t["hub.home.subtitle"]}
             </p>
           </div>
-          <div className="relative flex min-w-[130px] flex-1 items-center justify-between gap-4 rounded-2xl border border-white/25 bg-black/10 px-4 py-3 sm:max-w-[220px]">
+          <div className="hub-hero-credit-panel relative flex min-w-[130px] flex-1 items-center justify-between gap-4 rounded-2xl px-4 py-3 sm:max-w-[220px]">
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/70">
+              <p className="hub-hero-credit-label text-[10px] font-semibold uppercase tracking-[0.15em]">
                 {t["hub.home.creditsLabel"]}
               </p>
-              <p className="mt-1 text-xl font-bold tabular-nums text-white">{credits}</p>
+              <p className="mt-1 text-xl font-bold tabular-nums text-[var(--alice-primary-contrast)]">{credits}</p>
             </div>
             <a
               href="/plans"
               aria-label={t["hub.home.viewPlans"]}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/35 bg-white/15 text-white transition hover:bg-white/25"
+              className="hub-hero-action inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition"
             >
               <IconChevronRight className="h-5 w-5" />
             </a>
