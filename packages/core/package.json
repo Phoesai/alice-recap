@@ -21,6 +21,7 @@
     "./ops": "./src/ops.ts",
     "./subtitle-split": "./src/subtitle-split.ts",
     "./ai-gateway": "./src/ai-gateway.ts",
+    "./theme": "./src/theme.ts",
     "./glossary": "./src/glossary.ts",
     "./i18n/my.json": "./i18n/my.json",
     "./i18n/en.json": "./i18n/en.json",

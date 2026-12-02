@@ -1,24 +1,94 @@
 @import "tailwindcss";
 
-:root {
-  --alice-bg: #07080c;
-  --alice-surface: #0e1017;
-  --alice-fg: #f4f6fb;
-  --alice-accent: #f43f5e;
-  --alice-accent-2: #d946ef;
+@theme inline {
+  --color-brand-primary: var(--alice-primary);
+  --color-brand-accent: var(--alice-accent);
+  --color-brand-surface: var(--alice-surface);
+  --color-brand-background: var(--alice-bg);
+  --color-brand-foreground: var(--alice-fg);
+  --color-brand-muted: var(--alice-muted);
+  --color-brand-border: var(--alice-border);
+  --color-brand-card: var(--alice-card);
+}
+
+:root,
+html[data-brand-theme="cobalt-gold"][data-color-mode="dark"] {
+  color-scheme: dark;
+  --alice-primary: #0248C1;
+  --alice-accent: #F8D613;
+  --alice-bg: #10131A;
+  --alice-surface: #1A1A1A;
+  --alice-surface-raised: #222630;
+  --alice-card: #1A1A1A;
+  --alice-fg: #F4F6FB;
+  --alice-muted: #A8B1C3;
+  --alice-border: rgba(255, 255, 255, 0.11);
+  --alice-shadow: rgba(0, 0, 0, 0.38);
+  --alice-primary-contrast: #FFFFFF;
+}
+
+html[data-brand-theme="cobalt-gold"][data-color-mode="light"] {
+  color-scheme: light;
+  --alice-primary: #0248C1;
+  --alice-accent: #F8D613;
+  --alice-bg: #FBFCFC;
+  --alice-surface: #FFFFFF;
+  --alice-surface-raised: #F0F4FB;
+  --alice-card: #FFFFFF;
+  --alice-fg: #17243B;
+  --alice-muted: #59677D;
+  --alice-border: rgba(2, 72, 193, 0.16);
+  --alice-shadow: rgba(10, 34, 80, 0.12);
+  --alice-primary-contrast: #FFFFFF;
+}
+
+html[data-brand-theme="terracotta-amber"][data-color-mode="dark"] {
+  color-scheme: dark;
+  --alice-primary: #EC6426;
+  --alice-accent: #F8A91F;
+  --alice-bg: #32190F;
+  --alice-surface: #632713;
+  --alice-surface-raised: #77341B;
+  --alice-card: #632713;
+  --alice-fg: #FFF2E9;
+  --alice-muted: #E2BCA6;
+  --alice-border: rgba(255, 232, 214, 0.17);
+  --alice-shadow: rgba(27, 10, 4, 0.4);
+  --alice-primary-contrast: #FFFFFF;
+}
+
+html[data-brand-theme="terracotta-amber"][data-color-mode="light"] {
+  color-scheme: light;
+  --alice-primary: #EC6426;
+  --alice-accent: #F8A91F;
+  --alice-bg: #FFF7F1;
+  --alice-surface: #FDE3CF;
+  --alice-surface-raised: #FFF0E5;
+  --alice-card: #FFF9F4;
+  --alice-fg: #3B2115;
+  --alice-muted: #805D4A;
+  --alice-border: rgba(156, 65, 25, 0.18);
+  --alice-shadow: rgba(104, 51, 25, 0.12);
+  --alice-primary-contrast: #FFFFFF;
 }
 
 html,
 body {
+  min-height: 100%;
   background-color: var(--alice-bg);
   background-image:
-    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(244, 63, 94, 0.14), transparent 60%),
-    radial-gradient(ellipse 65% 45% at 85% 0%, rgba(168, 85, 247, 0.11), transparent 55%),
-    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(56, 189, 248, 0.06), transparent 60%);
+    radial-gradient(ellipse 80% 48% at 12% -12%, color-mix(in srgb, var(--alice-primary) 13%, transparent), transparent 63%),
+    radial-gradient(ellipse 62% 42% at 92% 0%, color-mix(in srgb, var(--alice-accent) 9%, transparent), transparent 60%);
   background-attachment: fixed;
   color: var(--alice-fg);
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Myanmar", "Noto Sans Thai", sans-serif;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--alice-primary) 27%, transparent);
+  color: var(--alice-fg);
 }
 
 /* Burmese / Thai need a little more line height than Latin. */
@@ -27,37 +97,187 @@ body {
   line-height: 1.72;
 }
 
+.alice-app-header {
+  color: var(--alice-fg);
+  border-color: var(--alice-border);
+  background: color-mix(in srgb, var(--alice-bg) 91%, transparent);
+  box-shadow: 0 8px 28px -22px var(--alice-shadow);
+}
+
+.alice-app-main {
+  color: var(--alice-fg);
+}
+
+.alice-app-footer {
+  color: var(--alice-muted);
+  border-color: var(--alice-border);
+  background: color-mix(in srgb, var(--alice-surface) 82%, transparent);
+}
+
+.alice-menu-surface {
+  color: var(--alice-fg);
+  border-color: var(--alice-border);
+  background: var(--alice-card);
+  box-shadow: 0 24px 60px -30px var(--alice-shadow);
+}
+
+.alice-nav-link {
+  color: var(--alice-muted);
+}
+
+.alice-nav-link:hover {
+  color: var(--alice-fg);
+  background: color-mix(in srgb, var(--alice-primary) 8%, transparent);
+}
+
+.alice-nav-active {
+  color: var(--alice-primary);
+  background: color-mix(in srgb, var(--alice-primary) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alice-primary) 18%, transparent);
+}
+
+.alice-theme-control {
+  color: var(--alice-fg);
+  border: 1px solid var(--alice-border);
+  background: color-mix(in srgb, var(--alice-surface) 84%, transparent);
+}
+
+.alice-theme-control:hover {
+  border-color: color-mix(in srgb, var(--alice-primary) 42%, var(--alice-border));
+  background: color-mix(in srgb, var(--alice-primary) 8%, var(--alice-surface));
+}
+
+.alice-status-pill {
+  color: var(--alice-primary);
+  border: 1px solid color-mix(in srgb, var(--alice-primary) 24%, transparent);
+  background: color-mix(in srgb, var(--alice-primary) 9%, var(--alice-surface));
+}
+
+.alice-bottom-nav {
+  border-color: var(--alice-border);
+  background: color-mix(in srgb, var(--alice-bg) 94%, transparent);
+  box-shadow: 0 -12px 34px -24px var(--alice-shadow);
+}
+
+.alice-bottom-tab {
+  color: var(--alice-muted);
+}
+
+.alice-bottom-tab:hover {
+  color: var(--alice-fg);
+}
+
+.alice-bottom-tab[aria-current="page"] {
+  color: var(--alice-primary);
+  background: color-mix(in srgb, var(--alice-primary) 12%, transparent);
+}
+
+.alice-brand-mark {
+  color: #FFFFFF !important;
+}
+
+/* Keep the legacy desktop tool menu readable when the new light surface is active. */
+html[data-color-mode="light"] .alice-app-header [class*="text-white"] {
+  color: var(--alice-fg) !important;
+}
+
+html[data-color-mode="light"] .alice-app-header .alice-brand-mark {
+  color: #FFFFFF !important;
+}
+
+html[data-color-mode="light"] .alice-app-header .alice-nav-active {
+  color: var(--alice-primary) !important;
+}
+
+html[data-color-mode="light"] .alice-menu-surface [class*="text-white"] {
+  color: var(--alice-fg) !important;
+}
+
+/* Mobile-native Home Hub / Help Center surfaces */
+.hub-page-card,
+.help-page-card {
+  color: var(--alice-fg);
+  border: 1px solid var(--alice-border);
+  background: var(--alice-card);
+  box-shadow: 0 18px 42px -30px var(--alice-shadow);
+}
+
+.hub-feature-card,
+.hub-creative-card,
+.help-tutorial-card,
+.help-social-card {
+  color: var(--alice-fg);
+  border: 1px solid var(--alice-border);
+  background: var(--alice-card);
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.hub-feature-card:hover,
+.hub-creative-card:hover,
+.help-tutorial-card:hover,
+.help-social-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--alice-primary) 46%, var(--alice-border));
+  box-shadow: 0 18px 34px -24px var(--alice-shadow);
+}
+
+.hub-hero-gradient {
+  color: #FFFFFF;
+  background:
+    linear-gradient(110deg, rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.25)),
+    linear-gradient(135deg, var(--alice-primary) 0%, color-mix(in srgb, var(--alice-primary) 82%, #10131A) 75%, color-mix(in srgb, var(--alice-primary) 70%, var(--alice-accent)) 100%);
+}
+
+.hub-card-muted,
+.help-card-muted {
+  color: var(--alice-muted);
+}
+
+.hub-icon-tile,
+.help-icon-tile {
+  color: var(--alice-primary);
+  background: color-mix(in srgb, var(--alice-primary) 11%, var(--alice-surface));
+}
+
+.hub-accent-chip {
+  color: color-mix(in srgb, var(--alice-accent) 82%, #3b2d00);
+  background: color-mix(in srgb, var(--alice-accent) 25%, transparent);
+  border: 1px solid color-mix(in srgb, var(--alice-accent) 44%, transparent);
+}
+
 /* Modern studio utility surfaces */
 .studio-card {
   border-radius: 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.015) 100%);
-  box-shadow: 0 20px 45px -24px rgba(0, 0, 0, 0.75), inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--alice-border);
+  color: var(--alice-fg);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--alice-card) 96%, transparent) 0%, color-mix(in srgb, var(--alice-surface) 88%, transparent) 100%);
+  box-shadow: 0 20px 45px -24px var(--alice-shadow), inset 0 1px 0 0 color-mix(in srgb, var(--alice-fg) 6%, transparent);
   backdrop-filter: blur(12px);
 }
 
 .studio-subcard {
   border-radius: 0.75rem;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(9, 10, 16, 0.6);
+  border: 1px solid var(--alice-border);
+  color: var(--alice-fg);
+  background: color-mix(in srgb, var(--alice-surface-raised) 82%, transparent);
 }
 
 .studio-input {
   width: 100%;
   border-radius: 0.625rem;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background-color: rgba(7, 8, 12, 0.75);
+  border: 1px solid var(--alice-border);
+  background-color: color-mix(in srgb, var(--alice-bg) 88%, var(--alice-surface));
   padding: 0.55rem 0.8rem;
   font-size: 0.875rem;
-  color: #ffffff;
+  color: var(--alice-fg);
   outline: none;
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
 .studio-input:focus {
-  border-color: rgba(244, 63, 94, 0.75);
-  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.16);
-  background-color: rgba(7, 8, 12, 0.95);
+  border-color: color-mix(in srgb, var(--alice-primary) 68%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--alice-primary) 18%, transparent);
+  background-color: var(--alice-surface);
 }
 
 .studio-btn-primary {
@@ -66,18 +286,19 @@ body {
   justify-content: center;
   gap: 0.45rem;
   border-radius: 0.625rem;
-  background: linear-gradient(135deg, #f43f5e 0%, #e11d48 55%, #c026d3 100%);
+  border: 1px solid color-mix(in srgb, var(--alice-accent) 36%, var(--alice-primary));
+  background: linear-gradient(135deg, var(--alice-primary) 0%, color-mix(in srgb, var(--alice-primary) 86%, #111827) 100%);
   padding: 0.55rem 1.05rem;
   font-size: 0.875rem;
   font-weight: 600;
-  color: #ffffff;
-  box-shadow: 0 10px 24px -8px rgba(244, 63, 94, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  color: var(--alice-primary-contrast);
+  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--alice-primary) 52%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   transition: transform 120ms ease, filter 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
 .studio-btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
-  box-shadow: 0 14px 28px -8px rgba(244, 63, 94, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--alice-primary) 66%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .studio-btn-primary:active:not(:disabled) {
@@ -95,19 +316,19 @@ body {
   justify-content: center;
   gap: 0.45rem;
   border-radius: 0.625rem;
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--alice-border);
+  background: color-mix(in srgb, var(--alice-surface) 72%, transparent);
   padding: 0.5rem 0.9rem;
   font-size: 0.8125rem;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--alice-fg);
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
 .studio-btn-secondary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.24);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--alice-primary) 7%, var(--alice-surface));
+  border-color: color-mix(in srgb, var(--alice-primary) 30%, var(--alice-border));
+  color: var(--alice-fg);
 }
 
 .studio-btn-secondary:disabled {
@@ -123,18 +344,47 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Custom sleek dark scrollbar */
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--alice-accent);
+  outline-offset: 2px;
+}
+
+/* The controls remain readable at 200% zoom and on narrow phones. */
+@media (max-width: 360px) {
+  .alice-hide-xs {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* Custom scrollbar follows the selected surface palette. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.02);
+  background: color-mix(in srgb, var(--alice-surface) 80%, transparent);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--alice-muted) 32%, transparent);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: color-mix(in srgb, var(--alice-muted) 52%, transparent);
 }

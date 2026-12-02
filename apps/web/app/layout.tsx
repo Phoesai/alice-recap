@@ -1,7 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
+import {
+  BRAND_THEME_COOKIE,
+  COLOR_MODE_COOKIE,
+  normalizeAppPreferences,
+} from "@alice/core/theme";
 import { Footer } from "@/components/Footer";
+import { ThemeProvider } from "@/components/ThemeProvider";
 import { UnifiedNav } from "@/components/UnifiedNav";
 import "./globals.css";
 
@@ -13,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#07080c",
+  themeColor: "#0248C1",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -22,15 +28,26 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
   const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
+  const initialPreferences = normalizeAppPreferences({
+    brandTheme: cookieStore.get(BRAND_THEME_COOKIE)?.value,
+    colorMode: cookieStore.get(COLOR_MODE_COOKIE)?.value,
+    language: locale,
+  });
 
   return (
-    <html lang={locale} className="dark">
-      <body className="flex min-h-screen flex-col antialiased selection:bg-rose-500/30 selection:text-rose-100">
-        <UnifiedNav initialLocale={locale} />
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6 sm:py-10 md:pb-10">
-          {children}
-        </main>
-        <Footer locale={locale} className="pb-20 md:pb-0" />
+    <html
+      lang={locale}
+      data-brand-theme={initialPreferences.brandTheme}
+      data-color-mode={initialPreferences.colorMode}
+    >
+      <body className="flex min-h-screen flex-col antialiased">
+        <ThemeProvider initialPreferences={initialPreferences}>
+          <UnifiedNav initialLocale={locale} />
+          <main className="alice-app-main mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6 sm:py-10 md:pb-10">
+            {children}
+          </main>
+          <Footer locale={locale} className="alice-app-footer pb-20 md:pb-0" />
+        </ThemeProvider>
       </body>
     </html>
   );

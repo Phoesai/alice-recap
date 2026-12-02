@@ -13,10 +13,12 @@ import {
 } from "@/lib/tool-registry";
 import {
   IconAlert,
+  IconCheck,
   IconChevronDown,
   IconClose,
   IconFilm,
   IconGrid,
+  IconHistory,
   IconImage,
   IconLayers,
   IconMenu,
@@ -26,8 +28,11 @@ import {
   IconSearch,
   IconShield,
   IconSparkles,
+  IconUser,
   IconWallet,
 } from "./Icons";
+import { ThemeQuickControls } from "./ThemeQuickControls";
+import { useThemePreferences } from "./ThemeProvider";
 
 type MeResponse = {
   user: {
@@ -78,6 +83,7 @@ export function UnifiedNav({
 }) {
   const [pathname, setPathname] = useState<string>(currentPathname || "/");
   const [locale, setLocale] = useState<Locale>(initialLocale);
+  const { preferences, updatePreferences } = useThemePreferences();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(initialToolsOpen);
@@ -87,6 +93,10 @@ export function UnifiedNav({
 
   const t = dictionary(locale);
   const grouped = useMemo(() => groupToolsByCategory(), []);
+
+  useEffect(() => {
+    setLocale(preferences.language);
+  }, [preferences.language]);
 
   const loadMe = useCallback(async () => {
     const res = await apiFetch<MeResponse>("/api/auth/me");
@@ -125,9 +135,10 @@ export function UnifiedNav({
     };
   }, []);
 
-  function switchLocale(next: Locale) {
+  async function switchLocale(next: Locale) {
     document.cookie = `${LOCALE_COOKIE}=${next}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
     setLocale(next);
+    await updatePreferences({ language: next });
     if (typeof window !== "undefined") {
       window.location.reload();
     }
@@ -159,23 +170,19 @@ export function UnifiedNav({
 
   const navLinkClass = (href: string) => {
     const active = isRouteActive(pathname, href);
-    return `inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-      active
-        ? "bg-white/12 text-white shadow-inner shadow-white/5"
-        : "text-white/65 hover:bg-white/[0.06] hover:text-white"
+    return `alice-nav-link inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+      active ? "alice-nav-active" : ""
     }`;
   };
 
-  const bottomTabClass = (active: boolean) =>
-    `flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-medium transition ${
-      active ? "bg-rose-500/18 text-white" : "text-white/65 hover:text-white"
-    }`;
+  const bottomTabClass = () =>
+    "alice-bottom-tab flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-semibold transition";
 
   return (
     <>
       <header
         data-testid="unified-nav"
-        className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#07080c]/85 backdrop-blur-xl"
+        className="alice-app-header sticky top-0 z-40 border-b backdrop-blur-xl"
       >
         {me?.adminTesting ? (
           <div className="flex flex-wrap items-center justify-center gap-3 border-b border-indigo-400/20 bg-indigo-500/15 px-4 py-1.5 text-xs text-indigo-100">
@@ -202,11 +209,14 @@ export function UnifiedNav({
         ) : null}
 
         <nav className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5 sm:px-6">
-          <a href="/" className="group flex shrink-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 via-rose-600 to-fuchsia-600 text-white shadow-md shadow-rose-500/25 transition group-hover:scale-105">
+          <a href="/hub" className="group flex shrink-0 items-center gap-2.5">
+            <span
+              className="alice-brand-mark flex h-8 w-8 items-center justify-center rounded-xl shadow-md transition group-hover:scale-105"
+              style={{ background: "linear-gradient(135deg, var(--alice-primary), var(--alice-accent))" }}
+            >
               <IconSparkles className="h-4 w-4" />
             </span>
-            <span className="text-sm font-bold tracking-tight text-white">{t["app.name"]}</span>
+            <span className="hidden text-sm font-bold tracking-tight text-[var(--alice-fg)] sm:inline">{t["app.name"]}</span>
           </a>
 
           {/* Desktop Primary Links */}
@@ -253,7 +263,7 @@ export function UnifiedNav({
                 <div
                   data-testid="desktop-all-tools-menu"
                   role="menu"
-                  className="absolute left-0 top-full z-50 mt-2 w-[540px] max-w-[90vw] rounded-2xl border border-white/12 bg-[#0b0d14]/98 p-4 shadow-2xl shadow-black/80 backdrop-blur-xl"
+                  className="alice-menu-surface absolute left-0 top-full z-50 mt-2 w-[540px] max-w-[90vw] rounded-2xl border p-4 backdrop-blur-xl"
                 >
                   <div className="grid grid-cols-2 gap-4">
                     {TOOL_CATEGORIES.map((category) => (
@@ -329,6 +339,13 @@ export function UnifiedNav({
             >
               <span>{t["nav.plans"]}</span>
             </a>
+            <a
+              href="/help"
+              aria-current={isRouteActive(pathname, "/help") ? "page" : undefined}
+              className={navLinkClass("/help")}
+            >
+              <span>{t["nav.help"]}</span>
+            </a>
 
             {me?.user ? (
               <>
@@ -374,7 +391,7 @@ export function UnifiedNav({
           {/* Right Controls (Desktop + Mobile Top Header) */}
           <div className="ml-auto flex items-center gap-2">
             {me?.user ? (
-              <div className="flex items-center gap-2">
+              <div className="hidden items-center gap-2 sm:flex">
                 <a
                   href="/wallet"
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-white/85 hover:border-rose-500/40 hover:bg-white/[0.08]"
@@ -411,18 +428,33 @@ export function UnifiedNav({
               </div>
             )}
 
+            <span
+              data-testid="app-status-pill"
+              className="alice-status-pill inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-[10px] font-semibold"
+              title={t["shell.ready"]}
+            >
+              <IconCheck className="h-3 w-3" />
+              <span className="alice-hide-xs">{t["shell.ready"]}</span>
+            </span>
+            <ThemeQuickControls className="shrink-0" />
+
             {/* Locale switcher */}
-            <div className="flex items-center gap-0.5 rounded-lg border border-white/12 bg-black/40 p-0.5 text-[11px]">
+            <div className="alice-theme-control flex items-center gap-0.5 rounded-xl p-0.5 text-[11px]">
               {LOCALES.map((loc) => (
                 <button
                   key={loc}
                   type="button"
-                  onClick={() => switchLocale(loc)}
-                  className={`min-h-[32px] rounded-md px-2 py-1 font-medium uppercase transition ${
+                  aria-pressed={locale === loc}
+                  onClick={() => void switchLocale(loc)}
+                  className="min-h-[30px] rounded-lg px-1.5 py-1 font-medium uppercase transition"
+                  style={
                     locale === loc
-                      ? "bg-white/15 text-white shadow-sm"
-                      : "text-white/45 hover:text-white/85"
-                  }`}
+                      ? {
+                          color: "var(--alice-primary)",
+                          backgroundColor: "color-mix(in srgb, var(--alice-primary) 13%, var(--alice-surface))",
+                        }
+                      : { color: "var(--alice-muted)" }
+                  }
                 >
                   {loc}
                 </button>
@@ -438,7 +470,7 @@ export function UnifiedNav({
                 setMobileMoreOpen((prev) => !prev);
                 setDrawerOpen(false);
               }}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/12 bg-white/[0.04] text-white/80 md:hidden"
+              className="alice-theme-control inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition md:hidden"
             >
               {mobileMoreOpen ? <IconClose className="h-4 w-4" /> : <IconMenu className="h-4 w-4" />}
             </button>
@@ -449,7 +481,7 @@ export function UnifiedNav({
         {mobileMoreOpen ? (
           <div
             data-testid="mobile-more-menu"
-            className="space-y-3 border-t border-white/10 bg-[#0b0d14] px-4 py-4 md:hidden"
+            className="alice-menu-surface space-y-3 border-t px-4 py-4 md:hidden"
           >
             <div className="grid grid-cols-2 gap-2">
               <a
@@ -459,6 +491,24 @@ export function UnifiedNav({
               >
                 {t["nav.plans"]}
               </a>
+              <a
+                href="/help"
+                onClick={() => setMobileMoreOpen(false)}
+                className={`${navLinkClass("/help")} min-h-[44px]`}
+              >
+                {t["nav.help"]}
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setDrawerOpen(true);
+                }}
+                className={`${navLinkClass("/tools")} min-h-[44px] justify-start`}
+              >
+                <IconSparkles className="h-3.5 w-3.5" />
+                {t["nav.allTools"]}
+              </button>
               {me?.user ? (
                 <>
                   <a
@@ -549,7 +599,7 @@ export function UnifiedNav({
             onClick={() => setDrawerOpen(false)}
             className="flex-1 w-full cursor-default"
           />
-          <div className="max-h-[82vh] overflow-y-auto rounded-t-3xl border-t border-white/15 bg-[#0b0d14] px-4 pt-4 pb-6 shadow-2xl pb-safe">
+          <div className="alice-menu-surface max-h-[82vh] overflow-y-auto rounded-t-3xl border-t px-4 pt-4 pb-6 pb-safe">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <IconGrid className="h-4 w-4 text-rose-300" />
@@ -620,54 +670,47 @@ export function UnifiedNav({
         </div>
       ) : null}
 
-      {/* Mobile Thumb-Friendly Bottom Navigation Bar */}
+      {/* Fixed mobile App Shell navigation (< 768px); desktop navigation stays above. */}
       <nav
         data-testid="mobile-bottom-nav"
-        aria-label="Mobile Navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.1] bg-[#07080c]/95 px-2 pt-1 backdrop-blur-xl pb-safe md:hidden"
+        aria-label={t["nav.mobileNavigation"]}
+        className="alice-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t px-2 pt-1 backdrop-blur-xl pb-safe md:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-4 gap-1 pb-1">
           <a
             href="/hub"
             aria-current={isRouteActive(pathname, "/hub") ? "page" : undefined}
-            className={bottomTabClass(isRouteActive(pathname, "/hub"))}
+            className={bottomTabClass()}
           >
             <IconGrid className="h-4 w-4" />
-            <span className="truncate">{t["nav.hub"]}</span>
+            <span className="truncate">{t["nav.home"]}</span>
           </a>
 
           <a
-            href="/studio"
-            aria-current={isRouteActive(pathname, "/studio") ? "page" : undefined}
-            onClick={() => recordRecentTool("studio")}
-            className={bottomTabClass(isRouteActive(pathname, "/studio"))}
+            href="/history"
+            aria-current={isRouteActive(pathname, "/history") ? "page" : undefined}
+            className={bottomTabClass()}
           >
-            <IconFilm className="h-4 w-4" />
-            <span className="truncate">{t["nav.studio"]}</span>
+            <IconHistory className="h-4 w-4" />
+            <span className="truncate">{t["nav.history"]}</span>
           </a>
 
-          <button
-            type="button"
-            data-testid="mobile-tools-drawer-btn"
-            aria-expanded={drawerOpen}
-            onClick={() => {
-              setDrawerOpen((prev) => !prev);
-              setMobileMoreOpen(false);
-            }}
-            className={bottomTabClass(drawerOpen)}
+          <a
+            href="/plans"
+            aria-current={isRouteActive(pathname, "/plans") ? "page" : undefined}
+            className={bottomTabClass()}
           >
-            <IconSparkles className="h-4 w-4" />
-            <span className="truncate">{t["nav.tools"]}</span>
-          </button>
+            <IconWallet className="h-4 w-4" />
+            <span className="truncate">{t["nav.plans"]}</span>
+          </a>
 
           <a
-            href="/library"
-            aria-current={isRouteActive(pathname, "/library") ? "page" : undefined}
-            onClick={() => recordRecentTool("library")}
-            className={bottomTabClass(isRouteActive(pathname, "/library"))}
+            href="/profile"
+            aria-current={isRouteActive(pathname, "/profile") ? "page" : undefined}
+            className={bottomTabClass()}
           >
-            <IconLayers className="h-4 w-4" />
-            <span className="truncate">{t["nav.library"]}</span>
+            <IconUser className="h-4 w-4" />
+            <span className="truncate">{t["nav.profile"]}</span>
           </a>
         </div>
       </nav>

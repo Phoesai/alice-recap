@@ -11,6 +11,7 @@ export * from "./crypto";
 export * from "./manual";
 export * from "./ops";
 export * from "./ai-gateway";
+export * from "./theme";
 export * from "./glossary";
 export {
   DEFAULT_MIN_CUE_DURATION_MS,

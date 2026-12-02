@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import en from "@alice/core/i18n/en.json";
 import my from "@alice/core/i18n/my.json";
+import { HelpCenter } from "../components/HelpCenter";
+import { MobileHomeHub } from "../components/MobileHomeHub";
 import { ToolHubDashboard } from "../components/ToolHubDashboard";
 import { UnifiedNav } from "../components/UnifiedNav";
 import { translate } from "../lib/i18n";
@@ -195,6 +197,31 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(audioOnlyHtml).not.toContain('data-testid="hub-tool-card-studio"');
   });
 
+  it("renders the mobile Home Hub and Help Center cards with the requested routes in EN & MY", () => {
+    const hubHtml = renderToStaticMarkup(React.createElement(MobileHomeHub, { locale: "en" }));
+    expect(hubHtml).toContain('data-testid="mobile-home-hub"');
+    expect(hubHtml).toContain("Featured Tools");
+    expect(hubHtml).toContain("More Creative Tools");
+    expect(hubHtml).toContain('href="/studio?mode=AI"');
+    expect(hubHtml).toContain('href="/studio?mode=SUBTITLE"');
+    expect(hubHtml).toContain('href="/tools/voice"');
+    expect(hubHtml).toContain('href="/tools/analyzer"');
+    expect(hubHtml).toContain('href="/tools/thumbnail"');
+    expect(hubHtml).toContain('href="/tools/story"');
+    expect(hubHtml).toContain('href="/tools/content"');
+    expect((hubHtml.match(/data-testid="hub-feature-/g) ?? []).length).toBe(3);
+    expect((hubHtml.match(/data-testid="hub-creative-/g) ?? []).length).toBe(4);
+
+    const helpHtml = renderToStaticMarkup(React.createElement(HelpCenter, { locale: "my" }));
+    expect(helpHtml).toContain("အကူအညီစင်တာ");
+    for (const number of ["01", "02", "03", "04", "05", "06", "07", "08"]) {
+      expect(helpHtml).toContain(`data-testid="help-tutorial-${number}"`);
+    }
+    for (const channel of ["facebook", "youtube", "tiktok", "telegram"]) {
+      expect(helpHtml).toContain(`data-testid="help-social-${channel}"`);
+    }
+  });
+
   it("renders UnifiedNav via SSR in EN & MY with desktop dropdown, mobile bottom nav, slide-up drawer, and aria-current", () => {
     const desktopOpenHtml = renderToStaticMarkup(
       React.createElement(UnifiedNav, {
@@ -205,8 +232,13 @@ describe("Unified Creator Tool Registry & Hub", () => {
     );
     expect(desktopOpenHtml).toContain('data-testid="unified-nav"');
     expect(desktopOpenHtml).toContain('data-testid="mobile-bottom-nav"');
+    expect(desktopOpenHtml).toContain('data-testid="theme-quick-controls"');
+    expect(desktopOpenHtml).toContain('data-testid="app-status-pill"');
     expect(desktopOpenHtml).toContain('data-testid="desktop-all-tools-menu"');
     expect(desktopOpenHtml).toContain('href="/hub" aria-current="page"');
+    expect(desktopOpenHtml).toContain('href="/history"');
+    expect(desktopOpenHtml).toContain('href="/plans"');
+    expect(desktopOpenHtml).toContain('href="/profile"');
     expect(desktopOpenHtml).toContain("All Tools");
     expect(desktopOpenHtml).toContain("pb-safe");
 
@@ -225,7 +257,8 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(mobileDrawerOpenHtml).toContain('data-testid="mobile-tools-drawer"');
     expect(mobileDrawerOpenHtml).toContain('href="/studio" aria-current="page"');
     expect(mobileDrawerOpenHtml).toContain(escapeHtml(my["nav.allTools"]));
-    expect(mobileDrawerOpenHtml).toContain(escapeHtml(my["nav.tools"]));
+    expect(mobileDrawerOpenHtml).toContain(escapeHtml(my["nav.history"]));
+    expect(mobileDrawerOpenHtml).toContain(escapeHtml(my["nav.profile"]));
     expect(mobileDrawerOpenHtml).toContain(escapeHtml(my["nav.library"]));
     for (const tool of CREATOR_TOOLS) {
       expect(mobileDrawerOpenHtml).toContain(escapeHtml(translate("my", tool.i18nTitleKey)));
@@ -238,6 +271,8 @@ describe("Unified Creator Tool Registry & Hub", () => {
       "utf8",
     );
     expect(layoutSource).toContain("UnifiedNav");
+    expect(layoutSource).toContain("ThemeProvider");
+    expect(layoutSource).toContain("data-brand-theme={initialPreferences.brandTheme}");
     expect(layoutSource).toContain("<UnifiedNav initialLocale={locale} />");
     expect(layoutSource).toContain("pb-24");
     expect(layoutSource).toContain("pb-20");
@@ -246,7 +281,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       path.resolve(process.cwd(), "apps/web/app/hub/page.tsx"),
       "utf8",
     );
-    expect(hubPageSource).toContain("ToolHubDashboard");
+    expect(hubPageSource).toContain("MobileHomeHub");
     expect(hubPageSource).toContain("normaliseLocale");
   });
 });

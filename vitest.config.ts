@@ -19,7 +19,7 @@ export default defineConfig({
         replacement: path.resolve(__dirname, "packages/core/i18n/$1"),
       },
       {
-        find: /^@alice\/core\/(errors|credit|look|i18n|passwords|upload|pipeline|render|payments|crypto|manual|ops|subtitle-split|ai-gateway|glossary)$/,
+        find: /^@alice\/core\/(errors|credit|look|i18n|passwords|upload|pipeline|render|payments|crypto|manual|ops|subtitle-split|ai-gateway|theme|glossary)$/,
         replacement: path.resolve(__dirname, "packages/core/src/$1.ts"),
       },
       { find: /^@alice\/core$/, replacement: path.resolve(__dirname, "packages/core/src/index.ts") },
