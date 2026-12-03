@@ -3815,7 +3815,7 @@ export function StudioWizard({
                   {linkLogsOpen ? (
                     <div
                       ref={linkLogsViewportRef}
-                      className="max-h-56 space-y-1 overflow-y-auto bg-black/75 p-3 font-mono text-[11px] leading-relaxed"
+                      className="min-h-[260px] max-h-[420px] space-y-1.5 overflow-y-auto bg-black/80 p-4 font-mono text-xs leading-6"
                     >
                       {linkLogs.length === 0 ? (
                         <div className="text-brand-muted">{t["studio.linkLogsEmpty"]}</div>
@@ -3884,11 +3884,29 @@ export function StudioWizard({
                     </button>
 
                     <a
+                      href="https://cobalt.tools/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void handleQuickLaunchExternalDownloader()}
+                      className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-surface-raised)] px-3.5 py-2.5 text-left transition hover:border-[var(--alice-primary)]"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold text-brand-foreground">
+                          Open Cobalt (All-in-One)
+                        </span>
+                        <span className="block truncate text-[11px] text-brand-muted">
+                          YouTube / TikTok / IG / X / Bilibili
+                        </span>
+                      </span>
+                      <IconExternalLink className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
+                    </a>
+
+                    <a
                       href="https://snaptik.app/"
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => void handleQuickLaunchExternalDownloader()}
-                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-left transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15"
+                      className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-surface-raised)] px-3.5 py-2.5 text-left transition hover:border-[var(--alice-primary)]"
                     >
                       <span className="min-w-0">
                         <span className="block truncate font-semibold text-brand-foreground">
@@ -3898,7 +3916,25 @@ export function StudioWizard({
                           {t["studio.extDownloaderSnapTikHint"]}
                         </span>
                       </span>
-                      <IconExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
+                      <IconExternalLink className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
+                    </a>
+
+                    <a
+                      href="https://snapsave.app/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void handleQuickLaunchExternalDownloader()}
+                      className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-surface-raised)] px-3.5 py-2.5 text-left transition hover:border-[var(--alice-primary)]"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold text-brand-foreground">
+                          Open SnapSave (FB / IG)
+                        </span>
+                        <span className="block truncate text-[11px] text-brand-muted">
+                          Facebook & Instagram HD MP4
+                        </span>
+                      </span>
+                      <IconExternalLink className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
                     </a>
                   </div>
 
