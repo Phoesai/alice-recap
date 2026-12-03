@@ -5,38 +5,39 @@ html[data-brand-theme="terracotta-amber"] {
   --alice-primary: #E74C3C;
   --alice-accent: #3498DB;
   --alice-bg: #ECF0F1;
-  --alice-surface: color-mix(in srgb, #ECF0F1 55%, #FFFFFF);
-  --alice-surface-raised: color-mix(in srgb, #ECF0F1 88%, #2C3E50);
-  --alice-card: color-mix(in srgb, #ECF0F1 40%, #FFFFFF);
+  --alice-surface: #FFFFFF;
+  --alice-surface-raised: color-mix(in srgb, #3498DB 8%, #FFFFFF);
+  --alice-card: #FFFFFF;
+  --alice-input-bg: #FFFFFF;
   --alice-fg: #2C3E50;
-  --alice-muted: color-mix(in srgb, #2C3E50 76%, #ECF0F1);
-  --alice-link: color-mix(in srgb, #3498DB 72%, #2C3E50);
+  --alice-muted: color-mix(in srgb, #2C3E50 78%, #ECF0F1);
+  --alice-link: #1D6FA5;
   --alice-border: color-mix(in srgb, #2C3E50 22%, transparent);
   --alice-shadow: color-mix(in srgb, #2C3E50 14%, transparent);
-  --alice-primary-contrast: #ECF0F1;
-  --alice-accent-contrast: #ECF0F1;
+  --alice-primary-contrast: #FFFFFF;
+  --alice-accent-contrast: #FFFFFF;
   --alice-light-surface: #2C3E50;
-  --alice-light-surface-fg: #ECF0F1;
+  --alice-light-surface-fg: #FFFFFF;
   --alice-light-surface-accent: #3498DB;
 }
 
 html[data-brand-theme="urban-chic"] .alice-surface-primary,
 html[data-brand-theme="terracotta-amber"] .alice-surface-primary {
   background-color: #E74C3C !important;
-  color: #ECF0F1 !important;
-  border-color: #2C3E50 !important;
+  color: #FFFFFF !important;
+  border-color: #C0392B !important;
 }
 
 html[data-brand-theme="urban-chic"] .alice-surface-accent,
 html[data-brand-theme="terracotta-amber"] .alice-surface-accent {
   background-color: #3498DB !important;
-  color: #ECF0F1 !important;
-  border-color: #2C3E50 !important;
+  color: #FFFFFF !important;
+  border-color: #2980B9 !important;
 }
 
 html[data-brand-theme="urban-chic"] .alice-surface-light,
 html[data-brand-theme="terracotta-amber"] .alice-surface-light {
   background-color: #2C3E50 !important;
-  color: #ECF0F1 !important;
+  color: #FFFFFF !important;
   border-color: #3498DB !important;
 }

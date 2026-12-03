@@ -101,7 +101,7 @@ body {
   background: var(--alice-accent) !important;
 }
 
-/* Contrast Protection across all pages */
+/* Base text & surface normalization */
 .alice-app-header [class~="text-white"],
 .alice-menu-surface [class~="text-white"],
 .alice-app-main [class~="text-white"],
@@ -129,6 +129,12 @@ body {
   background-image: none !important;
 }
 
+/* Prevent bg-black/* containers from forcing white text onto light child inputs/badges */
+.alice-app-main [class*="bg-black"] {
+  background-color: var(--alice-surface-raised) !important;
+  color: var(--alice-fg) !important;
+}
+
 .alice-app-main [class*="border-white/"],
 .alice-app-main [class*="border-zinc-"],
 .alice-app-main [class*="border-slate-"],
@@ -137,6 +143,31 @@ body {
   border-color: var(--alice-border) !important;
 }
 
+/* Explicit high-contrast form controls & native <select>/<option> menus in ALL themes */
+.alice-app-main select,
+.alice-app-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+.alice-app-main textarea,
+.studio-input {
+  background-color: var(--alice-input-bg, var(--alice-bg)) !important;
+  color: var(--alice-fg) !important;
+  border: 1.5px solid var(--alice-border) !important;
+}
+
+.alice-app-main select option,
+.alice-app-main select optgroup {
+  background-color: var(--alice-card) !important;
+  color: var(--alice-fg) !important;
+}
+
+.alice-app-main select:focus,
+.alice-app-main input:focus,
+.alice-app-main textarea:focus,
+.studio-input:focus {
+  border-color: var(--alice-primary) !important;
+  outline: none;
+}
+
+/* Primary Buttons & Hero Cards */
 .alice-app-header .studio-btn-primary,
 .alice-app-header .studio-btn-primary *,
 .alice-app-main .studio-btn-primary,
@@ -156,13 +187,8 @@ body {
 }
 
 .alice-app-main .alice-surface-light,
-.alice-app-main .alice-surface-light *,
-.alice-app-main [class*="bg-black"],
-.alice-app-main [class*="bg-black"] * {
+.alice-app-main .alice-surface-light * {
   color: var(--alice-light-surface-fg) !important;
-}
-.alice-app-main [class*="bg-black"] {
-  background-color: var(--alice-light-surface) !important;
 }
 
 .hub-page-card,
@@ -185,6 +211,7 @@ body {
   background: var(--alice-surface-raised);
 }
 
+/* Active mode cards & tabs: keep nested pills/badges readable */
 .alice-app-main [aria-pressed="true"],
 .alice-app-main [aria-selected="true"],
 .alice-app-main [data-state="active"] {
@@ -192,10 +219,18 @@ body {
   color: var(--alice-primary-contrast) !important;
   border-color: var(--alice-border) !important;
 }
-.alice-app-main [aria-pressed="true"] *,
-.alice-app-main [aria-selected="true"] *,
-.alice-app-main [data-state="active"] * {
+
+.alice-app-main [aria-pressed="true"] *:not(select):not(option):not(input):not(span[class*="rounded-full"]),
+.alice-app-main [aria-selected="true"] *:not(select):not(option):not(input):not(span[class*="rounded-full"]),
+.alice-app-main [data-state="active"] *:not(select):not(option):not(input):not(span[class*="rounded-full"]) {
   color: var(--alice-primary-contrast) !important;
+}
+
+.alice-app-main [aria-pressed="true"] span[class*="rounded-full"],
+.alice-app-main [aria-selected="true"] span[class*="rounded-full"],
+.alice-app-main [data-state="active"] span[class*="rounded-full"] {
+  background-color: var(--alice-card) !important;
+  color: var(--alice-fg) !important;
 }
 
 .hub-hero-gradient {
@@ -213,21 +248,6 @@ body {
 .hub-card-muted,
 .help-card-muted {
   color: var(--alice-muted);
-}
-
-.studio-input {
-  width: 100%;
-  border-radius: 0.625rem;
-  border: 1.5px solid var(--alice-border);
-  background-color: var(--alice-bg);
-  padding: 0.55rem 0.8rem;
-  font-size: 0.875rem;
-  color: var(--alice-fg);
-  outline: none;
-}
-
-.studio-input:focus {
-  border-color: var(--alice-primary);
 }
 
 .studio-btn-primary {
@@ -261,18 +281,9 @@ body {
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
 
-/* ============================================================================
-   TACTILE MOTION & MICRO-INTERACTIONS (Impeccable / UI-UX Pro Max Guidelines)
-   ============================================================================ */
 @keyframes aliceFadeSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .alice-menu-surface {
@@ -316,9 +327,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }

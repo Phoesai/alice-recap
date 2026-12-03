@@ -4,35 +4,36 @@ html[data-brand-theme="coral-cream"] {
   --alice-primary: #E25A53;
   --alice-accent: #FDB35D;
   --alice-bg: #FBF5E8;
-  --alice-surface: color-mix(in srgb, #FBF5E8 55%, #FFFFFF);
-  --alice-surface-raised: color-mix(in srgb, #FBF5E8 72%, #A4D9D6);
-  --alice-card: color-mix(in srgb, #FBF5E8 45%, #FFFFFF);
-  --alice-fg: color-mix(in srgb, #E25A53 28%, #1E1B1A);
-  --alice-muted: color-mix(in srgb, #E25A53 42%, #3D3634);
-  --alice-link: color-mix(in srgb, #E25A53 84%, #1E1B1A);
-  --alice-border: color-mix(in srgb, #E25A53 24%, #A4D9D6);
+  --alice-surface: #FFFFFF;
+  --alice-surface-raised: color-mix(in srgb, #A4D9D6 24%, #FFFFFF);
+  --alice-card: color-mix(in srgb, #FBF5E8 35%, #FFFFFF);
+  --alice-input-bg: #FFFFFF;
+  --alice-fg: #231F1E;
+  --alice-muted: #574B47;
+  --alice-link: #B83B35;
+  --alice-border: color-mix(in srgb, #231F1E 18%, #A4D9D6);
   --alice-shadow: color-mix(in srgb, #E25A53 14%, transparent);
-  --alice-primary-contrast: #FBF5E8;
-  --alice-accent-contrast: #1E1B1A;
+  --alice-primary-contrast: #FFFFFF;
+  --alice-accent-contrast: #231F1E;
   --alice-light-surface: #A4D9D6;
-  --alice-light-surface-fg: #172B2A;
-  --alice-light-surface-accent: #E25A53;
+  --alice-light-surface-fg: #162B2A;
+  --alice-light-surface-accent: #B83B35;
 }
 
 html[data-brand-theme="coral-cream"] .alice-surface-primary {
   background-color: #E25A53 !important;
-  color: #FBF5E8 !important;
-  border-color: color-mix(in srgb, #1E1B1A 25%, #E25A53) !important;
+  color: #FFFFFF !important;
+  border-color: #C4453E !important;
 }
 
 html[data-brand-theme="coral-cream"] .alice-surface-accent {
   background-color: #FDB35D !important;
-  color: #1E1B1A !important;
-  border-color: color-mix(in srgb, #1E1B1A 25%, #FDB35D) !important;
+  color: #231F1E !important;
+  border-color: #E0963E !important;
 }
 
 html[data-brand-theme="coral-cream"] .alice-surface-light {
   background-color: #A4D9D6 !important;
-  color: #172B2A !important;
-  border-color: #E25A53 !important;
+  color: #162B2A !important;
+  border-color: #7BB8B4 !important;
 }
