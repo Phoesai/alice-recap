@@ -223,11 +223,38 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
   };
 }
 
+const jobWriteQueues = new Map<string, Promise<void>>();
+
 async function writeJobRecord(rec: LocalSoloJobRecord): Promise<void> {
   const rel = localJobRelPath(rec.userId, rec.id);
-  await storage.writeFile(rel, JSON.stringify(rec, null, 2), {
-    contentType: "application/json; charset=utf-8",
-  });
+  const payload = JSON.stringify(rec, null, 2);
+  const prev = jobWriteQueues.get(rel) ?? Promise.resolve();
+
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const storageRoot = process.env.STORAGE_ROOT?.trim();
+      if (storageRoot && (!process.env.STORAGE_DRIVER || process.env.STORAGE_DRIVER === "local")) {
+        const fullPath = path.join(storageRoot, ...rel.split("/"));
+        await fs.mkdir(path.dirname(fullPath), { recursive: true });
+        const tmpPath = `${fullPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+        await fs.writeFile(tmpPath, payload, "utf8");
+        await fs.rename(tmpPath, fullPath);
+        return;
+      }
+      await storage.writeFile(rel, payload, {
+        contentType: "application/json; charset=utf-8",
+      });
+    });
+
+  jobWriteQueues.set(rel, next);
+  try {
+    await next;
+  } finally {
+    if (jobWriteQueues.get(rel) === next) {
+      jobWriteQueues.delete(rel);
+    }
+  }
 }
 
 export async function readLocalSoloJob(
@@ -239,13 +266,25 @@ export async function readLocalSoloJob(
     return null;
   }
   const rel = localJobRelPath(userId, jobId);
-  const buf = await storage.readFile(rel).catch(() => null);
-  if (!buf) return null;
-  try {
-    return JSON.parse(buf.toString("utf8")) as LocalSoloJobRecord;
-  } catch {
-    return null;
+  const pendingWrite = jobWriteQueues.get(rel);
+  if (pendingWrite) {
+    await pendingWrite.catch(() => {});
   }
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const buf = await storage.readFile(rel).catch(() => null);
+    if (buf && buf.length > 0) {
+      try {
+        return JSON.parse(buf.toString("utf8")) as LocalSoloJobRecord;
+      } catch {
+        // Retry briefly if an external writer was mid-flush
+      }
+    }
+    if (attempt < 3) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  }
+  return null;
 }
 
 export async function listLocalSoloJobs(
