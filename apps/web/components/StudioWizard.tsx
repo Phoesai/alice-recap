@@ -3884,7 +3884,7 @@ export function StudioWizard({
                     </button>
 
                     <a
-                      href="https://cobalt.tools/"
+                      href="https://en.savefrom.net/"
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => void handleQuickLaunchExternalDownloader()}
@@ -3892,10 +3892,10 @@ export function StudioWizard({
                     >
                       <span className="min-w-0">
                         <span className="block truncate font-semibold text-brand-foreground">
-                          Open Cobalt (All-in-One)
+                          Open SaveFrom (YouTube / IG / FB)
                         </span>
                         <span className="block truncate text-[11px] text-brand-muted">
-                          YouTube / TikTok / IG / X / Bilibili
+                          YouTube / Instagram / Facebook MP4
                         </span>
                       </span>
                       <IconExternalLink className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />

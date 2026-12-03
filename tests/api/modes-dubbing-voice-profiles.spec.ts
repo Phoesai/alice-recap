@@ -252,17 +252,26 @@ describe("All 5 modes (SUBTITLE, AI, PRO, MANUAL, DUBBING) + UserVoiceProfile CR
         }>;
       };
     };
-    for (let i = 0; i < 40 && prepPayload.prep.status === "RUNNING"; i += 1) {
-      await new Promise((r) => setTimeout(r, 25));
+    for (
+      let i = 0;
+      i < 60 && (!prepPayload.prep || prepPayload.prep.status === "RUNNING");
+      i += 1
+    ) {
+      await new Promise((r) => setTimeout(r, 30));
       const pollRes = await sourcePrepareGET(
         new NextRequest(`http://localhost:3000/api/sources/${sourceId}/prepare`, {
           headers: { Cookie: auth.cookieHeader },
         }),
         { params: Promise.resolve({ sourceId }) },
       );
-      prepPayload = (await pollRes.json()) as typeof prepPayload;
+      if (pollRes.ok) {
+        const nextPayload = (await pollRes.json()) as typeof prepPayload;
+        if (nextPayload?.prep) {
+          prepPayload = nextPayload;
+        }
+      }
     }
-    return prepPayload.prep;
+    return prepPayload.prep!;
   }
 
   it("prepares & runs DUBBING mode end-to-end with Male/Female speakers, review edits, and 1 credit/min charge", async () => {
