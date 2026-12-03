@@ -182,7 +182,11 @@ body {
 }
 
 .alice-app-main .alice-surface-accent,
-.alice-app-main .alice-surface-accent * {
+.alice-app-main .alice-surface-accent *,
+.alice-app-main .alice-accent-chip,
+.alice-app-main .alice-accent-chip *,
+.alice-app-main .hub-accent-chip,
+.alice-app-main .hub-accent-chip * {
   color: var(--alice-accent-contrast) !important;
 }
 
