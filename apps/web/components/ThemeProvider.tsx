@@ -5,6 +5,7 @@ import {
   BRAND_THEME_COOKIE,
   DEFAULT_APP_PREFERENCES,
   normalizeAppPreferences,
+  BRAND_THEME_META,
   type AppPreferences,
 } from "@alice/core/theme";
 import { LOCALE_COOKIE } from "@alice/core/i18n";
@@ -64,6 +65,7 @@ export function ThemeProvider({
     if (typeof document !== "undefined") {
       const root = document.documentElement;
       root.dataset.brandTheme = next.brandTheme;
+      root.style.colorScheme = BRAND_THEME_META[next.brandTheme].mode;
       root.lang = next.language;
       writePreferenceCookie(BRAND_THEME_COOKIE, next.brandTheme);
       writePreferenceCookie(LOCALE_COOKIE, next.language);

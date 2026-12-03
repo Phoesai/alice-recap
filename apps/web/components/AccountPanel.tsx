@@ -6,6 +6,7 @@ import { LOCALE_COOKIE, type Locale } from "@alice/core/i18n";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { IconCheck, IconShield, IconWallet } from "./Icons";
+import { BRAND_THEMES, BRAND_THEME_META } from "@alice/core/theme";
 import { useThemePreferences } from "./ThemeProvider";
 
 type MeData = {
@@ -239,9 +240,6 @@ function ProfilePreferences({ locale, authenticated }: { locale: Locale; authent
     window.dispatchEvent(new Event("alice-auth-change"));
     router.push("/login");
   }
-
-  const isDark = preferences.brandTheme === "cobalt-gold";
-
   return (
     <section className="studio-card space-y-3 p-4" aria-label={t["profile.appearanceLabel"]}>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -259,22 +257,30 @@ function ProfilePreferences({ locale, authenticated }: { locale: Locale; authent
         <div className="space-y-1.5 text-xs">
           <span className="font-medium text-[var(--alice-fg)]">{t["profile.appearanceLabel"]}</span>
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              aria-pressed={isDark}
-              onClick={() => void updatePreferences({ brandTheme: "cobalt-gold" })}
-              className={`${isDark ? "studio-btn-primary" : "studio-btn-secondary"} whitespace-nowrap leading-relaxed`}
-            >
-              {t["profile.darkMode"]}
-            </button>
-            <button
-              type="button"
-              aria-pressed={!isDark}
-              onClick={() => void updatePreferences({ brandTheme: "terracotta-amber" })}
-              className={`${!isDark ? "studio-btn-primary" : "studio-btn-secondary"} whitespace-nowrap leading-relaxed`}
-            >
-              {t["profile.lightMode"]}
-            </button>
+            {BRAND_THEMES.map((id) => {
+              const meta = BRAND_THEME_META[id];
+              const active = preferences.brandTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => void updatePreferences({ brandTheme: id })}
+                  className={`${active ? "studio-btn-primary" : "studio-btn-secondary"} flex items-center justify-between gap-2 px-2.5 py-2 text-left text-xs whitespace-nowrap leading-relaxed`}
+                >
+                  <span className="truncate">{meta.name}</span>
+                  <span className="flex shrink-0 -space-x-1" aria-hidden="true">
+                    {meta.swatches.map((hex, i) => (
+                      <span
+                        key={`${id}-prof-${i}`}
+                        className="h-2.5 w-2.5 rounded-full border border-black/30"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

@@ -1,0 +1,46 @@
+/* Theme 1: Midnight Crimson (Dark) — #030B18, #313E60, #FE0032, #F5EAE4 */
+:root,
+html[data-brand-theme="midnight-crimson"],
+html[data-brand-theme="cobalt-gold"] {
+  color-scheme: dark;
+  --alice-primary: #FE0032;
+  --alice-accent: #F5EAE4;
+  --alice-bg: #030B18;
+  --alice-surface: color-mix(in srgb, #030B18 82%, #313E60);
+  --alice-surface-raised: #313E60;
+  --alice-card: color-mix(in srgb, #030B18 76%, #313E60);
+  --alice-fg: #F5EAE4;
+  --alice-muted: color-mix(in srgb, #F5EAE4 76%, #313E60);
+  --alice-link: color-mix(in srgb, #FE0032 62%, #F5EAE4);
+  --alice-border: color-mix(in srgb, #F5EAE4 20%, #313E60);
+  --alice-shadow: #030B18;
+  --alice-primary-contrast: #F5EAE4;
+  --alice-accent-contrast: #030B18;
+  --alice-light-surface: #313E60;
+  --alice-light-surface-fg: #F5EAE4;
+  --alice-light-surface-accent: #FE0032;
+}
+
+html[data-brand-theme="midnight-crimson"] .alice-surface-primary,
+html[data-brand-theme="cobalt-gold"] .alice-surface-primary,
+:root:not([data-brand-theme]) .alice-surface-primary {
+  background-color: #FE0032 !important;
+  color: #F5EAE4 !important;
+  border-color: #F5EAE4 !important;
+}
+
+html[data-brand-theme="midnight-crimson"] .alice-surface-accent,
+html[data-brand-theme="cobalt-gold"] .alice-surface-accent,
+:root:not([data-brand-theme]) .alice-surface-accent {
+  background-color: #F5EAE4 !important;
+  color: #030B18 !important;
+  border-color: #313E60 !important;
+}
+
+html[data-brand-theme="midnight-crimson"] .alice-surface-light,
+html[data-brand-theme="cobalt-gold"] .alice-surface-light,
+:root:not([data-brand-theme]) .alice-surface-light {
+  background-color: #313E60 !important;
+  color: #F5EAE4 !important;
+  border-color: color-mix(in srgb, #F5EAE4 32%, #313E60) !important;
+}

@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 const preferencesPatchSchema = z
   .object({
-    brandTheme: z.enum(["cobalt-gold", "terracotta-amber"]).optional(),
+    brandTheme: z.enum(["midnight-crimson", "obsidian-gold", "urban-chic", "coral-cream"]).optional(),
     language: z.enum(["my", "en"]).optional(),
     aiProvider: z.enum(["auto", "gemini", "groq", "openrouter"]).optional(),
   })

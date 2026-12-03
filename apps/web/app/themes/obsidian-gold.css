@@ -1,0 +1,38 @@
+/* Theme 2: Obsidian Gold (Dark) — #131313, #191919, #2A2C2B, #FEDA87 */
+html[data-brand-theme="obsidian-gold"] {
+  color-scheme: dark;
+  --alice-primary: #FEDA87;
+  --alice-accent: #FEDA87;
+  --alice-bg: #131313;
+  --alice-surface: #191919;
+  --alice-surface-raised: #2A2C2B;
+  --alice-card: #191919;
+  --alice-fg: color-mix(in srgb, #FEDA87 38%, #FFFFFF);
+  --alice-muted: color-mix(in srgb, #FEDA87 65%, #2A2C2B);
+  --alice-link: #FEDA87;
+  --alice-border: color-mix(in srgb, #FEDA87 24%, #2A2C2B);
+  --alice-shadow: #131313;
+  --alice-primary-contrast: #131313;
+  --alice-accent-contrast: #131313;
+  --alice-light-surface: #2A2C2B;
+  --alice-light-surface-fg: #FEDA87;
+  --alice-light-surface-accent: #FEDA87;
+}
+
+html[data-brand-theme="obsidian-gold"] .alice-surface-primary {
+  background-color: #FEDA87 !important;
+  color: #131313 !important;
+  border-color: #131313 !important;
+}
+
+html[data-brand-theme="obsidian-gold"] .alice-surface-accent {
+  background-color: #FEDA87 !important;
+  color: #131313 !important;
+  border-color: #2A2C2B !important;
+}
+
+html[data-brand-theme="obsidian-gold"] .alice-surface-light {
+  background-color: #2A2C2B !important;
+  color: #FEDA87 !important;
+  border-color: color-mix(in srgb, #FEDA87 35%, #2A2C2B) !important;
+}

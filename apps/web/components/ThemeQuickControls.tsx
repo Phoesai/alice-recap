@@ -1,61 +1,139 @@
 "use client";
 
-import { BRAND_THEME_PALETTES, BRAND_THEMES, type BrandTheme } from "@alice/core/theme";
+import { useEffect, useRef, useState } from "react";
+import { BRAND_THEMES, BRAND_THEME_META, type BrandTheme } from "@alice/core/theme";
+import { Check, ChevronDown, Moon, Palette, Sun } from "lucide-react";
 import { useThemePreferences } from "./ThemeProvider";
-import { translate } from "@/lib/i18n";
-
-function themeName(locale: "my" | "en", theme: BrandTheme): string {
-  return translate(locale, theme === "cobalt-gold" ? "theme.brand.cobalt" : "theme.brand.terracotta");
-}
 
 export function ThemeQuickControls({ className = "" }: { className?: string }) {
   const { preferences, updatePreferences } = useThemePreferences();
-  const groupLabel = translate(preferences.language, "theme.brand");
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const activeId = preferences.brandTheme;
+  const activeMeta = BRAND_THEME_META[activeId];
+  const isMy = preferences.language === "my";
+
+  function handleSelect(nextTheme: BrandTheme) {
+    setOpen(false);
+    void updatePreferences({ brandTheme: nextTheme });
+  }
 
   return (
-    <div
-      role="group"
-      data-testid="theme-quick-controls"
-      aria-label={groupLabel}
-      className={`alice-theme-control inline-flex items-center gap-0.5 rounded-xl p-0.5 ${className}`}
-    >
-      {BRAND_THEMES.map((theme) => {
-        const label = themeName(preferences.language, theme);
-        const shortLabel = theme === "cobalt-gold" ? "Cobalt" : "Terracotta";
-        const compactLabel = theme === "cobalt-gold" ? "C" : "T";
-        const palette = BRAND_THEME_PALETTES[theme];
-        const active = preferences.brandTheme === theme;
-
-        return (
-          <button
-            key={theme}
-            type="button"
-            data-testid={`theme-option-${theme}`}
-            aria-label={label}
-            aria-pressed={active}
-            title={label}
-            onClick={() => void updatePreferences({ brandTheme: theme })}
-            className="alice-theme-choice inline-flex min-h-[32px] items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-semibold transition sm:px-2"
-          >
+    <div ref={containerRef} className={`relative inline-block ${className}`}>
+      <button
+        type="button"
+        data-testid="theme-quick-controls"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-label={isMy ? "Color Theme ရွေးချယ်ရန်" : "Choose color theme"}
+        onClick={() => setOpen((prev) => !prev)}
+        className="alice-theme-control inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
+      >
+        <span className="flex items-center -space-x-1" aria-hidden="true">
+          {activeMeta.swatches.map((hex, i) => (
             <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--alice-border)]"
-              style={{
-                background: `linear-gradient(135deg, ${palette.primary} 0 50%, ${palette.accent} 50% 100%)`,
-              }}
-              aria-hidden="true"
+              key={`${activeId}-dot-${i}`}
+              className="h-2.5 w-2.5 rounded-full border border-black/30"
+              style={{ backgroundColor: hex }}
             />
-            <span className="alice-theme-choice-compact" aria-hidden="true">
-              {compactLabel}
+          ))}
+        </span>
+        <span className="hidden whitespace-nowrap sm:inline">{activeMeta.name}</span>
+        <span className="whitespace-nowrap sm:hidden">{activeMeta.shortName}</span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 opacity-75 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {open ? (
+        <div
+          role="listbox"
+          data-testid="theme-popover-menu"
+          aria-label={isMy ? "Color Sets (၄ မျိုး)" : "Color Themes"}
+          className="alice-menu-surface absolute right-0 z-50 mt-2 w-72 origin-top-right rounded-2xl border p-2.5 shadow-2xl"
+        >
+          <div className="mb-2 flex items-center justify-between px-1.5 pt-0.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--alice-muted)]">
+              <Palette className="h-3.5 w-3.5" />
+              {isMy ? "Color Sets (၄ မျိုး)" : "Color Themes (4 Sets)"}
             </span>
-            <span className="alice-theme-choice-short" aria-hidden="true">
-              {shortLabel}
+            <span className="text-[10px] font-semibold text-[var(--alice-muted)]">
+              {activeMeta.mode === "dark" ? "Dark" : "Light"}
             </span>
-            <span className="alice-theme-choice-full" aria-hidden="true">
-              {label}
-            </span>
-          </button>
-        );
-      })}
+          </div>
+
+          <div className="space-y-1.5">
+            {BRAND_THEMES.map((id) => {
+              const meta = BRAND_THEME_META[id];
+              const selected = id === activeId;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  data-testid={`theme-option-${id}`}
+                  onClick={() => handleSelect(id)}
+                  className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 text-left transition ${
+                    selected
+                      ? "alice-surface-primary font-bold"
+                      : "border-transparent hover:border-[var(--alice-border)] hover:bg-[var(--alice-surface-raised)]"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      {meta.mode === "dark" ? (
+                        <Moon className="h-3 w-3 shrink-0 opacity-80" />
+                      ) : (
+                        <Sun className="h-3 w-3 shrink-0 opacity-80" />
+                      )}
+                      <span className="truncate text-xs font-bold">{meta.name}</span>
+                    </div>
+                    <p className="mt-0.5 truncate text-[10px] opacity-80">
+                      {isMy ? meta.vibeMy : meta.vibeEn}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex overflow-hidden rounded-md border border-black/25">
+                      {meta.swatches.map((hex, idx) => (
+                        <span
+                          key={`${id}-swatch-${idx}`}
+                          className="h-4 w-3"
+                          style={{ backgroundColor: hex }}
+                          title={hex}
+                        />
+                      ))}
+                    </div>
+                    <span className="inline-flex h-4 w-4 items-center justify-center">
+                      {selected ? <Check className="h-3.5 w-3.5" /> : null}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
