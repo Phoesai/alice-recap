@@ -125,7 +125,7 @@ body {
 .alice-app-main [class*="bg-slate-"],
 .alice-app-main [class*="bg-gray-"],
 .alice-app-main [class*="bg-neutral-"] {
-  background-color: var(--alice-card) !important;
+  background-color: var(--alice-surface-raised) !important;
   background-image: none !important;
 }
 
@@ -274,12 +274,19 @@ body {
   justify-content: center;
   gap: 0.45rem;
   border-radius: 0.625rem;
-  border: 1.5px solid var(--alice-border);
-  background: var(--alice-card);
+  border: 1.5px solid color-mix(in srgb, var(--alice-fg) 34%, transparent);
+  background: var(--alice-surface-raised);
   padding: 0.5rem 0.9rem;
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--alice-fg);
+}
+
+.alice-app-main [class*="bg-black"] span[class*="rounded-full"],
+.alice-app-main [class*="bg-black"] span[class*="rounded-md"] {
+  background-color: var(--alice-light-surface) !important;
+  color: var(--alice-light-surface-fg) !important;
+  border-color: var(--alice-border) !important;
 }
 
 .tabular-nums { font-variant-numeric: tabular-nums; }
