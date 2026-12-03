@@ -1380,6 +1380,12 @@ export async function startLinkSourceDownload(opts: {
 
   const controller = new AbortController();
   let cancelledByUser = false;
+  let timedOut = false;
+  const maxExtractMs = opts.aiMock ? 15_000 : 45_000;
+  const extractTimeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, maxExtractMs);
   activeLinkControllers.set(sourceId, {
     userId: opts.userId,
     controller,
@@ -1651,6 +1657,32 @@ export async function startLinkSourceDownload(opts: {
       await fs.rm(`${dlOutAbs}.part`, { force: true }).catch(() => {});
       if (work) {
         await storage.remove(mediaRel).catch(() => {});
+      }
+
+      if (timedOut && !cancelledByUser) {
+        const timeoutMsg =
+          "Server extraction timed out after 45s (cloud server IP may be blocked by YouTube/platform). Copy the yt-dlp command below to download on your PC, or use Upload file.";
+        pushLogEntry({
+          ts: new Date().toISOString(),
+          level: "error",
+          step: "timeout",
+          detail: timeoutMsg,
+        });
+        await withSourceWriteLock(sourceId, async () => {
+          const failed: LinkSourceRecord = {
+            ...initial,
+            url: currentUrl,
+            platform: currentPlatform,
+            status: "FAILED",
+            errorCode: "LINK_TIMEOUT",
+            errorReason: "TIMEOUT",
+            errorMessage: timeoutMsg,
+            logs: [...liveLogs],
+            updatedAt: new Date().toISOString(),
+          };
+          await writeMeta(metaRel, failed).catch(() => {});
+        });
+        return;
       }
 
       const isCancelled =

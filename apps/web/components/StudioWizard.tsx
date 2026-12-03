@@ -1927,6 +1927,7 @@ export function StudioWizard({
     });
     setCancellingLink(false);
     if (!res.ok) {
+      setPreparedSource((prev) => (prev ? { ...prev, status: "CANCELLED" } : null));
       setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
       return;
     }
@@ -1935,6 +1936,8 @@ export function StudioWizard({
       if (Array.isArray(res.data.source.logs)) {
         setLinkLogs(res.data.source.logs);
       }
+    } else {
+      setPreparedSource((prev) => (prev ? { ...prev, status: "CANCELLED" } : null));
     }
     setInfoText(t["studio.linkCancelledStatus"]);
   }
@@ -3540,12 +3543,31 @@ export function StudioWizard({
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <label className="block flex-1 space-y-1.5 text-sm">
-                    <span className="text-xs font-medium text-brand-muted">
-                      {t["studio.linkUrlLabel"]}
-                    </span>
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+                  <div className="min-w-0 flex-1 space-y-1.5 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="studio-link-url-input" className="text-xs font-medium text-brand-muted">
+                        {t["studio.linkUrlLabel"]}
+                      </label>
+                      {linkUrl.trim() && preparedSource?.status !== "DOWNLOADING" ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkUrl("");
+                            setLinkInspect(null);
+                            setErrorText(null);
+                            if (preparedSource && preparedSource.status !== "READY") {
+                              setPreparedSource(null);
+                            }
+                          }}
+                          className="cursor-pointer text-[11px] font-medium text-[var(--alice-link)] hover:underline"
+                        >
+                          Clear
+                        </button>
+                      ) : null}
+                    </div>
                     <input
+                      id="studio-link-url-input"
                       type="url"
                       value={linkUrl}
                       disabled={preparedSource?.status === "DOWNLOADING"}
@@ -3561,9 +3583,9 @@ export function StudioWizard({
                         setErrorText(null);
                       }}
                       placeholder={t["studio.linkUrlPlaceholder"]}
-                      className="studio-input"
+                      className="studio-input w-full"
                     />
-                  </label>
+                  </div>
 
                   {preparedSource?.status === "READY" ? (
                     <button
@@ -3844,17 +3866,21 @@ export function StudioWizard({
                       type="button"
                       data-testid="copy-ytdlp-cmd-btn"
                       onClick={() => void handleCopyYtDlpCommand()}
-                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-2 text-left transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15"
+                      className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-left transition hover:bg-[var(--alice-primary)]/25 active:scale-[0.99]"
                     >
                       <span className="min-w-0">
                         <span className="block truncate font-semibold text-brand-foreground">
-                          {t["studio.extDownloaderYtDlp"]}
+                          {ytDlpCopied ? "Copied ✓ — Paste in Terminal" : t["studio.extDownloaderYtDlp"]}
                         </span>
                         <span className="block truncate text-[11px] text-[var(--alice-link)]">
                           {t["studio.extDownloaderYtDlpHint"]}
                         </span>
                       </span>
-                      <IconDownload className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
+                      {ytDlpCopied ? (
+                        <IconCheck className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
+                      ) : (
+                        <IconDownload className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
+                      )}
                     </button>
 
                     <a
