@@ -108,29 +108,29 @@ export function ByokLocalDrawer({
   }
 
   return (
-    <section className="studio-subcard border-emerald-500/35 bg-emerald-500/[0.04] p-4">
+    <section className="studio-subcard border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.04] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)]">
             <IconKey className="h-4 w-4" />
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-xs font-semibold text-emerald-100">
+              <h3 className="text-xs font-semibold text-[var(--alice-link)]">
                 {t["manual.byokSetupTitle"]}
               </h3>
               <span
                 className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
                   configured
-                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                    : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                    : "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
                 }`}
               >
                 {configured ? t["manual.byokStatusReady"] : t["manual.byokStatusMissing"]}
               </span>
             </div>
-            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-white/55">
-              <IconShield className="h-3 w-3 shrink-0 text-emerald-300" />
+            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-brand-muted">
+              <IconShield className="h-3 w-3 shrink-0 text-[var(--alice-link)]" />
               <span>{t["manual.byokLocalOnlyHint"]}</span>
             </p>
           </div>
@@ -140,14 +140,14 @@ export function ByokLocalDrawer({
           type="button"
           aria-expanded={isOpen}
           onClick={toggleOpen}
-          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-100 hover:bg-emerald-500/25"
+          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
         >
           {isOpen ? t["common.close"] : t["manual.byokConfigureBtn"]}
         </button>
       </div>
 
       {!isOpen && configured ? (
-        <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] text-white/70">
+        <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] text-brand-muted">
           {savedKeys.geminiApiKey ? (
             <span className="rounded bg-black/40 px-2 py-0.5 font-mono">
               Gemini: {maskApiKeyPreview(savedKeys.geminiApiKey)}
@@ -179,7 +179,7 @@ export function ByokLocalDrawer({
       {isOpen ? (
         <form onSubmit={handleSave} className="mt-4 space-y-3 border-t border-white/10 pt-3.5">
           {savedBanner ? (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs text-emerald-200">
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs text-[var(--alice-link)]">
               <IconCheck className="h-3.5 w-3.5" />
               <span>{savedBanner}</span>
             </div>
@@ -187,7 +187,7 @@ export function ByokLocalDrawer({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-white/75">{t["manual.byokGeminiLabel"]}</span>
+              <span className="font-medium text-brand-muted">{t["manual.byokGeminiLabel"]}</span>
               <input
                 type="password"
                 autoComplete="off"
@@ -200,7 +200,7 @@ export function ByokLocalDrawer({
 
             <div className="grid grid-cols-[120px_1fr] gap-2">
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-white/75">{t["manual.byokSttProviderLabel"]}</span>
+                <span className="font-medium text-brand-muted">{t["manual.byokSttProviderLabel"]}</span>
                 <select
                   value={sttProvider}
                   onChange={(e) => setSttProvider(e.target.value as LocalSttProvider)}
@@ -212,7 +212,7 @@ export function ByokLocalDrawer({
                 </select>
               </label>
               <label className="block space-y-1 text-xs">
-                <span className="font-medium text-white/75">{t["manual.byokSttKeyLabel"]}</span>
+                <span className="font-medium text-brand-muted">{t["manual.byokSttKeyLabel"]}</span>
                 <input
                   type="password"
                   autoComplete="off"
@@ -232,16 +232,16 @@ export function ByokLocalDrawer({
               data-testid="byok-failover-toggle"
               aria-expanded={failoverFieldsOpen}
               onClick={() => setFailoverFieldsOpen((v) => !v)}
-              className="flex w-full items-center justify-between text-left text-[11px] font-medium text-emerald-200/90 hover:text-emerald-100"
+              className="flex w-full items-center justify-between text-left text-[11px] font-medium text-[var(--alice-link)] hover:text-[var(--alice-link)]"
             >
               <span>{t["byok.failoverProvidersToggle"]}</span>
-              <span className="text-white/45">{failoverFieldsOpen ? "▲" : "▼"}</span>
+              <span className="text-brand-muted">{failoverFieldsOpen ? "▲" : "▼"}</span>
             </button>
 
             {failoverFieldsOpen ? (
               <div className="mt-3 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
                 <label className="block space-y-1 text-xs">
-                  <span className="font-medium text-white/75">{t["byok.openrouterLabel"]}</span>
+                  <span className="font-medium text-brand-muted">{t["byok.openrouterLabel"]}</span>
                   <input
                     type="password"
                     autoComplete="off"
@@ -253,7 +253,7 @@ export function ByokLocalDrawer({
                 </label>
 
                 <label className="block space-y-1 text-xs">
-                  <span className="font-medium text-white/75">{t["byok.groqLabel"]}</span>
+                  <span className="font-medium text-brand-muted">{t["byok.groqLabel"]}</span>
                   <input
                     type="password"
                     autoComplete="off"
@@ -265,7 +265,7 @@ export function ByokLocalDrawer({
                 </label>
 
                 <label className="block space-y-1 text-xs">
-                  <span className="font-medium text-white/75">{t["byok.openaiCompatLabel"]}</span>
+                  <span className="font-medium text-brand-muted">{t["byok.openaiCompatLabel"]}</span>
                   <input
                     type="password"
                     autoComplete="off"
@@ -277,7 +277,7 @@ export function ByokLocalDrawer({
                 </label>
 
                 <label className="block space-y-1 text-xs">
-                  <span className="font-medium text-white/75">{t["byok.openaiBaseUrlLabel"]}</span>
+                  <span className="font-medium text-brand-muted">{t["byok.openaiBaseUrlLabel"]}</span>
                   <input
                     type="url"
                     autoComplete="off"
@@ -295,7 +295,7 @@ export function ByokLocalDrawer({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="submit"
-                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                className="rounded-lg bg-[var(--alice-primary)]/15 px-3.5 py-1.5 text-xs font-medium text-brand-foreground hover:bg-[var(--alice-primary)]/15"
               >
                 {t["manual.byokSaveLocalBtn"]}
               </button>
@@ -303,25 +303,25 @@ export function ByokLocalDrawer({
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="rounded-lg border border-white/15 bg-black/40 px-3 py-1.5 text-xs text-white/75 hover:border-rose-500/40 hover:text-rose-200"
+                  className="rounded-lg border border-white/15 bg-black/40 px-3 py-1.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-[var(--alice-link)]"
                 >
                   {t["manual.byokClearLocalBtn"]}
                 </button>
               ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-white/65">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-brand-muted">
               <span>{t["manual.byokCreditFallbackBody"]}</span>
               <a
                 href="/plans"
-                className="font-medium text-rose-300 underline hover:text-rose-200"
+                className="font-medium text-[var(--alice-link)] underline hover:text-[var(--alice-link)]"
               >
                 {t["manual.byokTopUpPlansBtn"]}
               </a>
               <span>·</span>
               <a
                 href="/wallet"
-                className="font-medium text-rose-300 underline hover:text-rose-200"
+                className="font-medium text-[var(--alice-link)] underline hover:text-[var(--alice-link)]"
               >
                 {t["manual.byokWalletBtn"]}
               </a>

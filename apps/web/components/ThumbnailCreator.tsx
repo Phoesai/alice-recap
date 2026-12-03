@@ -415,17 +415,17 @@ export function ThumbnailCreator({
       <div className="studio-card flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)]">
               <IconImage className="h-4 w-4" />
             </span>
-            <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">
+            <h1 className="text-lg font-bold tracking-tight text-brand-foreground sm:text-xl">
               {t["thumbnail.title"]}
             </h1>
-            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+            <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--alice-link)]">
               {t["thumbnail.zeroServerBadge"]}
             </span>
           </div>
-          <p className="text-xs leading-relaxed text-white/65 sm:text-sm">
+          <p className="text-xs leading-relaxed text-brand-muted sm:text-sm">
             {t["thumbnail.subtitle"]}
           </p>
         </div>
@@ -463,7 +463,7 @@ export function ThumbnailCreator({
             type="button"
             data-testid="export-jpg-btn"
             onClick={() => handleExport("jpg")}
-            className="studio-btn-secondary !border-amber-400/40 !px-3.5 !py-2 !text-xs !text-amber-100"
+            className="studio-btn-secondary !border-[var(--alice-accent)]/55 !px-3.5 !py-2 !text-xs !text-[var(--alice-link)]"
           >
             <IconDownload className="h-3.5 w-3.5" />
             {t["thumbnail.downloadJpg"]}
@@ -474,9 +474,9 @@ export function ThumbnailCreator({
       {exportNote ? (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs text-emerald-200"
+          className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-xs text-[var(--alice-link)]"
         >
-          <IconCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+          <IconCheck className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
           <span>{exportNote}</span>
         </div>
       ) : null}
@@ -484,7 +484,7 @@ export function ThumbnailCreator({
       {/* Aspect ratio + 1-Click Movie Recap Style Presets */}
       <div className="studio-card grid gap-4 p-4 lg:grid-cols-12">
         <div className="space-y-2 lg:col-span-5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-white/55">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-muted">
             {t["thumbnail.aspectRatio"]}
           </p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -511,12 +511,12 @@ export function ThumbnailCreator({
                   }
                   className={`rounded-xl border px-2.5 py-2 text-left text-xs transition ${
                     active
-                      ? "border-rose-400/70 bg-rose-500/20 text-white shadow-sm"
-                      : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/25 hover:text-white"
+                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground shadow-sm"
+                      : "border-white/10 bg-white/[0.03] text-brand-muted hover:border-white/25 hover:text-brand-foreground"
                   }`}
                 >
                   <div className="font-bold">{r.shortLabel}</div>
-                  <div className="truncate text-[10px] text-white/60">
+                  <div className="truncate text-[10px] text-brand-muted">
                     {t[labelKey].replace(`${r.shortLabel} `, "")}
                   </div>
                 </button>
@@ -526,8 +526,8 @@ export function ThumbnailCreator({
         </div>
 
         <div className="space-y-2 lg:col-span-7">
-          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/55">
-            <IconSparkles className="h-3.5 w-3.5 text-rose-400" />
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-muted">
+            <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-link)]" />
             <span>{t["thumbnail.presetsTitle"]}</span>
           </p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -546,12 +546,12 @@ export function ThumbnailCreator({
                 {
                   id: "tiktok-vertical-hook",
                   label: t["thumbnail.presetTikTokHook"],
-                  dot: "bg-sky-400",
+                  dot: "bg-[var(--alice-primary)]/15",
                 },
                 {
                   id: "neon-glow-drama",
                   label: t["thumbnail.presetNeonDrama"],
-                  dot: "bg-fuchsia-400",
+                  dot: "bg-[var(--alice-primary)]/15",
                 },
               ] as Array<{ id: ThumbnailPresetId; label: string; dot: string }>
             ).map((preset) => {
@@ -564,8 +564,8 @@ export function ThumbnailCreator({
                   onClick={() => setState((prev) => applyThumbnailPreset(prev, preset.id))}
                   className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] font-medium leading-tight transition ${
                     active
-                      ? "border-amber-400/60 bg-amber-500/15 text-white"
-                      : "border-white/10 bg-white/[0.03] text-white/75 hover:border-white/25 hover:text-white"
+                      ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-brand-foreground"
+                      : "border-white/10 bg-white/[0.03] text-brand-muted hover:border-white/25 hover:text-brand-foreground"
                   }`}
                 >
                   <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${preset.dot}`} />
@@ -599,9 +599,9 @@ export function ThumbnailCreator({
               </div>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/60">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-brand-muted">
               <span>{t["thumbnail.dragHint"]}</span>
-              <span className="tabular-nums font-mono text-white/50">
+              <span className="tabular-nums font-mono text-brand-muted">
                 {dims.width}×{dims.height}px
               </span>
             </div>
@@ -623,8 +623,8 @@ export function ThumbnailCreator({
                       }
                       className={`max-w-[160px] truncate rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                         active
-                          ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
-                          : "border-white/10 bg-white/[0.04] text-white/70 hover:text-white"
+                          ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                          : "border-white/10 bg-white/[0.04] text-brand-muted hover:text-brand-foreground"
                       }`}
                     >
                       {index + 1}. {layer.text.replace(/\n/g, " ") || layer.type}
@@ -642,7 +642,7 @@ export function ThumbnailCreator({
                     setState((prev) => addThumbnailLayer(prev, "text"));
                     setActiveTab("text");
                   }}
-                  className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                  className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                 >
                   {t["thumbnail.addText"]}
                 </button>
@@ -650,7 +650,7 @@ export function ThumbnailCreator({
 
               {selectedLayer ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <label className="space-y-1 text-[11px] text-white/75">
+                  <label className="space-y-1 text-[11px] text-brand-muted">
                     <div className="flex justify-between">
                       <span>{t["thumbnail.posX"]}</span>
                       <span className="tabular-nums font-mono">{Math.round(selectedLayer.x)}%</span>
@@ -670,7 +670,7 @@ export function ThumbnailCreator({
                       className="w-full accent-rose-500"
                     />
                   </label>
-                  <label className="space-y-1 text-[11px] text-white/75">
+                  <label className="space-y-1 text-[11px] text-brand-muted">
                     <div className="flex justify-between">
                       <span>{t["thumbnail.posY"]}</span>
                       <span className="tabular-nums font-mono">{Math.round(selectedLayer.y)}%</span>
@@ -690,7 +690,7 @@ export function ThumbnailCreator({
                       className="w-full accent-rose-500"
                     />
                   </label>
-                  <label className="space-y-1 text-[11px] text-white/75">
+                  <label className="space-y-1 text-[11px] text-brand-muted">
                     <div className="flex justify-between">
                       <span>{t["thumbnail.scale"]}</span>
                       <span className="tabular-nums font-mono">
@@ -741,8 +741,8 @@ export function ThumbnailCreator({
                     onClick={() => setActiveTab(tab.id)}
                     className={`rounded-lg px-2 py-2 text-center text-[11px] font-semibold leading-tight transition ${
                       active
-                        ? "bg-rose-500/25 text-white ring-1 ring-rose-400/50"
-                        : "text-white/60 hover:bg-white/[0.06] hover:text-white"
+                        ? "bg-[var(--alice-primary)]/15 text-brand-foreground ring-1 ring-rose-400/50"
+                        : "text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground"
                     }`}
                   >
                     {tab.label}
@@ -826,7 +826,7 @@ export function ThumbnailCreator({
                   </div>
 
                   <div className="space-y-2">
-                    <p className="font-medium text-white/75">{t["thumbnail.gradientsLabel"]}</p>
+                    <p className="font-medium text-brand-muted">{t["thumbnail.gradientsLabel"]}</p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {BACKGROUND_GRADIENTS.map((g) => {
                         const active =
@@ -848,8 +848,8 @@ export function ThumbnailCreator({
                             }}
                             className={`flex items-center gap-2 rounded-xl border p-2 text-left text-[11px] transition ${
                               active
-                                ? "border-rose-400/70 bg-rose-500/15 text-white"
-                                : "border-white/10 bg-white/[0.03] text-white/75 hover:border-white/25"
+                                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                : "border-white/10 bg-white/[0.03] text-brand-muted hover:border-white/25"
                             }`}
                           >
                             <span
@@ -905,10 +905,10 @@ export function ThumbnailCreator({
                         },
                       ] as const
                     ).map((item) => (
-                      <label key={item.key} className="block space-y-1 text-white/80">
+                      <label key={item.key} className="block space-y-1 text-brand-muted">
                         <div className="flex justify-between">
                           <span>{item.label}</span>
-                          <span className="tabular-nums font-mono text-white/60">
+                          <span className="tabular-nums font-mono text-brand-muted">
                             {state.background.filters[item.key]}
                             {item.unit}
                           </span>
@@ -936,10 +936,10 @@ export function ThumbnailCreator({
                     ))}
 
                     {state.background.hasImage ? (
-                      <label className="block space-y-1 text-white/80">
+                      <label className="block space-y-1 text-brand-muted">
                         <div className="flex justify-between">
                           <span>{t["thumbnail.zoom"]}</span>
-                          <span className="tabular-nums font-mono text-white/60">
+                          <span className="tabular-nums font-mono text-brand-muted">
                             {Math.round(state.background.filters.zoom * 100)}%
                           </span>
                         </div>
@@ -991,7 +991,7 @@ export function ThumbnailCreator({
                   {selectedLayer ? (
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="font-semibold text-white/80">
+                        <span className="font-semibold text-brand-muted">
                           {t["thumbnail.layersTitle"]}
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1031,7 +1031,7 @@ export function ThumbnailCreator({
                             onClick={() =>
                               setState((prev) => deleteThumbnailLayer(prev, selectedLayer.id))
                             }
-                            className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25"
+                            className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-1 text-[11px] font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                           >
                             <IconTrash className="inline h-3 w-3" /> {t["thumbnail.deleteLayer"]}
                           </button>
@@ -1039,7 +1039,7 @@ export function ThumbnailCreator({
                       </div>
 
                       <label className="block space-y-1">
-                        <span className="font-medium text-white/75">
+                        <span className="font-medium text-brand-muted">
                           {t["thumbnail.textContent"]}
                         </span>
                         <textarea
@@ -1059,7 +1059,7 @@ export function ThumbnailCreator({
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <label className="block space-y-1">
-                          <span className="font-medium text-white/75">
+                          <span className="font-medium text-brand-muted">
                             {t["thumbnail.fontFamily"]}
                           </span>
                           <select
@@ -1093,8 +1093,8 @@ export function ThumbnailCreator({
                             }
                             className={`flex-1 rounded-lg border px-2.5 py-2 text-xs font-bold transition ${
                               selectedLayer.bold
-                                ? "border-rose-400/60 bg-rose-500/25 text-white"
-                                : "border-white/15 bg-white/[0.04] text-white/65"
+                                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                : "border-white/15 bg-white/[0.04] text-brand-muted"
                             }`}
                           >
                             B · {t["thumbnail.bold"]}
@@ -1110,8 +1110,8 @@ export function ThumbnailCreator({
                             }
                             className={`flex-1 rounded-lg border px-2.5 py-2 text-xs italic transition ${
                               selectedLayer.italic
-                                ? "border-rose-400/60 bg-rose-500/25 text-white"
-                                : "border-white/15 bg-white/[0.04] text-white/65"
+                                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                : "border-white/15 bg-white/[0.04] text-brand-muted"
                             }`}
                           >
                             I · {t["thumbnail.italic"]}
@@ -1120,7 +1120,7 @@ export function ThumbnailCreator({
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <label className="block space-y-1 text-white/80">
+                        <label className="block space-y-1 text-brand-muted">
                           <div className="flex justify-between">
                             <span>{t["thumbnail.fontSize"]}</span>
                             <span className="tabular-nums font-mono">{selectedLayer.fontSize}px</span>
@@ -1141,7 +1141,7 @@ export function ThumbnailCreator({
                           />
                         </label>
 
-                        <label className="block space-y-1 text-white/80">
+                        <label className="block space-y-1 text-brand-muted">
                           <div className="flex justify-between">
                             <span>{t["thumbnail.lineHeight"]}</span>
                             <span className="tabular-nums font-mono">
@@ -1169,7 +1169,7 @@ export function ThumbnailCreator({
                       {/* Colors, Stroke, Shadow, Glow, Box Background */}
                       <div className="grid grid-cols-2 gap-3 border-t border-white/10 pt-3">
                         <label className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5">
-                          <span className="text-white/75">{t["thumbnail.textColor"]}</span>
+                          <span className="text-brand-muted">{t["thumbnail.textColor"]}</span>
                           <input
                             type="color"
                             value={selectedLayer.color}
@@ -1184,7 +1184,7 @@ export function ThumbnailCreator({
                           />
                         </label>
                         <label className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5">
-                          <span className="text-white/75">{t["thumbnail.strokeColor"]}</span>
+                          <span className="text-brand-muted">{t["thumbnail.strokeColor"]}</span>
                           <input
                             type="color"
                             value={selectedLayer.strokeColor}
@@ -1208,7 +1208,7 @@ export function ThumbnailCreator({
                           </button>
                         </div>
                         <label className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5">
-                          <span className="text-white/75">{t["thumbnail.glowColor"]}</span>
+                          <span className="text-brand-muted">{t["thumbnail.glowColor"]}</span>
                           <input
                             type="color"
                             value={selectedLayer.glowColor}
@@ -1223,7 +1223,7 @@ export function ThumbnailCreator({
                           />
                         </label>
                         <label className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5">
-                          <span className="text-white/75">{t["thumbnail.boxColor"]}</span>
+                          <span className="text-brand-muted">{t["thumbnail.boxColor"]}</span>
                           <input
                             type="color"
                             value={selectedLayer.bgColor}
@@ -1240,7 +1240,7 @@ export function ThumbnailCreator({
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <label className="block space-y-1 text-white/80">
+                        <label className="block space-y-1 text-brand-muted">
                           <div className="flex justify-between">
                             <span>{t["thumbnail.strokeWidth"]}</span>
                             <span className="tabular-nums font-mono">
@@ -1262,7 +1262,7 @@ export function ThumbnailCreator({
                             className="w-full accent-rose-500"
                           />
                         </label>
-                        <label className="block space-y-1 text-white/80">
+                        <label className="block space-y-1 text-brand-muted">
                           <div className="flex justify-between">
                             <span>{t["thumbnail.shadowBlur"]}</span>
                             <span className="tabular-nums font-mono">
@@ -1284,7 +1284,7 @@ export function ThumbnailCreator({
                             className="w-full accent-rose-500"
                           />
                         </label>
-                        <label className="block space-y-1 text-white/80">
+                        <label className="block space-y-1 text-brand-muted">
                           <div className="flex justify-between">
                             <span>{t["thumbnail.glowBlur"]}</span>
                             <span className="tabular-nums font-mono">
@@ -1306,7 +1306,7 @@ export function ThumbnailCreator({
                             className="w-full accent-rose-500"
                           />
                         </label>
-                        <label className="block space-y-1 text-white/80">
+                        <label className="block space-y-1 text-brand-muted">
                           <div className="flex justify-between">
                             <span>{t["thumbnail.boxOpacity"]}</span>
                             <span className="tabular-nums font-mono">
@@ -1354,8 +1354,8 @@ export function ThumbnailCreator({
                         onClick={() => setBadgeTheme(theme)}
                         className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
                           badgeTheme.id === theme.id
-                            ? "border-white/60 bg-white/15 text-white"
-                            : "border-white/10 bg-white/[0.03] text-white/70"
+                            ? "border-white/60 bg-white/15 text-brand-foreground"
+                            : "border-white/10 bg-white/[0.03] text-brand-muted"
                         }`}
                       >
                         <span
@@ -1368,14 +1368,14 @@ export function ThumbnailCreator({
                   </div>
 
                   <div className="space-y-2">
-                    <p className="font-medium text-white/75">{t["thumbnail.quickBadges"]}</p>
+                    <p className="font-medium text-brand-muted">{t["thumbnail.quickBadges"]}</p>
                     <div className="flex flex-wrap gap-2">
                       {QUICK_RECAP_BADGES.map((badge) => (
                         <button
                           key={badge}
                           type="button"
                           onClick={() => handleAddQuickBadge(badge)}
-                          className="rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-bold text-white transition hover:border-rose-400/50 hover:bg-rose-500/20"
+                          className="rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-bold text-brand-foreground transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15"
                         >
                           {badge}
                         </button>
@@ -1423,10 +1423,10 @@ export function ThumbnailCreator({
                       className="mt-0.5 h-4 w-4 accent-rose-500"
                     />
                     <div className="space-y-1">
-                      <span className="font-semibold text-white">
+                      <span className="font-semibold text-brand-foreground">
                         {t["thumbnail.safeZonesToggle"]}
                       </span>
-                      <p className="leading-relaxed text-white/65">
+                      <p className="leading-relaxed text-brand-muted">
                         {t["thumbnail.safeZonesNote"]}
                       </p>
                     </div>
@@ -1444,7 +1444,7 @@ export function ThumbnailCreator({
                     <button
                       type="button"
                       onClick={() => handleExport("jpg")}
-                      className="studio-btn-secondary w-full !border-amber-400/40 !py-3 !text-xs !text-amber-100"
+                      className="studio-btn-secondary w-full !border-[var(--alice-accent)]/55 !py-3 !text-xs !text-[var(--alice-link)]"
                     >
                       <IconDownload className="h-4 w-4" />
                       {t["thumbnail.downloadJpg"]}

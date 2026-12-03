@@ -15,11 +15,11 @@ type SplitPart = {
 };
 
 const SEGMENT_COLORS = [
-  "bg-rose-500/75 border-rose-300/60",
-  "bg-amber-500/75 border-amber-300/60",
-  "bg-sky-500/75 border-sky-300/60",
-  "bg-fuchsia-500/75 border-fuchsia-300/60",
-  "bg-emerald-500/75 border-emerald-300/60",
+  "bg-[var(--alice-primary)]/15 border-[var(--alice-primary)]/40",
+  "bg-[var(--alice-accent)]/20 border-[var(--alice-accent)]/55",
+  "bg-[var(--alice-primary)]/15 border-[var(--alice-primary)]/40",
+  "bg-[var(--alice-primary)]/15 border-[var(--alice-primary)]/40",
+  "bg-[var(--alice-primary)]/15 border-[var(--alice-primary)]/40",
   "bg-indigo-500/75 border-indigo-300/60",
 ];
 
@@ -360,15 +360,15 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
       <section className="studio-card space-y-5 p-6 sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-200">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1 text-[11px] font-semibold text-[var(--alice-link)]">
               <IconCheck className="h-3.5 w-3.5" />
               {t["splitter.zeroUploadBadge"]}
             </span>
-            <h1 className="text-2xl font-bold tracking-tight text-white">{t["splitter.title"]}</h1>
-            <p className="max-w-2xl text-sm text-white/65">{t["splitter.subtitle"]}</p>
+            <h1 className="text-2xl font-bold tracking-tight text-brand-foreground">{t["splitter.title"]}</h1>
+            <p className="max-w-2xl text-sm text-brand-muted">{t["splitter.subtitle"]}</p>
           </div>
           <a href="/studio" className="studio-btn-secondary !text-xs">
-            <IconSparkles className="h-3.5 w-3.5 text-rose-400" />
+            <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-link)]" />
             <span>{t["nav.studio"]}</span>
           </a>
         </div>
@@ -376,12 +376,12 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
         <div className="grid items-start gap-6 lg:grid-cols-[1.05fr_1.15fr]">
           {/* Controls Column */}
           <div className="space-y-4">
-            <label className="block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-5 text-center transition hover:border-rose-500/50">
-              <IconFilm className="mx-auto h-7 w-7 text-rose-400" />
-              <p className="mt-2 truncate text-sm font-medium text-white">
+            <label className="block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-5 text-center transition hover:border-[var(--alice-primary)]/40">
+              <IconFilm className="mx-auto h-7 w-7 text-[var(--alice-link)]" />
+              <p className="mt-2 truncate text-sm font-medium text-brand-foreground">
                 {file ? file.name : t["splitter.selectFile"]}
               </p>
-              <p className="mt-1 text-xs text-white/50">
+              <p className="mt-1 text-xs text-brand-muted">
                 MP4 / MOV / MKV / WebM · 100% browser processing (0 credits)
               </p>
               <input
@@ -401,7 +401,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                   disabled={running}
                   onClick={() => setSplitMode("auto")}
                   className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                    splitMode === "auto" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                    splitMode === "auto" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
                   {t["splitter.modeAutoMin"]}
@@ -411,7 +411,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                   disabled={running}
                   onClick={() => setSplitMode("cuts")}
                   className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                    splitMode === "cuts" ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                    splitMode === "cuts" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
                   {t["splitter.modeCustomCuts"]}
@@ -420,9 +420,9 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
 
               {splitMode === "auto" ? (
                 <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between text-white/70">
+                  <div className="flex items-center justify-between text-brand-muted">
                     <span className="font-medium">{t["splitter.partMinutes"]}</span>
-                    <span className="font-mono text-white/50">
+                    <span className="font-mono text-brand-muted">
                       = {Math.round(partMinutes * 60)}s / part
                     </span>
                   </div>
@@ -435,8 +435,8 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                         onClick={() => setPartMinutes(min)}
                         className={`rounded-lg border px-2.5 py-1.5 font-medium transition ${
                           partMinutes === min
-                            ? "border-rose-500 bg-rose-500/20 text-white"
-                            : "border-white/10 bg-black/35 text-white/65 hover:border-white/25"
+                            ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                            : "border-white/10 bg-black/35 text-brand-muted hover:border-white/25"
                         }`}
                       >
                         {min === 1 ? "1 min (Reels)" : `${min} min`}
@@ -477,13 +477,13 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                         type="button"
                         disabled={running}
                         onClick={() => setCutPoints([])}
-                        className="rounded-lg border border-white/15 px-2.5 py-1.5 text-white/70 hover:text-white"
+                        className="rounded-lg border border-white/15 px-2.5 py-1.5 text-brand-muted hover:text-brand-foreground"
                       >
                         {t["splitter.clearCuts"]}
                       </button>
                     ) : null}
                   </div>
-                  <p className="text-amber-200/90">
+                  <p className="text-[var(--alice-link)]">
                     {translate(locale, "splitter.cutsSummary", {
                       cuts: cutPoints.length,
                       parts: plannedParts.length,
@@ -494,7 +494,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                       {cutPoints.map((c, idx) => (
                         <span
                           key={c}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-100"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] text-[var(--alice-link)]"
                         >
                           <button type="button" onClick={() => seekPreviewTo(c)}>
                             ✂ Cut #{idx + 1} · {formatClock(c)}
@@ -502,7 +502,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                           <button
                             type="button"
                             onClick={() => removeCutAt(c)}
-                            className="text-rose-300 hover:text-white"
+                            className="text-[var(--alice-link)] hover:text-brand-foreground"
                             aria-label="Remove cut"
                           >
                             ×
@@ -515,7 +515,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
               )}
 
               <div className="space-y-2 border-t border-white/10 pt-2.5 text-xs">
-                <label className="flex items-center gap-2 text-white/85">
+                <label className="flex items-center gap-2 text-brand-muted">
                   <input
                     type="checkbox"
                     checked={verticalFrame}
@@ -525,7 +525,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                   />
                   <span>9:16 Blur Frame (FB Reels / TikTok)</span>
                 </label>
-                <label className="flex items-center gap-2 text-white/85">
+                <label className="flex items-center gap-2 text-brand-muted">
                   <input
                     type="checkbox"
                     checked={partBadge}
@@ -557,21 +557,21 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                   onClick={() => {
                     cancelRef.current = true;
                   }}
-                  className="studio-btn-secondary border-rose-500/40 text-rose-200"
+                  className="studio-btn-secondary border-[var(--alice-primary)]/40 text-[var(--alice-link)]"
                 >
                   {t["common.cancel"]}
                 </button>
               )}
               {durationSec > 0 ? (
-                <span className="text-xs text-white/60">
-                  Duration: <strong className="text-white">{formatClock(durationSec)}</strong>
+                <span className="text-xs text-brand-muted">
+                  Duration: <strong className="text-brand-foreground">{formatClock(durationSec)}</strong>
                 </span>
               ) : null}
             </div>
 
             {running || statusText ? (
               <div className="studio-subcard space-y-2 p-3.5 text-xs">
-                <div className="flex items-center justify-between text-white/80">
+                <div className="flex items-center justify-between text-brand-muted">
                   <span>{statusText}</span>
                   <span className="tabular-nums font-semibold">{progressPct}%</span>
                 </div>
@@ -584,17 +584,17 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
               </div>
             ) : null}
 
-            {errorText ? <p className="text-xs text-rose-300">{errorText}</p> : null}
+            {errorText ? <p className="text-xs text-[var(--alice-link)]">{errorText}</p> : null}
           </div>
 
           {/* Interactive Editor Mockup + Visual Cut Timeline Column */}
           <div className="studio-subcard flex flex-col space-y-3.5 p-4">
-            <div className="flex items-center justify-between text-xs text-white/65">
-              <span className="font-medium text-white/85">
+            <div className="flex items-center justify-between text-xs text-brand-muted">
+              <span className="font-medium text-brand-muted">
                 {verticalFrame ? "Editor Mockup · 9:16 Blur" : "Editor Preview & Timeline"}
               </span>
               {activePart ? (
-                <span className="rounded bg-amber-500/20 px-2 py-0.5 font-mono text-[11px] text-amber-200">
+                <span className="rounded bg-[var(--alice-accent)]/20 px-2 py-0.5 font-mono text-[11px] text-[var(--alice-link)]">
                   Part {activePart.index} · {formatClock(activePart.startSec)}–
                   {formatClock(activePart.endSec)}
                 </span>
@@ -628,7 +628,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                   ) : null}
                 </div>
               ) : (
-                <div className="flex aspect-video w-full items-center justify-center text-xs text-white/40">
+                <div className="flex aspect-video w-full items-center justify-center text-xs text-brand-muted">
                   Select a local video to preview, mark cuts & split
                 </div>
               )}
@@ -637,7 +637,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
             {/* Visual Timeline Track showing output parts & cut lines */}
             {durationSec > 0 && plannedParts.length > 0 ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-white/60">
+                <div className="flex items-center justify-between text-[11px] text-brand-muted">
                   <span>
                     Timeline ({plannedParts.length} {t["splitter.partsCount"]})
                   </span>
@@ -668,7 +668,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                       <div
                         key={part.index}
                         style={{ width: `${widthPct}%` }}
-                        className={`flex items-center justify-center border-r border-black/80 text-[10px] font-semibold text-white transition ${colorCls} ${
+                        className={`flex items-center justify-center border-r border-black/80 text-[10px] font-semibold text-brand-foreground transition ${colorCls} ${
                           isCurrent ? "brightness-110" : "opacity-75 hover:opacity-100"
                         }`}
                       >
@@ -691,8 +691,8 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
                       onClick={() => seekPreviewTo(part.startSec)}
                       className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
                         activePart?.index === part.index
-                          ? "border-amber-400 bg-amber-500/20 text-amber-100"
-                          : "border-white/10 bg-black/40 text-white/60 hover:text-white"
+                          ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                          : "border-white/10 bg-black/40 text-brand-muted hover:text-white"
                       }`}
                     >
                       Part {part.index}: {formatClock(part.startSec)}–{formatClock(part.endSec)}
@@ -702,22 +702,22 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
               </div>
             ) : null}
 
-            <p className="text-[11px] text-white/50">{t["splitter.browserNote"]}</p>
+            <p className="text-[11px] text-brand-muted">{t["splitter.browserNote"]}</p>
           </div>
         </div>
       </section>
 
       {parts.length > 0 ? (
         <section className="studio-card space-y-3 p-6">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-white/70">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-brand-muted">
             Generated Parts ({parts.length})
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {parts.map((part) => (
               <div key={part.index} className="studio-subcard space-y-2.5 p-3.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <strong className="text-white">Part {part.index}</strong>
-                  <span className="text-white/55">
+                  <strong className="text-brand-foreground">Part {part.index}</strong>
+                  <span className="text-brand-muted">
                     {formatClock(part.startSec)} – {formatClock(part.endSec)}
                   </span>
                 </div>

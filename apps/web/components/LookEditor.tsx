@@ -505,9 +505,9 @@ export function LookEditor({
         <div className="studio-subcard space-y-3 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-white/80">{t["look.layoutLabel"]}</span>
+              <span className="text-xs font-semibold text-brand-muted">{t["look.layoutLabel"]}</span>
               {mode === "PRO" && typeof proClipCount === "number" && proClipCount > 0 ? (
-                <span className="rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                <span className="rounded-md border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--alice-link)]">
                   {translate(locale, "studio.proClipCount", { count: proClipCount })}
                 </span>
               ) : null}
@@ -517,7 +517,7 @@ export function LookEditor({
                 type="button"
                 onClick={() => onChange({ ...look, layout: "standard" })}
                 className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                  !isPosterBg ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                  !isPosterBg ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
                 }`}
               >
                 {t["look.layoutStandard"]}
@@ -553,8 +553,8 @@ export function LookEditor({
                 }}
                 className={`rounded-lg px-3 py-1.5 font-medium transition ${
                   isPosterBg
-                    ? "bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-sm"
-                    : "text-white/60 hover:text-white"
+                    ? "bg-gradient-to-r from-amber-500 to-rose-600 text-brand-foreground shadow-sm"
+                    : "text-brand-muted hover:text-brand-foreground"
                 }`}
               >
                 {t["look.layoutFbPoster"]}
@@ -565,7 +565,7 @@ export function LookEditor({
           {!isPosterBg ? (
             <div className="space-y-3 border-t border-white/10 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-white/70">{t["look.frameBgLabel"]}</span>
+                <span className="text-brand-muted">{t["look.frameBgLabel"]}</span>
                 <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 p-1">
                   {FRAME_BGS.map((bg) => (
                     <button
@@ -573,7 +573,7 @@ export function LookEditor({
                       type="button"
                       onClick={() => onChange({ ...look, frameBg: bg })}
                       className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                        frameBg === bg ? "bg-white/15 text-white" : "text-white/55 hover:text-white"
+                        frameBg === bg ? "bg-white/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
                       }`}
                     >
                       {bg === "blur_fill" ? t["look.frameBgBlurFill"] : t["look.frameBgCrop"]}
@@ -585,7 +585,7 @@ export function LookEditor({
               {isBlurFill ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1 text-xs">
-                    <span className="text-white/65">
+                    <span className="text-brand-muted">
                       {t["look.bgBlur"]} ({blurStrength})
                     </span>
                     <input
@@ -599,7 +599,7 @@ export function LookEditor({
                     />
                   </label>
                   <label className="block space-y-1 text-xs">
-                    <span className="text-white/65">
+                    <span className="text-brand-muted">
                       {t["look.bgDim"]} ({Math.round(frameDim * 100)}%)
                     </span>
                     <input
@@ -616,9 +616,9 @@ export function LookEditor({
               ) : null}
 
               {look.ratio === "9:16" ? (
-                <div className="space-y-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.05] p-3 text-xs">
+                <div className="space-y-2.5 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20/[0.05] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-amber-200/90">
+                    <span className="text-[11px] font-medium text-[var(--alice-link)]">
                       9:16 {t["look.titleTag"]} & Hooks
                     </span>
                     <button
@@ -629,7 +629,7 @@ export function LookEditor({
                         setHookVariation(nextV);
                         void handleGenerateHooks({ variation: nextV, force: true });
                       }}
-                      className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
+                      className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-[11px] font-medium text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20 disabled:opacity-50"
                     >
                       {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
                     </button>
@@ -666,7 +666,7 @@ export function LookEditor({
           ) : (
             <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
-                <span className="text-[11px] text-white/55">
+                <span className="text-[11px] text-brand-muted">
                   {movieTitle || movieContext ? t["look.autoHooksHint"] : ""}
                 </span>
                 <button
@@ -677,14 +677,14 @@ export function LookEditor({
                     setHookVariation(nextV);
                     void handleGenerateHooks({ variation: nextV, force: true });
                   }}
-                  className="rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
+                  className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-[11px] font-medium text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20 disabled:opacity-50"
                 >
                   {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
                 </button>
               </div>
 
               <label className="block space-y-1 text-xs sm:col-span-2">
-                <span className="text-amber-300/90">{t["look.hookLine1"]}</span>
+                <span className="text-[var(--alice-link)]">{t["look.hookLine1"]}</span>
                 <input
                   type="text"
                   maxLength={80}
@@ -700,7 +700,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-rose-300/90">{t["look.hookLine2"]}</span>
+                <span className="text-[var(--alice-link)]">{t["look.hookLine2"]}</span>
                 <input
                   type="text"
                   maxLength={80}
@@ -724,7 +724,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">{t["look.bgMode"]}</span>
+                <span className="text-brand-muted">{t["look.bgMode"]}</span>
                 <select
                   value={fb.bgMode}
                   onChange={(e) =>
@@ -739,7 +739,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">{t["look.clipGrade"]}</span>
+                <span className="text-brand-muted">{t["look.clipGrade"]}</span>
                 <select
                   value={fb.clipGrade}
                   onChange={(e) =>
@@ -757,36 +757,36 @@ export function LookEditor({
 
               {fb.bgMode === "poster_image" ? (
                 <div className="space-y-1.5 text-xs sm:col-span-2">
-                  <span className="block text-white/65">{t["look.uploadPoster"]}</span>
+                  <span className="block text-brand-muted">{t["look.uploadPoster"]}</span>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                       disabled={posterUploading}
                       onChange={(e) => void handleUploadPoster(e.target.files?.[0] ?? null)}
-                      className="flex-1 rounded-xl border border-dashed border-white/20 bg-black/40 p-2 text-xs text-white/80"
+                      className="flex-1 rounded-xl border border-dashed border-white/20 bg-black/40 p-2 text-xs text-brand-muted"
                     />
                     {fb.bgImagePath ? (
                       <button
                         type="button"
                         onClick={() => patchFbPoster({ bgImagePath: null, bgMode: "auto_blur" })}
-                        className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs text-rose-200"
+                        className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)]"
                       >
                         Remove
                       </button>
                     ) : null}
                   </div>
                   {posterUploading ? (
-                    <p className="text-[11px] text-white/55">{t["common.loading"]}</p>
+                    <p className="text-[11px] text-brand-muted">{t["common.loading"]}</p>
                   ) : null}
-                  {posterError ? <p className="text-[11px] text-rose-300">{posterError}</p> : null}
+                  {posterError ? <p className="text-[11px] text-[var(--alice-link)]">{posterError}</p> : null}
                 </div>
               ) : null}
 
               {fb.bgMode === "ai_cover" ? (
-                <div className="space-y-2.5 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.06] p-3 text-xs sm:col-span-2">
+                <div className="space-y-2.5 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06] p-3 text-xs sm:col-span-2">
                   <label className="block space-y-1">
-                    <span className="text-fuchsia-200/90">{t["look.aiCoverPromptLabel"]}</span>
+                    <span className="text-[var(--alice-link)]">{t["look.aiCoverPromptLabel"]}</span>
                     <input
                       type="text"
                       maxLength={300}
@@ -814,24 +814,24 @@ export function LookEditor({
                           setAiCoverProvider(null);
                           patchFbPoster({ bgImagePath: null, bgMode: "auto_blur" });
                         }}
-                        className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs text-rose-200"
+                        className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)]"
                       >
                         Remove
                       </button>
                     ) : null}
                   </div>
                   {fb.bgImagePath ? (
-                    <p className="text-[11px] text-emerald-300">
+                    <p className="text-[11px] text-[var(--alice-link)]">
                       ✓ {t["look.aiCoverReady"]}
                       {aiCoverProvider ? ` (${aiCoverProvider})` : ""}
                     </p>
                   ) : null}
-                  {posterError ? <p className="text-[11px] text-rose-300">{posterError}</p> : null}
+                  {posterError ? <p className="text-[11px] text-[var(--alice-link)]">{posterError}</p> : null}
                 </div>
               ) : null}
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">
+                <span className="text-brand-muted">
                   {t["look.bgBlur"]} ({fb.bgBlur})
                 </span>
                 <input
@@ -846,7 +846,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">
+                <span className="text-brand-muted">
                   {t["look.bgDim"]} ({Math.round(fb.bgDim * 100)}%)
                 </span>
                 <input
@@ -866,7 +866,7 @@ export function LookEditor({
         {/* Video Size / Font / Caption Styles */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.ratioLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
             <select
               disabled={isPosterBg}
               value={isPosterBg ? "9:16" : look.ratio}
@@ -882,7 +882,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.qualityLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.qualityLabel"]}</span>
             <select
               value={look.quality}
               onChange={(e) => onChange({ ...look, quality: e.target.value as Look["quality"] })}
@@ -897,7 +897,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.fontLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.fontLabel"]}</span>
             <select
               value={look.fontId}
               onChange={(e) => onChange({ ...look, fontId: e.target.value })}
@@ -912,7 +912,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.subLangLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.subLangLabel"]}</span>
             <select
               value={subtitleLangMode}
               onChange={(e) =>
@@ -932,7 +932,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.subSizeLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.subSizeLabel"]}</span>
             <select
               value={String(look.captionStyle.size)}
               onChange={(e) =>
@@ -951,7 +951,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.subPosLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.subPosLabel"]}</span>
             <select
               value={look.captionStyle.position}
               onChange={(e) => {
@@ -976,7 +976,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.maxLinesLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.maxLinesLabel"]}</span>
             <select
               value={String(look.captionStyle.maxLines)}
               onChange={(e) =>
@@ -994,7 +994,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.colorLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.colorLabel"]}</span>
             <input
               type="color"
               value={look.captionStyle.color}
@@ -1009,7 +1009,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">{t["studio.strokeColorLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.strokeColorLabel"]}</span>
             <input
               type="color"
               value={look.captionStyle.strokeColor}
@@ -1024,7 +1024,7 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-white/65">
+            <span className="text-brand-muted">
               {t["studio.strokeWidthLabel"]} ({look.captionStyle.strokeWidth}px)
             </span>
             <input
@@ -1047,7 +1047,7 @@ export function LookEditor({
         {/* Fine Caption Position (Y%) + Bold + Box Background */}
         <div className="studio-subcard space-y-3 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-white/70">
+            <span className="text-brand-muted">
               {t["look.captionYLabel"]} ({activeVerticalPct}%)
             </span>
             <div className="flex flex-wrap items-center gap-1">
@@ -1063,8 +1063,8 @@ export function LookEditor({
                   onClick={() => setCaptionVerticalPct(preset.pct)}
                   className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] transition ${
                     Math.abs(activeVerticalPct - preset.pct) <= 3
-                      ? "border-rose-500/60 bg-rose-500/20 text-white"
-                      : "border-white/10 bg-black/40 text-white/60 hover:text-white"
+                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                      : "border-white/10 bg-black/40 text-brand-muted hover:text-white"
                   }`}
                 >
                   {preset.label}
@@ -1083,7 +1083,7 @@ export function LookEditor({
             className="w-full touch-pan-x accent-rose-500"
           />
 
-          <div className="flex flex-wrap items-center gap-5 pt-0.5 text-xs text-white/85">
+          <div className="flex flex-wrap items-center gap-5 pt-0.5 text-xs text-brand-muted">
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -1144,9 +1144,9 @@ export function LookEditor({
           {look.blurSourceSubs ? (
             <div data-testid="blur-band-controls" className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <label className="block min-w-0 space-y-1.5 text-xs">
-                <span className="flex items-center justify-between gap-2 text-white/70">
+                <span className="flex items-center justify-between gap-2 text-brand-muted">
                   <span>{t["studio.blurBandTopLabel"]}</span>
-                  <span className="shrink-0 tabular-nums text-white/90">{blurBandY}%</span>
+                  <span className="shrink-0 tabular-nums text-brand-muted">{blurBandY}%</span>
                 </span>
                 <input
                   type="range"
@@ -1166,9 +1166,9 @@ export function LookEditor({
                 />
               </label>
               <label className="block min-w-0 space-y-1.5 text-xs">
-                <span className="flex items-center justify-between gap-2 text-white/70">
+                <span className="flex items-center justify-between gap-2 text-brand-muted">
                   <span>{t["studio.blurBandHeightLabel"]}</span>
-                  <span className="shrink-0 tabular-nums text-white/90">{blurBandHeight}%</span>
+                  <span className="shrink-0 tabular-nums text-brand-muted">{blurBandHeight}%</span>
                 </span>
                 <input
                   type="range"
@@ -1188,7 +1188,7 @@ export function LookEditor({
           <>
             <div className="studio-subcard grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">
+                <span className="text-brand-muted">
                   {t["studio.zoomLabel"]} ({look.zoom.toFixed(2)}x)
                 </span>
                 <input
@@ -1203,7 +1203,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">
+                <span className="text-brand-muted">
                   {t["studio.speedLabel"]} ({look.speed.toFixed(2)}x)
                 </span>
                 <input
@@ -1218,7 +1218,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">
+                <span className="text-brand-muted">
                   {t["studio.randCropLabel"]} ({look.randCropPx})
                 </span>
                 <input
@@ -1232,7 +1232,7 @@ export function LookEditor({
                 />
               </label>
 
-              <label className="flex items-center gap-2 pt-3 text-xs text-white/85">
+              <label className="flex items-center gap-2 pt-3 text-xs text-brand-muted">
                 <input
                   type="checkbox"
                   checked={look.mirror}
@@ -1248,9 +1248,9 @@ export function LookEditor({
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-1 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-white/65">{t["studio.bgmFreeLabel"]}</span>
+                      <span className="text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
                       {suggestedBgm && suggestedBgm !== "none" ? (
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                        <span className="rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
                           {t["studio.bgmSuggestedBadge"]}
                         </span>
                       ) : null}
@@ -1280,7 +1280,7 @@ export function LookEditor({
                         type="button"
                         disabled={normalizedBgm === "none"}
                         onClick={toggleBgmPreview}
-                        className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-white/85 hover:border-rose-400/60 disabled:opacity-40"
+                        className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 disabled:opacity-40"
                       >
                         {bgmPreviewPlaying ? `■ ${t["studio.bgmStopBtn"]}` : `▶ ${t["studio.bgmPreviewBtn"]}`}
                       </button>
@@ -1288,7 +1288,7 @@ export function LookEditor({
                   </div>
 
                   <label className="block space-y-1 text-xs">
-                    <span className="text-white/65">
+                    <span className="text-brand-muted">
                       {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
                     </span>
                     <input
@@ -1308,7 +1308,7 @@ export function LookEditor({
                   </label>
 
                   <label className="block space-y-1 text-xs">
-                    <span className="text-white/65">{t["studio.origAudioLabel"]}</span>
+                    <span className="text-brand-muted">{t["studio.origAudioLabel"]}</span>
                     <select
                       value={look.originalAudio}
                       onChange={(e) =>
@@ -1329,7 +1329,7 @@ export function LookEditor({
                 </div>
 
                 {normalizedBgm !== "none" ? (
-                  <label className="flex items-center gap-2 text-xs text-white/85">
+                  <label className="flex items-center gap-2 text-xs text-brand-muted">
                     <input
                       type="checkbox"
                       checked={look.bgm.autoDuck !== false}
@@ -1348,7 +1348,7 @@ export function LookEditor({
             ) : null}
 
             <div className="studio-subcard grid gap-3 p-3.5 sm:grid-cols-3">
-              <label className="flex items-center gap-2 text-xs text-white/85">
+              <label className="flex items-center gap-2 text-xs text-brand-muted">
                 <input
                   type="checkbox"
                   checked={look.logo.enabled}
@@ -1361,7 +1361,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">{t["studio.logoTextLabel"]}</span>
+                <span className="text-brand-muted">{t["studio.logoTextLabel"]}</span>
                 <input
                   type="text"
                   maxLength={40}
@@ -1375,7 +1375,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">{t["studio.logoCornerLabel"]}</span>
+                <span className="text-brand-muted">{t["studio.logoCornerLabel"]}</span>
                 <select
                   value={look.logo.corner}
                   onChange={(e) =>
@@ -1397,7 +1397,7 @@ export function LookEditor({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">{t["studio.introTextLabel"]}</span>
+                <span className="text-brand-muted">{t["studio.introTextLabel"]}</span>
                 <input
                   type="text"
                   maxLength={120}
@@ -1408,7 +1408,7 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/65">{t["studio.outroTextLabel"]}</span>
+                <span className="text-brand-muted">{t["studio.outroTextLabel"]}</span>
                 <input
                   type="text"
                   maxLength={120}
@@ -1424,12 +1424,12 @@ export function LookEditor({
 
       {/* Large Interactive Touch-Draggable Live Preview Canvas Panel */}
       <div className="studio-subcard order-1 flex min-w-0 flex-col items-center space-y-3 p-3.5 sm:p-5 lg:order-2 lg:sticky lg:top-6">
-        <div className="flex w-full items-center justify-between text-xs text-white/60">
+        <div className="flex w-full items-center justify-between text-xs text-brand-muted">
           <span className="flex items-center gap-1.5 font-medium">
-            <span className="h-2 w-2 rounded-full bg-rose-500" />
+            <span className="h-2 w-2 rounded-full bg-[var(--alice-primary)]/15" />
             {t["studio.livePreview"]}
           </span>
-          <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-white/80">
+          <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-brand-muted">
             {isPosterBg
               ? `FB 9:16 · ${look.quality}`
               : isBlurFill
@@ -1458,7 +1458,7 @@ export function LookEditor({
           }}
           onPointerCancel={() => setDraggingCaption(false)}
           className={`relative w-full touch-none select-none overflow-hidden rounded-2xl border bg-black shadow-2xl transition-colors ${
-            draggingCaption ? "border-rose-400 cursor-ns-resize" : "border-white/15 cursor-ns-resize"
+            draggingCaption ? "border-[var(--alice-primary)]/40 cursor-ns-resize" : "border-white/15 cursor-ns-resize"
           } ${isPosterBg ? ASPECT_CLASS_BY_RATIO["9:16"] : ASPECT_CLASS_BY_RATIO[look.ratio]}`}
         >
           {isPosterBg ? (
@@ -1574,7 +1574,7 @@ export function LookEditor({
                   />
                 ) : null}
                 {look.logo.enabled || look.watermark ? (
-                  <span className="absolute bottom-1 right-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold text-white/85">
+                  <span className="absolute bottom-1 right-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold text-brand-muted">
                     {look.logo.text.trim() || "ALICE"}
                   </span>
                 ) : null}
@@ -1673,7 +1673,7 @@ export function LookEditor({
           ) : null}
 
           {look.introText.trim() ? (
-            <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 rounded-md bg-black/70 px-2 py-0.5 text-[10px] text-amber-200">
+            <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 rounded-md bg-black/70 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
               {look.introText}
             </div>
           ) : null}
@@ -1689,7 +1689,7 @@ export function LookEditor({
 
           {draggingCaption ? (
             <div
-              className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-rose-400/90"
+              className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-[var(--alice-primary)]/40"
               style={{ top: `${activeVerticalPct}%` }}
             />
           ) : null}
@@ -1723,13 +1723,13 @@ export function LookEditor({
               className="pointer-events-none absolute inset-x-3 z-30 -translate-y-1/2 text-center"
               style={{ top: `${activeVerticalPct}%` }}
             >
-              <span className="rounded-full border border-white/15 bg-black/60 px-3 py-1 text-[10px] text-white/55">
+              <span className="rounded-full border border-white/15 bg-black/60 px-3 py-1 text-[10px] text-brand-muted">
                 {t["studio.subLangNone"]}
               </span>
             </div>
           )}
 
-          <div className="pointer-events-none absolute bottom-1.5 right-2 z-20 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-white/80">
+          <div className="pointer-events-none absolute bottom-1.5 right-2 z-20 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-brand-muted">
             ↕ Y: {activeVerticalPct}%
           </div>
         </div>
@@ -1739,14 +1739,14 @@ export function LookEditor({
             <button
               type="button"
               onClick={togglePreviewPlayback}
-              className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:border-rose-400/60"
+              className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-brand-foreground hover:border-[var(--alice-primary)]/40"
             >
               {previewPlaying ? "⏸ Pause" : "▶ Play"}
             </button>
             <button
               type="button"
               onClick={() => setPreviewMuted((m) => !m)}
-              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/80 hover:border-white/30"
+              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-brand-muted hover:border-white/30"
               title={previewMuted ? "Unmute" : "Mute"}
             >
               {previewMuted ? "🔇" : "🔊"}
@@ -1760,16 +1760,16 @@ export function LookEditor({
               onChange={(e) => seekPreviewVideo(Number(e.target.value))}
               className="flex-1 accent-rose-500"
             />
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/65">
+            <span className="shrink-0 font-mono text-[10px] tabular-nums text-brand-muted">
               {fmtMediaSec(videoTime)} / {fmtMediaSec(videoDuration)}
             </span>
           </div>
         ) : null}
 
-        <p className="text-center text-[11px] font-medium text-rose-300/90">
+        <p className="text-center text-[11px] font-medium text-[var(--alice-link)]">
           {t["look.dragHint"]}
         </p>
-        <p className="text-center text-[11px] text-white/50">
+        <p className="text-center text-[11px] text-brand-muted">
           {fontFamily} ·{" "}
           {normalizedBgm !== "none" ? `BGM: ${bgmPresetLabel(normalizedBgm)}` : audioOptionLabel(look.originalAudio)}
         </p>

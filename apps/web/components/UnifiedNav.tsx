@@ -194,7 +194,7 @@ export function UnifiedNav({
               type="button"
               disabled={restoring}
               onClick={() => void handleRestoreAdmin()}
-              className="rounded-md border border-indigo-300/40 bg-indigo-500/30 px-2.5 py-0.5 font-medium text-white hover:bg-indigo-500/50 disabled:opacity-50"
+              className="rounded-md border border-indigo-300/40 bg-indigo-500/30 px-2.5 py-0.5 font-medium text-brand-foreground hover:bg-indigo-500/50 disabled:opacity-50"
             >
               {restoring ? t["common.loading"] : t["admin.restoreAdmin"]}
             </button>
@@ -202,7 +202,7 @@ export function UnifiedNav({
         ) : null}
 
         {me?.flags?.maintenance ? (
-          <div className="flex items-center justify-center gap-2 border-b border-amber-500/25 bg-amber-500/15 px-4 py-2 text-center text-xs text-amber-200">
+          <div className="flex items-center justify-center gap-2 border-b border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-4 py-2 text-center text-xs text-[var(--alice-link)]">
             <IconAlert className="h-3.5 w-3.5 shrink-0" />
             <span>{me.flags.banner || t.errors.MAINTENANCE}</span>
           </div>
@@ -249,8 +249,8 @@ export function UnifiedNav({
                 onClick={() => setToolsOpen((prev) => !prev)}
                 className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                   toolsOpen
-                    ? "bg-white/12 text-white"
-                    : "text-white/75 hover:bg-white/[0.06] hover:text-white"
+                    ? "bg-white/12 text-brand-foreground"
+                    : "text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground"
                 }`}
               >
                 <span>{t["nav.allTools"]}</span>
@@ -268,7 +268,7 @@ export function UnifiedNav({
                   <div className="grid grid-cols-2 gap-4">
                     {TOOL_CATEGORIES.map((category) => (
                       <div key={category} className="space-y-1.5">
-                        <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                        <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-brand-muted">
                           {translate(locale, `hub.category.${category}`)}
                         </p>
                         <div className="space-y-1">
@@ -286,20 +286,20 @@ export function UnifiedNav({
                                 }}
                                 className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition ${
                                   active
-                                    ? "bg-rose-500/20 text-white"
-                                    : "text-white/80 hover:bg-white/[0.06] hover:text-white"
+                                    ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                    : "text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground"
                                 }`}
                               >
                                 <span className="flex min-w-0 items-center gap-2">
                                   <ToolMiniIcon
                                     id={tool.id}
-                                    className="h-3.5 w-3.5 shrink-0 text-rose-300"
+                                    className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]"
                                   />
                                   <span className="truncate font-medium">
                                     {translate(locale, tool.i18nTitleKey)}
                                   </span>
                                 </span>
-                                <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-semibold text-white/70">
+                                <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-semibold text-brand-muted">
                                   {tool.badge}
                                 </span>
                               </a>
@@ -310,11 +310,11 @@ export function UnifiedNav({
                     ))}
                   </div>
                   <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5 text-xs">
-                    <span className="text-[11px] text-white/45">{t["hub.statusFreeReady"]}</span>
+                    <span className="text-[11px] text-brand-muted">{t["hub.statusFreeReady"]}</span>
                     <a
                       href="/hub"
                       onClick={() => setToolsOpen(false)}
-                      className="font-semibold text-rose-300 hover:text-rose-200"
+                      className="font-semibold text-[var(--alice-link)] hover:text-[var(--alice-link)]"
                     >
                       {t["nav.hub"]} →
                     </a>
@@ -376,8 +376,8 @@ export function UnifiedNav({
                     aria-current={isRouteActive(pathname, "/admin") ? "page" : undefined}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                       isRouteActive(pathname, "/admin")
-                        ? "bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40"
-                        : "text-rose-300/90 hover:bg-rose-500/10 hover:text-rose-200"
+                        ? "bg-[var(--alice-primary)]/15 text-[var(--alice-link)] ring-1 ring-rose-500/40"
+                        : "text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 hover:text-[var(--alice-link)]"
                     }`}
                   >
                     <IconShield className="h-3.5 w-3.5" />
@@ -394,18 +394,18 @@ export function UnifiedNav({
               <div className="hidden items-center gap-2 sm:flex">
                 <a
                   href="/wallet"
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-white/85 hover:border-rose-500/40 hover:bg-white/[0.08]"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 hover:bg-white/[0.08]"
                 >
-                  <IconWallet className="h-3.5 w-3.5 text-rose-400" />
+                  <IconWallet className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                   {me.user.role === "ADMIN" ? (
                     <>
-                      <span className="font-semibold text-emerald-300">∞</span>
-                      <span className="hidden text-emerald-200 sm:inline">{t["common.unlimited"]}</span>
+                      <span className="font-semibold text-[var(--alice-link)]">∞</span>
+                      <span className="hidden text-[var(--alice-link)] sm:inline">{t["common.unlimited"]}</span>
                     </>
                   ) : (
                     <>
-                      <span className="tabular-nums font-semibold text-white">{me.user.credits}</span>
-                      <span className="hidden text-white/50 sm:inline">{t["common.credits"]}</span>
+                      <span className="tabular-nums font-semibold text-brand-foreground">{me.user.credits}</span>
+                      <span className="hidden text-brand-muted sm:inline">{t["common.credits"]}</span>
                     </>
                   )}
                 </a>
@@ -543,7 +543,7 @@ export function UnifiedNav({
                     <a
                       href="/admin"
                       onClick={() => setMobileMoreOpen(false)}
-                      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-200"
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-xs font-medium text-[var(--alice-link)]"
                     >
                       <IconShield className="h-3.5 w-3.5" />
                       <span>{t["nav.admin"]}</span>
@@ -602,14 +602,14 @@ export function UnifiedNav({
           <div className="alice-menu-surface max-h-[82vh] overflow-y-auto rounded-t-3xl border-t px-4 pt-4 pb-6 pb-safe">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <IconGrid className="h-4 w-4 text-rose-300" />
-                <span className="text-sm font-bold text-white">{t["nav.allTools"]}</span>
+                <IconGrid className="h-4 w-4 text-[var(--alice-link)]" />
+                <span className="text-sm font-bold text-brand-foreground">{t["nav.allTools"]}</span>
               </div>
               <button
                 type="button"
                 aria-label="Close"
                 onClick={() => setDrawerOpen(false)}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/12 bg-white/[0.04] text-white/75"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/12 bg-white/[0.04] text-brand-muted"
               >
                 <IconClose className="h-4 w-4" />
               </button>
@@ -618,7 +618,7 @@ export function UnifiedNav({
             <div className="space-y-4">
               {TOOL_CATEGORIES.map((category) => (
                 <div key={category} className="space-y-1.5">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-muted">
                     {translate(locale, `hub.category.${category}`)}
                   </p>
                   <div className="grid grid-cols-1 gap-1.5">
@@ -635,17 +635,17 @@ export function UnifiedNav({
                           }}
                           className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
                             active
-                              ? "border-rose-400/55 bg-rose-500/20 text-white"
-                              : "border-white/10 bg-white/[0.03] text-white/85"
+                              ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                              : "border-white/10 bg-white/[0.03] text-brand-muted"
                           }`}
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
-                            <ToolMiniIcon id={tool.id} className="h-4 w-4 shrink-0 text-rose-300" />
+                            <ToolMiniIcon id={tool.id} className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
                             <span className="truncate font-semibold">
                               {translate(locale, tool.i18nTitleKey)}
                             </span>
                           </span>
-                          <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-white/75">
+                          <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-brand-muted">
                             {tool.badge}
                           </span>
                         </a>

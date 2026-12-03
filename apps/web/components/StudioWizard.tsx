@@ -3093,13 +3093,13 @@ export function StudioWizard({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {sourcePrep.status === "RUNNING" ? (
-              <IconSparkles className="h-4 w-4 animate-spin text-rose-400" />
+              <IconSparkles className="h-4 w-4 animate-spin text-[var(--alice-link)]" />
             ) : sourcePrep.status === "FAILED" ? (
-              <IconAlert className="h-4 w-4 text-rose-400" />
+              <IconAlert className="h-4 w-4 text-[var(--alice-link)]" />
             ) : (
-              <IconCheck className="h-4 w-4 text-emerald-400" />
+              <IconCheck className="h-4 w-4 text-[var(--alice-link)]" />
             )}
-            <span className="font-medium text-white">
+            <span className="font-medium text-brand-foreground">
               {sourcePrep.status === "RUNNING"
                 ? translate(locale, "studio.prepRunning", {
                     stage: translate(locale, `studio.stage.${sourcePrep.stage}`).startsWith("studio.stage.")
@@ -3116,14 +3116,14 @@ export function StudioWizard({
           <div className="flex flex-wrap items-center gap-2">
             <span
               data-testid="step2-prep-elapsed"
-              className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] tabular-nums text-white/75"
+              className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] tabular-nums text-brand-muted"
             >
               {t["studio.step1ElapsedLabel"]} {formatClockMmSs(step2PrepElapsedSec)}
             </span>
             {prepEtaInfo ? (
               <span
                 data-testid="step2-prep-eta"
-                className="rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] tabular-nums text-sky-200"
+                className="rounded-md border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] tabular-nums text-[var(--alice-link)]"
               >
                 {prepEtaInfo.statusKind === "done"
                   ? t["studio.progressEtaDone"]
@@ -3134,12 +3134,12 @@ export function StudioWizard({
             ) : null}
             <span
               data-testid="step2-prep-pct"
-              className="rounded-md border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white"
+              className="rounded-md border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-brand-foreground"
             >
               {prepPct}%
             </span>
             {mode === "PRO" && typeof sourcePrep.clipCount === "number" && sourcePrep.clipCount > 0 ? (
-              <span className="rounded-full border border-fuchsia-400/40 bg-fuchsia-500/15 px-2.5 py-0.5 text-[11px] font-medium text-fuchsia-200">
+              <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--alice-link)]">
                 {translate(locale, "studio.proClipCount", { count: sourcePrep.clipCount })}
               </span>
             ) : null}
@@ -3148,7 +3148,7 @@ export function StudioWizard({
                 href={`/api/sources/${encodeURIComponent(preparedSource.sourceId)}/prepare?download=srt`}
                 className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
               >
-                <IconDownload className="h-3.5 w-3.5 text-emerald-400" />
+                <IconDownload className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                 {t["studio.prepDownloadSrt"]}
               </a>
             ) : null}
@@ -3190,7 +3190,7 @@ export function StudioWizard({
             {sourcePrep.completedStages.map((st) => (
               <span
                 key={st}
-                className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-200"
+                className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[var(--alice-link)]"
               >
                 ✓ {st}
               </span>
@@ -3198,10 +3198,10 @@ export function StudioWizard({
           </div>
         ) : null}
         {sourcePrep.providerNote ? (
-          <p className="text-[11px] text-amber-200/85">{sourcePrep.providerNote}</p>
+          <p className="text-[11px] text-[var(--alice-link)]">{sourcePrep.providerNote}</p>
         ) : null}
         {sourcePrep.status === "FAILED" && sourcePrep.errorMessage ? (
-          <p className="text-[11px] text-rose-300">{sourcePrep.errorMessage}</p>
+          <p className="text-[11px] text-[var(--alice-link)]">{sourcePrep.errorMessage}</p>
         ) : null}
       </div>
     ) : null;
@@ -3209,15 +3209,15 @@ export function StudioWizard({
   return (
     <div className="space-y-5 sm:space-y-8">
       {isInAppBrowser ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-4 py-2.5 text-xs text-[var(--alice-link)]">
           <span className="flex items-center gap-2">
-            <IconAlert className="h-4 w-4 text-amber-300" />
+            <IconAlert className="h-4 w-4 text-[var(--alice-link)]" />
             {t["inapp.notice"]}
           </span>
           <button
             type="button"
             onClick={() => void navigator.clipboard?.writeText(window.location.href)}
-            className="rounded-lg border border-amber-400/40 px-2.5 py-1 text-xs hover:bg-amber-400/20"
+            className="rounded-lg border border-[var(--alice-accent)]/55 px-2.5 py-1 text-xs hover:bg-[var(--alice-accent)]/20"
           >
             {t["common.copy"]}
           </button>
@@ -3227,18 +3227,18 @@ export function StudioWizard({
       <section className="studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">{t["studio.title"]}</h1>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-white/55">
+            <h1 className="text-2xl font-bold tracking-tight text-brand-foreground">{t["studio.title"]}</h1>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-brand-muted">
               <span>{t["studio.cloudFirstTagline"]}</span>
               {draftRestored ? (
                 <>
-                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                  <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
                     Draft auto-saved
                   </span>
                   <button
                     type="button"
                     onClick={handleResetDraft}
-                    className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-white/75 hover:border-rose-400/50 hover:text-white"
+                    className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
                   >
                     {t["studio.newDraftBtn"]}
                   </button>
@@ -3249,15 +3249,15 @@ export function StudioWizard({
           {wallet ? (
             <a
               href="/wallet"
-              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-3.5 py-1.5 text-xs text-white/85 hover:border-rose-500/40"
+              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-3.5 py-1.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40"
             >
               <span>{t["credit.balance"]}:</span>
               {wallet.unlimited ? (
-                <strong className="text-emerald-300">∞ {t["common.unlimited"]}</strong>
+                <strong className="text-[var(--alice-link)]">∞ {t["common.unlimited"]}</strong>
               ) : (
-                <strong className="tabular-nums text-white">{wallet.credits}</strong>
+                <strong className="tabular-nums text-brand-foreground">{wallet.credits}</strong>
               )}
-              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-white/70">
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-brand-muted">
                 {wallet.unlimited ? "ADMIN" : wallet.planId}
               </span>
             </a>
@@ -3279,19 +3279,19 @@ export function StudioWizard({
                 title={s.label}
                 className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl border px-1.5 py-2.5 text-center text-[10px] font-medium transition sm:justify-start sm:gap-2 sm:px-3 sm:py-2 sm:text-left sm:text-sm ${
                   active
-                    ? "border-rose-500/60 bg-gradient-to-r from-rose-500/20 to-fuchsia-500/10 text-white shadow-sm shadow-rose-500/15"
+                    ? "border-[var(--alice-primary)]/40 bg-gradient-to-r from-rose-500/20 to-fuchsia-500/10 text-brand-foreground shadow-sm shadow-rose-500/15"
                     : passed
-                      ? "border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200/90 hover:border-emerald-500/40"
-                      : "border-white/10 bg-black/30 text-white/55 hover:border-white/25 hover:text-white"
+                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06] text-[var(--alice-link)] hover:border-[var(--alice-primary)]/40"
+                      : "border-white/10 bg-black/30 text-brand-muted hover:border-white/25 hover:text-white"
                 }`}
               >
                 <span
                   className={`hidden sm:flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
                     active
-                      ? "bg-rose-500 text-white"
+                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
                       : passed
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-white/10 text-white/50"
+                        ? "bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                        : "bg-white/10 text-brand-muted"
                   }`}
                 >
                   {passed ? <IconCheck className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
@@ -3303,31 +3303,31 @@ export function StudioWizard({
         </div>
 
         {errorText ? (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
-            <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
+            <IconAlert className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
             <span>{errorText}</span>
           </div>
         ) : null}
         {infoText ? (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
-            <IconCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
+            <IconCheck className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
             <span>{infoText}</span>
           </div>
         ) : null}
 
         {/* Compact Source Status Strip on Steps 2 and 3 */}
         {step !== 1 && (persistentPreviewTitle || uploading || extracting) ? (
-          <div className="studio-subcard space-y-2 border-emerald-500/25 px-3.5 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-white/75">
-              <span className="flex items-center gap-2 truncate font-medium text-emerald-200">
-                <IconFilm className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          <div className="studio-subcard space-y-2 border-[var(--alice-primary)]/40 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
+              <span className="flex items-center gap-2 truncate font-medium text-[var(--alice-link)]">
+                <IconFilm className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
                 <span className="truncate">{persistentPreviewTitle}</span>
                 {uploading ? (
-                  <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] text-rose-200 tabular-nums">
+                  <span className="rounded-full bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)] tabular-nums">
                     {displayUploadPct}%
                   </span>
                 ) : preparedSource?.status === "READY" ? (
-                  <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-200">
+                  <span className="rounded-full bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
                     ✓ Ready
                   </span>
                 ) : null}
@@ -3335,7 +3335,7 @@ export function StudioWizard({
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="rounded-lg border border-white/15 px-2 py-0.5 text-[11px] text-white/75 hover:border-rose-400/50 hover:text-white"
+                className="rounded-lg border border-white/15 px-2 py-0.5 text-[11px] text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
               >
                 {t["studio.wizardStep1"]}
               </button>
@@ -3348,7 +3348,7 @@ export function StudioWizard({
                     style={{ width: `${progress.percent}%` }}
                   />
                 </div>
-                <p className="text-[11px] text-white/55">{t["studio.fileUploadingBackground"]}</p>
+                <p className="text-[11px] text-brand-muted">{t["studio.fileUploadingBackground"]}</p>
               </div>
             ) : null}
           </div>
@@ -3371,8 +3371,8 @@ export function StudioWizard({
                   onClick={() => setSourceTab("file")}
                   className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
                     sourceTab === "file"
-                      ? "bg-rose-600 text-white shadow-sm shadow-rose-600/30"
-                      : "text-white/65 hover:text-white"
+                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground shadow-sm shadow-rose-600/30"
+                      : "text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
                   {t["studio.sourceFileTab"]}
@@ -3385,15 +3385,15 @@ export function StudioWizard({
                   onClick={() => setSourceTab("link")}
                   className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
                     sourceTab === "link"
-                      ? "bg-rose-600 text-white shadow-sm shadow-rose-600/30"
-                      : "text-white/65 hover:text-white"
+                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground shadow-sm shadow-rose-600/30"
+                      : "text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
                   {t["studio.sourceLinkTab"]}
                 </button>
               </div>
               {sourceTab === "link" && preparedSource?.kind === "LINK" ? (
-                <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] text-sky-200">
+                <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] text-[var(--alice-link)]">
                   {preparedSource.platform}
                 </span>
               ) : null}
@@ -3401,14 +3401,14 @@ export function StudioWizard({
 
             {sourceTab === "file" ? (
               <div className="space-y-4">
-                <label className="group block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-6 text-center transition hover:border-rose-500/60 hover:bg-rose-500/[0.04]">
-                  <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.06] text-rose-300 transition group-hover:scale-105">
+                <label className="group block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-6 text-center transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15/[0.04]">
+                  <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.06] text-[var(--alice-link)] transition group-hover:scale-105">
                     <IconUpload className="h-5 w-5" />
                   </span>
-                  <span className="block text-sm font-medium text-white">
+                  <span className="block text-sm font-medium text-brand-foreground">
                     {t["studio.selectFile"]}
                   </span>
-                  <span className="mt-1 block text-xs text-white/45">MP4 · MOV · MKV · WebM</span>
+                  <span className="mt-1 block text-xs text-brand-muted">MP4 · MOV · MKV · WebM</span>
                   <input
                     type="file"
                     accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.mkv,.webm"
@@ -3421,7 +3421,7 @@ export function StudioWizard({
                 preparedSource.status === "UPLOADING" &&
                 !file &&
                 !uploading ? (
-                  <div className="studio-subcard flex flex-wrap items-center justify-between gap-2 border-amber-500/45 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+                  <div className="studio-subcard flex flex-wrap items-center justify-between gap-2 border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 p-3.5 text-xs text-[var(--alice-link)]">
                     <span>
                       {translate(locale, "studio.fileResumeHint", {
                         pct: displayUploadPct,
@@ -3439,25 +3439,25 @@ export function StudioWizard({
                 ) : null}
 
                 {extracting ? (
-                  <div className="studio-subcard border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <div className="studio-subcard border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 p-3 text-xs text-[var(--alice-link)]">
                     {t["studio.extractingAudio"]}
                   </div>
                 ) : null}
 
                 {uploading && progress ? (
-                  <div className="studio-subcard space-y-2 border-rose-500/40 bg-rose-500/10 p-3.5 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-rose-100">
+                  <div className="studio-subcard space-y-2 border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--alice-link)]">
                       <span className="flex items-center gap-2 font-medium">
-                        <IconUpload className="h-4 w-4 animate-bounce text-rose-400" />
+                        <IconUpload className="h-4 w-4 animate-bounce text-[var(--alice-link)]" />
                         {t["studio.fileUploadingStep1"]}
                       </span>
                       <div className="flex items-center gap-2">
-                        <span className="tabular-nums text-white/80">
+                        <span className="tabular-nums text-brand-muted">
                           {progress.percent}% ({(progress.received / (1024 * 1024)).toFixed(1)} /{" "}
                           {(progress.total / (1024 * 1024)).toFixed(1)} MB)
                         </span>
                         {progress.retrying ? (
-                          <span className="text-amber-300">{t["common.retry"]}</span>
+                          <span className="text-[var(--alice-link)]">{t["common.retry"]}</span>
                         ) : null}
                         <button
                           type="button"
@@ -3474,7 +3474,7 @@ export function StudioWizard({
                         style={{ width: `${progress.percent}%` }}
                       />
                     </div>
-                    <p className="text-[11px] text-white/60">
+                    <p className="text-[11px] text-brand-muted">
                       {activePath === "AUDIO" ? t["studio.pathAudio"] : t["studio.pathVideo"]} ·{" "}
                       {t["studio.fileUploadingBackground"]}
                     </p>
@@ -3482,21 +3482,21 @@ export function StudioWizard({
                 ) : null}
 
                 {file || persistentPreviewUrl ? (
-                  <div className="studio-subcard space-y-3 border-emerald-500/35 p-3.5 text-xs text-emerald-200">
+                  <div className="studio-subcard space-y-3 border-[var(--alice-primary)]/40 p-3.5 text-xs text-[var(--alice-link)]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-2 truncate font-medium">
                         {preparedSource?.kind === "UPLOAD" && preparedSource.status === "READY" ? (
-                          <IconCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                          <IconCheck className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
                         ) : null}
                         <span className="truncate">{file?.name ?? persistentPreviewTitle}</span>
                       </span>
                       <div className="flex items-center gap-2">
                         {file ? (
-                          <span className="shrink-0 tabular-nums text-white/75">
+                          <span className="shrink-0 tabular-nums text-brand-muted">
                             {(file.size / (1024 * 1024)).toFixed(1)} MB · ~{Math.round(probedDuration)}s
                           </span>
                         ) : preparedSource?.bytes ? (
-                          <span className="shrink-0 tabular-nums text-white/75">
+                          <span className="shrink-0 tabular-nums text-brand-muted">
                             {(preparedSource.bytes / (1024 * 1024)).toFixed(1)} MB
                             {preparedSource.durationSeconds
                               ? ` · ~${Math.round(preparedSource.durationSeconds)}s`
@@ -3529,9 +3529,9 @@ export function StudioWizard({
                     ) : null}
                     {preparedSource?.kind === "UPLOAD" && preparedSource.status === "READY" ? (
                       <div className="space-y-1">
-                        <p className="text-[11px] text-emerald-300">{t["studio.fileUploadedReady"]}</p>
+                        <p className="text-[11px] text-[var(--alice-link)]">{t["studio.fileUploadedReady"]}</p>
                         {preparedSource.sourceKind === "AUDIO" && file ? (
-                          <p className="text-[11px] text-sky-200/90">{t["studio.localVideoKept"]}</p>
+                          <p className="text-[11px] text-[var(--alice-link)]">{t["studio.localVideoKept"]}</p>
                         ) : null}
                       </div>
                     ) : null}
@@ -3542,7 +3542,7 @@ export function StudioWizard({
               <div className="space-y-4">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                   <label className="block flex-1 space-y-1.5 text-sm">
-                    <span className="text-xs font-medium text-white/70">
+                    <span className="text-xs font-medium text-brand-muted">
                       {t["studio.linkUrlLabel"]}
                     </span>
                     <input
@@ -3579,7 +3579,7 @@ export function StudioWizard({
                         type="button"
                         disabled={cancellingLink}
                         onClick={() => void handleCancelLinkDownload()}
-                        className="rounded-xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                        className="rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20 disabled:opacity-50"
                       >
                         {t["studio.linkCancelBtn"]}
                       </button>
@@ -3624,37 +3624,37 @@ export function StudioWizard({
                   return (
                     <div
                       data-testid="step1-download-card"
-                      className="studio-subcard space-y-2.5 border-rose-500/40 bg-rose-500/10 p-4 text-xs"
+                      className="studio-subcard space-y-2.5 border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 p-4 text-xs"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-rose-100">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--alice-link)]">
                         <span className="flex items-center gap-2 font-medium">
-                          <IconDownload className="h-4 w-4 text-rose-400" />
+                          <IconDownload className="h-4 w-4 text-[var(--alice-link)]" />
                           {t["studio.linkDownloading"]} ({preparedSource.platform})
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                           {dlSpeed ? (
                             <span
                               data-testid="step1-download-speed"
-                              className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-white/85"
+                              className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-brand-muted"
                             >
                               {t["studio.step1DownloadSpeed"]} {dlSpeed}
                             </span>
                           ) : null}
                           <span
                             data-testid="step1-download-elapsed"
-                            className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-white/80"
+                            className="rounded-md border border-white/15 bg-black/35 px-2 py-0.5 text-[11px] text-brand-muted"
                           >
                             {t["studio.step1ElapsedLabel"]} {formatClockMmSs(dlDisplay.elapsedSec)}
                           </span>
                           <span
                             data-testid="step1-download-eta"
-                            className="rounded-md border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200"
+                            className="rounded-md border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]"
                           >
                             {t["studio.step1EtaLabel"]} {dlEtaDisplay}
                           </span>
                           <span
                             data-testid="step1-download-pct"
-                            className="rounded-md border border-fuchsia-500/45 bg-fuchsia-500/20 px-2 py-0.5 text-[11px] font-bold text-white"
+                            className="rounded-md border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] font-bold text-brand-foreground"
                           >
                             {dlDisplay.percentLabel}
                           </span>
@@ -3675,7 +3675,7 @@ export function StudioWizard({
                         />
                       </div>
                       {linkLogs.length > 0 ? (
-                        <p className="truncate font-mono text-[11px] text-rose-100/80">
+                        <p className="truncate font-mono text-[11px] text-[var(--alice-link)]">
                           {linkLogs[linkLogs.length - 1]?.detail}
                         </p>
                       ) : null}
@@ -3685,13 +3685,13 @@ export function StudioWizard({
 
                 {/* Step 1 Downloaded Video Ready + Playable Preview */}
                 {preparedSource?.status === "READY" ? (
-                  <div className="studio-subcard space-y-3 border-emerald-500/40 p-4 text-xs text-emerald-200">
+                  <div className="studio-subcard space-y-3 border-[var(--alice-primary)]/40 p-4 text-xs text-[var(--alice-link)]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 font-semibold text-emerald-200">
-                        <IconCheck className="h-4 w-4 text-emerald-400" />
+                      <span className="flex items-center gap-2 font-semibold text-[var(--alice-link)]">
+                        <IconCheck className="h-4 w-4 text-[var(--alice-link)]" />
                         {preparedSource.title ?? preparedSource.platform}
                       </span>
-                      <span className="shrink-0 tabular-nums text-white/75">
+                      <span className="shrink-0 tabular-nums text-brand-muted">
                         {preparedSource.bytes
                           ? `${(preparedSource.bytes / (1024 * 1024)).toFixed(1)} MB`
                           : ""}
@@ -3707,7 +3707,7 @@ export function StudioWizard({
                       preload="metadata"
                       className="max-h-60 w-full rounded-xl bg-black object-contain"
                     />
-                    <p className="text-[11px] text-emerald-300">
+                    <p className="text-[11px] text-[var(--alice-link)]">
                       {t["studio.linkDownloadedReady"]}
                     </p>
                   </div>
@@ -3715,10 +3715,10 @@ export function StudioWizard({
 
                 {/* Step 1 Download Error / Cancelled */}
                 {preparedSource?.status === "FAILED" || preparedSource?.status === "CANCELLED" ? (
-                  <div className="studio-subcard space-y-2 border-rose-500/45 bg-rose-500/10 p-3.5 text-xs text-rose-200">
+                  <div className="studio-subcard space-y-2 border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 p-3.5 text-xs text-[var(--alice-link)]">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <p className="flex items-center gap-2 font-medium">
-                        <IconAlert className="h-4 w-4 shrink-0 text-rose-400" />
+                        <IconAlert className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
                         <span>
                           {preparedSource.status === "CANCELLED"
                             ? t["studio.linkCancelledStatus"]
@@ -3729,7 +3729,7 @@ export function StudioWizard({
                         </span>
                       </p>
                       {preparedSource.errorReason ? (
-                        <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
+                        <span className="rounded bg-[var(--alice-primary)]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--alice-link)]">
                           {preparedSource.errorReason}
                         </span>
                       ) : null}
@@ -3746,7 +3746,7 @@ export function StudioWizard({
                         type="button"
                         disabled={submitting}
                         onClick={() => void handleSubmitLink()}
-                        className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] text-sky-200 hover:bg-sky-500/25"
+                        className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                       >
                         {t["studio.submitLink"]}
                       </button>
@@ -3770,14 +3770,14 @@ export function StudioWizard({
                     <button
                       type="button"
                       onClick={() => setLinkLogsOpen((v) => !v)}
-                      className="flex items-center gap-2 text-left font-medium text-white/85 hover:text-white"
+                      className="flex items-center gap-2 text-left font-medium text-brand-muted hover:text-brand-foreground"
                     >
-                      <span className="font-mono text-[11px] text-emerald-400">&gt;_</span>
+                      <span className="font-mono text-[11px] text-[var(--alice-link)]">&gt;_</span>
                       <span>{t["studio.linkLogsTitle"]}</span>
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white/70">
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-brand-muted">
                         {linkLogs.length}
                       </span>
-                      <span className="text-[11px] text-white/50">
+                      <span className="text-[11px] text-brand-muted">
                         ({linkLogsOpen ? t["studio.linkLogsHide"] : t["studio.linkLogsShow"]})
                       </span>
                     </button>
@@ -3796,28 +3796,28 @@ export function StudioWizard({
                       className="max-h-56 space-y-1 overflow-y-auto bg-black/75 p-3 font-mono text-[11px] leading-relaxed"
                     >
                       {linkLogs.length === 0 ? (
-                        <div className="text-white/45">{t["studio.linkLogsEmpty"]}</div>
+                        <div className="text-brand-muted">{t["studio.linkLogsEmpty"]}</div>
                       ) : (
                         linkLogs.map((entry, idx) => {
                           const hhmmss = entry.ts.slice(11, 19) || entry.ts;
                           const levelCls =
                             entry.level === "error"
-                              ? "text-rose-300"
+                              ? "text-[var(--alice-link)]"
                               : entry.level === "warn"
-                                ? "text-amber-300"
+                                ? "text-[var(--alice-link)]"
                                 : entry.level === "ok"
-                                  ? "text-emerald-300"
-                                  : "text-sky-300";
+                                  ? "text-[var(--alice-link)]"
+                                  : "text-[var(--alice-link)]";
                           return (
                             <div
                               key={`${entry.ts}-${idx}`}
                               className="flex items-start gap-2 break-words"
                             >
-                              <span className="shrink-0 text-white/40">[{hhmmss}]</span>
+                              <span className="shrink-0 text-brand-muted">[{hhmmss}]</span>
                               <span className={`shrink-0 font-semibold ${levelCls}`}>
                                 [{entry.step}]
                               </span>
-                              <span className="min-w-0 flex-1 text-white/85">{entry.detail}</span>
+                              <span className="min-w-0 flex-1 text-brand-muted">{entry.detail}</span>
                             </div>
                           );
                         })
@@ -3829,14 +3829,14 @@ export function StudioWizard({
                 {/* Local / External Download Options (1-click yt-dlp CLI + SnapTik) */}
                 <div
                   data-testid="external-downloader-bar"
-                  className="studio-subcard space-y-3 border-emerald-500/25 bg-emerald-500/[0.04] p-3.5 text-xs"
+                  className="studio-subcard space-y-3 border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.04] p-3.5 text-xs"
                 >
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2 font-semibold text-emerald-200">
-                      <IconDownload className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <div className="flex items-center gap-2 font-semibold text-[var(--alice-link)]">
+                      <IconDownload className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
                       <span>{t["studio.extDownloaderTitle"]}</span>
                     </div>
-                    <p className="leading-relaxed text-white/70">{t["studio.extDownloaderDesc"]}</p>
+                    <p className="leading-relaxed text-brand-muted">{t["studio.extDownloaderDesc"]}</p>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -3844,17 +3844,17 @@ export function StudioWizard({
                       type="button"
                       data-testid="copy-ytdlp-cmd-btn"
                       onClick={() => void handleCopyYtDlpCommand()}
-                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-left transition hover:border-emerald-400/60 hover:bg-emerald-500/20"
+                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-2 text-left transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold text-white">
+                        <span className="block truncate font-semibold text-brand-foreground">
                           {t["studio.extDownloaderYtDlp"]}
                         </span>
-                        <span className="block truncate text-[11px] text-emerald-200/75">
+                        <span className="block truncate text-[11px] text-[var(--alice-link)]">
                           {t["studio.extDownloaderYtDlpHint"]}
                         </span>
                       </span>
-                      <IconDownload className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                      <IconDownload className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
                     </button>
 
                     <a
@@ -3862,25 +3862,25 @@ export function StudioWizard({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => void handleQuickLaunchExternalDownloader()}
-                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-left transition hover:border-sky-400/45 hover:bg-sky-500/10"
+                      className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-left transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold text-white">
+                        <span className="block truncate font-semibold text-brand-foreground">
                           {t["studio.extDownloaderSnapTik"]}
                         </span>
-                        <span className="block truncate text-[11px] text-white/55">
+                        <span className="block truncate text-[11px] text-brand-muted">
                           {t["studio.extDownloaderSnapTikHint"]}
                         </span>
                       </span>
-                      <IconExternalLink className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                      <IconExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
                     </a>
                   </div>
 
-                  <div className="rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 font-mono text-[11px] text-emerald-200/90 break-all">
+                  <div className="rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 font-mono text-[11px] text-[var(--alice-link)] break-all">
                     {buildLocalYtDlpCommand(linkUrl)}
                   </div>
 
-                  <p className="text-[11px] text-sky-200/85">
+                  <p className="text-[11px] text-[var(--alice-link)]">
                     {t["studio.extDownloaderLocalNote"]}
                   </p>
 
@@ -3888,9 +3888,9 @@ export function StudioWizard({
                     <p
                       data-testid="ytdlp-command-copied"
                       role="status"
-                      className="flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200"
+                      className="flex items-center gap-1.5 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-[11px] font-medium text-[var(--alice-link)]"
                     >
-                      <IconCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <IconCheck className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
                       <span>{t["studio.extDownloaderYtDlpCopied"]}</span>
                     </p>
                   ) : null}
@@ -3899,26 +3899,26 @@ export function StudioWizard({
                     <p
                       data-testid="external-downloader-copied"
                       role="status"
-                      className="flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200"
+                      className="flex items-center gap-1.5 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-[11px] font-medium text-[var(--alice-link)]"
                     >
-                      <IconCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <IconCheck className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
                       <span>{t["studio.extDownloaderCopied"]}</span>
                     </p>
                   ) : null}
                 </div>
 
                 {/* Cloud Mode notice */}
-                <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-sky-500/35 bg-sky-500/[0.06] p-3.5 text-xs">
+                <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06] p-3.5 text-xs">
                   <div className="space-y-1">
-                    <span className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-200">
+                    <span className="inline-flex items-center rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--alice-link)]">
                       {t["studio.linkCloudBadge"]}
                     </span>
-                    <p className="leading-relaxed text-white/75">{t["studio.linkCloudHint"]}</p>
+                    <p className="leading-relaxed text-brand-muted">{t["studio.linkCloudHint"]}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSourceTab("file")}
-                    className="studio-btn-secondary shrink-0 !border-emerald-400/40 !text-xs !text-emerald-200"
+                    className="studio-btn-secondary shrink-0 !border-[var(--alice-primary)]/40 !text-xs !text-[var(--alice-link)]"
                   >
                     {t["studio.linkUseUploadInsteadBtn"]}
                   </button>
@@ -3933,18 +3933,18 @@ export function StudioWizard({
                 data-testid="advanced-source-toggle"
                 aria-expanded={advancedSourceOpen}
                 onClick={() => setAdvancedSourceOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/75 hover:text-white"
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
               >
                 <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-white/55" />
+                  <IconSliders className="h-3.5 w-3.5 text-brand-muted" />
                   <span>{t["studio.linkCookiesAdvancedToggle"]}</span>
                   {cookieSaved ? (
-                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
+                    <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
                       ✓ Cookie saved
                     </span>
                   ) : null}
                 </span>
-                <span className="text-[11px] text-white/45">
+                <span className="text-[11px] text-brand-muted">
                   {advancedSourceOpen ? "▲" : "▼"}
                 </span>
               </button>
@@ -3953,7 +3953,7 @@ export function StudioWizard({
                 <div className="space-y-4 border-t border-white/10 p-4 text-xs">
                   {sourceTab === "file" ? (
                     <div className="studio-subcard space-y-1.5 p-3.5">
-                      <label className="flex items-center gap-2.5 text-sm text-white/85">
+                      <label className="flex items-center gap-2.5 text-sm text-brand-muted">
                         <input
                           type="checkbox"
                           checked={preferAudio}
@@ -3968,10 +3968,10 @@ export function StudioWizard({
                         />
                         <span>{t["studio.preferAudio"]}</span>
                       </label>
-                      <p className="pl-6 text-xs text-white/50">
+                      <p className="pl-6 text-xs text-brand-muted">
                         {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
                       </p>
-                      <p className="pl-6 text-[11px] text-emerald-300/85">
+                      <p className="pl-6 text-[11px] text-[var(--alice-link)]">
                         {t["studio.renderPathCloudFirst"]}
                       </p>
                     </div>
@@ -3982,7 +3982,7 @@ export function StudioWizard({
                     <button
                       type="button"
                       onClick={() => setCookiePanelOpen((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
+                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
                     >
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span>{t["studio.linkBrowsePanelTitle"]}</span>
@@ -4007,8 +4007,8 @@ export function StudioWizard({
                               }
                               className={`rounded-full border px-2 py-0.5 text-[10px] ${
                                 isSaved
-                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                                  : "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                                  : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                               }`}
                             >
                               {label} ✓
@@ -4016,17 +4016,17 @@ export function StudioWizard({
                           );
                         })}
                       </span>
-                      <span className="text-[11px] text-white/50">
+                      <span className="text-[11px] text-brand-muted">
                         {cookiePanelOpen ? "▲" : "▼"}
                       </span>
                     </button>
 
                     {cookiePanelOpen ? (
                       <div className="space-y-3 border-t border-white/10 p-3.5 text-xs">
-                        <p className="leading-relaxed text-white/60">
+                        <p className="leading-relaxed text-brand-muted">
                           {t["studio.linkCookiesHelperDetail"]}
                         </p>
-                        <p className="leading-relaxed text-white/60">
+                        <p className="leading-relaxed text-brand-muted">
                           {t["studio.cookieHelperHint"]}
                         </p>
 
@@ -4066,7 +4066,7 @@ export function StudioWizard({
                         </div>
 
                         <label className="block space-y-1">
-                          <span className="font-medium text-white/75">
+                          <span className="font-medium text-brand-muted">
                             {t["studio.cookieInputLabel"]}
                           </span>
                           <textarea
@@ -4078,7 +4078,7 @@ export function StudioWizard({
                           />
                         </label>
 
-                        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-white/80">
+                        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-brand-muted">
                           <input
                             type="checkbox"
                             checked={saveCookiesPermanently}
@@ -4117,7 +4117,7 @@ export function StudioWizard({
                               type="button"
                               disabled={cookieBusy}
                               onClick={() => void handleClearCookies()}
-                              className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                              className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                             >
                               {t["studio.cookieClearBtn"]}
                             </button>
@@ -4131,7 +4131,7 @@ export function StudioWizard({
                   <div className="studio-subcard space-y-3 p-3.5 text-xs">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                       <label className="block flex-1 space-y-1">
-                        <span className="font-medium text-white/75">{t["studio.movieTitleLabel"]}</span>
+                        <span className="font-medium text-brand-muted">{t["studio.movieTitleLabel"]}</span>
                         <input
                           type="text"
                           maxLength={200}
@@ -4150,44 +4150,44 @@ export function StudioWizard({
                         onClick={() => void handleLookupMovieContext()}
                         className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs disabled:opacity-45"
                       >
-                        <IconSparkles className="h-3.5 w-3.5 text-fuchsia-300" />
+                        <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                         {movieLookupLoading ? t["studio.movieLookingUp"] : t["studio.movieLookupBtn"]}
                       </button>
                     </div>
 
                     {movieContext ? (
-                      <div className="space-y-2 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.06] p-3">
+                      <div className="space-y-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06] p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-fuchsia-200">
+                          <span className="font-semibold text-[var(--alice-link)]">
                             {t["studio.movieVibeReady"]}: {movieContext.title}
                           </span>
                           <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                            <span className="rounded-full bg-fuchsia-500/20 px-2 py-0.5 uppercase text-fuchsia-200">
+                            <span className="rounded-full bg-[var(--alice-primary)]/15 px-2 py-0.5 uppercase text-[var(--alice-link)]">
                               {movieContext.genre}
                             </span>
-                            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-200">
+                            <span className="rounded-full bg-[var(--alice-accent)]/20 px-2 py-0.5 text-[var(--alice-link)]">
                               {t["studio.movieSuggestedTone"]}: {movieContext.suggestedTone} · {movieContext.suggestedBgm}
                             </span>
                           </div>
                         </div>
                         {movieContext.vibeSummary ? (
-                          <p className="text-white/80">{movieContext.vibeSummary}</p>
+                          <p className="text-brand-muted">{movieContext.vibeSummary}</p>
                         ) : null}
                         {movieContext.plotContext ? (
-                          <p className="text-[11px] leading-relaxed text-white/65">
-                            <strong className="text-white/80">{t["studio.moviePlotLabel"]}:</strong>{" "}
+                          <p className="text-[11px] leading-relaxed text-brand-muted">
+                            <strong className="text-brand-muted">{t["studio.moviePlotLabel"]}:</strong>{" "}
                             {movieContext.plotContext}
                           </p>
                         ) : null}
                         {movieContext.characters.length > 0 ? (
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] text-white/60">
+                            <span className="text-[11px] text-brand-muted">
                               {t["studio.movieCharactersLabel"]}:
                             </span>
                             {movieContext.characters.map((ch) => (
                               <span
                                 key={ch}
-                                className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-white/85"
+                                className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-brand-muted"
                               >
                                 {ch}
                               </span>
@@ -4201,7 +4201,7 @@ export function StudioWizard({
               ) : null}
             </div>
 
-            <p className="text-xs text-white/40">{t["studio.copyright"]}</p>
+            <p className="text-xs text-brand-muted">{t["studio.copyright"]}</p>
           </div>
         ) : null}
 
@@ -4209,7 +4209,7 @@ export function StudioWizard({
         {step === 2 ? (
           <div className="space-y-4">
             {wallet?.manualOnly && !wallet?.unlimited ? (
-              <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+              <p className="rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs text-[var(--alice-link)]">
                 {t["free.manualOnly"]}
               </p>
             ) : null}
@@ -4293,7 +4293,7 @@ export function StudioWizard({
               data-testid="step2-ai-engine-picker"
               className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-xs sm:px-3.5"
             >
-              <span className="font-medium text-white/75">{t["studio.aiEngineLabel"]}</span>
+              <span className="font-medium text-brand-muted">{t["studio.aiEngineLabel"]}</span>
               <select
                 aria-label={t["studio.aiEngineLabel"]}
                 value={aiProvider}
@@ -4332,16 +4332,16 @@ export function StudioWizard({
                 data-testid="customize-voice-look-toggle"
                 aria-expanded={customizeVoiceLookOpen}
                 onClick={() => setCustomizeVoiceLookOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
               >
                 <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-rose-300" />
+                  <IconSliders className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                   <span>{t["studio.customizeVoiceLookToggle"]}</span>
-                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-white/65">
+                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-brand-muted">
                     {lang.toUpperCase()} · {look.ratio} · {look.quality}
                   </span>
                 </span>
-                <span className="text-[11px] text-white/45">
+                <span className="text-[11px] text-brand-muted">
                   {customizeVoiceLookOpen ? "▲" : "▼"}
                 </span>
               </button>
@@ -4351,14 +4351,14 @@ export function StudioWizard({
                   <div
                     className={`rounded-xl border px-3.5 py-2.5 text-xs ${
                       mode === "PRO"
-                        ? "border-fuchsia-500/35 bg-fuchsia-500/10 text-fuchsia-100"
+                        ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                         : mode === "AI"
-                          ? "border-rose-500/35 bg-rose-500/10 text-rose-100"
+                          ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                           : mode === "DUBBING"
                             ? "border-violet-500/35 bg-violet-500/10 text-violet-100"
                             : mode === "SUBTITLE"
-                              ? "border-sky-500/35 bg-sky-500/10 text-sky-100"
-                              : "border-white/15 bg-white/[0.04] text-white/80"
+                              ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                              : "border-white/15 bg-white/[0.04] text-brand-muted"
                     }`}
                   >
                     {mode === "SUBTITLE"
@@ -4374,7 +4374,7 @@ export function StudioWizard({
 
                   <div className="grid gap-4 sm:grid-cols-2">
               <label className="block space-y-1.5 text-xs">
-                <span className="font-medium text-white/70">{t["studio.langLabel"]}</span>
+                <span className="font-medium text-brand-muted">{t["studio.langLabel"]}</span>
                 <select
                   value={lang}
                   onChange={(e) => setLang(e.target.value as typeof lang)}
@@ -4386,7 +4386,7 @@ export function StudioWizard({
               </label>
 
               <label className="block space-y-1.5 text-xs">
-                <span className="font-medium text-white/70">{t["studio.subLangLabel"]}</span>
+                <span className="font-medium text-brand-muted">{t["studio.subLangLabel"]}</span>
                 <select
                   value={look.subtitleLang ?? "same"}
                   onChange={(e) =>
@@ -4415,7 +4415,7 @@ export function StudioWizard({
 
               {mode === "AI" || mode === "PRO" ? (
                 <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-white/70">{t["studio.voiceLabel"]}</span>
+                  <span className="font-medium text-brand-muted">{t["studio.voiceLabel"]}</span>
                   <select
                     value={voiceId}
                     onChange={(e) => setVoiceId(e.target.value)}
@@ -4441,7 +4441,7 @@ export function StudioWizard({
                 </label>
               ) : mode === "MANUAL" ? (
                 <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-white/70">{t["studio.modeManualVoiceLabel"]}</span>
+                  <span className="font-medium text-brand-muted">{t["studio.modeManualVoiceLabel"]}</span>
                   <select
                     value={voiceId}
                     onChange={(e) => {
@@ -4474,7 +4474,7 @@ export function StudioWizard({
 
               {mode === "PRO" ? (
                 <label className="block space-y-1.5 text-xs">
-                  <span className="font-medium text-white/70">{t["studio.targetLengthLabel"]}</span>
+                  <span className="font-medium text-brand-muted">{t["studio.targetLengthLabel"]}</span>
                   <select
                     value={look.targetLength ?? "standard"}
                     onChange={(e) =>
@@ -4503,7 +4503,7 @@ export function StudioWizard({
               <div className="studio-subcard space-y-4 border-violet-500/35 p-4 text-xs">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <span className="block font-medium text-sky-200">
+                    <span className="block font-medium text-[var(--alice-link)]">
                       {t["studio.dubbing.maleVoiceLabel"]}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -4544,13 +4544,13 @@ export function StudioWizard({
                         className="studio-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[11px]"
                         title={t["studio.previewVoice"]}
                       >
-                        <IconPlay className="h-3.5 w-3.5 text-sky-300" />
+                        <IconPlay className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                       </button>
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <span className="block font-medium text-pink-200">
+                    <span className="block font-medium text-[var(--alice-link)]">
                       {t["studio.dubbing.femaleVoiceLabel"]}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -4591,7 +4591,7 @@ export function StudioWizard({
                         className="studio-btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[11px]"
                         title={t["studio.previewVoice"]}
                       >
-                        <IconPlay className="h-3.5 w-3.5 text-pink-300" />
+                        <IconPlay className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                       </button>
                     </div>
                   </div>
@@ -4599,7 +4599,7 @@ export function StudioWizard({
 
                 <div className="grid items-center gap-3 sm:grid-cols-2">
                   <label className="block space-y-1.5">
-                    <span className="font-medium text-white/70">
+                    <span className="font-medium text-brand-muted">
                       {t["studio.dubbing.narratorVoiceLabel"]}
                     </span>
                     <select
@@ -4635,7 +4635,7 @@ export function StudioWizard({
                     </select>
                   </label>
 
-                  <label className="flex items-center gap-2 pt-4 text-xs text-white/85">
+                  <label className="flex items-center gap-2 pt-4 text-xs text-brand-muted">
                     <input
                       type="checkbox"
                       checked={look.dubbingVoices.duckOriginalAudio !== false}
@@ -4669,7 +4669,7 @@ export function StudioWizard({
                     ) : null}
                   </div>
                   {dubbingCues.length === 0 ? (
-                    <p className="text-[11px] text-white/55">{t["studio.dubbing.previewEmpty"]}</p>
+                    <p className="text-[11px] text-brand-muted">{t["studio.dubbing.previewEmpty"]}</p>
                   ) : (
                     <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                       {dubbingCues.map((cue, idx) => {
@@ -4681,10 +4681,10 @@ export function StudioWizard({
                               : "MALE";
                         const speakerBadgeClass =
                           cue.speaker === "FEMALE"
-                            ? "border-pink-400/45 bg-pink-500/20 text-pink-200 hover:bg-pink-500/30"
+                            ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                             : cue.speaker === "NARRATOR"
-                              ? "border-amber-400/45 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
-                              : "border-sky-400/45 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30";
+                              ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
+                              : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15";
                         return (
                           <div
                             key={`${cue.index}-${idx}`}
@@ -4705,11 +4705,11 @@ export function StudioWizard({
                                 >
                                   {t[`studio.dubbing.speaker${cue.speaker === "FEMALE" ? "Female" : cue.speaker === "NARRATOR" ? "Narrator" : "Male"}`]}
                                 </button>
-                                <span className="font-mono text-[10px] tabular-nums text-white/50">
+                                <span className="font-mono text-[10px] tabular-nums text-brand-muted">
                                   {cue.start.toFixed(1)}s → {cue.end.toFixed(1)}s
                                 </span>
                               </div>
-                              <span className="max-w-[260px] truncate text-[10px] text-white/45">
+                              <span className="max-w-[260px] truncate text-[10px] text-brand-muted">
                                 {cue.originalText}
                               </span>
                             </div>
@@ -4738,7 +4738,7 @@ export function StudioWizard({
               <div className="studio-subcard space-y-3.5 p-3.5 text-xs">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block space-y-1.5">
-                    <span className="font-medium text-white/70">{t["studio.voiceGenreLabel"]}</span>
+                    <span className="font-medium text-brand-muted">{t["studio.voiceGenreLabel"]}</span>
                     <select
                       value={look.voiceGenre ?? "auto"}
                       onChange={(e) =>
@@ -4767,8 +4767,8 @@ export function StudioWizard({
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-white/70">{t["studio.speechRateLabel"]}</span>
-                      <span className="font-mono text-[11px] tabular-nums text-rose-200">
+                      <span className="font-medium text-brand-muted">{t["studio.speechRateLabel"]}</span>
+                      <span className="font-mono text-[11px] tabular-nums text-[var(--alice-link)]">
                         {(look.speechRate ?? 1).toFixed(2)}x
                       </span>
                     </div>
@@ -4782,8 +4782,8 @@ export function StudioWizard({
                           }
                           className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                             Math.abs((look.speechRate ?? 1) - sp.rate) < 0.03
-                              ? "border-rose-500/70 bg-rose-500/25 text-white"
-                              : "border-white/15 bg-black/40 text-white/65 hover:text-white"
+                              ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                              : "border-white/15 bg-black/40 text-brand-muted hover:text-white"
                           }`}
                         >
                           {sp.label}
@@ -4813,10 +4813,10 @@ export function StudioWizard({
                     disabled={previewLoading}
                     onClick={() => void handlePreviewVoice()}
                     className={`studio-btn-secondary !text-xs ${
-                      previewPlaying ? "!border-rose-500/70 !bg-rose-500/20 !text-rose-100" : ""
+                      previewPlaying ? "!border-[var(--alice-primary)]/40 !bg-[var(--alice-primary)]/15 !text-[var(--alice-link)]" : ""
                     }`}
                   >
-                    <IconPlay className="h-3.5 w-3.5 text-rose-400" />
+                    <IconPlay className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                     {previewLoading
                       ? t["studio.previewing"]
                       : previewPlaying
@@ -4831,9 +4831,9 @@ export function StudioWizard({
                 <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-white/70">{t["studio.bgmFreeLabel"]}</span>
+                      <span className="font-medium text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
                       {movieContext?.suggestedBgm && movieContext.suggestedBgm !== "none" ? (
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                        <span className="rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
                           {t["studio.bgmSuggestedBadge"]}
                         </span>
                       ) : null}
@@ -4871,7 +4871,7 @@ export function StudioWizard({
                         type="button"
                         disabled={normalizeBgmPreset(look.bgm.preset) === "none"}
                         onClick={toggleStep3BgmPreview}
-                        className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-white/85 hover:border-rose-400/60 disabled:opacity-40"
+                        className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 disabled:opacity-40"
                       >
                         {step3BgmPlaying ? `■ ${t["studio.bgmStopBtn"]}` : `▶ ${t["studio.bgmPreviewBtn"]}`}
                       </button>
@@ -4880,7 +4880,7 @@ export function StudioWizard({
 
                   {normalizeBgmPreset(look.bgm.preset) !== "none" ? (
                     <div className="space-y-1.5">
-                      <span className="block text-white/70">
+                      <span className="block text-brand-muted">
                         {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
                       </span>
                       <input
@@ -4897,7 +4897,7 @@ export function StudioWizard({
                         }
                         className="w-full accent-rose-500"
                       />
-                      <label className="flex items-center gap-2 text-[11px] text-white/80">
+                      <label className="flex items-center gap-2 text-[11px] text-brand-muted">
                         <input
                           type="checkbox"
                           checked={look.bgm.autoDuck !== false}
@@ -4962,18 +4962,18 @@ export function StudioWizard({
                 data-testid="step2-glossary-toggle"
                 aria-expanded={step2GlossaryOpen}
                 onClick={() => setStep2GlossaryOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/80 hover:text-white"
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
               >
                 <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-emerald-300" />
+                  <IconSliders className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                   <span>{t["studio.step2GlossaryToggle"]}</span>
                   {parsedKeepNames.length > 0 ? (
-                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-200">
+                    <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
                       {parsedKeepNames.length} locked
                     </span>
                   ) : null}
                 </span>
-                <span className="text-[11px] text-white/45">
+                <span className="text-[11px] text-brand-muted">
                   {step2GlossaryOpen ? "▲" : "▼"}
                 </span>
               </button>
@@ -4981,10 +4981,10 @@ export function StudioWizard({
               {step2GlossaryOpen ? (
                 <div className="space-y-2.5 border-t border-white/10 p-4 text-xs">
                   <label className="block space-y-1">
-                    <span className="font-medium text-white/85">
+                    <span className="font-medium text-brand-muted">
                       {t["studio.keepNamesTitle"]}
                     </span>
-                    <p className="text-[11px] text-white/55">{t["studio.keepNamesHint"]}</p>
+                    <p className="text-[11px] text-brand-muted">{t["studio.keepNamesHint"]}</p>
                     <input
                       type="text"
                       data-testid="studio-keep-names-input"
@@ -4995,13 +4995,13 @@ export function StudioWizard({
                     />
                   </label>
                   {parsedKeepNames.length === 0 ? (
-                    <p className="text-[11px] text-white/45">{t["studio.keepNamesEmpty"]}</p>
+                    <p className="text-[11px] text-brand-muted">{t["studio.keepNamesEmpty"]}</p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
                       {parsedKeepNames.map((term) => (
                         <span
                           key={term}
-                          className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-100"
+                          className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--alice-link)]"
                         >
                           {term}
                         </span>
@@ -5019,18 +5019,18 @@ export function StudioWizard({
           <div className="space-y-4">
             {prepStatusBanner}
             {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
-              <div className="studio-subcard space-y-2.5 border-amber-500/45 bg-amber-500/10 p-4 text-xs">
+              <div className="studio-subcard space-y-2.5 border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 p-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 font-semibold text-amber-200">
-                    <IconAlert className="h-4 w-4 text-amber-300" />
+                  <span className="flex items-center gap-2 font-semibold text-[var(--alice-link)]">
+                    <IconAlert className="h-4 w-4 text-[var(--alice-link)]" />
                     {t["studio.mismatchTitle"]} (+{step5Mismatch.excessPercent}%)
                   </span>
-                  <span className="font-mono text-[11px] text-white/80">
+                  <span className="font-mono text-[11px] text-brand-muted">
                     {t["studio.mismatchSourceLabel"]}: {Math.round(step5Mismatch.sourceDurationSec)}s ·{" "}
                     {t["studio.mismatchNarrationLabel"]}: ~{Math.round(step5Mismatch.narrationDurationSec)}s
                   </span>
                 </div>
-                <p className="text-amber-100/85">
+                <p className="text-[var(--alice-link)]">
                   {translate(locale, "studio.mismatchDesc", { pct: step5Mismatch.excessPercent })}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
@@ -5043,7 +5043,7 @@ export function StudioWizard({
                         durationFitMode: "speed_up",
                       }))
                     }
-                    className="studio-btn-secondary !border-amber-400/50 !px-2.5 !py-1 !text-[11px] !text-amber-100"
+                    className="studio-btn-secondary !border-[var(--alice-accent)]/55 !px-2.5 !py-1 !text-[11px] !text-[var(--alice-link)]"
                   >
                     {translate(locale, "studio.mismatchSpeedUpBtn", {
                       rate: step5Mismatch.recommendedSpeechRate,
@@ -5057,29 +5057,29 @@ export function StudioWizard({
                         durationFitMode: "extend_video",
                       }))
                     }
-                    className="studio-btn-secondary !border-sky-400/40 !px-2.5 !py-1 !text-[11px] !text-sky-100"
+                    className="studio-btn-secondary !border-[var(--alice-primary)]/40 !px-2.5 !py-1 !text-[11px] !text-[var(--alice-link)]"
                   >
                     {t["studio.mismatchExtendBtn"]}
                   </button>
                 </div>
               </div>
             ) : look.durationFitMode === "extend_video" ? (
-              <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-200">
+              <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2 text-xs text-[var(--alice-link)]">
                 {t["studio.mismatchExtendedNote"]}
               </div>
             ) : null}
             <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-5">
               <div>
-                <span className="text-white/50">{t["studio.modeLabel"]}</span>
-                <p className="mt-0.5 font-semibold text-white">{mode}</p>
+                <span className="text-brand-muted">{t["studio.modeLabel"]}</span>
+                <p className="mt-0.5 font-semibold text-brand-foreground">{mode}</p>
               </div>
               <div>
-                <span className="text-white/50">{t["studio.langLabel"]}</span>
-                <p className="mt-0.5 font-semibold uppercase text-white">{lang}</p>
+                <span className="text-brand-muted">{t["studio.langLabel"]}</span>
+                <p className="mt-0.5 font-semibold uppercase text-brand-foreground">{lang}</p>
               </div>
               <div>
-                <span className="text-white/50">{t["studio.voiceLabel"]}</span>
-                <p className="mt-0.5 truncate font-semibold text-white">
+                <span className="text-brand-muted">{t["studio.voiceLabel"]}</span>
+                <p className="mt-0.5 truncate font-semibold text-brand-foreground">
                   {mode === "DUBBING"
                     ? `M: ${
                         voiceProfiles.find((p) => p.id === look.dubbingVoices.maleVoiceId)?.name ??
@@ -5098,35 +5098,35 @@ export function StudioWizard({
                 </p>
               </div>
               <div>
-                <span className="text-white/50">{t["studio.ratioLabel"]}</span>
-                <p className="mt-0.5 font-semibold text-white">
+                <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
+                <p className="mt-0.5 font-semibold text-brand-foreground">
                   {look.ratio} · {look.frameBg === "blur_fill" ? "Blur" : look.layout === "fb_poster_bg" ? "Poster" : "Crop"} · {look.quality}
                 </p>
               </div>
               <div>
-                <span className="text-white/50">{t["studio.estCost"]}</span>
-                <p className="mt-0.5 font-semibold text-rose-300">{costEstimate}</p>
+                <span className="text-brand-muted">{t["studio.estCost"]}</span>
+                <p className="mt-0.5 font-semibold text-[var(--alice-link)]">{costEstimate}</p>
               </div>
             </div>
 
             {activePath ? (
-              <p className="text-xs text-white/60">
+              <p className="text-xs text-brand-muted">
                 {activePath === "AUDIO" ? t["studio.pathAudio"] : t["studio.pathVideo"]}
               </p>
             ) : null}
 
             {extracting ? (
-              <p className="text-xs text-amber-300">{t["studio.extractingAudio"]}</p>
+              <p className="text-xs text-[var(--alice-link)]">{t["studio.extractingAudio"]}</p>
             ) : null}
 
             {progress ? (
               <div className="studio-subcard space-y-2 p-3.5">
-                <div className="flex justify-between text-xs tabular-nums text-white/75">
+                <div className="flex justify-between text-xs tabular-nums text-brand-muted">
                   <span>
                     {progress.percent}% ({Math.round(progress.received / 1024)} /{" "}
                     {Math.round(progress.total / 1024)} KB)
                   </span>
-                  {progress.retrying ? <span className="text-amber-300">{t["common.retry"]}</span> : null}
+                  {progress.retrying ? <span className="text-[var(--alice-link)]">{t["common.retry"]}</span> : null}
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-white/10">
                   <div
@@ -5139,8 +5139,8 @@ export function StudioWizard({
 
             <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs">
               <div className="space-y-0.5">
-                <span className="font-semibold text-white/85">{t["studio.splitPartsLabel"]}</span>
-                <p className="text-[11px] text-white/50">
+                <span className="font-semibold text-brand-muted">{t["studio.splitPartsLabel"]}</span>
+                <p className="text-[11px] text-brand-muted">
                   {look.splitMode === "3min"
                     ? t["studio.splitParts3Min"]
                     : t["studio.splitPartsOff"]}
@@ -5155,8 +5155,8 @@ export function StudioWizard({
                   }
                   className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${
                     (look.splitMode ?? "none") !== "3min"
-                      ? "bg-rose-600 text-white"
-                      : "text-white/60 hover:text-white"
+                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
+                      : "text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
                   {t["studio.splitPartsOff"]}
@@ -5169,8 +5169,8 @@ export function StudioWizard({
                   }
                   className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${
                     look.splitMode === "3min"
-                      ? "bg-rose-600 text-white"
-                      : "text-white/60 hover:text-white"
+                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
+                      : "text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
                   {t["studio.splitParts3Min"]}
@@ -5283,20 +5283,20 @@ export function StudioWizard({
                 data-testid="advanced-export-toggle"
                 aria-expanded={advancedExportOpen}
                 onClick={() => setAdvancedExportOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/75 hover:text-white"
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
               >
                 <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-white/55" />
+                  <IconSliders className="h-3.5 w-3.5 text-brand-muted" />
                   <span>{t["studio.advancedExportToggle"]}</span>
                   {renderOverride !== "auto" || burmeseLexicon.length > 0 ? (
-                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-200">
+                    <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
                       {renderOverride !== "auto" ? renderOverride : ""}
                       {renderOverride !== "auto" && burmeseLexicon.length > 0 ? " · " : ""}
                       {burmeseLexicon.length > 0 ? `${burmeseLexicon.length} lexicon` : ""}
                     </span>
                   ) : null}
                 </span>
-                <span className="text-[11px] text-white/45">
+                <span className="text-[11px] text-brand-muted">
                   {advancedExportOpen ? "▲" : "▼"}
                 </span>
               </button>
@@ -5312,16 +5312,16 @@ export function StudioWizard({
 
                   <div className="space-y-2.5 border-t border-white/10 pt-3">
                     <div>
-                      <span className="block font-medium text-white/80">
+                      <span className="block font-medium text-brand-muted">
                         {t["studio.burmeseLexiconTitle"]}
                       </span>
-                      <p className="mt-0.5 text-[11px] text-white/55">
+                      <p className="mt-0.5 text-[11px] text-brand-muted">
                         {t["studio.burmeseLexiconHint"]}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-end gap-2">
                       <label className="min-w-[130px] flex-1 space-y-1">
-                        <span className="text-white/60">{t["studio.reviewCharFrom"]}</span>
+                        <span className="text-brand-muted">{t["studio.reviewCharFrom"]}</span>
                         <input
                           type="text"
                           value={lexiconFrom}
@@ -5331,7 +5331,7 @@ export function StudioWizard({
                         />
                       </label>
                       <label className="min-w-[130px] flex-1 space-y-1">
-                        <span className="text-white/60">{t["studio.reviewCharTo"]}</span>
+                        <span className="text-brand-muted">{t["studio.reviewCharTo"]}</span>
                         <input
                           type="text"
                           value={lexiconTo}
@@ -5350,13 +5350,13 @@ export function StudioWizard({
                       </button>
                     </div>
                     {burmeseLexicon.length === 0 ? (
-                      <p className="text-[11px] text-white/45">{t["studio.burmeseLexiconEmpty"]}</p>
+                      <p className="text-[11px] text-brand-muted">{t["studio.burmeseLexiconEmpty"]}</p>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
                         {burmeseLexicon.map((rule, idx) => (
                           <span
                             key={`${rule.from}-${idx}`}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/40 px-2.5 py-0.5 text-[11px] text-white/85"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/40 px-2.5 py-0.5 text-[11px] text-brand-muted"
                           >
                             <span>
                               {rule.from} → {rule.to || "(remove)"}
@@ -5364,7 +5364,7 @@ export function StudioWizard({
                             <button
                               type="button"
                               onClick={() => handleRemoveLexiconRule(idx)}
-                              className="text-white/50 hover:text-rose-300"
+                              className="text-brand-muted hover:text-[var(--alice-link)]"
                               aria-label="Remove lexicon rule"
                             >
                               ×
@@ -5423,11 +5423,11 @@ export function StudioWizard({
 
       {/* Script Review Panel (AWAITING_REVIEW before TTS) */}
       {reviewJob ? (
-        <section className="studio-card space-y-5 border-amber-500/45 p-6">
+        <section className="studio-card space-y-5 border-[var(--alice-accent)]/55 p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-white">{t["studio.reviewTitle"]}</h2>
-              <p className="mt-0.5 text-xs text-white/60">{t["studio.reviewSubtitle"]}</p>
+              <h2 className="text-lg font-semibold text-brand-foreground">{t["studio.reviewTitle"]}</h2>
+              <p className="mt-0.5 text-xs text-brand-muted">{t["studio.reviewSubtitle"]}</p>
             </div>
             <button
               type="button"
@@ -5439,32 +5439,32 @@ export function StudioWizard({
           </div>
 
           {reviewLoading ? (
-            <p className="text-sm text-white/60">{t["common.loading"]}</p>
+            <p className="text-sm text-brand-muted">{t["common.loading"]}</p>
           ) : (
             <div className="space-y-4">
               {/* Credit & duration confirmation bar */}
               <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-3">
                 <div>
-                  <span className="text-white/50">{t["studio.reviewCreditsLabel"]}</span>
-                  <div className="mt-0.5 text-base font-semibold tabular-nums text-amber-300">
+                  <span className="text-brand-muted">{t["studio.reviewCreditsLabel"]}</span>
+                  <div className="mt-0.5 text-base font-semibold tabular-nums text-[var(--alice-link)]">
                     {wallet?.unlimited
                       ? `0 ${t["common.credits"]} (${t["admin.adminUnlimitedBadge"]})`
                       : `${reviewJob.creditsHeld ?? 0} ${t["common.credits"]}`}
                   </div>
                 </div>
                 <div>
-                  <span className="text-white/50">{t["studio.reviewEstDuration"]}</span>
-                  <div className="mt-0.5 text-base font-semibold tabular-nums text-white">
+                  <span className="text-brand-muted">{t["studio.reviewEstDuration"]}</span>
+                  <div className="mt-0.5 text-base font-semibold tabular-nums text-brand-foreground">
                     ~{Math.floor(reviewEstSeconds / 60)}m {Math.round(reviewEstSeconds % 60)}s
                     {reviewJob.sourceSeconds ? (
-                      <span className="ml-1.5 text-xs font-normal text-white/55">
+                      <span className="ml-1.5 text-xs font-normal text-brand-muted">
                         / {Math.round(reviewJob.sourceSeconds)}s ({reviewProsody.effectiveRate.toFixed(2)}x)
                       </span>
                     ) : null}
                   </div>
                 </div>
                 <div>
-                  <span className="text-white/50">{t["studio.reviewVoiceLabel"]}</span>
+                  <span className="text-brand-muted">{t["studio.reviewVoiceLabel"]}</span>
                   <select
                     value={reviewVoiceId}
                     onChange={(e) => setReviewVoiceId(e.target.value)}
@@ -5492,18 +5492,18 @@ export function StudioWizard({
 
               {/* Duration Mismatch Advisor inside Script Review */}
               {reviewMismatch?.exceedsThreshold && reviewDurationFitMode !== "extend_video" ? (
-                <div className="studio-subcard space-y-2.5 border-amber-500/45 bg-amber-500/10 p-4 text-xs">
+                <div className="studio-subcard space-y-2.5 border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 p-4 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 font-semibold text-amber-200">
-                      <IconAlert className="h-4 w-4 text-amber-300" />
+                    <span className="flex items-center gap-2 font-semibold text-[var(--alice-link)]">
+                      <IconAlert className="h-4 w-4 text-[var(--alice-link)]" />
                       {t["studio.mismatchTitle"]} (+{reviewMismatch.excessPercent}%)
                     </span>
-                    <span className="font-mono text-[11px] text-white/80">
+                    <span className="font-mono text-[11px] text-brand-muted">
                       {t["studio.mismatchSourceLabel"]}: {Math.round(reviewMismatch.sourceDurationSec)}s ·{" "}
                       {t["studio.mismatchNarrationLabel"]}: ~{Math.round(reviewMismatch.narrationDurationSec)}s
                     </span>
                   </div>
-                  <p className="text-amber-100/85">
+                  <p className="text-[var(--alice-link)]">
                     {translate(locale, "studio.mismatchDesc", {
                       pct: reviewMismatch.excessPercent,
                     })}
@@ -5520,7 +5520,7 @@ export function StudioWizard({
                           durationFitMode: "speed_up",
                         });
                       }}
-                      className="studio-btn-secondary !border-amber-400/50 !px-2.5 !py-1 !text-[11px] !text-amber-100"
+                      className="studio-btn-secondary !border-[var(--alice-accent)]/55 !px-2.5 !py-1 !text-[11px] !text-[var(--alice-link)]"
                     >
                       {translate(locale, "studio.mismatchSpeedUpBtn", {
                         rate: reviewMismatch.recommendedSpeechRate,
@@ -5530,9 +5530,9 @@ export function StudioWizard({
                       type="button"
                       disabled={reviewBusy || condenseBusy}
                       onClick={() => void handleCondenseReviewScript()}
-                      className="studio-btn-secondary !border-fuchsia-400/50 !px-2.5 !py-1 !text-[11px] !text-fuchsia-100"
+                      className="studio-btn-secondary !border-[var(--alice-primary)]/40 !px-2.5 !py-1 !text-[11px] !text-[var(--alice-link)]"
                     >
-                      <IconSparkles className="h-3 w-3 text-fuchsia-300" />
+                      <IconSparkles className="h-3 w-3 text-[var(--alice-link)]" />
                       {condenseBusy ? t["studio.mismatchCondensing"] : t["studio.mismatchCondenseBtn"]}
                     </button>
                     <button
@@ -5542,14 +5542,14 @@ export function StudioWizard({
                         setReviewDurationFitMode("extend_video");
                         void handleSubmitReview("save", { durationFitMode: "extend_video" });
                       }}
-                      className="studio-btn-secondary !border-sky-400/40 !px-2.5 !py-1 !text-[11px] !text-sky-100"
+                      className="studio-btn-secondary !border-[var(--alice-primary)]/40 !px-2.5 !py-1 !text-[11px] !text-[var(--alice-link)]"
                     >
                       {t["studio.mismatchExtendBtn"]}
                     </button>
                   </div>
                 </div>
               ) : reviewDurationFitMode === "extend_video" ? (
-                <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-200">
+                <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2 text-xs text-[var(--alice-link)]">
                   {t["studio.mismatchExtendedNote"]}
                 </div>
               ) : null}
@@ -5557,7 +5557,7 @@ export function StudioWizard({
               {/* Title & Hook */}
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block space-y-1 text-xs">
-                  <span className="text-white/65">{t["studio.reviewTitleLabel"]}</span>
+                  <span className="text-brand-muted">{t["studio.reviewTitleLabel"]}</span>
                   <input
                     type="text"
                     value={reviewTitle}
@@ -5566,7 +5566,7 @@ export function StudioWizard({
                   />
                 </label>
                 <label className="block space-y-1 text-xs">
-                  <span className="text-white/65">{t["studio.reviewHookLabel"]}</span>
+                  <span className="text-brand-muted">{t["studio.reviewHookLabel"]}</span>
                   <input
                     type="text"
                     value={reviewHook}
@@ -5583,10 +5583,10 @@ export function StudioWizard({
                   data-testid="review-lexicon-toggle"
                   aria-expanded={reviewLexiconOpen}
                   onClick={() => setReviewLexiconOpen((v) => !v)}
-                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-white/75 hover:text-white"
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
                 >
                   <span>{t["studio.reviewLexiconToggle"]}</span>
-                  <span className="text-[11px] text-white/45">
+                  <span className="text-[11px] text-brand-muted">
                     {reviewLexiconOpen ? "▲" : "▼"}
                   </span>
                 </button>
@@ -5594,7 +5594,7 @@ export function StudioWizard({
                 {reviewLexiconOpen ? (
                   <div className="flex flex-wrap items-end gap-2 border-t border-white/10 p-3.5 text-xs">
                     <label className="min-w-[140px] flex-1 space-y-1">
-                      <span className="text-white/60">{t["studio.reviewCharFrom"]}</span>
+                      <span className="text-brand-muted">{t["studio.reviewCharFrom"]}</span>
                       <input
                         type="text"
                         value={charFrom}
@@ -5604,7 +5604,7 @@ export function StudioWizard({
                       />
                     </label>
                     <label className="min-w-[140px] flex-1 space-y-1">
-                      <span className="text-white/60">{t["studio.reviewCharTo"]}</span>
+                      <span className="text-brand-muted">{t["studio.reviewCharTo"]}</span>
                       <input
                         type="text"
                         value={charTo}
@@ -5634,8 +5634,8 @@ export function StudioWizard({
                       const isLoading = cuePreviewLoadingId === cueId;
                       return (
                         <div key={beat.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
-                            <span className="font-medium text-amber-200">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
+                            <span className="font-medium text-[var(--alice-link)]">
                               {t["studio.reviewSceneLabel"]} {idx + 1}
                             </span>
                             <div className="flex items-center gap-2">
@@ -5649,11 +5649,11 @@ export function StudioWizard({
                                 onClick={() => void handlePlayCueAudio(cueId, beat.narration)}
                                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
                                   isPlaying
-                                    ? "border-rose-500/70 bg-rose-500/20 text-rose-100"
-                                    : "border-white/15 bg-black/40 text-white/80 hover:border-rose-400/50 hover:text-white"
+                                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                                    : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-white"
                                 }`}
                               >
-                                <IconPlay className="h-3 w-3 text-rose-300" />
+                                <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
                                 {isLoading
                                   ? t["studio.cueAudioLoading"]
                                   : isPlaying
@@ -5694,7 +5694,7 @@ export function StudioWizard({
                               : "MALE";
                         return (
                           <div key={cue.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
@@ -5724,11 +5724,11 @@ export function StudioWizard({
                                   }
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
                                     isPlaying
-                                      ? "border-rose-500/70 bg-rose-500/20 text-rose-100"
-                                      : "border-white/15 bg-black/40 text-white/80 hover:border-rose-400/50 hover:text-white"
+                                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                                      : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-white"
                                   }`}
                                 >
-                                  <IconPlay className="h-3 w-3 text-rose-300" />
+                                  <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
                                   {isLoading
                                     ? t["studio.cueAudioLoading"]
                                     : isPlaying
@@ -5758,7 +5758,7 @@ export function StudioWizard({
                       const isLoading = cuePreviewLoadingId === cueId;
                       return (
                       <div key={seg.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
                           <span>#{idx + 1}</span>
                           <div className="flex items-center gap-2">
                             <span className="font-mono tabular-nums">
@@ -5771,11 +5771,11 @@ export function StudioWizard({
                               onClick={() => void handlePlayCueAudio(cueId, seg.text)}
                               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
                                 isPlaying
-                                  ? "border-rose-500/70 bg-rose-500/20 text-rose-100"
-                                  : "border-white/15 bg-black/40 text-white/80 hover:border-rose-400/50 hover:text-white"
+                                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                                  : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-white"
                               }`}
                             >
-                              <IconPlay className="h-3 w-3 text-rose-300" />
+                              <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
                               {isLoading
                                 ? t["studio.cueAudioLoading"]
                                 : isPlaying
@@ -5810,7 +5810,7 @@ export function StudioWizard({
                     setReviewJob(null);
                     void handleCancelJob(idToCancel);
                   }}
-                  className="rounded-lg border border-rose-500/35 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                  className="rounded-lg border border-[var(--alice-primary)]/40 px-3 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                 >
                   {t["studio.reviewCancelRefund"]}
                 </button>
@@ -5842,7 +5842,7 @@ export function StudioWizard({
 
       {/* Re-render Drawer */}
       {rerenderJob ? (
-        <section className="studio-card space-y-4 border-rose-500/40 p-6">
+        <section className="studio-card space-y-4 border-[var(--alice-primary)]/40 p-6">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold">
               {t["studio.rerenderTitle"]} — {rerenderJob.sourceName ?? rerenderJob.id}
@@ -5928,7 +5928,7 @@ export function StudioWizard({
       {/* Recent Jobs */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
             {t["studio.recentJobs"]}
           </h2>
           {jobs.some((j) => j.status === "FAILED" || j.status === "CANCELLED" || j.status === "EXPIRED") ? (
@@ -5936,7 +5936,7 @@ export function StudioWizard({
               type="button"
               disabled={cleanupBusy}
               onClick={() => void handleCleanupFailedJobs()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
             >
               <IconTrash className="h-3 w-3" />
               <span>{t["studio.cleanJobs"]}</span>
@@ -5945,7 +5945,7 @@ export function StudioWizard({
         </div>
 
         {jobs.length === 0 ? (
-          <div className="studio-subcard p-6 text-center text-sm text-white/50">
+          <div className="studio-subcard p-6 text-center text-sm text-brand-muted">
             {t["studio.noJobs"]}
           </div>
         ) : (
@@ -5964,40 +5964,40 @@ export function StudioWizard({
                 <div
                   key={job.id}
                   className={`studio-card space-y-2.5 p-4 text-sm transition ${
-                    activeJobId === job.id ? "border-rose-500/60 ring-1 ring-rose-500/30" : ""
+                    activeJobId === job.id ? "border-[var(--alice-primary)]/40 ring-1 ring-rose-500/30" : ""
                   }`}
                 >
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-white/80">
+                    <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-brand-muted">
                       {job.mode}
                     </span>
                     <button
                       type="button"
                       onClick={() => handleOpenJob(job)}
-                      className="max-w-xs truncate text-left font-medium text-white underline-offset-2 hover:text-rose-300 hover:underline"
+                      className="max-w-xs truncate text-left font-medium text-brand-foreground underline-offset-2 hover:text-[var(--alice-link)] hover:underline"
                     >
                       {job.sourceName ?? job.id}
                     </button>
-                    <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/70">
+                    <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-brand-muted">
                       {job.sourceKind}
                     </span>
                     {job.mode === "PRO" && job.sourceSeconds && job.outputSeconds ? (
-                      <span className="rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] text-fuchsia-200">
+                      <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
                       </span>
                     ) : null}
                     {job.mode === "PRO" && typeof job.clipCount === "number" && job.clipCount > 0 ? (
-                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-200">
+                      <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {translate(locale, "studio.proClipCount", { count: job.clipCount })}
                       </span>
                     ) : null}
                     {job.renderPath ? (
-                      <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200">
+                      <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {job.renderPath}
                       </span>
                     ) : null}
                     {job.expiresAt && job.status === "DONE" ? (
-                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200">
+                      <span className="rounded-full bg-[var(--alice-accent)]/20 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {retention.expired
                           ? t["library.expiredLabel"]
                           : translate(locale, "library.deletesIn", { time: retention.formatted })}
@@ -6006,12 +6006,12 @@ export function StudioWizard({
 
                     <div className="ml-auto flex flex-wrap items-center gap-2">
                       {job.stage ? (
-                        <span className="text-xs tabular-nums text-white/55">
+                        <span className="text-xs tabular-nums text-brand-muted">
                           {stageLabel.startsWith("studio.stage.") ? job.stage : stageLabel} ·{" "}
                           {job.progress}%
                         </span>
                       ) : null}
-                      <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white">
+                      <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-brand-foreground">
                         {statusLabel.startsWith("job.status.") ? job.status : statusLabel}
                       </span>
 
@@ -6019,7 +6019,7 @@ export function StudioWizard({
                         <button
                           type="button"
                           onClick={() => void openReviewModal(job)}
-                          className="rounded-lg border border-amber-500/50 bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/30"
+                          className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
                         >
                           {t["studio.reviewAction"]}
                         </button>
@@ -6028,7 +6028,7 @@ export function StudioWizard({
                       {job.status === "AWAITING_TRANSLATION" ? (
                         <a
                           href={`/manual?job=${encodeURIComponent(job.id)}`}
-                          className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
+                          className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
                         >
                           {t["nav.manual"]} →
                         </a>
@@ -6051,7 +6051,7 @@ export function StudioWizard({
                               key={part.index}
                               type="button"
                               onClick={() => void handleDownloadArtifact(job.id, "part", part.index)}
-                              className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2 py-1 text-xs text-fuchsia-200 hover:bg-fuchsia-500/20"
+                              className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                             >
                               {translate(locale, "studio.downloadPart", {
                                 n: part.index,
@@ -6071,7 +6071,7 @@ export function StudioWizard({
                         <button
                           type="button"
                           onClick={() => void handleDownloadArtifact(job.id, "srt")}
-                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-200 hover:bg-emerald-500/20"
+                          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                         >
                           {t["studio.downloadSrt"]}
                         </button>
@@ -6092,7 +6092,7 @@ export function StudioWizard({
                           <button
                             type="button"
                             onClick={() => void handleOpenPostKit(job.id)}
-                            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/20"
+                            className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
                           >
                             Copy PostKit
                           </button>
@@ -6110,7 +6110,7 @@ export function StudioWizard({
                         <button
                           type="button"
                           onClick={() => void handleRenderVideoNow(job)}
-                          className="rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1 text-xs font-medium text-fuchsia-200 hover:bg-fuchsia-500/25"
+                          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                         >
                           {t["studio.renderVideoBtn"]}
                         </button>
@@ -6123,7 +6123,7 @@ export function StudioWizard({
                             setRerenderJob(job);
                             setRerenderLook((job.look as Look) || DEFAULT_LOOK);
                           }}
-                          className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs text-sky-200 hover:bg-sky-500/20"
+                          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                         >
                           {t["studio.rerender"]}
                         </button>
@@ -6132,7 +6132,7 @@ export function StudioWizard({
                       <button
                         type="button"
                         onClick={() => handleOpenJob(job)}
-                        className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-xs text-white/80 hover:border-rose-400/50 hover:text-white"
+                        className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
                       >
                         {t["studio.openJob"]}
                       </button>
@@ -6141,7 +6141,7 @@ export function StudioWizard({
                         <button
                           type="button"
                           onClick={() => void handleForceServerRender(job.id)}
-                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/20"
+                          className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
                         >
                           {t["studio.renderOnServer"]}
                         </button>
@@ -6152,7 +6152,7 @@ export function StudioWizard({
                           type="button"
                           disabled={Boolean(busyJobIds[job.id])}
                           onClick={() => void handleResumeJob(job)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
                         >
                           <IconPlay className="h-3 w-3" />
                           {busyJobIds[job.id]
@@ -6190,7 +6190,7 @@ export function StudioWizard({
                       <button
                         type="button"
                         onClick={() => void toggleEvents(job.id)}
-                        className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-white/60 hover:text-white"
+                        className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-brand-muted hover:text-brand-foreground"
                       >
                         {t["studio.events"]}
                       </button>
@@ -6199,7 +6199,7 @@ export function StudioWizard({
                         type="button"
                         disabled={Boolean(busyJobIds[job.id])}
                         onClick={() => void handleDeleteJob(job.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1 text-xs text-rose-200 hover:bg-rose-500/15 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
                       >
                         <IconTrash className="h-3 w-3" />
                         <span>{t["common.delete"]}</span>
@@ -6208,11 +6208,11 @@ export function StudioWizard({
                   </div>
 
                   {job.status === "AWAITING_TRANSLATION" ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2.5 text-xs text-[var(--alice-link)]">
                       <span>{t["studio.manualWaitingBanner"]}</span>
                       <a
                         href={`/manual?job=${encodeURIComponent(job.id)}`}
-                        className="rounded-lg bg-amber-500 px-3 py-1 font-semibold text-black hover:bg-amber-400"
+                        className="rounded-lg bg-[var(--alice-accent)]/20 px-3 py-1 font-semibold text-black hover:bg-[var(--alice-accent)]/20"
                       >
                         {t["nav.manual"]} →
                       </a>
@@ -6220,10 +6220,10 @@ export function StudioWizard({
                   ) : null}
 
                   {job.status === "AWAITING_BROWSER_RENDER" ? (
-                    <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                    <div className="rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs text-[var(--alice-link)]">
                       <div>{t["render.keepOpen"]}</div>
                       {browserInfo ? (
-                        <div className="mt-1 text-white/75">
+                        <div className="mt-1 text-brand-muted">
                           {browserInfo.label} ({browserInfo.pct}%)
                         </div>
                       ) : null}
@@ -6239,25 +6239,25 @@ export function StudioWizard({
                     </div>
                   ) : null}
 
-                  {errLabel ? <p className="text-xs text-rose-300">{errLabel}</p> : null}
+                  {errLabel ? <p className="text-xs text-[var(--alice-link)]">{errLabel}</p> : null}
 
                   {selectedJobEventsId === job.id ? (
-                    <div className="studio-subcard space-y-1 p-3 text-xs text-white/60">
+                    <div className="studio-subcard space-y-1 p-3 text-xs text-brand-muted">
                       {events.length === 0 ? (
                         <span>{t["studio.progressLogsEmpty"]}</span>
                       ) : (
                         events.map((ev) => (
                           <div key={ev.id} className="flex gap-2">
-                            <span className="font-mono text-white/40">
+                            <span className="font-mono text-brand-muted">
                               [{ev.stage ?? ev.status ?? "job"}]
                             </span>
                             <span
                               className={
                                 ev.level === "error"
-                                  ? "text-rose-300"
+                                  ? "text-[var(--alice-link)]"
                                   : ev.level === "warn"
-                                    ? "text-amber-300"
-                                    : "text-white/75"
+                                    ? "text-[var(--alice-link)]"
+                                    : "text-brand-muted"
                               }
                             >
                               {ev.message}
@@ -6276,9 +6276,9 @@ export function StudioWizard({
 
       {postKitJobId ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="studio-card max-h-[85vh] w-full max-w-xl space-y-4 overflow-y-auto border-amber-500/35 p-6">
+          <div className="studio-card max-h-[85vh] w-full max-w-xl space-y-4 overflow-y-auto border-[var(--alice-accent)]/55 p-6">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">PostKit · Ready-to-Post Copy</h3>
+              <h3 className="text-base font-semibold text-brand-foreground">PostKit · Ready-to-Post Copy</h3>
               <button
                 type="button"
                 onClick={() => setPostKitJobId(null)}
@@ -6288,7 +6288,7 @@ export function StudioWizard({
               </button>
             </div>
             {postKitLoading ? (
-              <p className="text-xs text-white/60">{t["common.loading"]}</p>
+              <p className="text-xs text-brand-muted">{t["common.loading"]}</p>
             ) : postKitData ? (
               <div className="space-y-3 text-xs">
                 {[
@@ -6311,7 +6311,7 @@ export function StudioWizard({
                 ].map((entry, idx) => (
                   <div key={idx} className="studio-subcard space-y-1.5 p-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-white/60">{entry.label}</span>
+                      <span className="font-semibold text-brand-muted">{entry.label}</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -6323,12 +6323,12 @@ export function StudioWizard({
                         {t["common.copy"]}
                       </button>
                     </div>
-                    <p className="whitespace-pre-wrap text-white/90">{entry.text}</p>
+                    <p className="whitespace-pre-wrap text-brand-muted">{entry.text}</p>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-rose-300">PostKit unavailable</p>
+              <p className="text-xs text-[var(--alice-link)]">PostKit unavailable</p>
             )}
           </div>
         </div>

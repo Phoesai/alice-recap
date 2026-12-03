@@ -1,0 +1,44 @@
+/* Theme 2: Terracotta Light — Base 4 Colors ONLY: #FDE3CF, #EC6426, #F8A91F, #632713 */
+html[data-brand-theme="terracotta-amber"] {
+  color-scheme: light;
+  --alice-primary: #EC6426;
+  --alice-accent: #F8A91F;
+  --alice-bg: color-mix(in srgb, #FDE3CF 93%, #632713);
+  --alice-surface: color-mix(in srgb, #FDE3CF 96%, #632713);
+  --alice-surface-raised: color-mix(in srgb, #FDE3CF 88%, #F8A91F);
+  --alice-card: #FDE3CF;
+  --alice-fg: #632713;
+  --alice-muted: color-mix(in srgb, #632713 78%, #FDE3CF);
+  --alice-link: color-mix(in srgb, #EC6426 68%, #632713);
+  --alice-border: color-mix(in srgb, #632713 22%, transparent);
+  --alice-shadow: color-mix(in srgb, #632713 18%, transparent);
+  --alice-primary-contrast: #FDE3CF;
+  --alice-accent-contrast: #632713;
+  --alice-light-surface: #632713;
+  --alice-light-surface-fg: #FDE3CF;
+  --alice-light-surface-accent: #F8A91F;
+}
+
+html[data-brand-theme="terracotta-amber"] .alice-surface-primary {
+  background-color: #EC6426 !important;
+  color: #FDE3CF !important;
+  border-color: color-mix(in srgb, #632713 24%, #EC6426) !important;
+}
+html[data-brand-theme="terracotta-amber"] .alice-surface-primary .alice-highlight-on-surface {
+  color: #FDE3CF !important;
+}
+
+html[data-brand-theme="terracotta-amber"] .alice-surface-accent {
+  background-color: #F8A91F !important;
+  color: #632713 !important;
+  border-color: color-mix(in srgb, #632713 24%, #F8A91F) !important;
+}
+
+html[data-brand-theme="terracotta-amber"] .alice-surface-light {
+  background-color: #632713 !important;
+  color: #FDE3CF !important;
+  border-color: color-mix(in srgb, #F8A91F 34%, #632713) !important;
+}
+html[data-brand-theme="terracotta-amber"] .alice-surface-light .alice-highlight-on-surface {
+  color: #F8A91F !important;
+}

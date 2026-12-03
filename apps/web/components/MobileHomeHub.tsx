@@ -2,17 +2,19 @@
 
 import { useEffect, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
+import {
+  ChevronRight,
+  Film,
+  Image as ImageIcon,
+  Mic,
+  Search,
+  Sparkles,
+  Subtitles,
+} from "lucide-react";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary } from "@/lib/i18n";
-import {
-  IconChevronRight,
-  IconFilm,
-  IconImage,
-  IconMic,
-  IconSearch,
-  IconSparkles,
-  IconSubtitles,
-} from "./Icons";
+import { cn } from "@/lib/utils";
+import { SurfaceBadge, SurfaceCard } from "./ui/theme-surfaces";
 
 type MeResponse = {
   user: { credits: number; role: "USER" | "ADMIN"; planId: string } | null;
@@ -23,21 +25,24 @@ const featuredTools = [
     href: "/studio?mode=AI",
     titleKey: "hub.home.recap.title",
     descriptionKey: "hub.home.recap.desc",
-    icon: IconFilm,
+    icon: Film,
+    iconSurface: "alice-surface-primary",
     testId: "hub-feature-recap",
   },
   {
     href: "/studio?mode=SUBTITLE",
     titleKey: "hub.home.translator.title",
     descriptionKey: "hub.home.translator.desc",
-    icon: IconSubtitles,
+    icon: Subtitles,
+    iconSurface: "alice-surface-accent",
     testId: "hub-feature-translator",
   },
   {
     href: "/tools/voice",
     titleKey: "hub.home.voice.title",
     descriptionKey: "hub.home.voice.desc",
-    icon: IconMic,
+    icon: Mic,
+    iconSurface: "alice-surface-light",
     testId: "hub-feature-voice",
   },
 ] as const;
@@ -47,28 +52,36 @@ const creativeTools = [
     href: "/tools/analyzer",
     titleKey: "hub.home.analyzer.title",
     descriptionKey: "hub.home.analyzer.desc",
-    icon: IconSearch,
+    icon: Search,
+    tone: "primary" as const,
+    iconChip: "alice-surface-accent",
     testId: "hub-creative-analyzer",
   },
   {
     href: "/tools/thumbnail",
     titleKey: "hub.home.thumbnail.title",
     descriptionKey: "hub.home.thumbnail.desc",
-    icon: IconImage,
+    icon: ImageIcon,
+    tone: "accent" as const,
+    iconChip: "alice-surface-light",
     testId: "hub-creative-thumbnail",
   },
   {
     href: "/tools/story",
     titleKey: "hub.home.story.title",
     descriptionKey: "hub.home.story.desc",
-    icon: IconSparkles,
+    icon: Sparkles,
+    tone: "inverted" as const,
+    iconChip: "alice-surface-primary",
     testId: "hub-creative-story",
   },
   {
     href: "/tools/content",
     titleKey: "hub.home.content.title",
     descriptionKey: "hub.home.content.desc",
-    icon: IconFilm,
+    icon: Film,
+    tone: "default" as const,
+    iconChip: "alice-surface-primary",
     testId: "hub-creative-content",
   },
 ] as const;
@@ -92,58 +105,68 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
   const status = account ? t["hub.home.accountReady"] : t["hub.home.freeReady"];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6" data-testid="mobile-home-hub">
-      <section className="hub-hero-gradient relative overflow-hidden rounded-[1.75rem] p-5 shadow-xl sm:p-7">
-        <div className="hub-hero-glow pointer-events-none absolute -right-8 -top-10 h-40 w-40 rounded-full blur-2xl" />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
+    <div className="mx-auto max-w-5xl space-y-6 pb-6" data-testid="mobile-home-hub">
+      {/* Hero Card: Primary Surface (#0248C1 + White/Gold in Dark | #EC6426 + Cream/Amber in Light) */}
+      <SurfaceCard
+        tone="primary"
+        density="normal"
+        className="relative overflow-hidden rounded-[1.5rem] shadow-lg"
+      >
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
           <div className="max-w-xl space-y-2">
-            <span className="hub-hero-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-semibold">
-              <span className="hub-hero-status-dot h-2 w-2 rounded-full" />
+            <SurfaceBadge tone="accent">
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
               {status}
-            </span>
-            <p className="hub-hero-overline pt-1 text-xs font-semibold uppercase tracking-[0.16em]">
+            </SurfaceBadge>
+            <p className="alice-highlight-on-surface pt-1 text-xs font-bold uppercase tracking-[0.14em]">
               {t["hub.home.eyebrow"]}
             </p>
-            <h1 className="text-2xl font-extrabold tracking-tight text-[var(--alice-primary-contrast)] sm:text-3xl">
+            <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
               {t["hub.home.title"]}
             </h1>
-            <p className="hub-hero-subtitle max-w-lg text-sm leading-relaxed">
+            <p className="max-w-lg text-sm leading-relaxed opacity-90">
               {t["hub.home.subtitle"]}
             </p>
           </div>
-          <div className="hub-hero-credit-panel relative flex min-w-[130px] flex-1 items-center justify-between gap-4 rounded-2xl px-4 py-3 sm:max-w-[220px]">
+
+          <a
+            href="/plans"
+            aria-label={t["hub.home.viewPlans"]}
+            className="alice-surface-accent flex min-w-[155px] items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition hover:brightness-105"
+          >
             <div>
-              <p className="hub-hero-credit-label text-[10px] font-semibold uppercase tracking-[0.15em]">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] opacity-80">
                 {t["hub.home.creditsLabel"]}
               </p>
-              <p className="mt-1 text-xl font-bold tabular-nums text-[var(--alice-primary-contrast)]">{credits}</p>
+              <p className="mt-0.5 text-xl font-extrabold tabular-nums">{credits}</p>
             </div>
-            <a
-              href="/plans"
-              aria-label={t["hub.home.viewPlans"]}
-              className="hub-hero-action inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition"
-            >
-              <IconChevronRight className="h-5 w-5" />
-            </a>
-          </div>
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-current/25">
+              <ChevronRight className="h-5 w-5" />
+            </span>
+          </a>
         </div>
-      </section>
+      </SurfaceCard>
 
+      {/* Featured Core Workflows: Compact High-Contrast Rows */}
       <section className="space-y-3" aria-labelledby="featured-tools-heading">
         <div className="flex items-end justify-between gap-3 px-1">
           <div>
-            <p className="hub-card-muted text-xs font-semibold uppercase tracking-[0.15em]">
+            <p className="text-brand-muted text-xs font-semibold uppercase tracking-[0.14em]">
               {t["hub.home.toolsEyebrow"]}
             </p>
-            <h2 id="featured-tools-heading" className="mt-1 text-lg font-bold text-[var(--alice-fg)]">
+            <h2 id="featured-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
               {t["hub.home.featured"]}
             </h2>
           </div>
-          <a href="/help" className="text-xs font-semibold text-[var(--alice-primary)] hover:underline">
+          <a
+            href="/help"
+            className="text-xs font-bold text-[var(--alice-link)] hover:underline"
+          >
             {t["nav.help"]} →
           </a>
         </div>
-        <div className="grid gap-3">
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {featuredTools.map((tool, index) => {
             const Icon = tool.icon;
             return (
@@ -151,20 +174,25 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                 key={tool.testId}
                 href={tool.href}
                 data-testid={tool.testId}
-                className="hub-feature-card group flex min-h-[92px] items-center gap-4 rounded-2xl p-4 sm:p-5"
+                className="hub-feature-card group flex items-center gap-3.5 rounded-2xl p-4"
               >
-                <span className="hub-icon-tile flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl">
+                <span
+                  className={cn(
+                    "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border",
+                    tool.iconSurface,
+                  )}
+                >
                   <Icon className="h-5 w-5" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-bold leading-snug text-[var(--alice-fg)]">
+                  <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
                     {t[tool.titleKey]}
                   </span>
-                  <span className="hub-card-muted mt-1 block text-xs leading-relaxed">
+                  <span className="text-brand-muted mt-0.5 line-clamp-2 block text-xs leading-relaxed">
                     {t[tool.descriptionKey]}
                   </span>
                 </span>
-                <IconChevronRight className="h-5 w-5 shrink-0 text-[var(--alice-primary)] transition-transform group-hover:translate-x-1" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
                 {index === 0 ? <span className="sr-only">{t["hub.home.recommended"]}</span> : null}
               </a>
             );
@@ -172,36 +200,63 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
         </div>
       </section>
 
-      <section className="space-y-3 pb-2" aria-labelledby="more-tools-heading">
+      {/* Creative Suite: Compact 4-Color & Color-Theory Paired Cards (No empty square boxes) */}
+      <section className="space-y-3" aria-labelledby="more-tools-heading">
         <div className="px-1">
-          <p className="hub-card-muted text-xs font-semibold uppercase tracking-[0.15em]">
+          <p className="text-brand-muted text-xs font-semibold uppercase tracking-[0.14em]">
             {t["hub.home.toolsEyebrow"]}
           </p>
-          <h2 id="more-tools-heading" className="mt-1 text-lg font-bold text-[var(--alice-fg)]">
+          <h2 id="more-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
             {t["hub.home.more"]}
           </h2>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {creativeTools.map((tool) => {
             const Icon = tool.icon;
+            const isDefaultTone = tool.tone === "default";
             return (
               <a
                 key={tool.testId}
                 href={tool.href}
                 data-testid={tool.testId}
-                className="hub-creative-card flex aspect-square min-h-[150px] flex-col justify-between rounded-2xl p-4"
+                className="group block rounded-2xl focus-visible:outline-none"
               >
-                <span className="hub-icon-tile flex h-11 w-11 items-center justify-center rounded-xl">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <span>
-                  <span className="block text-sm font-bold leading-snug text-[var(--alice-fg)]">
-                    {t[tool.titleKey]}
-                  </span>
-                  <span className="hub-card-muted mt-1 line-clamp-2 block text-[11px] leading-relaxed">
-                    {t[tool.descriptionKey]}
-                  </span>
-                </span>
+                <SurfaceCard
+                  tone={tool.tone}
+                  density="normal"
+                  className="flex h-full items-center justify-between gap-4 transition-transform duration-150 group-hover:-translate-y-0.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <span
+                      className={cn(
+                        "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border",
+                        tool.iconChip,
+                      )}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block text-[15px] font-bold leading-snug">
+                        {t[tool.titleKey]}
+                      </span>
+                      <span
+                        className={cn(
+                          "mt-0.5 line-clamp-2 block text-xs leading-relaxed",
+                          isDefaultTone ? "text-brand-muted" : "opacity-85",
+                        )}
+                      >
+                        {t[tool.descriptionKey]}
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight
+                    className={cn(
+                      "h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1",
+                      isDefaultTone ? "text-[var(--alice-link)]" : "opacity-90",
+                    )}
+                  />
+                </SurfaceCard>
               </a>
             );
           })}

@@ -298,25 +298,25 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
       </div>
 
       {errorText ? (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
+        <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
           {errorText}
         </div>
       ) : null}
       {infoText ? (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
-          <IconCheck className="h-4 w-4 text-emerald-400" />
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
+          <IconCheck className="h-4 w-4 text-[var(--alice-link)]" />
           <span>{infoText}</span>
         </div>
       ) : null}
 
       <section className="studio-card space-y-4 p-6">
         <div className="flex items-start gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-300">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)]">
             <IconKey className="h-4 w-4" />
           </span>
           <div>
             <h2 className="text-base font-semibold">{t["settings.keysTitle"]}</h2>
-            <p className="text-xs text-white/55">{t["settings.keysSubtitle"]}</p>
+            <p className="text-xs text-brand-muted">{t["settings.keysSubtitle"]}</p>
           </div>
         </div>
 
@@ -329,12 +329,12 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
                 onSubmit={(e) => void handleSaveKey(e, p)}
                 className="studio-subcard flex flex-wrap items-center gap-3 p-3.5 text-sm"
               >
-                <div className="w-28 font-mono text-xs font-bold uppercase text-white">{p}</div>
+                <div className="w-28 font-mono text-xs font-bold uppercase text-brand-foreground">{p}</div>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                     summary?.set
-                      ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
-                      : "bg-white/10 text-white/50"
+                      ? "border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                      : "bg-white/10 text-brand-muted"
                   }`}
                 >
                   {summary?.set
@@ -371,7 +371,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
                     <button
                       type="button"
                       onClick={() => void handleDeleteKey(p)}
-                      className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                      className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                     >
                       {t["settings.removeKey"]}
                     </button>
@@ -385,13 +385,13 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
 
       <section className="studio-card space-y-4 p-6">
         <div className="flex items-center gap-2.5">
-          <IconSliders className="h-4 w-4 text-rose-400" />
+          <IconSliders className="h-4 w-4 text-[var(--alice-link)]" />
           <h2 className="text-base font-semibold">{t["settings.prefsTitle"]}</h2>
         </div>
 
         <form onSubmit={handleSavePrefs} className="grid gap-4 sm:grid-cols-2">
           <label className="block space-y-1.5 text-xs">
-            <span className="text-white/65">{t["settings.localeLabel"]}</span>
+            <span className="text-brand-muted">{t["settings.localeLabel"]}</span>
             <select
               value={prefLocale}
               onChange={(e) => setPrefLocale(e.target.value as Locale)}
@@ -406,7 +406,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
           </label>
 
           <label className="block space-y-1.5 text-xs">
-            <span className="text-white/65">{t["studio.qualityLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.qualityLabel"]}</span>
             <select
               value={prefQuality}
               onChange={(e) => setPrefQuality(e.target.value as "720p" | "1080p")}
@@ -418,7 +418,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
           </label>
 
           <label className="block space-y-1.5 text-xs">
-            <span className="text-white/65">{t["studio.fontLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.fontLabel"]}</span>
             <select
               value={prefFont}
               onChange={(e) => setPrefFont(e.target.value)}
@@ -433,7 +433,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
           </label>
 
           <label className="block space-y-1.5 text-xs">
-            <span className="text-white/65">{t["studio.voiceLabel"]}</span>
+            <span className="text-brand-muted">{t["studio.voiceLabel"]}</span>
             <select
               value={prefVoice}
               onChange={(e) => setPrefVoice(e.target.value)}
@@ -458,7 +458,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
       <section id="voice-profiles" className="studio-card space-y-4 p-6">
         <div>
           <h2 className="text-base font-semibold">{t["studio.voiceProfiles.savedGroup"]}</h2>
-          <p className="mt-0.5 text-xs text-white/55">
+          <p className="mt-0.5 text-xs text-brand-muted">
             {t["studio.voiceProfiles.customBadge"]} (Edge / ElevenLabs / Fish Audio / Custom)
           </p>
         </div>
@@ -516,20 +516,20 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
                 className="studio-subcard flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-white">{vp.name}</span>
-                  <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-white/75">
+                  <span className="font-semibold text-brand-foreground">{vp.name}</span>
+                  <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-brand-muted">
                     {vp.gender}
                   </span>
                   <span className="rounded bg-violet-500/20 px-2 py-0.5 text-[10px] text-violet-200">
                     {vp.provider}
                   </span>
-                  <span className="font-mono text-[11px] text-white/50">{vp.externalVoiceId}</span>
+                  <span className="font-mono text-[11px] text-brand-muted">{vp.externalVoiceId}</span>
                 </div>
                 <button
                   type="button"
                   disabled={vpBusy}
                   onClick={() => void handleDeleteVoiceProfile(vp.id)}
-                  className="rounded-lg border border-rose-500/35 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                  className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1 text-[11px] text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                 >
                   {t["common.delete"]}
                 </button>
@@ -543,13 +543,13 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold">{t["telegram.title"]}</h2>
-            <p className="mt-0.5 text-xs text-white/55">{t["telegram.subtitle"]}</p>
+            <p className="mt-0.5 text-xs text-brand-muted">{t["telegram.subtitle"]}</p>
           </div>
           <span
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
               tgState
-                ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
-                : "bg-white/10 text-white/55"
+                ? "border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                : "bg-white/10 text-brand-muted"
             }`}
           >
             {tgState
@@ -559,7 +559,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
         </div>
 
         {!tgConfigured ? (
-          <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+          <p className="rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs text-[var(--alice-link)]">
             {t["telegram.notConfigured"]}
           </p>
         ) : null}
@@ -568,7 +568,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block space-y-1.5 text-xs">
-                <span className="text-white/65">{t["telegram.defaultMode"]}</span>
+                <span className="text-brand-muted">{t["telegram.defaultMode"]}</span>
                 <select
                   value={tgState.mode}
                   onChange={(e) =>
@@ -587,7 +587,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
               </label>
 
               <label className="block space-y-1.5 text-xs">
-                <span className="text-white/65">{t["telegram.defaultLang"]}</span>
+                <span className="text-brand-muted">{t["telegram.defaultLang"]}</span>
                 <select
                   value={tgState.lang}
                   onChange={(e) =>
@@ -616,7 +616,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
                 type="button"
                 disabled={tgBusy}
                 onClick={() => void handleUnlinkTg()}
-                className="rounded-lg border border-rose-500/35 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                className="rounded-lg border border-[var(--alice-primary)]/40 px-3 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
               >
                 {t["telegram.unlink"]}
               </button>
@@ -645,9 +645,9 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
                     {t["telegram.openBot"]} (@{tgBotUsername}) →
                   </a>
                 ) : null}
-                <p className="text-white/60">{t["telegram.copyCmd"]}</p>
+                <p className="text-brand-muted">{t["telegram.copyCmd"]}</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <code className="flex-1 rounded-lg border border-white/10 bg-black/50 px-3 py-1.5 font-mono text-amber-300">
+                  <code className="flex-1 rounded-lg border border-white/10 bg-black/50 px-3 py-1.5 font-mono text-[var(--alice-link)]">
                     {tgPair.command}
                   </code>
                   <button

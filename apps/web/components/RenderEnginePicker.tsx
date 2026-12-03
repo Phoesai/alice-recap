@@ -70,8 +70,8 @@ export function RenderEnginePicker({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <IconSliders className="h-3.5 w-3.5 text-sky-300" />
-          <span className="text-xs font-medium text-white/80">
+          <IconSliders className="h-3.5 w-3.5 text-[var(--alice-link)]" />
+          <span className="text-xs font-medium text-brand-muted">
             {t["studio.renderEngineTitle"]}
           </span>
         </div>
@@ -79,8 +79,8 @@ export function RenderEnginePicker({
           <span
             className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
               hasWebCodecs
-                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
-                : "border-amber-500/35 bg-amber-500/10 text-amber-200"
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                : "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
             }`}
           >
             {hasWebCodecs
@@ -91,7 +91,7 @@ export function RenderEnginePicker({
       </div>
 
       {isLinkSource ? (
-        <p className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-[11px] text-sky-200">
+        <p className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-[11px] text-[var(--alice-link)]">
           {t["studio.renderEngineLinkNote"]}
         </p>
       ) : null}
@@ -114,29 +114,29 @@ export function RenderEnginePicker({
               onClick={() => onChange(opt.id)}
               className={`group flex flex-col justify-between rounded-xl border p-3 text-left transition ${
                 active
-                  ? "border-rose-500/70 bg-rose-500/15 text-white shadow-[0_0_0_1px_rgba(244,63,94,0.25)]"
-                  : "border-white/10 bg-black/35 text-white/75 hover:border-white/25 hover:bg-white/[0.04]"
+                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground shadow-[0_0_0_1px_rgba(244,63,94,0.25)]"
+                  : "border-white/10 bg-black/35 text-brand-muted hover:border-white/25 hover:bg-white/[0.04]"
               } disabled:cursor-not-allowed disabled:opacity-45`}
             >
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                     {opt.id === "auto" ? (
-                      <IconSparkles className="h-3.5 w-3.5 text-rose-300" />
+                      <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                     ) : (
-                      <IconLayers className="h-3.5 w-3.5 text-sky-300" />
+                      <IconLayers className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                     )}
                     {translate(locale, opt.labelKey)}
                   </span>
-                  {active ? <IconCheck className="h-3.5 w-3.5 shrink-0 text-rose-300" /> : null}
+                  {active ? <IconCheck className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" /> : null}
                 </div>
                 {opt.pillKey ? (
-                  <span className="inline-block rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-white/65">
+                  <span className="inline-block rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-brand-muted">
                     {translate(locale, opt.pillKey)}
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1.5 text-[11px] leading-snug text-white/55">
+              <p className="mt-1.5 text-[11px] leading-snug text-brand-muted">
                 {translate(locale, opt.descKey)}
               </p>
             </button>

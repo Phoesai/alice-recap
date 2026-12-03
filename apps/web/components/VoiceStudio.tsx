@@ -241,15 +241,15 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
       <header className="studio-card flex flex-wrap items-start justify-between gap-4 p-6">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)]">
               <IconMic className="h-4 w-4" />
             </span>
-            <h1 className="text-xl font-bold text-white">{t["voices.title"]}</h1>
-            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+            <h1 className="text-xl font-bold text-brand-foreground">{t["voices.title"]}</h1>
+            <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--alice-link)]">
               $0 · ~1s Audition
             </span>
           </div>
-          <p className="max-w-2xl text-xs text-white/65">{t["voices.subtitle"]}</p>
+          <p className="max-w-2xl text-xs text-brand-muted">{t["voices.subtitle"]}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -267,15 +267,15 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
       </header>
 
       {errorText ? (
-        <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs text-rose-100">
-          <IconAlert className="h-4 w-4 shrink-0 text-rose-300" />
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-xs text-[var(--alice-link)]">
+          <IconAlert className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
           <span>{errorText}</span>
         </div>
       ) : null}
 
       {infoText ? (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs text-emerald-100">
-          <IconCheck className="h-4 w-4 shrink-0 text-emerald-300" />
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-xs text-[var(--alice-link)]">
+          <IconCheck className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
           <span>{infoText}</span>
         </div>
       ) : null}
@@ -283,7 +283,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
       {/* Voice Calibration Bar */}
       <section className="studio-card grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
         <label className="block space-y-1.5 text-xs">
-          <span className="font-medium text-white/75">{t["voices.langLabel"]}</span>
+          <span className="font-medium text-brand-muted">{t["voices.langLabel"]}</span>
           <select
             value={lang}
             onChange={(e) => handleLanguageSwitch(e.target.value as "my" | "en")}
@@ -295,7 +295,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
         </label>
 
         <label className="block space-y-1.5 text-xs">
-          <span className="font-medium text-white/75">{t["voices.voiceSelectLabel"]}</span>
+          <span className="font-medium text-brand-muted">{t["voices.voiceSelectLabel"]}</span>
           <select
             data-testid="voice-studio-select"
             value={selectedVoiceId}
@@ -322,7 +322,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
         </label>
 
         <label className="block space-y-1.5 text-xs">
-          <span className="font-medium text-white/75">{t["voices.genreLabel"]}</span>
+          <span className="font-medium text-brand-muted">{t["voices.genreLabel"]}</span>
           <select
             value={voiceGenre}
             onChange={(e) => setVoiceGenre(e.target.value as VoiceGenre)}
@@ -346,8 +346,8 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
 
         <div className="space-y-1.5 text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-medium text-white/75">{t["voices.speedLabel"]}</span>
-            <span className="font-mono text-[11px] tabular-nums text-rose-200">
+            <span className="font-medium text-brand-muted">{t["voices.speedLabel"]}</span>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--alice-link)]">
               {speechRate.toFixed(2)}x
             </span>
           </div>
@@ -359,8 +359,8 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
                 onClick={() => setSpeechRate(sp.rate)}
                 className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                   Math.abs(speechRate - sp.rate) < 0.03
-                    ? "border-rose-500/70 bg-rose-500/25 text-white"
-                    : "border-white/15 bg-black/40 text-white/65 hover:text-white"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                    : "border-white/15 bg-black/40 text-brand-muted hover:text-white"
                 }`}
               >
                 {sp.label}
@@ -374,12 +374,12 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
       <section className="studio-card space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-white">{t["voices.sampleCardTitle"]}</h2>
-            <p className="mt-0.5 text-xs text-white/55">{t["voices.sampleCardHint"]}</p>
+            <h2 className="text-sm font-semibold text-brand-foreground">{t["voices.sampleCardTitle"]}</h2>
+            <p className="mt-0.5 text-xs text-brand-muted">{t["voices.sampleCardHint"]}</p>
           </div>
           <span
             className={`font-mono text-[11px] tabular-nums ${
-              clampedSampleLength >= VOICE_CUE_MAX_CHARS ? "text-amber-300" : "text-white/50"
+              clampedSampleLength >= VOICE_CUE_MAX_CHARS ? "text-[var(--alice-link)]" : "text-brand-muted"
             }`}
           >
             {clampedSampleLength} / {VOICE_CUE_MAX_CHARS}
@@ -387,7 +387,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
         </div>
 
         <label className="block space-y-1.5 text-xs">
-          <span className="font-medium text-white/75">{t["voices.sampleInputLabel"]}</span>
+          <span className="font-medium text-brand-muted">{t["voices.sampleInputLabel"]}</span>
           <textarea
             rows={2}
             data-testid="voice-sample-input"
@@ -406,7 +406,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
             disabled={!clampedSampleLength || Boolean(loadingId)}
             onClick={() => void auditionSingleLine("sample-main", sampleText)}
             className={`studio-btn-primary !text-xs disabled:opacity-45 ${
-              playingId === "sample-main" ? "!bg-rose-600" : ""
+              playingId === "sample-main" ? "!bg-[var(--alice-primary)]/15" : ""
             }`}
           >
             <IconPlay className="h-3.5 w-3.5" />
@@ -427,8 +427,8 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
       <section className="studio-card space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-white">{t["voices.cueListTitle"]}</h2>
-            <p className="mt-0.5 text-xs text-white/55">{t["voices.cueListHint"]}</p>
+            <h2 className="text-sm font-semibold text-brand-foreground">{t["voices.cueListTitle"]}</h2>
+            <p className="mt-0.5 text-xs text-brand-muted">{t["voices.cueListHint"]}</p>
           </div>
           <button
             type="button"
@@ -450,7 +450,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
             const isLoading = loadingId === cue.id;
             return (
               <div key={cue.id} className="studio-subcard space-y-1.5 p-3 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-white/55">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
                   <span>
                     #{idx + 1} · {clampCuePreviewText(cue.text, VOICE_CUE_MAX_CHARS).length}/
                     {VOICE_CUE_MAX_CHARS}
@@ -462,11 +462,11 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
                     onClick={() => void auditionSingleLine(cue.id, cue.text)}
                     className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-45 ${
                       isPlaying
-                        ? "border-rose-500/70 bg-rose-500/20 text-rose-100"
-                        : "border-white/15 bg-black/40 text-white/85 hover:border-rose-400/50 hover:text-white"
+                        ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                        : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-white"
                     }`}
                   >
-                    <IconPlay className="h-3 w-3 text-rose-300" />
+                    <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
                     {isLoading
                       ? t["studio.cueAudioLoading"]
                       : isPlaying
@@ -495,13 +495,13 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
       {/* Save Calibrated / Cloned Voice Profile */}
       <section className="studio-card space-y-4 p-5">
         <div className="flex items-center gap-2">
-          <IconSparkles className="h-4 w-4 text-fuchsia-300" />
-          <h2 className="text-sm font-semibold text-white">{t["voices.cloneSectionTitle"]}</h2>
+          <IconSparkles className="h-4 w-4 text-[var(--alice-link)]" />
+          <h2 className="text-sm font-semibold text-brand-foreground">{t["voices.cloneSectionTitle"]}</h2>
         </div>
 
         <form onSubmit={handleSaveVoiceProfile} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-white/75">{t["voices.cloneNameLabel"]}</span>
+            <span className="font-medium text-brand-muted">{t["voices.cloneNameLabel"]}</span>
             <input
               type="text"
               value={cloneName}
@@ -512,7 +512,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-white/75">{t["voices.cloneGenderLabel"]}</span>
+            <span className="font-medium text-brand-muted">{t["voices.cloneGenderLabel"]}</span>
             <select
               value={cloneGender}
               onChange={(e) => setCloneGender(e.target.value as typeof cloneGender)}
@@ -525,7 +525,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-white/75">{t["voices.cloneProviderLabel"]}</span>
+            <span className="font-medium text-brand-muted">{t["voices.cloneProviderLabel"]}</span>
             <select
               value={cloneProvider}
               onChange={(e) => setCloneProvider(e.target.value as typeof cloneProvider)}
@@ -539,7 +539,7 @@ export function VoiceStudio({ locale }: { locale: Locale }) {
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-white/75">{t["voices.cloneExternalIdLabel"]}</span>
+            <span className="font-medium text-brand-muted">{t["voices.cloneExternalIdLabel"]}</span>
             <input
               type="text"
               value={cloneExternalId}

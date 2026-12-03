@@ -198,9 +198,9 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
     accent: string;
   }> = [
     { key: "KPAY", label: "KBZPay", badge: "KP", enabled: data.payments.kpay, accent: "border-blue-500/50 bg-blue-500/15 text-blue-200" },
-    { key: "AYAPAY", label: "AYA Pay", badge: "AYA", enabled: data.payments.ayapay, accent: "border-rose-500/50 bg-rose-500/15 text-rose-200" },
+    { key: "AYAPAY", label: "AYA Pay", badge: "AYA", enabled: data.payments.ayapay, accent: "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]" },
     { key: "MMQR", label: "MMQR", badge: "QR", enabled: data.payments.mmqr, accent: "border-teal-500/50 bg-teal-500/15 text-teal-200" },
-    { key: "WAVEPAY", label: "Wave Money", badge: "WV", enabled: data.payments.wavemoney, accent: "border-amber-500/50 bg-amber-500/15 text-amber-200" },
+    { key: "WAVEPAY", label: "Wave Money", badge: "WV", enabled: data.payments.wavemoney, accent: "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]" },
   ];
 
   return (
@@ -208,7 +208,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-3xl font-bold tracking-tight">{t["plans.title"]}</h1>
-          <p className="text-sm text-white/60">{t["plans.subtitle"]}</p>
+          <p className="text-sm text-brand-muted">{t["plans.subtitle"]}</p>
         </div>
 
         <div className="flex items-center gap-1 rounded-xl border border-white/12 bg-black/40 p-1 text-xs">
@@ -218,7 +218,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
               type="button"
               onClick={() => setCurrency(c)}
               className={`rounded-lg px-3.5 py-1.5 font-medium whitespace-nowrap leading-relaxed transition ${
-                currency === c ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
+                currency === c ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
               }`}
             >
               {c}
@@ -242,7 +242,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
 
       {/* Myanmar Payment Method Selector: KBZPay / AYA Pay / MMQR / Wave Money */}
       <div className="studio-card space-y-2.5 p-4">
-        <p className="text-xs font-medium text-white/65">
+        <p className="text-xs font-medium text-brand-muted">
           {locale === "my"
             ? "ငွေပေးချေမှု နည်းလမ်း ရွေးချယ်ပါ (KBZPay · AYA Pay · MMQR · Wave Money)"
             : "Select Payment Method (KBZPay · AYA Pay · MMQR · Wave Money)"}
@@ -260,7 +260,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
                   className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
                     selected
                       ? `${opt.accent} ring-1 ring-white/25`
-                      : "border-white/10 bg-black/30 text-white/75 hover:border-white/25"
+                      : "border-white/10 bg-black/30 text-brand-muted hover:border-white/25"
                   }`}
                 >
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[11px] font-bold">
@@ -274,13 +274,13 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
       </div>
 
       {errorText ? (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-3 text-sm text-[var(--alice-link)]">
           {errorText}
         </div>
       ) : null}
       {infoText ? (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-          <IconCheck className="h-4 w-4 text-emerald-400" />
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-3 text-sm text-[var(--alice-link)]">
+          <IconCheck className="h-4 w-4 text-[var(--alice-link)]" />
           <span>{infoText}</span>
         </div>
       ) : null}
@@ -325,10 +325,10 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
       </div>
 
       {activeOrder ? (
-        <section className="studio-card grid gap-6 border-rose-500/30 p-6 md:grid-cols-2">
+        <section className="studio-card grid gap-6 border-[var(--alice-primary)]/40 p-6 md:grid-cols-2">
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-lg font-semibold tabular-nums text-white">
+              <h2 className="text-lg font-semibold tabular-nums text-brand-foreground">
                 {activeOrder.method} · {activeOrder.amountMinor.toLocaleString()}{" "}
                 {activeOrder.currency}
               </h2>
@@ -336,7 +336,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
                 {translate(locale, `pay.orderStatus.${activeOrder.status}`)}
               </span>
             </div>
-            <p className="text-xs leading-relaxed text-white/65">{activeOrder.instructions}</p>
+            <p className="text-xs leading-relaxed text-brand-muted">{activeOrder.instructions}</p>
 
             {activeOrder.qrDataUrl ? (
               <img
@@ -346,13 +346,13 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
               />
             ) : null}
 
-            <div className="studio-subcard space-y-1.5 p-3.5 text-xs text-white/75">
+            <div className="studio-subcard space-y-1.5 p-3.5 text-xs text-brand-muted">
               <p>
-                {t["pay.accountName"]}: <strong className="text-white">{activeOrder.accountName || "—"}</strong>
+                {t["pay.accountName"]}: <strong className="text-brand-foreground">{activeOrder.accountName || "—"}</strong>
               </p>
               {activeOrder.phone ? (
                 <p>
-                  {t["pay.accountPhone"]}: <strong className="text-white">{activeOrder.phone}</strong>
+                  {t["pay.accountPhone"]}: <strong className="text-brand-foreground">{activeOrder.phone}</strong>
                 </p>
               ) : null}
             </div>
@@ -362,7 +362,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
                 type="button"
                 disabled={busy}
                 onClick={() => void handleMockPay()}
-                className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+                className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
               >
                 {t["pay.cardMock"]}
               </button>
@@ -374,7 +374,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
               <h3 className="text-sm font-semibold">{t["pay.uploadSlip"]}</h3>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/70">{t["pay.reference"]}</span>
+                <span className="text-brand-muted">{t["pay.reference"]}</span>
                 <input
                   type="text"
                   required
@@ -385,7 +385,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/70">{t["pay.senderName"]}</span>
+                <span className="text-brand-muted">{t["pay.senderName"]}</span>
                 <input
                   type="text"
                   required
@@ -396,7 +396,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/70">{t["pay.senderPhone"]}</span>
+                <span className="text-brand-muted">{t["pay.senderPhone"]}</span>
                 <input
                   type="text"
                   value={senderPhone}
@@ -406,13 +406,13 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/70">{t["pay.slipFile"]}</span>
+                <span className="text-brand-muted">{t["pay.slipFile"]}</span>
                 <input
                   type="file"
                   required
                   accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"
                   onChange={(e) => setSlipFile(e.target.files?.[0] ?? null)}
-                  className="w-full rounded-xl border border-dashed border-white/20 bg-black/40 p-3 text-xs text-white/80"
+                  className="w-full rounded-xl border border-dashed border-white/20 bg-black/40 p-3 text-xs text-brand-muted"
                 />
               </label>
 

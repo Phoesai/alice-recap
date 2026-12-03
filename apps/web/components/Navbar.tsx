@@ -72,8 +72,8 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
     const active = pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
     return `rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
       active
-        ? "bg-white/12 text-white shadow-inner shadow-white/5"
-        : "text-white/65 hover:bg-white/[0.06] hover:text-white"
+        ? "bg-white/12 text-brand-foreground shadow-inner shadow-white/5"
+        : "text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground"
     }`;
   };
 
@@ -89,7 +89,7 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
             type="button"
             disabled={restoring}
             onClick={() => void handleRestoreAdmin()}
-            className="rounded-md border border-indigo-300/40 bg-indigo-500/30 px-2.5 py-0.5 font-medium text-white hover:bg-indigo-500/50 disabled:opacity-50"
+            className="rounded-md border border-indigo-300/40 bg-indigo-500/30 px-2.5 py-0.5 font-medium text-brand-foreground hover:bg-indigo-500/50 disabled:opacity-50"
           >
             {restoring ? t["common.loading"] : t["admin.restoreAdmin"]}
           </button>
@@ -97,7 +97,7 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
       ) : null}
 
       {me?.flags?.maintenance ? (
-        <div className="flex items-center justify-center gap-2 border-b border-amber-500/25 bg-amber-500/15 px-4 py-2 text-center text-xs text-amber-200">
+        <div className="flex items-center justify-center gap-2 border-b border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-4 py-2 text-center text-xs text-[var(--alice-link)]">
           <IconAlert className="h-3.5 w-3.5 shrink-0" />
           <span>{me.flags.banner || t.errors.MAINTENANCE}</span>
         </div>
@@ -105,10 +105,10 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
 
       <nav className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
         <a href="/" className="group flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 via-rose-600 to-fuchsia-600 text-white shadow-md shadow-rose-500/25 transition group-hover:scale-105">
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 via-rose-600 to-fuchsia-600 text-brand-foreground shadow-md shadow-rose-500/25 transition group-hover:scale-105">
             <IconSparkles className="h-4 w-4" />
           </span>
-          <span className="text-sm font-bold tracking-tight text-white">{t["app.name"]}</span>
+          <span className="text-sm font-bold tracking-tight text-brand-foreground">{t["app.name"]}</span>
         </a>
 
         {/* Desktop links */}
@@ -150,8 +150,8 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
                   href="/admin"
                   className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                     pathname.startsWith("/admin")
-                      ? "bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40"
-                      : "text-rose-300/90 hover:bg-rose-500/10 hover:text-rose-200"
+                      ? "bg-[var(--alice-primary)]/15 text-[var(--alice-link)] ring-1 ring-rose-500/40"
+                      : "text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 hover:text-[var(--alice-link)]"
                   }`}
                 >
                   <IconShield className="h-3.5 w-3.5" />
@@ -167,18 +167,18 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
             <div className="hidden items-center gap-2 sm:flex">
               <a
                 href="/wallet"
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-medium text-white/85 hover:border-rose-500/40 hover:bg-white/[0.08]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 hover:bg-white/[0.08]"
               >
-                <IconWallet className="h-3.5 w-3.5 text-rose-400" />
+                <IconWallet className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                 {me.user.role === "ADMIN" ? (
                   <>
-                    <span className="font-semibold text-emerald-300">∞</span>
-                    <span className="text-emerald-200">{t["common.unlimited"]}</span>
+                    <span className="font-semibold text-[var(--alice-link)]">∞</span>
+                    <span className="text-[var(--alice-link)]">{t["common.unlimited"]}</span>
                   </>
                 ) : (
                   <>
-                    <span className="tabular-nums font-semibold text-white">{me.user.credits}</span>
-                    <span className="text-white/50">{t["common.credits"]}</span>
+                    <span className="tabular-nums font-semibold text-brand-foreground">{me.user.credits}</span>
+                    <span className="text-brand-muted">{t["common.credits"]}</span>
                   </>
                 )}
               </a>
@@ -210,8 +210,8 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
                 onClick={() => switchLocale(loc)}
                 className={`rounded-md px-2 py-1 font-medium uppercase transition ${
                   locale === loc
-                    ? "bg-white/15 text-white shadow-sm"
-                    : "text-white/45 hover:text-white/85"
+                    ? "bg-white/15 text-brand-foreground shadow-sm"
+                    : "text-brand-muted hover:text-brand-muted"
                 }`}
               >
                 {loc}
@@ -223,7 +223,7 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
             type="button"
             aria-label="Menu"
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/[0.04] text-white/80 md:hidden"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/[0.04] text-brand-muted md:hidden"
           >
             {mobileOpen ? <IconClose className="h-4 w-4" /> : <IconMenu className="h-4 w-4" />}
           </button>
@@ -267,7 +267,7 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
                   {t["nav.account"]}
                 </a>
                 {me.user.role === "ADMIN" ? (
-                  <a href="/admin" onClick={() => setMobileOpen(false)} className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-200">
+                  <a href="/admin" onClick={() => setMobileOpen(false)} className="rounded-lg bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-xs font-medium text-[var(--alice-link)]">
                     {t["nav.admin"]}
                   </a>
                 ) : null}

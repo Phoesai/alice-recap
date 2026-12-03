@@ -372,12 +372,12 @@ export function ManualWorkspace({
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-300">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)]">
             <IconKey className="h-5 w-5" />
           </span>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">{t["manual.title"]}</h1>
-            <p className="text-xs text-white/55">{t["manual.subtitle"]}</p>
+            <p className="text-xs text-brand-muted">{t["manual.subtitle"]}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -399,9 +399,9 @@ export function ManualWorkspace({
       />
 
       {/* Step-by-step Manual Mode Guide */}
-      <section className="studio-card border-emerald-500/30 bg-emerald-500/[0.04] p-5">
-        <h2 className="text-sm font-semibold text-emerald-200">{t["manual.guideTitle"]}</h2>
-        <ol className="mt-2.5 grid gap-2 text-xs leading-relaxed text-white/80 sm:grid-cols-2">
+      <section className="studio-card border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.04] p-5">
+        <h2 className="text-sm font-semibold text-[var(--alice-link)]">{t["manual.guideTitle"]}</h2>
+        <ol className="mt-2.5 grid gap-2 text-xs leading-relaxed text-brand-muted sm:grid-cols-2">
           <li className="studio-subcard p-3">{t["manual.guideStep1"]}</li>
           <li className="studio-subcard p-3">{t["manual.guideStep2"]}</li>
           <li className="studio-subcard p-3">{t["manual.guideStep3"]}</li>
@@ -410,13 +410,13 @@ export function ManualWorkspace({
       </section>
 
       {errorText ? (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
+        <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
           {errorText}
         </div>
       ) : null}
       {infoText ? (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
-          <IconCheck className="h-4 w-4 text-emerald-400" />
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
+          <IconCheck className="h-4 w-4 text-[var(--alice-link)]" />
           <span>{infoText}</span>
         </div>
       ) : null}
@@ -426,7 +426,7 @@ export function ManualWorkspace({
         <section className="studio-card space-y-4 p-6">
           <h2 className="text-base font-semibold">{t["manual.quoteTitle"]}</h2>
           <label className="block space-y-1.5 text-xs">
-            <span className="text-white/60">{t["manual.durationSec"]}</span>
+            <span className="text-brand-muted">{t["manual.durationSec"]}</span>
             <input
               type="number"
               min={10}
@@ -439,17 +439,17 @@ export function ManualWorkspace({
           {quote ? (
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="studio-subcard p-3.5">
-                <span className="text-white/50">{t["manual.estSelfCost"]}</span>
-                <p className="mt-1 text-lg font-bold tabular-nums text-emerald-300">
+                <span className="text-brand-muted">{t["manual.estSelfCost"]}</span>
+                <p className="mt-1 text-lg font-bold tabular-nums text-[var(--alice-link)]">
                   ${quote.selfCostUsd}{" "}
-                  <span className="text-xs font-normal text-white/50">({quote.sttMinutes} min)</span>
+                  <span className="text-xs font-normal text-brand-muted">({quote.sttMinutes} min)</span>
                 </p>
               </div>
               <div className="studio-subcard p-3.5">
-                <span className="text-white/50">{t["manual.managedCost"]}</span>
-                <p className="mt-1 text-lg font-bold tabular-nums text-white">
+                <span className="text-brand-muted">{t["manual.managedCost"]}</span>
+                <p className="mt-1 text-lg font-bold tabular-nums text-brand-foreground">
                   {quote.creditsIfManaged}{" "}
-                  <span className="text-xs font-normal text-white/50">{t["common.credits"]}</span>
+                  <span className="text-xs font-normal text-brand-muted">{t["common.credits"]}</span>
                 </p>
               </div>
             </div>
@@ -461,37 +461,37 @@ export function ManualWorkspace({
           {usage ? (
             <div className="grid grid-cols-3 gap-3 text-xs">
               <div className="studio-subcard p-3.5">
-                <span className="text-white/50">{t["manual.monthJobs"]}</span>
-                <p className="mt-1 text-xl font-bold tabular-nums text-white">{usage.month.jobs}</p>
+                <span className="text-brand-muted">{t["manual.monthJobs"]}</span>
+                <p className="mt-1 text-xl font-bold tabular-nums text-brand-foreground">{usage.month.jobs}</p>
               </div>
               <div className="studio-subcard p-3.5">
-                <span className="text-white/50">{t["manual.monthMinutes"]}</span>
-                <p className="mt-1 text-xl font-bold tabular-nums text-white">
+                <span className="text-brand-muted">{t["manual.monthMinutes"]}</span>
+                <p className="mt-1 text-xl font-bold tabular-nums text-brand-foreground">
                   {usage.month.sttMinutes}
                 </p>
               </div>
               <div className="studio-subcard p-3.5">
-                <span className="text-white/50">{t["manual.todayQuota"]}</span>
-                <p className="mt-1 text-xl font-bold tabular-nums text-emerald-300">
+                <span className="text-brand-muted">{t["manual.todayQuota"]}</span>
+                <p className="mt-1 text-xl font-bold tabular-nums text-[var(--alice-link)]">
                   {usage.limits.usedToday} / {usage.limits.freeJobsPerDay}
                 </p>
               </div>
             </div>
           ) : (
-            <p className="text-xs text-white/50">{t["common.loading"]}</p>
+            <p className="text-xs text-brand-muted">{t["common.loading"]}</p>
           )}
         </section>
       </div>
 
       {/* Running / browser-rendering jobs progress banner */}
       {runningJobs.length > 0 ? (
-        <section className="studio-card space-y-2.5 border-amber-500/40 p-5">
+        <section className="studio-card space-y-2.5 border-[var(--alice-accent)]/55 p-5">
           {runningJobs.map((job) => {
             const clientRender = renderStatusByJob[job.id];
             const pct = clientRender?.pct ?? job.progress;
             return (
               <div key={job.id} className="space-y-1.5 text-xs">
-                <div className="flex items-center justify-between text-amber-200">
+                <div className="flex items-center justify-between text-[var(--alice-link)]">
                   <span className="font-medium">{job.sourceName ?? job.id}</span>
                   <span className="tabular-nums">
                     {clientRender
@@ -522,7 +522,7 @@ export function ManualWorkspace({
         {awaitingJobs.length > 0 ? (
           <div className="studio-subcard grid gap-4 p-4 sm:grid-cols-2">
             <label className="block space-y-1.5 text-xs">
-              <span className="font-medium text-white/75">{t["studio.langLabel"]}</span>
+              <span className="font-medium text-brand-muted">{t["studio.langLabel"]}</span>
               <select
                 value={targetLang}
                 onChange={(e) => setTargetLang(e.target.value as "my" | "en")}
@@ -534,7 +534,7 @@ export function ManualWorkspace({
             </label>
 
             <label className="block space-y-1.5 text-xs">
-              <span className="font-medium text-white/75">{t["manual.voiceOptionalLabel"]}</span>
+              <span className="font-medium text-brand-muted">{t["manual.voiceOptionalLabel"]}</span>
               <select
                 value={selectedVoiceId}
                 onChange={(e) => {
@@ -556,7 +556,7 @@ export function ManualWorkspace({
             </label>
 
             {canRenderVideoOnSelected ? (
-              <label className="flex items-center gap-2 text-xs text-white/85 sm:col-span-2">
+              <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
                 <input
                   type="checkbox"
                   checked={wantsRenderVideo}
@@ -570,7 +570,7 @@ export function ManualWorkspace({
         ) : null}
 
         {awaitingJobs.length === 0 ? (
-          <div className="studio-subcard p-6 text-center text-sm text-white/50">
+          <div className="studio-subcard p-6 text-center text-sm text-brand-muted">
             {t["manual.noAwaiting"]}
           </div>
         ) : (
@@ -581,17 +581,17 @@ export function ManualWorkspace({
                 onClick={() => setSelectedJobId(job.id)}
                 className={`cursor-pointer rounded-xl border px-4 py-3.5 text-sm transition ${
                   selectedJobId === job.id
-                    ? "border-rose-500/60 bg-rose-500/10"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15"
                     : "border-white/10 bg-black/35 hover:border-white/25"
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-medium text-white">{job.sourceName ?? job.id}</span>
-                  <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-white/70">
+                  <span className="font-medium text-brand-foreground">{job.sourceName ?? job.id}</span>
+                  <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-brand-muted">
                     → {targetLang} · {job.sourceKind}
                   </span>
                   {job.errorMessage ? (
-                    <span className="text-xs text-rose-300">{job.errorMessage}</span>
+                    <span className="text-xs text-[var(--alice-link)]">{job.errorMessage}</span>
                   ) : null}
                   <div className="ml-auto flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                     {job.hasSrt ? (
@@ -606,7 +606,7 @@ export function ManualWorkspace({
                     <button
                       type="button"
                       onClick={() => void handleCopyPrompt(job.id)}
-                      className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
+                      className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                     >
                       {t["manual.copyPrompt"]}
                     </button>
@@ -629,13 +629,13 @@ export function ManualWorkspace({
         )}
 
         {promptText ? (
-          <div className="studio-subcard space-y-2 border-sky-500/30 p-4">
+          <div className="studio-subcard space-y-2 border-[var(--alice-primary)]/40 p-4">
             <div className="flex items-center justify-between text-xs">
               <a
                 href="https://gemini.google.com"
                 target="_blank"
                 rel="noreferrer"
-                className="font-medium text-sky-300 underline"
+                className="font-medium text-[var(--alice-link)] underline"
               >
                 {t["manual.openGemini"]} ↗
               </a>
@@ -647,14 +647,14 @@ export function ManualWorkspace({
                 {t["common.copy"]}
               </button>
             </div>
-            <pre className="max-h-40 overflow-auto text-[11px] text-white/75">{promptText}</pre>
+            <pre className="max-h-40 overflow-auto text-[11px] text-brand-muted">{promptText}</pre>
           </div>
         ) : null}
 
         {selectedJobId && selectedJob?.status === "AWAITING_TRANSLATION" ? (
           <form onSubmit={handleSubmitTranslation} className="space-y-3 pt-2">
             <label className="block space-y-1.5 text-xs">
-              <span className="font-medium text-white/75">{t["manual.pasteJsonOrSrtLabel"]}</span>
+              <span className="font-medium text-brand-muted">{t["manual.pasteJsonOrSrtLabel"]}</span>
               <textarea
                 required
                 rows={5}
@@ -667,7 +667,7 @@ export function ManualWorkspace({
             <button
               type="submit"
               disabled={busy || !rawJson.trim()}
-              className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-emerald-600/20 hover:bg-emerald-500 disabled:opacity-50"
+              className="rounded-xl bg-[var(--alice-primary)]/15 px-4 py-2 text-sm font-medium text-brand-foreground shadow-lg shadow-emerald-600/20 hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
             >
               {busy ? t["common.loading"] : t["manual.applyTranslation"]}
             </button>
@@ -678,7 +678,7 @@ export function ManualWorkspace({
       {/* Completed Manual Jobs */}
       {jobs.filter((j) => j.status === "DONE").length > 0 ? (
         <section className="space-y-3">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
             {t["studio.recentJobs"]}
           </h2>
           <div className="space-y-2">
@@ -689,8 +689,8 @@ export function ManualWorkspace({
                   key={job.id}
                   className="studio-card flex flex-wrap items-center gap-3 px-4 py-3 text-sm"
                 >
-                  <span className="font-medium text-white">{job.sourceName ?? job.id}</span>
-                  <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
+                  <span className="font-medium text-brand-foreground">{job.sourceName ?? job.id}</span>
+                  <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--alice-link)]">
                     {t["job.status.DONE"]}
                   </span>
                   <div className="ml-auto flex flex-wrap gap-2">
@@ -708,7 +708,7 @@ export function ManualWorkspace({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleRenderVideoForJob(job)}
-                        className="rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-3 py-1 text-xs font-medium text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-50"
+                        className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
                       >
                         {t["studio.renderVideoBtn"]}
                       </button>
@@ -717,7 +717,7 @@ export function ManualWorkspace({
                       <button
                         type="button"
                         onClick={() => void handleDownload(job.id, "srt")}
-                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200 hover:bg-emerald-500/20"
+                        className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                       >
                         {t["studio.downloadSrt"]}
                       </button>
@@ -733,7 +733,7 @@ export function ManualWorkspace({
                     ) : null}
                     <a
                       href={`/studio?job=${encodeURIComponent(job.id)}`}
-                      className="rounded-lg border border-white/15 bg-white/5 px-3 py-1 text-xs text-white/80 hover:border-rose-400/50 hover:text-white"
+                      className="rounded-lg border border-white/15 bg-white/5 px-3 py-1 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
                     >
                       {t["studio.openJob"]}
                     </a>

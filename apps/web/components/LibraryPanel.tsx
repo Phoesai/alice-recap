@@ -360,7 +360,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{t["library.title"]}</h1>
-          <p className="text-xs text-white/55">{t["library.subtitle"]}</p>
+          <p className="text-xs text-brand-muted">{t["library.subtitle"]}</p>
         </div>
         <div className="flex items-center gap-2">
           <a href="/studio" className="studio-btn-primary !text-xs">
@@ -388,7 +388,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
       ) : null}
 
       {errorText ? (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
+        <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
           {errorText}
         </div>
       ) : null}
@@ -417,7 +417,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
             </select>
           </label>
           {showJobs && visibleJobs.length > 0 ? (
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-white/85">
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-brand-muted">
               <input
                 type="checkbox"
                 checked={allSelected}
@@ -474,7 +474,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
               type="button"
               disabled={busyDelete}
               onClick={() => void handleBulkDeleteSelected()}
-              className="rounded-lg border border-rose-500/50 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 hover:bg-rose-500/30 disabled:opacity-50"
+              className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
             >
               {translate(locale, "library.deleteSelected", { count: selectedIds.size })}
             </button>
@@ -484,7 +484,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
               type="button"
               disabled={busyDelete}
               onClick={() => void handleCleanFailedCancelled()}
-              className="rounded-lg border border-white/15 bg-black/40 px-3 py-1.5 text-xs text-white/75 hover:border-rose-500/40 hover:text-rose-200 disabled:opacity-50"
+              className="rounded-lg border border-white/15 bg-black/40 px-3 py-1.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-[var(--alice-link)] disabled:opacity-50"
             >
               {t["library.cleanFailed"]}
             </button>
@@ -493,7 +493,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
       </div>
 
       {rerenderJob ? (
-        <section className="studio-card space-y-4 border-rose-500/40 p-6">
+        <section className="studio-card space-y-4 border-[var(--alice-primary)]/40 p-6">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold">
               {t["studio.rerenderTitle"]} — {rerenderJob.sourceName ?? rerenderJob.id}
@@ -526,17 +526,17 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
 
       {sources.length > 0 ? (
         <section className="space-y-3">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/50">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
             {t["library.sourcesTitle"]}
           </h2>
           <div className="space-y-2.5">
             {sources.map((src) => {
               const badgeClass =
                 src.status === "READY"
-                  ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                   : src.status === "DOWNLOADING" || src.status === "UPLOADING"
-                    ? "border-sky-500/35 bg-sky-500/15 text-sky-200"
-                    : "border-rose-500/35 bg-rose-500/15 text-rose-200";
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                    : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]";
               return (
                 <div
                   key={src.sourceId}
@@ -544,28 +544,28 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-white/80">
+                      <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-brand-muted">
                         {src.platform}
                       </span>
-                      <span className="max-w-xs truncate font-medium text-white">
+                      <span className="max-w-xs truncate font-medium text-brand-foreground">
                         {src.title || src.url || src.sourceId}
                       </span>
                       <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeClass}`}>
                         {src.status}
                       </span>
                       {src.durationSeconds ? (
-                        <span className="text-xs text-white/55">
+                        <span className="text-xs text-brand-muted">
                           {Math.round(src.durationSeconds)}s
                         </span>
                       ) : null}
                       {src.bytes ? (
-                        <span className="text-xs text-white/55">
+                        <span className="text-xs text-brand-muted">
                           {(src.bytes / (1024 * 1024)).toFixed(1)} MB
                         </span>
                       ) : null}
                     </div>
                     {src.errorMessage ? (
-                      <p className="text-xs text-rose-300">{src.errorMessage}</p>
+                      <p className="text-xs text-[var(--alice-link)]">{src.errorMessage}</p>
                     ) : null}
                   </div>
 
@@ -583,7 +583,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       <button
                         type="button"
                         onClick={() => void handleCancelSource(src.sourceId)}
-                        className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-500/25"
+                        className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
                       >
                         {t["studio.linkCancelBtn"]}
                       </button>
@@ -591,7 +591,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     <button
                       type="button"
                       onClick={() => void handleDeleteSource(src.sourceId)}
-                      className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                      className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                     >
                       {t["common.delete"]}
                     </button>
@@ -644,16 +644,16 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
             const checked = selectedIds.has(job.id);
             const badgeColor =
               job.status === "DONE"
-                ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                 : job.status === "FAILED" || job.status === "EXPIRED"
-                  ? "border-rose-500/35 bg-rose-500/15 text-rose-200"
-                  : "border-sky-500/35 bg-sky-500/15 text-sky-200";
+                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                  : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]";
 
             return (
               <div
                 key={job.id}
                 className={`studio-card flex flex-wrap items-center gap-3 p-4 text-sm transition ${
-                  checked ? "border-rose-500/50 bg-rose-500/[0.04]" : ""
+                  checked ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.04]" : ""
                 }`}
               >
                 <input
@@ -663,27 +663,27 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                   aria-label={job.sourceName ?? job.id}
                   className="h-4 w-4 shrink-0 accent-rose-500"
                 />
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-rose-300">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-[var(--alice-link)]">
                   <IconFilm className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-white/80">
+                    <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-brand-muted">
                       {job.mode}
                     </span>
-                    <span className="max-w-xs truncate font-medium text-white">
+                    <span className="max-w-xs truncate font-medium text-brand-foreground">
                       {job.sourceName ?? job.id}
                     </span>
                     <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}>
                       {statusLabel.startsWith("job.status.") ? job.status : statusLabel}
                     </span>
                     {job.mode === "PRO" && job.sourceSeconds && job.outputSeconds ? (
-                      <span className="rounded-full border border-fuchsia-500/35 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] text-fuchsia-200">
+                      <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
                       </span>
                     ) : null}
                     {job.expiresAt && job.status === "DONE" ? (
-                      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] text-amber-200">
+                      <span className="rounded-full bg-[var(--alice-accent)]/20 px-2.5 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {retention.expired
                           ? t["library.expiredLabel"]
                           : translate(locale, "library.deletesIn", { time: retention.formatted })}
@@ -698,7 +698,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       type="button"
                       disabled={resumingJobId === job.id}
                       onClick={() => void handleResumeJob(job)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
                     >
                       <IconPlay className="h-3.5 w-3.5" />
                       {resumingJobId === job.id
@@ -709,7 +709,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                   {job.status === "AWAITING_REVIEW" ? (
                     <a
                       href={`/studio?job=${encodeURIComponent(job.id)}`}
-                      className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200"
+                      className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3 py-1.5 text-xs font-medium text-[var(--alice-link)]"
                     >
                       {t["studio.reviewAction"]} →
                     </a>
@@ -717,7 +717,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                   {job.status === "AWAITING_TRANSLATION" ? (
                     <a
                       href={`/manual?job=${encodeURIComponent(job.id)}`}
-                      className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200"
+                      className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3 py-1.5 text-xs font-medium text-[var(--alice-link)]"
                     >
                       {t["nav.manual"]} →
                     </a>
@@ -738,7 +738,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                           key={part.index}
                           type="button"
                           onClick={() => void handleDownload(job.id, "part", part.index)}
-                          className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-1.5 text-xs text-fuchsia-200 hover:bg-fuchsia-500/20"
+                          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                         >
                           {translate(locale, "studio.downloadPart", {
                             n: part.index,
@@ -751,7 +751,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     <button
                       type="button"
                       onClick={() => void handleDownload(job.id, "srt")}
-                      className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20"
+                      className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                     >
                       {t["studio.downloadSrt"]}
                     </button>
@@ -781,7 +781,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                         setRerenderJob(job);
                         setRerenderLook((job.look as Look) || DEFAULT_LOOK);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs text-sky-200 hover:bg-sky-500/20"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                     >
                       <IconSliders className="h-3.5 w-3.5" />
                       {t["studio.rerender"]}
@@ -789,14 +789,14 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                   ) : null}
                   <a
                     href={`/studio?job=${encodeURIComponent(job.id)}`}
-                    className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-white/80 hover:border-rose-400/50 hover:text-white"
+                    className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
                   >
                     {t["studio.openJob"]}
                   </a>
                   <button
                     type="button"
                     onClick={() => void handleDelete(job.id)}
-                    className="rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/15"
+                    className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                   >
                     {t["common.delete"]}
                   </button>

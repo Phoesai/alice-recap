@@ -98,7 +98,7 @@ export function MvWaveformScrubber({
           type="button"
           onClick={onTogglePlay}
           aria-label={isPlaying ? pauseLabel : playLabel}
-          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-100 ring-1 ring-rose-400/45 transition hover:bg-rose-500/35"
+          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)] ring-1 ring-rose-400/45 transition hover:bg-[var(--alice-primary)]/15"
         >
           {isPlaying ? (
             <span className="flex items-center gap-1 text-xs font-bold">
@@ -135,7 +135,7 @@ export function MvWaveformScrubber({
         </div>
       </div>
 
-      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-white/65">
+      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-brand-muted">
         <span>{formatMvTime(currentTimeSec)}</span>
         <span>{formatMvTime(durationSec)}</span>
       </div>

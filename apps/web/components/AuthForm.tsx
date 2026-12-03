@@ -94,18 +94,18 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
     <div className="mx-auto max-w-md py-4">
       <div className="studio-card space-y-5 p-7">
         <div className="space-y-2 text-center">
-          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 via-rose-600 to-fuchsia-600 text-white shadow-lg shadow-rose-500/25">
+          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 via-rose-600 to-fuchsia-600 text-brand-foreground shadow-lg shadow-rose-500/25">
             <IconSparkles className="h-5 w-5" />
           </span>
           <h1 className="text-2xl font-bold tracking-tight">
             {mode === "login" ? t["auth.signin"] : t["auth.signup"]}
           </h1>
-          <p className="text-xs text-white/55">{t["app.tagline"]}</p>
+          <p className="text-xs text-brand-muted">{t["app.tagline"]}</p>
         </div>
 
         {errorText ? (
-          <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200">
-            <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-start gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-sm text-[var(--alice-link)]">
+            <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--alice-link)]" />
             <span>{errorText}</span>
           </div>
         ) : null}
@@ -124,7 +124,7 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
           ) : (
             <p
               data-testid="google-signin-muted-note"
-              className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-center text-[11px] text-white/45"
+              className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-center text-[11px] text-brand-muted"
             >
               {t["auth.googleNotConfigured"]}
             </p>
@@ -133,14 +133,14 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
 
         <div className="relative flex items-center py-1">
           <div className="grow border-t border-white/10" />
-          <span className="mx-3 shrink-0 text-[11px] text-white/45">{t["auth.orEmail"]}</span>
+          <span className="mx-3 shrink-0 text-[11px] text-brand-muted">{t["auth.orEmail"]}</span>
           <div className="grow border-t border-white/10" />
         </div>
 
         <form onSubmit={onSubmit} className="space-y-4">
           {mode === "register" ? (
             <label className="block space-y-1.5 text-xs">
-              <span className="font-medium text-white/75">{t["auth.name"]}</span>
+              <span className="font-medium text-brand-muted">{t["auth.name"]}</span>
               <input
                 type="text"
                 value={name}
@@ -152,7 +152,7 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
           ) : null}
 
           <label className="block space-y-1.5 text-xs">
-            <span className="font-medium text-white/75">{t["auth.email"]}</span>
+            <span className="font-medium text-brand-muted">{t["auth.email"]}</span>
             <input
               type="email"
               required
@@ -164,7 +164,7 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
           </label>
 
           <label className="block space-y-1.5 text-xs">
-            <span className="font-medium text-white/75">{t["auth.password"]}</span>
+            <span className="font-medium text-brand-muted">{t["auth.password"]}</span>
             <input
               type="password"
               required
@@ -186,18 +186,18 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
           </button>
         </form>
 
-        <p className="text-center text-xs text-white/60">
+        <p className="text-center text-xs text-brand-muted">
           {mode === "login" ? (
             <>
               {t["auth.noAccount"]}{" "}
-              <a href="/register" className="font-medium text-rose-400 hover:text-rose-300">
+              <a href="/register" className="font-medium text-[var(--alice-link)] hover:text-[var(--alice-link)]">
                 {t["auth.signup"]}
               </a>
             </>
           ) : (
             <>
               {t["auth.haveAccount"]}{" "}
-              <a href="/login" className="font-medium text-rose-400 hover:text-rose-300">
+              <a href="/login" className="font-medium text-[var(--alice-link)] hover:text-[var(--alice-link)]">
                 {t["auth.signin"]}
               </a>
             </>

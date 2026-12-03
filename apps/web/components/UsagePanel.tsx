@@ -63,7 +63,7 @@ export function UsagePanel({ locale }: { locale: Locale }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{t["usage.title"]}</h1>
-          <p className="text-xs text-white/55">{t["usage.subtitle"]}</p>
+          <p className="text-xs text-brand-muted">{t["usage.subtitle"]}</p>
         </div>
         <button
           type="button"
@@ -76,7 +76,7 @@ export function UsagePanel({ locale }: { locale: Locale }) {
       </div>
 
       {infoText ? (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
+        <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
           {infoText}
         </div>
       ) : null}
@@ -85,23 +85,23 @@ export function UsagePanel({ locale }: { locale: Locale }) {
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="studio-card p-5">
-              <p className="text-xs text-white/50">{t["usage.usedStorage"]}</p>
-              <p className="mt-1.5 text-2xl font-bold tabular-nums text-white">
+              <p className="text-xs text-brand-muted">{t["usage.usedStorage"]}</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-brand-foreground">
                 {fmtMb(data.usedBytes)}{" "}
-                <span className="text-sm font-normal text-white/45">
+                <span className="text-sm font-normal text-brand-muted">
                   / {Math.round(data.totalBytes / 1024 ** 3)} GB
                 </span>
               </p>
             </div>
             <div className="studio-card p-5">
-              <p className="text-xs text-white/50">{t["usage.outputsStorage"]}</p>
-              <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-300">
+              <p className="text-xs text-brand-muted">{t["usage.outputsStorage"]}</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                 {fmtMb(data.outputsBytes)}
               </p>
             </div>
             <div className="studio-card p-5">
-              <p className="text-xs text-white/50">{t["usage.sourceStorage"]}</p>
-              <p className="mt-1.5 text-2xl font-bold tabular-nums text-sky-300">
+              <p className="text-xs text-brand-muted">{t["usage.sourceStorage"]}</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                 {fmtMb(data.workBytes)}
               </p>
             </div>
@@ -113,16 +113,16 @@ export function UsagePanel({ locale }: { locale: Locale }) {
                 key={v.id}
                 className="studio-card flex flex-wrap items-center gap-3 px-4 py-3 text-sm"
               >
-                <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-white/80">
+                <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-brand-muted">
                   {v.mode}
                 </span>
-                <span className="max-w-xs truncate font-medium text-white">
+                <span className="max-w-xs truncate font-medium text-brand-foreground">
                   {v.sourceName ?? v.id}
                 </span>
-                <span className="text-xs tabular-nums text-white/60">
+                <span className="text-xs tabular-nums text-brand-muted">
                   {fmtMb(v.outputBytes + v.sourceBytes)}
                 </span>
-                <span className="ml-auto rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs text-amber-200">
+                <span className="ml-auto rounded-full bg-[var(--alice-accent)]/20 px-2.5 py-0.5 text-xs text-[var(--alice-link)]">
                   {v.retention.expired
                     ? t["library.expiredLabel"]
                     : translate(locale, "library.deletesIn", { time: v.retention.formatted })}
@@ -132,7 +132,7 @@ export function UsagePanel({ locale }: { locale: Locale }) {
           </div>
         </>
       ) : (
-        <p className="text-sm text-white/60">{t["common.loading"]}</p>
+        <p className="text-sm text-brand-muted">{t["common.loading"]}</p>
       )}
     </div>
   );

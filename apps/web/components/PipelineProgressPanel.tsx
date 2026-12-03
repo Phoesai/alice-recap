@@ -221,10 +221,10 @@ export function PipelineProgressPanel({
       data-pipeline-status={isErrorState ? "error" : isDone ? "done" : "running"}
       className={`studio-subcard space-y-4 p-4 sm:p-5 ${
         isErrorState
-          ? "border-rose-500/45 bg-rose-500/[0.06]"
+          ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06]"
           : isDone
-            ? "border-emerald-500/40 bg-emerald-500/[0.05]"
-            : "border-fuchsia-500/35 bg-gradient-to-br from-rose-500/[0.06] via-black/40 to-fuchsia-500/[0.06]"
+            ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.05]"
+            : "border-[var(--alice-primary)]/40 bg-gradient-to-br from-rose-500/[0.06] via-black/40 to-fuchsia-500/[0.06]"
       }`}
     >
       {/* Top Bar: Title, Percentage & Timers */}
@@ -234,28 +234,28 @@ export function PipelineProgressPanel({
             <IconSparkles
               className={`h-4 w-4 shrink-0 ${
                 isErrorState
-                  ? "text-rose-400"
+                  ? "text-[var(--alice-link)]"
                   : isDone
-                    ? "text-emerald-400"
-                    : "animate-pulse text-fuchsia-400"
+                    ? "text-[var(--alice-link)]"
+                    : "animate-pulse text-[var(--alice-link)]"
               }`}
             />
-            <h3 className="text-sm font-semibold text-white">
+            <h3 className="text-sm font-semibold text-brand-foreground">
               {t["studio.progressPanelTitle"]}
             </h3>
             {jobTitle ? (
-              <span className="max-w-[240px] truncate rounded-full border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] text-white/75">
+              <span className="max-w-[240px] truncate rounded-full border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] text-brand-muted">
                 {jobTitle}
               </span>
             ) : null}
           </div>
-          <p className="text-xs text-white/70">{stageStatusLabel}</p>
+          <p className="text-xs text-brand-muted">{stageStatusLabel}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span
             data-testid="pipeline-elapsed-badge"
-            className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/75"
+            className="rounded-lg border border-white/15 bg-black/40 px-2.5 py-1 text-[11px] font-medium tabular-nums text-brand-muted"
           >
             {t["studio.progressElapsedLabel"]} {formatClockMmSs(effectiveElapsedSec)}
           </span>
@@ -263,10 +263,10 @@ export function PipelineProgressPanel({
             data-testid="pipeline-eta-badge"
             className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums ${
               isErrorState
-                ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                 : isDone
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                  : "border-sky-500/35 bg-sky-500/15 text-sky-200"
+                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                  : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
             }`}
           >
             {etaText}
@@ -275,10 +275,10 @@ export function PipelineProgressPanel({
             data-testid="pipeline-progress-pct"
             className={`rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums ${
               isErrorState
-                ? "border-rose-500/45 bg-rose-500/20 text-rose-100"
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                 : isDone
-                  ? "border-emerald-500/45 bg-emerald-500/20 text-emerald-100"
-                  : "border-fuchsia-500/45 bg-fuchsia-500/20 text-white"
+                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                  : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
             }`}
           >
             {progressPct}%
@@ -287,7 +287,7 @@ export function PipelineProgressPanel({
             <button
               type="button"
               onClick={onDismiss}
-              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/65 hover:text-white"
+              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
               aria-label={t["common.close"]}
             >
               ×
@@ -325,14 +325,14 @@ export function PipelineProgressPanel({
         {fiveStages.map((s) => {
           const badgeStyle =
             s.state === "done"
-              ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-100"
+              ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
               : s.state === "active"
-                ? "border-fuchsia-400/60 bg-fuchsia-500/20 text-white ring-1 ring-fuchsia-400/35"
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground ring-1 ring-fuchsia-400/35"
                 : s.state === "paused"
-                  ? "border-amber-500/45 bg-amber-500/15 text-amber-100"
+                  ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
                   : s.state === "error"
-                    ? "border-rose-500/50 bg-rose-500/15 text-rose-100"
-                    : "border-white/10 bg-white/[0.03] text-white/50";
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                    : "border-white/10 bg-white/[0.03] text-brand-muted";
 
           return (
             <div
@@ -344,14 +344,14 @@ export function PipelineProgressPanel({
               <span
                 className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
                   s.state === "done"
-                    ? "bg-emerald-500 text-black"
+                    ? "bg-[var(--alice-primary)]/15 text-black"
                     : s.state === "active"
-                      ? "animate-pulse bg-fuchsia-500 text-white"
+                      ? "animate-pulse bg-[var(--alice-primary)]/15 text-brand-foreground"
                       : s.state === "paused"
-                        ? "bg-amber-400 text-black"
+                        ? "bg-[var(--alice-accent)]/20 text-black"
                         : s.state === "error"
-                          ? "bg-rose-500 text-white"
-                          : "bg-white/10 text-white/55"
+                          ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
+                          : "bg-white/10 text-brand-muted"
                 }`}
               >
                 {s.state === "done" ? (
@@ -373,14 +373,14 @@ export function PipelineProgressPanel({
         <div
           data-testid="pipeline-error-diagnostic"
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-rose-500/45 bg-rose-950/50 px-3.5 py-2.5 text-xs text-rose-100"
+          className="flex items-start gap-2.5 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-xs text-[var(--alice-link)]"
         >
-          <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--alice-link)]" />
           <div className="space-y-0.5">
-            <div className="font-semibold text-rose-200">
+            <div className="font-semibold text-[var(--alice-link)]">
               {t["studio.progressErrorDiagTitle"]}
             </div>
-            <p className="leading-relaxed text-rose-100/90">
+            <p className="leading-relaxed text-[var(--alice-link)]">
               {errorDiagnostic ||
                 "Pipeline job appears stalled. Check logs below or resume from the last completed stage."}
             </p>
@@ -399,7 +399,7 @@ export function PipelineProgressPanel({
             data-testid="pipeline-log-toggle"
             aria-expanded={logsExpanded}
             onClick={() => setLogsExpanded((v) => !v)}
-            className="inline-flex items-center gap-1.5 font-medium text-white/80 hover:text-white"
+            className="inline-flex items-center gap-1.5 font-medium text-brand-muted hover:text-brand-foreground"
           >
             <IconChevronDown
               className={`h-3.5 w-3.5 transition-transform ${
@@ -409,7 +409,7 @@ export function PipelineProgressPanel({
             <span>
               {t["studio.events"]} ({logs.length})
             </span>
-            <span className="text-white/45">
+            <span className="text-brand-muted">
               · {logsExpanded ? t["studio.progressHideLogs"] : t["studio.progressShowLogs"]}
             </span>
           </button>
@@ -418,7 +418,7 @@ export function PipelineProgressPanel({
             type="button"
             data-testid="pipeline-copy-logs-btn"
             onClick={() => void handleCopyLogs()}
-            className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] font-medium text-white/80 hover:border-white/30 hover:text-white"
+            className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] font-medium text-brand-muted hover:border-white/30 hover:text-brand-foreground"
           >
             {logsCopied ? t["studio.progressLogsCopied"] : t["studio.progressCopyLogs"]}
           </button>
@@ -430,23 +430,23 @@ export function PipelineProgressPanel({
             className="max-h-44 space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-[11px] leading-relaxed"
           >
             {logs.length === 0 ? (
-              <p className="text-white/45">{t["studio.progressLogsEmpty"]}</p>
+              <p className="text-brand-muted">{t["studio.progressLogsEmpty"]}</p>
             ) : (
               logs.map((entry) => {
                 const lineColor =
                   entry.level === "error"
-                    ? "text-rose-300"
+                    ? "text-[var(--alice-link)]"
                     : entry.level === "warn"
-                      ? "text-amber-300"
+                      ? "text-[var(--alice-link)]"
                       : entry.level === "ok"
-                        ? "text-emerald-300"
-                        : "text-white/80";
+                        ? "text-[var(--alice-link)]"
+                        : "text-brand-muted";
                 return (
                   <div key={entry.id} className={`flex items-start gap-2 ${lineColor}`}>
-                    <span className="shrink-0 text-white/40">
+                    <span className="shrink-0 text-brand-muted">
                       [{formatLogTimestamp(entry.at)}]
                     </span>
-                    <span className="shrink-0 rounded bg-white/10 px-1.5 text-[10px] text-white/75">
+                    <span className="shrink-0 rounded bg-white/10 px-1.5 text-[10px] text-brand-muted">
                       {entry.stage}
                     </span>
                     <span className="break-words">{entry.message}</span>

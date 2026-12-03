@@ -72,8 +72,8 @@ function CopyButton({
     >
       {copied ? (
         <>
-          <IconCheck className="h-3 w-3 text-emerald-400" />
-          <span className="text-emerald-200">{copiedLabel}</span>
+          <IconCheck className="h-3 w-3 text-[var(--alice-link)]" />
+          <span className="text-[var(--alice-link)]">{copiedLabel}</span>
         </>
       ) : (
         <span>{label}</span>
@@ -274,17 +274,17 @@ export function CreatorStudio({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-fuchsia-500/20 text-fuchsia-300">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)]">
                 <IconSparkles className="h-4 w-4" />
               </span>
-              <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">
+              <h1 className="text-lg font-bold tracking-tight text-brand-foreground sm:text-xl">
                 {t["creator.title"]}
               </h1>
-              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+              <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--alice-link)]">
                 {t["creator.zeroComputeBadge"]}
               </span>
             </div>
-            <p className="text-xs leading-relaxed text-white/65 sm:text-sm">
+            <p className="text-xs leading-relaxed text-brand-muted sm:text-sm">
               {t["creator.subtitle"]}
             </p>
           </div>
@@ -294,8 +294,8 @@ export function CreatorStudio({
               data-testid="creator-byok-pill"
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${
                 hasByok
-                  ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
-                  : "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                  : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
               }`}
             >
               <IconKey className="h-3 w-3" />
@@ -311,7 +311,7 @@ export function CreatorStudio({
               onClick={() => setByokOpen((v) => !v)}
               className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
             >
-              <IconKey className="h-3.5 w-3.5 text-amber-300" />
+              <IconKey className="h-3.5 w-3.5 text-[var(--alice-link)]" />
               {t["creator.byokConfigureBtn"]}
             </button>
           </div>
@@ -321,9 +321,9 @@ export function CreatorStudio({
         {byokOpen ? (
           <div
             data-testid="creator-byok-drawer"
-            className="studio-subcard space-y-2.5 border-amber-400/30 bg-amber-500/[0.06] p-3.5 text-xs"
+            className="studio-subcard space-y-2.5 border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20/[0.06] p-3.5 text-xs"
           >
-            <p className="text-white/75">{t["creator.byokHint"]}</p>
+            <p className="text-brand-muted">{t["creator.byokHint"]}</p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
                 type="password"
@@ -364,8 +364,8 @@ export function CreatorStudio({
             onClick={() => setMode("story")}
             className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold whitespace-nowrap leading-relaxed transition ${
               mode === "story"
-                ? "border-rose-400/70 bg-rose-500/20 text-white shadow-sm"
-                : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground shadow-sm"
+                : "border-white/10 bg-white/[0.03] text-brand-muted hover:border-white/25 hover:text-brand-foreground"
             }`}
           >
             {t["creator.tabStory"]}
@@ -376,8 +376,8 @@ export function CreatorStudio({
             onClick={() => setMode("social")}
             className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold whitespace-nowrap leading-relaxed transition ${
               mode === "social"
-                ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-white shadow-sm"
-                : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground shadow-sm"
+                : "border-white/10 bg-white/[0.03] text-brand-muted hover:border-white/25 hover:text-brand-foreground"
             }`}
           >
             {t["creator.tabSocial"]}
@@ -385,7 +385,7 @@ export function CreatorStudio({
         </div>
 
         <label className="block space-y-1.5 text-xs">
-          <span className="font-semibold text-white/80">{t["creator.topicLabel"]}</span>
+          <span className="font-semibold text-brand-muted">{t["creator.topicLabel"]}</span>
           <textarea
             lang="my"
             rows={3}
@@ -403,7 +403,7 @@ export function CreatorStudio({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {/* Style Preset */}
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-white/75">{t["creator.styleLabel"]}</span>
+            <span className="font-medium text-brand-muted">{t["creator.styleLabel"]}</span>
             <select
               value={activeStyle}
               onChange={(e) => {
@@ -422,7 +422,7 @@ export function CreatorStudio({
 
           {/* Story Duration */}
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-white/75">{t["creator.durationLabel"]}</span>
+            <span className="font-medium text-brand-muted">{t["creator.durationLabel"]}</span>
             <select
               value={durationPreset}
               onChange={(e) => setDurationPreset(e.target.value as StoryDurationPreset)}
@@ -435,15 +435,15 @@ export function CreatorStudio({
 
           {/* Language Toggle */}
           <div className="space-y-1 text-xs">
-            <span className="block font-medium text-white/75">{t["creator.languageLabel"]}</span>
+            <span className="block font-medium text-brand-muted">{t["creator.languageLabel"]}</span>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={() => setLanguage("my")}
                 className={`rounded-lg border px-2 py-2 text-center font-medium whitespace-nowrap leading-relaxed transition ${
                   language === "my"
-                    ? "border-rose-400/70 bg-rose-500/20 text-white"
-                    : "border-white/12 bg-white/[0.03] text-white/65"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                    : "border-white/12 bg-white/[0.03] text-brand-muted"
                 }`}
               >
                 {t["creator.langMy"]}
@@ -453,8 +453,8 @@ export function CreatorStudio({
                 onClick={() => setLanguage("en")}
                 className={`rounded-lg border px-2 py-2 text-center font-medium whitespace-nowrap leading-relaxed transition ${
                   language === "en"
-                    ? "border-rose-400/70 bg-rose-500/20 text-white"
-                    : "border-white/12 bg-white/[0.03] text-white/65"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                    : "border-white/12 bg-white/[0.03] text-brand-muted"
                 }`}
               >
                 {t["creator.langEn"]}
@@ -464,7 +464,7 @@ export function CreatorStudio({
 
           {/* Aspect Ratio */}
           <div className="space-y-1 text-xs">
-            <span className="block font-medium text-white/75">{t["creator.aspectRatioLabel"]}</span>
+            <span className="block font-medium text-brand-muted">{t["creator.aspectRatioLabel"]}</span>
             <div className="grid grid-cols-4 gap-1.5">
               {CREATOR_ASPECT_RATIOS.map((r) => (
                 <button
@@ -473,8 +473,8 @@ export function CreatorStudio({
                   onClick={() => setAspectRatio(r)}
                   className={`rounded-lg border px-2 py-2 text-center font-bold whitespace-nowrap leading-relaxed transition ${
                     aspectRatio === r
-                      ? "border-sky-400/70 bg-sky-500/20 text-white"
-                      : "border-white/12 bg-white/[0.03] text-white/65"
+                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                      : "border-white/12 bg-white/[0.03] text-brand-muted"
                   }`}
                 >
                   {r}
@@ -521,8 +521,8 @@ export function CreatorStudio({
             role="alert"
             className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
               rateLimited
-                ? "border-amber-500/45 bg-amber-500/15 text-amber-100"
-                : "border-rose-500/45 bg-rose-500/15 text-rose-100"
+                ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
             }`}
           >
             <span className="flex items-center gap-2">
@@ -557,11 +557,11 @@ export function CreatorStudio({
                 type="button"
                 data-testid="copy-narration-btn"
                 onClick={() => void handleCopyNarrationForStudio()}
-                className="studio-btn-secondary !border-emerald-400/40 !px-3 !py-2 !text-xs !text-emerald-200"
+                className="studio-btn-secondary !border-[var(--alice-primary)]/40 !px-3 !py-2 !text-xs !text-[var(--alice-link)]"
               >
                 {narrationCopied ? (
                   <>
-                    <IconCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    <IconCheck className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                     <span>{t["common.copied"]}</span>
                   </>
                 ) : (
@@ -629,8 +629,8 @@ export function CreatorStudio({
                   {/* Titles & Badge */}
                   <div className="studio-card space-y-3 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-white">{t["creator.titlesLabel"]}</h2>
-                      <span className="rounded-full border border-rose-400/45 bg-rose-500/20 px-2.5 py-0.5 font-bold text-rose-200">
+                      <h2 className="text-sm font-bold text-brand-foreground">{t["creator.titlesLabel"]}</h2>
+                      <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 font-bold text-[var(--alice-link)]">
                         {story.badgeSuggestion}
                       </span>
                     </div>
@@ -640,7 +640,7 @@ export function CreatorStudio({
                           key={i}
                           className="studio-subcard flex items-center justify-between gap-2 p-2.5"
                         >
-                          <span lang="my" className="font-medium text-white/90">
+                          <span lang="my" className="font-medium text-brand-muted">
                             {titleItem}
                           </span>
                           <CopyButton
@@ -656,7 +656,7 @@ export function CreatorStudio({
                   {/* Character Bible */}
                   <div className="studio-card space-y-3 p-4 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-white">
+                      <h2 className="text-sm font-bold text-brand-foreground">
                         {t["creator.characterBibleLabel"]}
                       </h2>
                       <CopyButton
@@ -669,13 +669,13 @@ export function CreatorStudio({
                       {story.characterBible.map((c, idx) => (
                         <div key={idx} className="studio-subcard space-y-1.5 p-3">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-amber-200">{c.name}</span>
-                            <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-white/75">
+                            <span className="font-bold text-[var(--alice-link)]">{c.name}</span>
+                            <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-brand-muted">
                               {c.role}
                             </span>
                           </div>
-                          <p className="leading-relaxed text-white/80">{c.visualTraits}</p>
-                          <p className="text-white/60">Outfit: {c.clothing}</p>
+                          <p className="leading-relaxed text-brand-muted">{c.visualTraits}</p>
+                          <p className="text-brand-muted">Outfit: {c.clothing}</p>
                         </div>
                       ))}
                     </div>
@@ -683,19 +683,19 @@ export function CreatorStudio({
 
                   {/* Scene-by-Scene Storyboard */}
                   <div className="studio-card space-y-3 p-4 text-xs">
-                    <h2 className="text-sm font-bold text-white">{t["creator.scenesLabel"]}</h2>
+                    <h2 className="text-sm font-bold text-brand-foreground">{t["creator.scenesLabel"]}</h2>
                     <div className="grid grid-cols-1 gap-3">
                       {story.scenes.map((sc) => (
                         <div key={sc.sceneNumber} className="studio-subcard space-y-2.5 p-3.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="rounded-lg bg-rose-500/20 px-2.5 py-1 font-bold text-rose-200">
+                            <span className="rounded-lg bg-[var(--alice-primary)]/15 px-2.5 py-1 font-bold text-[var(--alice-link)]">
                               Scene {sc.sceneNumber} · {sc.durationSec}s
                             </span>
                           </div>
 
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-white/70">
+                              <span className="font-semibold text-brand-muted">
                                 {t["creator.narrationLabel"]}
                               </span>
                               <CopyButton
@@ -712,7 +712,7 @@ export function CreatorStudio({
                           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                             <div className="space-y-1">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-sky-200/80">
+                                <span className="font-semibold text-[var(--alice-link)]">
                                   {t["creator.imagePromptLabel"]}
                                 </span>
                                 <CopyButton
@@ -721,14 +721,14 @@ export function CreatorStudio({
                                   copiedLabel={t["common.copied"]}
                                 />
                               </div>
-                              <p className="rounded-lg bg-black/40 p-2.5 font-mono text-[11px] leading-relaxed text-white/80">
+                              <p className="rounded-lg bg-black/40 p-2.5 font-mono text-[11px] leading-relaxed text-brand-muted">
                                 {sc.imagePrompt}
                               </p>
                             </div>
 
                             <div className="space-y-1">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-fuchsia-200/80">
+                                <span className="font-semibold text-[var(--alice-link)]">
                                   {t["creator.motionPromptLabel"]}
                                 </span>
                                 <CopyButton
@@ -737,7 +737,7 @@ export function CreatorStudio({
                                   copiedLabel={t["common.copied"]}
                                 />
                               </div>
-                              <p className="rounded-lg bg-black/40 p-2.5 font-mono text-[11px] leading-relaxed text-white/80">
+                              <p className="rounded-lg bg-black/40 p-2.5 font-mono text-[11px] leading-relaxed text-brand-muted">
                                 {sc.motionPrompt}
                               </p>
                             </div>
@@ -750,7 +750,7 @@ export function CreatorStudio({
                   {/* Poster Prompt */}
                   <div className="studio-card space-y-2 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-white">
+                      <h2 className="text-sm font-bold text-brand-foreground">
                         {t["creator.posterPromptLabel"]}
                       </h2>
                       <CopyButton
@@ -759,7 +759,7 @@ export function CreatorStudio({
                         copiedLabel={t["common.copied"]}
                       />
                     </div>
-                    <p className="rounded-lg bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-white/85">
+                    <p className="rounded-lg bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-brand-muted">
                       {story.posterPrompt}
                     </p>
                   </div>
@@ -775,7 +775,7 @@ export function CreatorStudio({
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   <div className="studio-card space-y-2 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-amber-200">
+                      <h2 className="text-sm font-bold text-[var(--alice-link)]">
                         {t["creator.socialHookLabel"]}
                       </h2>
                       <CopyButton
@@ -791,7 +791,7 @@ export function CreatorStudio({
 
                   <div className="studio-card space-y-2 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-rose-200">
+                      <h2 className="text-sm font-bold text-[var(--alice-link)]">
                         {t["creator.thumbnailTitleLabel"]}
                       </h2>
                       <CopyButton
@@ -807,7 +807,7 @@ export function CreatorStudio({
 
                   <div className="studio-card space-y-2 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-white">
+                      <h2 className="text-sm font-bold text-brand-foreground">
                         {t["creator.socialPostLabel"]}
                       </h2>
                       <CopyButton
@@ -816,14 +816,14 @@ export function CreatorStudio({
                         copiedLabel={t["common.copied"]}
                       />
                     </div>
-                    <p lang="my" className="whitespace-pre-line rounded-lg bg-black/40 p-3 leading-relaxed text-white/90">
+                    <p lang="my" className="whitespace-pre-line rounded-lg bg-black/40 p-3 leading-relaxed text-brand-muted">
                       {soc.postBody}
                     </p>
                   </div>
 
                   <div className="studio-card space-y-2 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-emerald-200">
+                      <h2 className="text-sm font-bold text-[var(--alice-link)]">
                         {t["creator.socialScriptLabel"]}
                       </h2>
                       <CopyButton
@@ -832,14 +832,14 @@ export function CreatorStudio({
                         copiedLabel={t["common.copied"]}
                       />
                     </div>
-                    <p lang="my" className="whitespace-pre-line rounded-lg bg-black/40 p-3 leading-relaxed text-white/90">
+                    <p lang="my" className="whitespace-pre-line rounded-lg bg-black/40 p-3 leading-relaxed text-brand-muted">
                       {soc.narrationScript}
                     </p>
                   </div>
 
                   <div className="studio-card space-y-2 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-sky-200">
+                      <h2 className="text-sm font-bold text-[var(--alice-link)]">
                         {t["creator.hashtagsLabel"]}
                       </h2>
                       <CopyButton
@@ -852,7 +852,7 @@ export function CreatorStudio({
                       {soc.hashtags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 py-1 text-sky-100"
+                          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[var(--alice-link)]"
                         >
                           {tag}
                         </span>
@@ -862,7 +862,7 @@ export function CreatorStudio({
 
                   <div className="studio-card space-y-2 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-bold text-fuchsia-200">
+                      <h2 className="text-sm font-bold text-[var(--alice-link)]">
                         {t["creator.companionImageLabel"]}
                       </h2>
                       <CopyButton
@@ -871,7 +871,7 @@ export function CreatorStudio({
                         copiedLabel={t["common.copied"]}
                       />
                     </div>
-                    <p className="rounded-lg bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-white/85">
+                    <p className="rounded-lg bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-brand-muted">
                       {soc.companionImagePrompt}
                     </p>
                   </div>

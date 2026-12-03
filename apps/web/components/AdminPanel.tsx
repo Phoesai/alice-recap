@@ -621,12 +621,12 @@ export function AdminPanel({ locale }: { locale: Locale }) {
   }
 
   if (loading) {
-    return <p className="text-sm text-white/60">{t["common.loading"]}</p>;
+    return <p className="text-sm text-brand-muted">{t["common.loading"]}</p>;
   }
 
   if (errorText && !dashboard) {
     return (
-      <div className="studio-card mx-auto max-w-md space-y-3 border-rose-500/40 p-6 text-sm text-rose-200">
+      <div className="studio-card mx-auto max-w-md space-y-3 border-[var(--alice-primary)]/40 p-6 text-sm text-[var(--alice-link)]">
         <p>{errorText}</p>
         <a href="/login" className="inline-block underline">
           {t["auth.signin"]}
@@ -652,7 +652,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-300">
+          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--alice-primary)]/15 text-[var(--alice-link)]">
             <IconShield className="h-5 w-5" />
           </span>
           <h1 className="text-2xl font-bold tracking-tight">{t["admin.title"]}</h1>
@@ -666,8 +666,8 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               onClick={() => setTab(item.id)}
               className={`rounded-xl px-3 py-1.5 font-medium transition ${
                 tab === item.id
-                  ? "bg-rose-600 text-white shadow-sm shadow-rose-500/20"
-                  : "text-white/65 hover:bg-white/[0.06] hover:text-white"
+                  ? "bg-[var(--alice-primary)]/15 text-brand-foreground shadow-sm shadow-rose-500/20"
+                  : "text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground"
               }`}
             >
               {t[item.key]}
@@ -677,12 +677,12 @@ export function AdminPanel({ locale }: { locale: Locale }) {
       </div>
 
       {errorText ? (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
+        <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
           {errorText}
         </div>
       ) : null}
       {savedText ? (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
+        <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-sm text-[var(--alice-link)]">
           {savedText}
         </div>
       ) : null}
@@ -692,28 +692,28 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           {dashboard ? (
             <section className="grid grid-cols-2 gap-4 sm:grid-cols-5">
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.users"]}</p>
+                <p className="text-xs text-brand-muted">{t["admin.users"]}</p>
                 <p className="mt-1.5 text-2xl font-bold tabular-nums">{dashboard.kpis.users}</p>
               </div>
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.jobsToday"]}</p>
+                <p className="text-xs text-brand-muted">{t["admin.jobsToday"]}</p>
                 <p className="mt-1.5 text-2xl font-bold tabular-nums">{dashboard.kpis.jobsToday}</p>
               </div>
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.failed24h"]}</p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-300">
+                <p className="text-xs text-brand-muted">{t["admin.failed24h"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                   {dashboard.kpis.failed24h}
                 </p>
               </div>
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.pendingOrders"]}</p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-amber-300">
+                <p className="text-xs text-brand-muted">{t["admin.pendingOrders"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                   {dashboard.kpis.pendingOrders}
                 </p>
               </div>
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.revenueMmk"]}</p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-emerald-300">
+                <p className="text-xs text-brand-muted">{t["admin.revenueMmk"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                   {dashboard.kpis.revenueMmk.toLocaleString()}
                 </p>
               </div>
@@ -734,7 +734,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                   <span>{maintenanceOn ? t["admin.maintenanceOn"] : t["admin.maintenanceOff"]}</span>
                 </label>
                 <label className="block space-y-1.5 text-xs">
-                  <span className="text-white/70">{t["admin.maintenanceMessage"]}</span>
+                  <span className="text-brand-muted">{t["admin.maintenanceMessage"]}</span>
                   <input
                     type="text"
                     value={banner}
@@ -751,9 +751,9 @@ export function AdminPanel({ locale }: { locale: Locale }) {
             {systemData ? (
               <div className="studio-card space-y-3 p-6 text-xs">
                 <h2 className="text-base font-semibold">{t["admin.services"]}</h2>
-                <div className="grid grid-cols-2 gap-3 text-white/80">
+                <div className="grid grid-cols-2 gap-3 text-brand-muted">
                   <div className="studio-subcard p-3">
-                    DB: <strong className="text-emerald-300">{systemData.services.db}</strong>
+                    DB: <strong className="text-[var(--alice-link)]">{systemData.services.db}</strong>
                   </div>
                   <div className="studio-subcard p-3">
                     Redis: <strong>{systemData.services.redis}</strong>
@@ -763,13 +763,13 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                   </div>
                   <div className="studio-subcard p-3">
                     Disk:{" "}
-                    <strong className={systemData.disk.alert ? "text-rose-300" : "text-white"}>
+                    <strong className={systemData.disk.alert ? "text-[var(--alice-link)]" : "text-brand-foreground"}>
                       {systemData.disk.percentUsed}%
                     </strong>
                   </div>
                   <div className="studio-subcard p-3">
                     Ledger (I1):{" "}
-                    <strong className={systemData.ledgerAudit.ok ? "text-emerald-300" : "text-rose-300"}>
+                    <strong className={systemData.ledgerAudit.ok ? "text-[var(--alice-link)]" : "text-[var(--alice-link)]"}>
                       {systemData.ledgerAudit.ok ? "OK" : `${systemData.ledgerAudit.mismatchCount} mismatch`}
                     </strong>
                   </div>
@@ -791,26 +791,26 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           {loginSummary ? (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.activeSessions"]}</p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-emerald-300">
+                <p className="text-xs text-brand-muted">{t["admin.activeSessions"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                   {loginSummary.activeSessions}
                 </p>
               </div>
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.logins24h"]}</p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-white">
+                <p className="text-xs text-brand-muted">{t["admin.logins24h"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-brand-foreground">
                   {loginSummary.logins24h}
                 </p>
               </div>
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.uniqueUsers24h"]}</p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-sky-300">
+                <p className="text-xs text-brand-muted">{t["admin.uniqueUsers24h"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                   {loginSummary.uniqueUsers24h}
                 </p>
               </div>
               <div className="studio-card p-4">
-                <p className="text-xs text-white/50">{t["admin.failedLogins24h"]}</p>
-                <p className="mt-1.5 text-2xl font-bold tabular-nums text-rose-300">
+                <p className="text-xs text-brand-muted">{t["admin.failedLogins24h"]}</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--alice-link)]">
                   {loginSummary.failed24h}
                 </p>
               </div>
@@ -838,8 +838,8 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                 onClick={() => setLoginTypeFilter(f.id)}
                 className={`rounded-xl border px-3 py-1.5 font-medium transition ${
                   loginTypeFilter === f.id
-                    ? "border-rose-500/60 bg-rose-500/20 text-white"
-                    : "border-white/10 bg-black/40 text-white/60 hover:text-white"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                    : "border-white/10 bg-black/40 text-brand-muted hover:text-white"
                 }`}
               >
                 {f.label}
@@ -848,11 +848,11 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           </div>
 
           <div className="space-y-2">
-            <h2 className="text-sm font-semibold text-white">{t["admin.activeSessions"]}</h2>
+            <h2 className="text-sm font-semibold text-brand-foreground">{t["admin.activeSessions"]}</h2>
             <div className="studio-card overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/10 bg-white/[0.03] text-white/50">
+                  <thead className="border-b border-white/10 bg-white/[0.03] text-brand-muted">
                     <tr>
                       <th className="px-4 py-3">Account</th>
                       <th className="px-4 py-3">Role / Plan</th>
@@ -865,34 +865,34 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                   <tbody className="divide-y divide-white/[0.05]">
                     {loginSessions.map((s) => (
                       <tr key={s.id} className="hover:bg-white/[0.02]">
-                        <td className="px-4 py-3 text-white">
+                        <td className="px-4 py-3 text-brand-foreground">
                           <div className="font-medium">{s.email}</div>
-                          {s.name ? <div className="text-[11px] text-white/45">{s.name}</div> : null}
+                          {s.name ? <div className="text-[11px] text-brand-muted">{s.name}</div> : null}
                         </td>
                         <td className="px-4 py-3">
                           <span
                             className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
                               s.role === "ADMIN"
-                                ? "bg-emerald-500/20 text-emerald-300"
-                                : "bg-white/10 text-white/70"
+                                ? "bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                                : "bg-white/10 text-brand-muted"
                             }`}
                           >
                             {s.role}
                           </span>{" "}
-                          <span className="uppercase text-white/50">{s.planId}</span>
+                          <span className="uppercase text-brand-muted">{s.planId}</span>
                         </td>
-                        <td className="px-4 py-3 font-mono text-white/80">{s.ip ?? "—"}</td>
-                        <td className="max-w-xs truncate px-4 py-3 text-white/60" title={s.userAgent ?? ""}>
+                        <td className="px-4 py-3 font-mono text-brand-muted">{s.ip ?? "—"}</td>
+                        <td className="max-w-xs truncate px-4 py-3 text-brand-muted" title={s.userAgent ?? ""}>
                           {s.userAgent ?? "—"}
                         </td>
-                        <td className="px-4 py-3 text-white/60">
+                        <td className="px-4 py-3 text-brand-muted">
                           {new Date(s.createdAt).toLocaleString()}
                         </td>
                         <td className="px-4 py-3">
                           <button
                             type="button"
                             onClick={() => void handleRevokeSession(s.id)}
-                            className="rounded-lg border border-rose-500/35 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                            className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1 text-[11px] text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                           >
                             {t["admin.revokeSession"]}
                           </button>
@@ -906,11 +906,11 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           </div>
 
           <div className="space-y-2">
-            <h2 className="text-sm font-semibold text-white">{t["admin.loginHistory"]}</h2>
+            <h2 className="text-sm font-semibold text-brand-foreground">{t["admin.loginHistory"]}</h2>
             <div className="studio-card overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/10 bg-white/[0.03] text-white/50">
+                  <thead className="border-b border-white/10 bg-white/[0.03] text-brand-muted">
                     <tr>
                       <th className="px-4 py-3">Time</th>
                       <th className="px-4 py-3">Account</th>
@@ -923,18 +923,18 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                   <tbody className="divide-y divide-white/[0.05]">
                     {loginEvents.map((ev) => (
                       <tr key={ev.id} className="hover:bg-white/[0.02]">
-                        <td className="whitespace-nowrap px-4 py-2.5 text-white/60">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-brand-muted">
                           {new Date(ev.at).toLocaleString()}
                         </td>
-                        <td className="px-4 py-2.5 text-white">
+                        <td className="px-4 py-2.5 text-brand-foreground">
                           <span>{ev.email ?? ev.userId ?? "—"}</span>
                           {ev.role === "ADMIN" ? (
-                            <span className="ml-2 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            <span className="ml-2 rounded bg-[var(--alice-primary)]/15 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
                               ADMIN
                             </span>
                           ) : null}
                           {ev.banned ? (
-                            <span className="ml-2 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                            <span className="ml-2 rounded bg-[var(--alice-primary)]/15 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
                               {t["admin.bannedBadge"]}
                             </span>
                           ) : null}
@@ -943,20 +943,20 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                           <span
                             className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium ${
                               !ev.success || ev.step === "auth:login_failed"
-                                ? "bg-rose-500/20 text-rose-300"
+                                ? "bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                                 : ev.step === "auth:logout"
-                                  ? "bg-white/10 text-white/65"
-                                  : "bg-emerald-500/20 text-emerald-300"
+                                  ? "bg-white/10 text-brand-muted"
+                                  : "bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                             }`}
                           >
                             {ev.step.replace(/^auth:/, "").toUpperCase()}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 uppercase text-white/70">{ev.method}</td>
-                        <td className="px-4 py-2.5 font-mono text-white/75">{ev.ip ?? "—"}</td>
-                        <td className="max-w-xs truncate px-4 py-2.5 text-white/55" title={ev.userAgent ?? ""}>
+                        <td className="px-4 py-2.5 uppercase text-brand-muted">{ev.method}</td>
+                        <td className="px-4 py-2.5 font-mono text-brand-muted">{ev.ip ?? "—"}</td>
+                        <td className="max-w-xs truncate px-4 py-2.5 text-brand-muted" title={ev.userAgent ?? ""}>
                           {ev.reason ? (
-                            <span className="mr-2 font-mono text-rose-300">{ev.reason}</span>
+                            <span className="mr-2 font-mono text-[var(--alice-link)]">{ev.reason}</span>
                           ) : null}
                           {ev.userAgent ?? (ev.chatId ? `tg:${ev.chatId}` : "—")}
                         </td>
@@ -1036,11 +1036,11 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               <div className="max-h-56 space-y-1 overflow-y-auto">
                 {ledgerItems.map((l) => (
                   <div key={l.id} className="flex items-center justify-between border-b border-white/5 py-1.5">
-                    <span className="font-mono text-white/80">{l.type}</span>
-                    <span className={l.amount >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                    <span className="font-mono text-brand-muted">{l.type}</span>
+                    <span className={l.amount >= 0 ? "text-[var(--alice-link)]" : "text-[var(--alice-link)]"}>
                       {l.amount >= 0 ? `+${l.amount}` : l.amount} (bal {l.balanceAfter})
                     </span>
-                    <span className="text-white/50">{l.note ?? ""}</span>
+                    <span className="text-brand-muted">{l.note ?? ""}</span>
                   </div>
                 ))}
               </div>
@@ -1050,7 +1050,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           <div className="studio-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 bg-white/[0.03] text-white/50">
+                <thead className="border-b border-white/10 bg-white/[0.03] text-brand-muted">
                   <tr>
                     <th className="px-4 py-3">Email</th>
                     <th className="px-4 py-3">Role</th>
@@ -1063,10 +1063,10 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                 <tbody className="divide-y divide-white/[0.05]">
                   {users.map((u) => (
                     <tr key={u.id} className="hover:bg-white/[0.02]">
-                      <td className="px-4 py-3 text-white">
+                      <td className="px-4 py-3 text-brand-foreground">
                         <span>{u.email}</span>
                         {u.banned ? (
-                          <span className="ml-2 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                          <span className="ml-2 rounded bg-[var(--alice-primary)]/15 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
                             {t["admin.bannedBadge"]}
                           </span>
                         ) : null}
@@ -1076,19 +1076,19 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                           </span>
                         ) : null}
                       </td>
-                      <td className="px-4 py-3 text-white/70">
+                      <td className="px-4 py-3 text-brand-muted">
                         {u.role}
                         {u.lastLoginIp ? (
-                          <span className="ml-1.5 font-mono text-[10px] text-white/40">
+                          <span className="ml-1.5 font-mono text-[10px] text-brand-muted">
                             ({u.lastLoginIp})
                           </span>
                         ) : null}
                       </td>
-                      <td className="px-4 py-3 uppercase text-white/70">{u.planId}</td>
-                      <td className="px-4 py-3 tabular-nums text-white/70">{u.jobsCount ?? 0}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-white">
+                      <td className="px-4 py-3 uppercase text-brand-muted">{u.planId}</td>
+                      <td className="px-4 py-3 tabular-nums text-brand-muted">{u.jobsCount ?? 0}</td>
+                      <td className="px-4 py-3 font-mono tabular-nums text-brand-foreground">
                         {u.role === "ADMIN" ? (
-                          <span className="text-emerald-300">∞ {t["common.unlimited"]}</span>
+                          <span className="text-[var(--alice-link)]">∞ {t["common.unlimited"]}</span>
                         ) : (
                           u.credits
                         )}
@@ -1111,7 +1111,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                         <button
                           type="button"
                           onClick={() => void handlePatchUser(u, { banned: !u.banned })}
-                          className="rounded-lg border border-rose-500/30 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                          className="rounded-lg border border-[var(--alice-primary)]/40 px-2 py-1 text-[11px] text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                         >
                           {u.banned ? t["admin.unban"] : t["admin.ban"]}
                         </button>
@@ -1182,7 +1182,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           <div className="studio-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 bg-white/[0.03] text-white/50">
+                <thead className="border-b border-white/10 bg-white/[0.03] text-brand-muted">
                   <tr>
                     <th className="px-4 py-3">Job</th>
                     <th className="px-4 py-3">User</th>
@@ -1198,22 +1198,22 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     const canCancel = !["DONE", "FAILED", "CANCELLED", "EXPIRED"].includes(j.status);
                     return (
                       <tr key={j.id} className="hover:bg-white/[0.02]">
-                        <td className="px-4 py-3 font-mono text-white/90">{j.id.slice(0, 12)}</td>
-                        <td className="px-4 py-3 text-white/70">{j.userEmail}</td>
-                        <td className="px-4 py-3 text-white/70">{j.mode}</td>
+                        <td className="px-4 py-3 font-mono text-brand-muted">{j.id.slice(0, 12)}</td>
+                        <td className="px-4 py-3 text-brand-muted">{j.userEmail}</td>
+                        <td className="px-4 py-3 text-brand-muted">{j.mode}</td>
                         <td className="px-4 py-3">
                           <span className="rounded border border-white/15 px-2 py-0.5 text-[11px]">
                             {j.status}
                           </span>{" "}
-                          <span className="text-white/50">({j.stage} · {j.progress}%)</span>
+                          <span className="text-brand-muted">({j.stage} · {j.progress}%)</span>
                         </td>
-                        <td className="px-4 py-3 text-rose-300">{j.errorCode ?? "—"}</td>
+                        <td className="px-4 py-3 text-[var(--alice-link)]">{j.errorCode ?? "—"}</td>
                         <td className="flex gap-1.5 px-4 py-3">
                           {canRetry ? (
                             <button
                               type="button"
                               onClick={() => void handleAdminJobAction(j.id, "retry")}
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] text-white"
+                              className="rounded-lg bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] text-brand-foreground"
                             >
                               {t["admin.retryJob"]}
                             </button>
@@ -1222,7 +1222,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                             <button
                               type="button"
                               onClick={() => void handleAdminJobAction(j.id, "cancel")}
-                              className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] text-white"
+                              className="rounded-lg bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] text-brand-foreground"
                             >
                               {t["admin.cancelJob"]}
                             </button>
@@ -1241,7 +1241,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
       {tab === "orders" ? (
         <section className="space-y-3">
           {orders.length === 0 ? (
-            <div className="studio-subcard p-6 text-center text-sm text-white/50">
+            <div className="studio-subcard p-6 text-center text-sm text-brand-muted">
               {t["pay.noOrders"]}
             </div>
           ) : (
@@ -1253,7 +1253,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="font-semibold">{o.user?.email ?? o.id}</span> ·{" "}
-                        <span className="uppercase text-rose-300">{o.planId}</span> ·{" "}
+                        <span className="uppercase text-[var(--alice-link)]">{o.planId}</span> ·{" "}
                         <span className="tabular-nums">
                           {o.method} ({o.amountMinor.toLocaleString()} {o.currency})
                         </span>
@@ -1263,7 +1263,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-white/60">
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-brand-muted">
                       {o.senderName ? <span>Sender: {o.senderName}</span> : null}
                       {o.reference ? <span>Ref: {o.reference}</span> : null}
                       {o.senderPhone ? <span>Phone: {o.senderPhone}</span> : null}
@@ -1272,7 +1272,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                           href={`/api/orders/${encodeURIComponent(o.id)}/proof`}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-sky-300 underline"
+                          className="text-[var(--alice-link)] underline"
                         >
                           {t["admin.viewSlip"]}
                         </a>
@@ -1293,20 +1293,20 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                         <button
                           type="button"
                           onClick={() => void handleResolveOrder(o.id, "approve")}
-                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                          className="rounded-lg bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-medium text-brand-foreground hover:bg-[var(--alice-primary)]/15"
                         >
                           {t["admin.approve"]}
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleResolveOrder(o.id, "reject")}
-                          className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
+                          className="rounded-lg bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-medium text-brand-foreground hover:bg-[var(--alice-primary)]/15"
                         >
                           {t["admin.reject"]}
                         </button>
                       </div>
                     ) : o.note ? (
-                      <p className="text-xs text-white/50">Note: {o.note}</p>
+                      <p className="text-xs text-brand-muted">Note: {o.note}</p>
                     ) : null}
                   </li>
                 );
@@ -1323,7 +1323,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
             className="studio-card flex flex-wrap items-end gap-4 p-5 text-xs"
           >
             <label className="space-y-1">
-              <span className="block text-white/70">{t["admin.creditsPerMinute"]}</span>
+              <span className="block text-brand-muted">{t["admin.creditsPerMinute"]}</span>
               <input
                 type="number"
                 min={1}
@@ -1334,7 +1334,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               />
             </label>
             <label className="space-y-1">
-              <span className="block text-white/70">{t["admin.freeJobsPerDay"]}</span>
+              <span className="block text-brand-muted">{t["admin.freeJobsPerDay"]}</span>
               <input
                 type="number"
                 min={1}
@@ -1353,7 +1353,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
             <div className="studio-card overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/10 bg-white/[0.03] text-white/50">
+                  <thead className="border-b border-white/10 bg-white/[0.03] text-brand-muted">
                     <tr>
                       <th className="px-4 py-3">Plan</th>
                       <th className="px-4 py-3">Credits</th>
@@ -1511,7 +1511,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     />
 
                     <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/30 p-2.5">
-                      <span className="block text-[11px] text-white/60">QR Code Image (optional)</span>
+                      <span className="block text-[11px] text-brand-muted">QR Code Image (optional)</span>
                       {payCfg[m].qrPath && payCfg[m].qrPath.startsWith("data:") ? (
                         <div className="flex items-center gap-2">
                           <img
@@ -1526,7 +1526,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                                 prev ? { ...prev, [m]: { ...prev[m], qrPath: null } } : null,
                               )
                             }
-                            className="rounded-md border border-rose-500/35 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                            className="rounded-md border border-[var(--alice-primary)]/40 px-2 py-1 text-[11px] text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                           >
                             Clear QR
                           </button>
@@ -1536,7 +1536,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                         type="file"
                         accept="image/jpeg,image/png,.jpg,.jpeg,.png"
                         onChange={(e) => handleQrFilePick(m, e.target.files?.[0] ?? null)}
-                        className="w-full text-[11px] text-white/70 file:mr-2 file:rounded-md file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-[11px] file:text-white hover:file:bg-white/20"
+                        className="w-full text-[11px] text-brand-muted file:mr-2 file:rounded-md file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-[11px] file:text-brand-foreground hover:file:bg-white/20"
                       />
                     </div>
 
@@ -1578,29 +1578,29 @@ export function AdminPanel({ locale }: { locale: Locale }) {
 
       {tab === "system" && systemData ? (
         <section className="space-y-6">
-          <div className="studio-card space-y-3 border-sky-500/30 p-5 text-xs">
+          <div className="studio-card space-y-3 border-[var(--alice-primary)]/40 p-5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">{t["auth.googleSetupTitle"]}</h2>
               <span
                 className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                   systemData.googleConfigured
-                    ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
-                    : "border border-amber-500/35 bg-amber-500/15 text-amber-200"
+                    ? "border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                    : "border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
                 }`}
               >
                 {systemData.googleConfigured ? "Configured ✓" : "Needs Render Env Vars"}
               </span>
             </div>
-            <p className="text-white/65">
+            <p className="text-brand-muted">
               {locale === "my"
                 ? "Google Cloud Console (APIs & Services → Credentials → OAuth 2.0 Client IDs) ထဲတွင် အောက်ပါ URL များကို ထည့်ပြီး Render Environment Variables ထဲ GOOGLE_CLIENT_ID နှင့် GOOGLE_CLIENT_SECRET သတ်မှတ်ပါ။"
                 : "Add the Origin & Redirect URI below to Google Cloud Console (OAuth 2.0 Web Client), then set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Render Environment Variables."}
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="studio-subcard space-y-1 p-3">
-                <span className="text-[11px] text-white/55">Authorized JavaScript Origin</span>
+                <span className="text-[11px] text-brand-muted">Authorized JavaScript Origin</span>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 truncate font-mono text-[11px] text-emerald-300">
+                  <code className="flex-1 truncate font-mono text-[11px] text-[var(--alice-link)]">
                     {systemData.appUrl || "https://alice-recap.onrender.com"}
                   </code>
                   <button
@@ -1616,9 +1616,9 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                 </div>
               </div>
               <div className="studio-subcard space-y-1 p-3">
-                <span className="text-[11px] text-white/55">Authorized Redirect URI</span>
+                <span className="text-[11px] text-brand-muted">Authorized Redirect URI</span>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 truncate font-mono text-[11px] text-amber-300">
+                  <code className="flex-1 truncate font-mono text-[11px] text-[var(--alice-link)]">
                     {systemData.googleRedirectUri || "https://alice-recap.onrender.com/api/auth/google/callback"}
                   </code>
                   <button
@@ -1639,7 +1639,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           <div className="grid gap-4 md:grid-cols-3">
             <div className="studio-card space-y-2 p-5 text-xs">
               <h2 className="text-sm font-semibold">{t["admin.services"]}</h2>
-              <p>DB: <strong className="text-emerald-300">{systemData.services.db}</strong></p>
+              <p>DB: <strong className="text-[var(--alice-link)]">{systemData.services.db}</strong></p>
               <p>Redis: <strong>{systemData.services.redis}</strong></p>
               <p>AI Mode: <strong>{systemData.services.aiMode}</strong></p>
               <p>Google OAuth: <strong>{systemData.googleConfigured ? "configured" : "off"}</strong></p>
@@ -1650,8 +1650,8 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               <h2 className="text-sm font-semibold">{t["admin.queueStats"]}</h2>
               <p>Running: <strong className="tabular-nums">{systemData.queue.running}</strong></p>
               <p>Waiting: <strong className="tabular-nums">{systemData.queue.waiting}</strong></p>
-              <p>Done (24h): <strong className="tabular-nums text-emerald-300">{systemData.queue.completed24h}</strong></p>
-              <p>Failed (24h): <strong className="tabular-nums text-rose-300">{systemData.queue.failed24h}</strong></p>
+              <p>Done (24h): <strong className="tabular-nums text-[var(--alice-link)]">{systemData.queue.completed24h}</strong></p>
+              <p>Failed (24h): <strong className="tabular-nums text-[var(--alice-link)]">{systemData.queue.failed24h}</strong></p>
             </div>
 
             <div className="studio-card space-y-2 p-5 text-xs">
@@ -1662,7 +1662,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               </p>
               <p>Total volume: {formatMb(systemData.disk.totalBytes)}</p>
               {systemData.disk.alert ? (
-                <p className="rounded bg-rose-500/20 px-2 py-1 text-rose-200">{t["admin.diskAlert"]}</p>
+                <p className="rounded bg-[var(--alice-primary)]/15 px-2 py-1 text-[var(--alice-link)]">{t["admin.diskAlert"]}</p>
               ) : null}
             </div>
           </div>
@@ -1676,10 +1676,10 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     key={b.provider}
                     className={`rounded-lg border px-2.5 py-1 font-mono ${
                       b.state === "open"
-                        ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                        ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                         : b.state === "half-open"
-                          ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                          : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                          ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                          : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                     }`}
                   >
                     {b.provider}: {b.state}
@@ -1692,12 +1692,12 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               <h2 className="text-sm font-semibold">{t["admin.ledgerHealth"]}</h2>
               <p>
                 Checked users: <strong>{systemData.ledgerAudit.checkedUsers}</strong> · Mismatches:{" "}
-                <strong className={systemData.ledgerAudit.ok ? "text-emerald-300" : "text-rose-300"}>
+                <strong className={systemData.ledgerAudit.ok ? "text-[var(--alice-link)]" : "text-[var(--alice-link)]"}>
                   {systemData.ledgerAudit.mismatchCount}
                 </strong>
               </p>
               {systemData.ledgerAudit.mismatches.map((m) => (
-                <p key={m.userId} className="text-rose-200">
+                <p key={m.userId} className="text-[var(--alice-link)]">
                   {m.email}: credits={m.credits}, ledger={m.ledgerSum} (Δ {m.delta})
                 </p>
               ))}
@@ -1713,8 +1713,8 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     key={`${row.stage}:${row.errorCode}`}
                     className="flex items-center justify-between border-b border-white/5 py-1.5"
                   >
-                    <span className="font-mono text-white">{row.stage}</span>
-                    <span className="text-rose-300">
+                    <span className="font-mono text-brand-foreground">{row.stage}</span>
+                    <span className="text-[var(--alice-link)]">
                       {row.count}× ({row.errorCode})
                     </span>
                   </div>
@@ -1748,7 +1748,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
           </div>
 
           {sweepResult ? (
-            <div className="studio-subcard p-3.5 text-xs text-white/80">
+            <div className="studio-subcard p-3.5 text-xs text-brand-muted">
               {sweepResult.dryRun ? "DRY RUN" : "EXECUTED"} · expired jobs: {sweepResult.expiredJobs} ·
               purged sources: {sweepResult.purgedSources} · expired orders: {sweepResult.expiredOrders} ·
               freed: {formatMb(sweepResult.freedBytes)}
@@ -1761,15 +1761,15 @@ export function AdminPanel({ locale }: { locale: Locale }) {
         <section className="studio-card space-y-4 p-6">
           <div>
             <h2 className="text-base font-semibold">{t["admin.funnelTitle"]}</h2>
-            <p className="text-xs text-white/50">{t["admin.funnel7d"]}</p>
+            <p className="text-xs text-brand-muted">{t["admin.funnel7d"]}</p>
           </div>
           {funnel ? (
             <div className="space-y-3 text-xs">
               {funnel.steps.map((s) => (
                 <div key={s.step} className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-white">{s.step}</span>
-                    <span className="tabular-nums text-white/70">
+                    <span className="font-mono text-brand-foreground">{s.step}</span>
+                    <span className="tabular-nums text-brand-muted">
                       {s.count} ({s.conversionFromVisitPct}% total · {s.conversionFromPrevPct}% step)
                     </span>
                   </div>
@@ -1795,9 +1795,9 @@ export function AdminPanel({ locale }: { locale: Locale }) {
               key={a.id}
               className="studio-card flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
             >
-              <span className="font-mono text-rose-300">{a.step}</span>
-              <span className="text-white/60">{JSON.stringify(a.meta)}</span>
-              <span className="text-white/40">{new Date(a.at).toLocaleString()}</span>
+              <span className="font-mono text-[var(--alice-link)]">{a.step}</span>
+              <span className="text-brand-muted">{JSON.stringify(a.meta)}</span>
+              <span className="text-brand-muted">{new Date(a.at).toLocaleString()}</span>
             </div>
           ))}
         </section>

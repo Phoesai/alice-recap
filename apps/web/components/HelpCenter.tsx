@@ -65,7 +65,7 @@ export function HelpCenter({ locale }: { locale: Locale }) {
                 <span className="text-2xl font-black tracking-tight text-[var(--alice-primary)]">
                   {tutorial.number}
                 </span>
-                <span className="absolute bottom-1.5 right-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--alice-primary)] text-white shadow-md">
+                <span className="absolute bottom-1.5 right-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--alice-primary)] text-brand-foreground shadow-md">
                   <IconPlay className="h-3 w-3 fill-current" />
                 </span>
               </span>
@@ -104,7 +104,7 @@ export function HelpCenter({ locale }: { locale: Locale }) {
               className="help-social-card flex min-h-[100px] items-center gap-3 rounded-2xl p-4"
             >
               <span
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-black text-white shadow-sm"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-black text-brand-foreground shadow-sm"
                 style={{ background: channel.color }}
                 aria-hidden="true"
               >

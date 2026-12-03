@@ -921,18 +921,18 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       <div className="studio-card flex flex-wrap items-center justify-between gap-4 p-4 sm:p-6">
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500/30 to-amber-500/30 text-amber-200">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500/30 to-amber-500/30 text-[var(--alice-link)]">
               <IconMusic className="h-4 w-4" />
             </span>
-            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+            <h1 className="text-xl font-bold tracking-tight text-brand-foreground sm:text-2xl">
               {t["mv.title"]}
             </h1>
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--alice-link)]">
               <IconCheck className="h-3 w-3" />
               {t["mv.freeBadge"]}
             </span>
           </div>
-          <p lang={locale} className="max-w-2xl text-xs leading-relaxed text-white/70 sm:text-sm">
+          <p lang={locale} className="max-w-2xl text-xs leading-relaxed text-brand-muted sm:text-sm">
             {t["mv.subtitle"]}
           </p>
         </div>
@@ -954,7 +954,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       </div>
 
       {handoffLoadedNotice ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-2.5 text-xs text-emerald-100">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-4 py-2.5 text-xs text-[var(--alice-link)]">
           <span className="flex items-center gap-2">
             <IconCheck className="h-4 w-4 shrink-0" />
             {t["mv.handoff.loadedFromImages"]}
@@ -971,13 +971,13 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
       {/* Step 1: Audio & LUFS Analysis */}
       <section data-testid="mv-step-1" className="studio-card space-y-4 p-4 sm:p-6">
-        <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.step1"]}</h2>
+        <h2 className="text-sm font-bold text-brand-foreground sm:text-base">{t["mv.step1"]}</h2>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-7">
-            <label className="flex min-h-[104px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/20 bg-white/[0.02] px-4 py-5 text-center transition hover:border-rose-400/60 hover:bg-rose-500/[0.04]">
-              <IconUpload className="h-6 w-6 text-rose-300" />
-              <span className="text-xs font-medium text-white/85">{t["mv.uploadLabel"]}</span>
+            <label className="flex min-h-[104px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/20 bg-white/[0.02] px-4 py-5 text-center transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15/[0.04]">
+              <IconUpload className="h-6 w-6 text-[var(--alice-link)]" />
+              <span className="text-xs font-medium text-brand-muted">{t["mv.uploadLabel"]}</span>
               <span className="studio-btn-secondary min-h-[44px] !text-xs">
                 {meta.fileName || t["mv.uploadBtn"]}
               </span>
@@ -990,13 +990,13 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </label>
 
             {decoding ? (
-              <div className="rounded-xl border border-sky-400/35 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-100">
+              <div className="rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-xs text-[var(--alice-link)]">
                 {t["mv.decoding"]}
               </div>
             ) : null}
 
             {decodeError ? (
-              <div className="flex items-center gap-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-100">
+              <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-xs text-[var(--alice-link)]">
                 <IconAlert className="h-4 w-4 shrink-0" />
                 <span>{decodeError}</span>
               </div>
@@ -1007,45 +1007,45 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div className="studio-subcard p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-white/50">
+                    <p className="text-[10px] uppercase tracking-wider text-brand-muted">
                       {t["mv.bpmLabel"]}
                     </p>
-                    <p className="mt-1 text-base font-bold tabular-nums text-amber-300">
+                    <p className="mt-1 text-base font-bold tabular-nums text-[var(--alice-link)]">
                       {analysis.bpm} BPM
                     </p>
                   </div>
                   <div className="studio-subcard p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-white/50">
+                    <p className="text-[10px] uppercase tracking-wider text-brand-muted">
                       {t["mv.lufsLabel"]}
                     </p>
-                    <p className="mt-1 text-base font-bold tabular-nums text-white">
+                    <p className="mt-1 text-base font-bold tabular-nums text-brand-foreground">
                       {analysis.integratedLufs.toFixed(1)} LUFS
                     </p>
                   </div>
                   <div className="studio-subcard p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-white/50">
+                    <p className="text-[10px] uppercase tracking-wider text-brand-muted">
                       {t["mv.truePeakLabel"]}
                     </p>
                     <p
                       className={`mt-1 text-base font-bold tabular-nums ${
-                        analysis.isClipping ? "text-rose-300" : "text-emerald-300"
+                        analysis.isClipping ? "text-[var(--alice-link)]" : "text-[var(--alice-link)]"
                       }`}
                     >
                       {analysis.truePeakDbfs.toFixed(1)} dBFS
                     </p>
                   </div>
                   <div className="studio-subcard p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-white/50">
+                    <p className="text-[10px] uppercase tracking-wider text-brand-muted">
                       {t["mv.durationLabel"]}
                     </p>
-                    <p className="mt-1 text-base font-bold tabular-nums text-white">
+                    <p className="mt-1 text-base font-bold tabular-nums text-brand-foreground">
                       {formatMvTime(analysis.durationSec)}
                     </p>
                   </div>
                 </div>
 
                 {analysis.isClipping ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-100">
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2 text-xs text-[var(--alice-link)]">
                     <IconAlert className="h-4 w-4 shrink-0" />
                     <span>
                       {translate(locale, "mv.warnClipping", {
@@ -1056,7 +1056,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 ) : null}
 
                 {analysis.isTooQuiet ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-100">
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs text-[var(--alice-link)]">
                     <IconAlert className="h-4 w-4 shrink-0" />
                     <span>
                       {translate(locale, "mv.warnTooQuiet", {
@@ -1068,8 +1068,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
                   <div>
-                    <p className="text-xs font-semibold text-white">{t["mv.normalizeToggle"]}</p>
-                    <p className="text-[11px] text-white/60">
+                    <p className="text-xs font-semibold text-brand-foreground">{t["mv.normalizeToggle"]}</p>
+                    <p className="text-[11px] text-brand-muted">
                       {config.normalizeToMinus14Lufs
                         ? translate(locale, "mv.normalizeApplied", {
                             gain:
@@ -1092,8 +1092,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     }
                     className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
                       config.normalizeToMinus14Lufs
-                        ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-100"
-                        : "border-white/15 bg-black/40 text-white/65"
+                        ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                        : "border-white/15 bg-black/40 text-brand-muted"
                     }`}
                   >
                     {config.normalizeToMinus14Lufs ? "ON (-14 LUFS)" : "OFF"}
@@ -1118,10 +1118,10 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
           {/* Metadata Inputs with userTouched Guard */}
           <div className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4 lg:col-span-5">
             <label className="block space-y-1">
-              <span className="flex items-center justify-between text-xs font-medium text-white/80">
+              <span className="flex items-center justify-between text-xs font-medium text-brand-muted">
                 <span>{t["mv.metaTitle"]}</span>
                 {meta.userTouched.title ? (
-                  <span className="text-[10px] text-emerald-300">{t["mv.metaProtected"]}</span>
+                  <span className="text-[10px] text-[var(--alice-link)]">{t["mv.metaProtected"]}</span>
                 ) : null}
               </span>
               <input
@@ -1136,10 +1136,10 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </label>
 
             <label className="block space-y-1">
-              <span className="flex items-center justify-between text-xs font-medium text-white/80">
+              <span className="flex items-center justify-between text-xs font-medium text-brand-muted">
                 <span>{t["mv.metaArtist"]}</span>
                 {meta.userTouched.artist ? (
-                  <span className="text-[10px] text-emerald-300">{t["mv.metaProtected"]}</span>
+                  <span className="text-[10px] text-[var(--alice-link)]">{t["mv.metaProtected"]}</span>
                 ) : null}
               </span>
               <input
@@ -1154,7 +1154,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </label>
 
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-white/80">{t["mv.metaFeaturing"]}</span>
+              <span className="text-xs font-medium text-brand-muted">{t["mv.metaFeaturing"]}</span>
               <input
                 type="text"
                 value={meta.featuring}
@@ -1165,10 +1165,10 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </label>
 
             <label className="block space-y-1">
-              <span className="flex items-center justify-between text-xs font-medium text-white/80">
+              <span className="flex items-center justify-between text-xs font-medium text-brand-muted">
                 <span>{t["mv.metaChannel"]}</span>
                 {meta.userTouched.channelName ? (
-                  <span className="text-[10px] text-emerald-300">{t["mv.metaProtected"]}</span>
+                  <span className="text-[10px] text-[var(--alice-link)]">{t["mv.metaProtected"]}</span>
                 ) : null}
               </span>
               <input
@@ -1187,7 +1187,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       {/* Step 2: Mood & Cover Art */}
       <section data-testid="mv-step-2" className="studio-card space-y-4 p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.step2"]}</h2>
+          <h2 className="text-sm font-bold text-brand-foreground sm:text-base">{t["mv.step2"]}</h2>
           <div className="flex flex-wrap items-center gap-2">
             {MV_ASPECT_RATIOS.map((ratio) => {
               const active = config.aspectRatio === ratio;
@@ -1198,8 +1198,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   onClick={() => setConfig((prev) => ({ ...prev, aspectRatio: ratio }))}
                   className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                     active
-                      ? "border-rose-400/70 bg-rose-500/20 text-white"
-                      : "border-white/12 bg-white/[0.03] text-white/70 hover:text-white"
+                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                      : "border-white/12 bg-white/[0.03] text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
                   {ratio}
@@ -1212,7 +1212,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         {/* Visual Mode Toggle: Cover Art + Spectrum vs Pixel Art Loop (Anti-Static) */}
         <div className="space-y-3 rounded-2xl border border-white/10 bg-black/30 p-3.5 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-white/85">
+            <span className="text-xs font-semibold text-brand-muted">
               {t["mv.visualMode.label"]}
             </span>
             <div className="flex flex-wrap items-center gap-2">
@@ -1231,8 +1231,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     onClick={() => setConfig((prev) => ({ ...prev, visualMode: mode }))}
                     className={`min-h-[44px] rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
                       active
-                        ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
-                        : "border-white/12 bg-white/[0.03] text-white/70 hover:text-white"
+                        ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                        : "border-white/12 bg-white/[0.03] text-brand-muted hover:text-brand-foreground"
                     }`}
                   >
                     {label}
@@ -1265,8 +1265,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                       onClick={() => setPixelLabTab(tabId)}
                       className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                         active
-                          ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
-                          : "border-white/12 bg-white/[0.03] text-white/70 hover:text-white"
+                          ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                          : "border-white/12 bg-white/[0.03] text-brand-muted hover:text-brand-foreground"
                       }`}
                     >
                       {label}
@@ -1286,8 +1286,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 }
                 className={`min-h-[38px] rounded-xl border px-3 text-xs font-semibold transition ${
                   config.pixelCrtScanlines
-                    ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
-                    : "border-white/12 bg-white/[0.03] text-white/65"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                    : "border-white/12 bg-white/[0.03] text-brand-muted"
                 }`}
               >
                 {t["mv.pixel.crtToggle"]}
@@ -1297,7 +1297,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             {/* Custom Pixel Scene Prompt Box (Burmese or English) */}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <label className="flex-1 space-y-1">
-                <span className="block text-[11px] font-medium text-white/75">
+                <span className="block text-[11px] font-medium text-brand-muted">
                   {t["mv.pixel.customPromptLabel"]}
                 </span>
                 <input
@@ -1314,7 +1314,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 data-testid="mv-pixel-apply-prompt-btn"
                 disabled={!pixelPromptInput.trim()}
                 onClick={() => void handleApplyPixelPrompt()}
-                className="studio-btn-secondary min-h-[42px] shrink-0 border-amber-400/45 text-amber-100 hover:bg-amber-500/15"
+                className="studio-btn-secondary min-h-[42px] shrink-0 border-[var(--alice-accent)]/55 text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
               >
                 <IconSparkles className="h-3.5 w-3.5" />
                 <span>{t["mv.pixel.applyPromptBtn"]}</span>
@@ -1324,7 +1324,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             {pixelLabTab === "presets" ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-amber-200">
+                  <span className="text-xs font-semibold text-[var(--alice-link)]">
                     {t["mv.pixel.sceneLabel"]}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1349,8 +1349,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                         }
                         className={`rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
                           (config.pixelPaletteId ?? "scene-default") === palId
-                            ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
-                            : "border-white/12 bg-white/[0.03] text-white/65 hover:text-white"
+                            ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                            : "border-white/12 bg-white/[0.03] text-brand-muted hover:text-brand-foreground"
                         }`}
                       >
                         {palLabel}
@@ -1377,8 +1377,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                         }
                         className={`flex min-h-[64px] flex-col items-start justify-between gap-1 rounded-xl border p-3 text-left transition ${
                           active
-                            ? "border-amber-400/80 bg-amber-500/18 text-white"
-                            : "border-white/10 bg-white/[0.025] text-white/80 hover:border-white/25"
+                            ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-brand-foreground"
+                            : "border-white/10 bg-white/[0.025] text-brand-muted hover:border-white/25"
                         }`}
                       >
                         <div className="flex w-full items-center justify-between gap-2">
@@ -1390,7 +1390,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                             style={{ backgroundColor: scene.palette.accent }}
                           />
                         </div>
-                        <span className="line-clamp-2 text-[10px] text-white/55">
+                        <span className="line-clamp-2 text-[10px] text-brand-muted">
                           {locale === "my" ? scene.descriptionMy : scene.descriptionEn}
                         </span>
                       </button>
@@ -1408,7 +1408,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 <div className="space-y-3 md:col-span-7">
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="studio-btn-secondary min-h-[44px] cursor-pointer !text-xs">
-                      <IconUpload className="h-3.5 w-3.5 text-amber-300" />
+                      <IconUpload className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                       <span>{t["mv.pixel.uploadPhotoBtn"]}</span>
                       <input
                         type="file"
@@ -1424,7 +1424,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                       <button
                         type="button"
                         onClick={handleResetPhotoPixel}
-                        className="studio-btn-secondary min-h-[44px] !text-xs text-rose-200"
+                        className="studio-btn-secondary min-h-[44px] !text-xs text-[var(--alice-link)]"
                       >
                         {t["mv.pixel.clearPhotoBtn"]}
                       </button>
@@ -1432,7 +1432,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   </div>
 
                   <div className="space-y-1.5">
-                    <span className="block text-[11px] font-medium text-white/75">
+                    <span className="block text-[11px] font-medium text-brand-muted">
                       {t["mv.pixel.paletteLabel"]}
                     </span>
                     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -1444,8 +1444,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                           onClick={() => setPhotoPixelPalette(pal.id)}
                           className={`min-h-[38px] rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
                             photoPixelPalette === pal.id
-                              ? "border-amber-400/80 bg-amber-500/20 text-white"
-                              : "border-white/12 bg-white/[0.03] text-white/70"
+                              ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-brand-foreground"
+                              : "border-white/12 bg-white/[0.03] text-brand-muted"
                           }`}
                         >
                           {locale === "my" ? pal.nameMy : pal.nameEn}
@@ -1455,7 +1455,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   </div>
 
                   <div className="space-y-1.5">
-                    <span className="block text-[11px] font-medium text-white/75">
+                    <span className="block text-[11px] font-medium text-brand-muted">
                       {t["mv.pixel.blockSizeLabel"]}
                     </span>
                     <div className="flex flex-wrap gap-2">
@@ -1467,8 +1467,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                           onClick={() => setPhotoPixelBlockSize(sz)}
                           className={`min-h-[36px] rounded-lg border px-3 text-xs font-semibold transition ${
                             photoPixelBlockSize === sz
-                              ? "border-amber-400/80 bg-amber-500/20 text-white"
-                              : "border-white/12 bg-white/[0.03] text-white/70"
+                              ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-brand-foreground"
+                              : "border-white/12 bg-white/[0.03] text-brand-muted"
                           }`}
                         >
                           {sz}px
@@ -1487,7 +1487,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                       style={{ imageRendering: "pixelated" }}
                     />
                   ) : (
-                    <div className="flex h-[132px] items-center justify-center rounded-xl border border-dashed border-white/15 bg-black/40 px-4 text-center text-[11px] text-white/50">
+                    <div className="flex h-[132px] items-center justify-center rounded-xl border border-dashed border-white/15 bg-black/40 px-4 text-center text-[11px] text-brand-muted">
                       {t["mv.pixel.uploadPhotoBtn"]}
                     </div>
                   )}
@@ -1525,7 +1525,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <span className="block text-[11px] font-medium text-white/75">
+                    <span className="block text-[11px] font-medium text-brand-muted">
                       {t["mv.pixel.motionLabel"]}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -1543,8 +1543,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                           }
                           className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
                             (config.pixelMotionPreset ?? "rapper-bounce") === m.id
-                              ? "border-amber-400/80 bg-amber-500/20 text-white"
-                              : "border-white/12 bg-white/[0.03] text-white/70"
+                              ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-brand-foreground"
+                              : "border-white/12 bg-white/[0.03] text-brand-muted"
                           }`}
                         >
                           {locale === "my" ? m.nameMy : m.nameEn}
@@ -1554,9 +1554,9 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   </div>
 
                   <label className="block space-y-1.5">
-                    <span className="flex items-center justify-between text-[11px] font-medium text-white/75">
+                    <span className="flex items-center justify-between text-[11px] font-medium text-brand-muted">
                       <span>{t["mv.pixel.speedLabel"]}</span>
-                      <span className="font-mono text-amber-300">
+                      <span className="font-mono text-[var(--alice-link)]">
                         {clampPixelLoopSpeed(config.pixelLoopSpeed).toFixed(2)}x
                       </span>
                     </span>
@@ -1590,8 +1590,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                           }
                           className={`rounded-md border px-2 py-0.5 text-[10px] font-mono ${
                             clampPixelLoopSpeed(config.pixelLoopSpeed) === spd
-                              ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
-                              : "border-white/10 text-white/60"
+                              ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                              : "border-white/10 text-brand-muted"
                           }`}
                         >
                           {spd}x
@@ -1629,11 +1629,11 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 </div>
 
                 {pixelLoopError ? (
-                  <p className="text-xs text-rose-300">{pixelLoopError}</p>
+                  <p className="text-xs text-[var(--alice-link)]">{pixelLoopError}</p>
                 ) : null}
 
                 {pixelLoopExportResult ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/40 bg-emerald-500/10 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 p-3">
                     <div className="flex items-center gap-3">
                       {pixelLoopExportResult.type === "gif" ? (
                         <img
@@ -1643,7 +1643,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                           style={{ imageRendering: "pixelated" }}
                         />
                       ) : null}
-                      <span className="text-xs font-semibold text-emerald-100">
+                      <span className="text-xs font-semibold text-[var(--alice-link)]">
                         {t["mv.pixel.loopReadyNote"]}
                       </span>
                     </div>
@@ -1666,7 +1666,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
           {/* 22 Bilingual Hip-Hop Moods Grid */}
           <div className="space-y-3 lg:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white/80">
+              <span className="text-xs font-semibold text-brand-muted">
                 {t["mv.moodLabel"]} ({filteredMoods.length}/22)
               </span>
               <input
@@ -1695,8 +1695,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     }
                     className={`flex min-h-[64px] flex-col items-start justify-between gap-1 rounded-xl border p-3 text-left transition ${
                       active
-                        ? "border-rose-400/80 bg-rose-500/18 text-white"
-                        : "border-white/10 bg-white/[0.025] text-white/80 hover:border-white/25"
+                        ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                        : "border-white/10 bg-white/[0.025] text-brand-muted hover:border-white/25"
                     }`}
                   >
                     <div className="flex w-full items-center justify-between gap-2">
@@ -1708,7 +1708,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                         style={{ backgroundColor: mood.palette.accent }}
                       />
                     </div>
-                    <span className="line-clamp-1 text-[10px] text-white/55">
+                    <span className="line-clamp-1 text-[10px] text-brand-muted">
                       {locale === "my" ? mood.descriptionMy : mood.descriptionEn}
                     </span>
                   </button>
@@ -1719,8 +1719,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
           {/* Cover Upload + Interactive AI Cover Art Prompt & Generator */}
           <div className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4 lg:col-span-4">
-            <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/25 bg-black/30 px-3 py-3 text-xs font-semibold text-white/85 hover:border-rose-400/60">
-              <IconImage className="h-4 w-4 text-rose-300" />
+            <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/25 bg-black/30 px-3 py-3 text-xs font-semibold text-brand-muted hover:border-[var(--alice-primary)]/40">
+              <IconImage className="h-4 w-4 text-[var(--alice-link)]" />
               <span>{t["mv.coverUploadLabel"]}</span>
               <input
                 type="file"
@@ -1738,7 +1738,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   className="aspect-square w-full rounded-xl border border-white/15 object-cover"
                 />
                 {coverGeneratedNotice ? (
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--alice-link)]">
                     <IconCheck className="h-3.5 w-3.5 shrink-0" />
                     <span>{t["mv.coverGeneratedBadge"]}</span>
                   </p>
@@ -1755,7 +1755,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
             <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/35 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--alice-link)]">
                   <IconSparkles className="h-3.5 w-3.5" />
                   {t["mv.coverLabTitle"]}
                 </span>
@@ -1763,14 +1763,14 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   type="button"
                   data-testid="mv-copy-prompt-btn"
                   onClick={() => void handleCopyPrompt()}
-                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
+                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-brand-foreground hover:bg-white/20"
                 >
                   {copiedPrompt ? t["common.copied"] : t["mv.copyPromptBtn"]}
                 </button>
               </div>
 
               <label className="block space-y-1">
-                <span className="block text-[10px] font-medium text-white/65">
+                <span className="block text-[10px] font-medium text-brand-muted">
                   {t["mv.ideaInputLabel"]}
                 </span>
                 <input
@@ -1790,14 +1790,14 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 onClick={() => void handleTranslateIdea()}
                 className="studio-btn-secondary min-h-[38px] w-full !text-xs"
               >
-                <IconSparkles className="h-3.5 w-3.5 text-amber-300" />
+                <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                 <span>
                   {translatingIdea ? t["mv.translatingIdeaBtn"] : t["mv.translateIdeaBtn"]}
                 </span>
               </button>
 
               <label className="block space-y-1">
-                <span className="flex items-center justify-between text-[10px] font-medium text-white/65">
+                <span className="flex items-center justify-between text-[10px] font-medium text-brand-muted">
                   <span>{t["mv.editablePromptLabel"]}</span>
                   {promptEditedByUser ? (
                     <button
@@ -1806,7 +1806,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                         setPromptEditedByUser(false);
                         setEditablePrompt(coverPrompt);
                       }}
-                      className="text-[10px] text-amber-300 underline hover:text-amber-200"
+                      className="text-[10px] text-[var(--alice-link)] underline hover:text-[var(--alice-link)]"
                     >
                       {t["mv.syncMoodPromptBtn"]}
                     </button>
@@ -1838,7 +1838,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
               </button>
 
               {coverGenError ? (
-                <p className="text-[11px] text-rose-300">{coverGenError}</p>
+                <p className="text-[11px] text-[var(--alice-link)]">{coverGenError}</p>
               ) : null}
             </div>
           </div>
@@ -1848,7 +1848,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       {/* Step 3: Live Preview & Visualizer */}
       <section data-testid="mv-step-3" className="studio-card space-y-4 p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.step3"]}</h2>
+          <h2 className="text-sm font-bold text-brand-foreground sm:text-base">{t["mv.step3"]}</h2>
           {audioUrl ? (
             <button
               type="button"
@@ -1874,7 +1874,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
           <div className="space-y-4 lg:col-span-5">
             <div className="space-y-1.5">
-              <p className="text-xs font-semibold text-white/80">{t["mv.visualizerLabel"]}</p>
+              <p className="text-xs font-semibold text-brand-muted">{t["mv.visualizerLabel"]}</p>
               <div className="grid grid-cols-2 gap-2">
                 {VISUALIZER_STYLES.map((style) => {
                   const active = config.visualizer === style;
@@ -1885,8 +1885,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                       onClick={() => setConfig((prev) => ({ ...prev, visualizer: style }))}
                       className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                         active
-                          ? "border-rose-400/75 bg-rose-500/20 text-white"
-                          : "border-white/12 bg-white/[0.03] text-white/70 hover:text-white"
+                          ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                          : "border-white/12 bg-white/[0.03] text-brand-muted hover:text-brand-foreground"
                       }`}
                     >
                       {translate(locale, `mv.vis.${style}`)}
@@ -1897,7 +1897,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-xs font-semibold text-white/80">{t["mv.fontLabel"]}</p>
+              <p className="text-xs font-semibold text-brand-muted">{t["mv.fontLabel"]}</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {TYPOGRAPHY_FONTS.map((font) => {
                   const active = config.fontFamily === font;
@@ -1908,8 +1908,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                       onClick={() => setConfig((prev) => ({ ...prev, fontFamily: font }))}
                       className={`min-h-[44px] rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
                         active
-                          ? "border-amber-400/75 bg-amber-500/20 text-amber-100"
-                          : "border-white/12 bg-white/[0.03] text-white/70 hover:text-white"
+                          ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                          : "border-white/12 bg-white/[0.03] text-brand-muted hover:text-brand-foreground"
                       }`}
                     >
                       {font}
@@ -1928,8 +1928,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 }
                 className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                   config.showFilmGrain
-                    ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
-                    : "border-white/12 bg-white/[0.03] text-white/65"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                    : "border-white/12 bg-white/[0.03] text-brand-muted"
                 }`}
               >
                 {t["mv.filmGrainToggle"]}
@@ -1942,8 +1942,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 }
                 className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                   config.showBpmBadge
-                    ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-100"
-                    : "border-white/12 bg-white/[0.03] text-white/65"
+                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                    : "border-white/12 bg-white/[0.03] text-brand-muted"
                 }`}
               >
                 {t["mv.bpmBadgeToggle"]}
@@ -1951,7 +1951,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </div>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-white/80">{t["mv.lyricsLabel"]}</span>
+              <span className="text-xs font-semibold text-brand-muted">{t["mv.lyricsLabel"]}</span>
               <textarea
                 rows={3}
                 value={lyricsRaw}
@@ -1968,9 +1968,9 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       <section data-testid="mv-lyrics-panel" className="studio-card space-y-4 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.lyrics.title"]}</h2>
-            <p className="mt-0.5 text-xs text-white/60">{t["mv.lyrics.subtitle"]}</p>
-            <p className="mt-1 text-[11px] text-amber-200/80">
+            <h2 className="text-sm font-bold text-brand-foreground sm:text-base">{t["mv.lyrics.title"]}</h2>
+            <p className="mt-0.5 text-xs text-brand-muted">{t["mv.lyrics.subtitle"]}</p>
+            <p className="mt-1 text-[11px] text-[var(--alice-link)]">
               {hasLocalByokKey ? t["mv.lyrics.byokHint"] : t["mv.lyrics.serverHint"]}
             </p>
           </div>
@@ -2009,7 +2009,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         </div>
 
         <label className="block space-y-1.5">
-          <span className="text-xs font-semibold text-white/80">{t["mv.lyrics.rawLabel"]}</span>
+          <span className="text-xs font-semibold text-brand-muted">{t["mv.lyrics.rawLabel"]}</span>
           <textarea
             rows={3}
             value={rawLyricsForAlign}
@@ -2021,7 +2021,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         </label>
 
         {transcribeError ? (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-100">
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-xs text-[var(--alice-link)]">
             <IconAlert className="h-4 w-4 shrink-0" />
             <span>{transcribeError}</span>
           </div>
@@ -2030,7 +2030,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         {/* Inline Synced Lyrics Editor */}
         <div className="space-y-2 rounded-2xl border border-white/10 bg-black/30 p-3 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-white/80">
+            <span className="text-xs font-semibold text-brand-muted">
               Synced Karaoke Lines ({config.lyrics.length})
             </span>
             <button
@@ -2043,7 +2043,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
           </div>
 
           {config.lyrics.length === 0 ? (
-            <p className="py-3 text-xs text-white/50">{t["mv.lyrics.emptyState"]}</p>
+            <p className="py-3 text-xs text-brand-muted">{t["mv.lyrics.emptyState"]}</p>
           ) : (
             <div className="max-h-[280px] space-y-2 overflow-y-auto pr-1">
               {config.lyrics.map((seg) => (
@@ -2054,7 +2054,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   <button
                     type="button"
                     onClick={() => handleSeek(seg.startSec)}
-                    className="min-h-[38px] shrink-0 rounded-lg border border-white/15 bg-black/40 px-2.5 font-mono text-[11px] tabular-nums text-amber-300 hover:border-amber-400/60"
+                    className="min-h-[38px] shrink-0 rounded-lg border border-white/15 bg-black/40 px-2.5 font-mono text-[11px] tabular-nums text-[var(--alice-link)] hover:border-[var(--alice-accent)]/55"
                   >
                     {formatMvTime(seg.startSec)}–{formatMvTime(seg.endSec)}
                   </button>
@@ -2063,14 +2063,14 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     <button
                       type="button"
                       onClick={() => handleNudgeLyric(seg.id, -0.1)}
-                      className="min-h-[38px] rounded-lg border border-white/10 bg-white/[0.04] px-2 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                      className="min-h-[38px] rounded-lg border border-white/10 bg-white/[0.04] px-2 font-mono text-[11px] text-brand-muted hover:bg-white/10"
                     >
                       {t["mv.lyrics.nudgeEarlier"]}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleNudgeLyric(seg.id, 0.1)}
-                      className="min-h-[38px] rounded-lg border border-white/10 bg-white/[0.04] px-2 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                      className="min-h-[38px] rounded-lg border border-white/10 bg-white/[0.04] px-2 font-mono text-[11px] text-brand-muted hover:bg-white/10"
                     >
                       {t["mv.lyrics.nudgeLater"]}
                     </button>
@@ -2089,8 +2089,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     onClick={() => handleToggleLyricHook(seg.id)}
                     className={`min-h-[38px] shrink-0 rounded-lg border px-2.5 text-[10px] font-bold tracking-wider transition ${
                       seg.isHook
-                        ? "border-amber-400/75 bg-amber-500/20 text-amber-200"
-                        : "border-white/12 bg-white/[0.03] text-white/50"
+                        ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
+                        : "border-white/12 bg-white/[0.03] text-brand-muted"
                     }`}
                   >
                     {t["mv.lyrics.hookBadge"]}
@@ -2100,7 +2100,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     type="button"
                     aria-label="Remove lyric line"
                     onClick={() => handleRemoveLyricLine(seg.id)}
-                    className="min-h-[38px] shrink-0 rounded-lg border border-white/10 px-2.5 text-xs text-white/55 hover:border-rose-400/50 hover:text-rose-200"
+                    className="min-h-[38px] shrink-0 rounded-lg border border-white/10 px-2.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-[var(--alice-link)]"
                   >
                     ×
                   </button>
@@ -2114,27 +2114,27 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         {youtubeSeo ? (
           <div
             data-testid="mv-seo-pack"
-            className="space-y-3 rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-4"
+            className="space-y-3 rounded-2xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20/[0.06] p-4"
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--alice-link)]">
                 {t["mv.seo.title"]}
               </h3>
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-[11px] font-semibold text-white/75">{t["mv.seo.titlesLabel"]}</p>
+              <p className="text-[11px] font-semibold text-brand-muted">{t["mv.seo.titlesLabel"]}</p>
               <div className="space-y-1.5">
                 {youtubeSeo.titles.map((titleOption, idx) => (
                   <div
                     key={idx}
                     className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/35 px-3 py-2"
                   >
-                    <span className="text-xs text-white/90">{titleOption}</span>
+                    <span className="text-xs text-brand-muted">{titleOption}</span>
                     <button
                       type="button"
                       onClick={() => void handleCopySeo(`title-${idx}`, titleOption)}
-                      className="shrink-0 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
+                      className="shrink-0 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-brand-foreground hover:bg-white/20"
                     >
                       {copiedSeoKey === `title-${idx}` ? t["mv.seo.copied"] : t["mv.seo.copyBtn"]}
                     </button>
@@ -2145,32 +2145,32 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold text-white/75">{t["mv.seo.descLabel"]}</p>
+                <p className="text-[11px] font-semibold text-brand-muted">{t["mv.seo.descLabel"]}</p>
                 <button
                   type="button"
                   onClick={() => void handleCopySeo("desc", effectiveSeoDescription)}
-                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
+                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-brand-foreground hover:bg-white/20"
                 >
                   {copiedSeoKey === "desc" ? t["mv.seo.copied"] : t["mv.seo.copyBtn"]}
                 </button>
               </div>
-              <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/35 p-3 font-sans text-xs leading-relaxed text-white/80">
+              <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/35 p-3 font-sans text-xs leading-relaxed text-brand-muted">
                 {effectiveSeoDescription}
               </pre>
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold text-white/75">{t["mv.seo.tagsLabel"]}</p>
+                <p className="text-[11px] font-semibold text-brand-muted">{t["mv.seo.tagsLabel"]}</p>
                 <button
                   type="button"
                   onClick={() => void handleCopySeo("tags", youtubeSeo.tags.join(", "))}
-                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20"
+                  className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-brand-foreground hover:bg-white/20"
                 >
                   {copiedSeoKey === "tags" ? t["mv.seo.copied"] : t["mv.seo.copyBtn"]}
                 </button>
               </div>
-              <p className="rounded-xl border border-white/10 bg-black/35 p-2.5 text-[11px] text-white/70">
+              <p className="rounded-xl border border-white/10 bg-black/35 p-2.5 text-[11px] text-brand-muted">
                 {youtubeSeo.tags.join(", ")}
               </p>
             </div>
@@ -2185,10 +2185,10 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       >
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.protection.title"]}</h2>
-            <p className="mt-0.5 text-xs text-white/60">{t["mv.protection.subtitle"]}</p>
+            <h2 className="text-sm font-bold text-brand-foreground sm:text-base">{t["mv.protection.title"]}</h2>
+            <p className="mt-0.5 text-xs text-brand-muted">{t["mv.protection.subtitle"]}</p>
           </div>
-          <span className="rounded-full border border-white/15 bg-white/[0.05] px-3 py-1 text-[11px] font-semibold text-white/75">
+          <span className="rounded-full border border-white/15 bg-white/[0.05] px-3 py-1 text-[11px] font-semibold text-brand-muted">
             {beatCredit.playbackRate.toFixed(3)}x
             {voiceTagFileName ? " · Tag ON" : ""}
           </span>
@@ -2197,7 +2197,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         <div className="mt-4 grid grid-cols-1 gap-4 border-t border-white/10 pt-4 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-6">
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-white/80">
+              <span className="text-xs font-medium text-brand-muted">
                 {t["mv.protection.producerLabel"]}
               </span>
               <input
@@ -2212,7 +2212,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </label>
 
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-white/80">
+              <span className="text-xs font-medium text-brand-muted">
                 {t["mv.protection.licenseLabel"]}
               </span>
               <select
@@ -2226,7 +2226,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 className="studio-input min-h-[44px]"
               >
                 {BEAT_LICENSE_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id} className="bg-neutral-900 text-white">
+                  <option key={opt.id} value={opt.id} className="bg-neutral-900 text-brand-foreground">
                     {locale === "my" ? opt.labelMy : opt.labelEn}
                   </option>
                 ))}
@@ -2236,7 +2236,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
           <div className="space-y-3 lg:col-span-6">
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-white/80">
+              <span className="block text-xs font-medium text-brand-muted">
                 {t["mv.protection.voiceTagLabel"]}
               </span>
               <div className="flex flex-wrap items-center gap-2">
@@ -2254,7 +2254,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                   <button
                     type="button"
                     onClick={handleClearVoiceTag}
-                    className="studio-btn-secondary min-h-[44px] !text-xs text-rose-200"
+                    className="studio-btn-secondary min-h-[44px] !text-xs text-[var(--alice-link)]"
                   >
                     {t["mv.protection.voiceTagClear"]}
                   </button>
@@ -2263,7 +2263,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </div>
 
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-white/80">
+              <span className="block text-xs font-medium text-brand-muted">
                 {t["mv.protection.tagPositionLabel"]}
               </span>
               <div className="grid grid-cols-3 gap-2">
@@ -2282,8 +2282,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     }
                     className={`min-h-[40px] rounded-xl border px-2 text-xs font-semibold transition ${
                       beatCredit.introTagPosition === pos
-                        ? "border-rose-400/75 bg-rose-500/20 text-white"
-                        : "border-white/12 bg-white/[0.03] text-white/70"
+                        ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                        : "border-white/12 bg-white/[0.03] text-brand-muted"
                     }`}
                   >
                     {label}
@@ -2293,9 +2293,9 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
             </div>
 
             <label className="block space-y-1.5">
-              <span className="flex items-center justify-between text-xs font-medium text-white/80">
+              <span className="flex items-center justify-between text-xs font-medium text-brand-muted">
                 <span>{t["mv.protection.varispeedLabel"]}</span>
-                <span className="font-mono text-amber-300">
+                <span className="font-mono text-[var(--alice-link)]">
                   {beatCredit.playbackRate.toFixed(3)}x
                 </span>
               </span>
@@ -2313,7 +2313,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                 }
                 className="w-full accent-rose-400"
               />
-              <span className="block text-[11px] text-white/55">
+              <span className="block text-[11px] text-brand-muted">
                 {t["mv.protection.varispeedHint"]}
               </span>
             </label>
@@ -2325,8 +2325,8 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
       <section data-testid="mv-step-4" className="studio-card space-y-4 p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-bold text-white sm:text-base">{t["mv.step4"]}</h2>
-            <p className="mt-0.5 text-xs text-white/60">
+            <h2 className="text-sm font-bold text-brand-foreground sm:text-base">{t["mv.step4"]}</h2>
+            <p className="mt-0.5 text-xs text-brand-muted">
               {targetDims.width}×{targetDims.height} · {t["mv.exportSpec"]}
             </p>
           </div>
@@ -2336,7 +2336,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
               <button
                 type="button"
                 onClick={handleCancelExport}
-                className="studio-btn-secondary min-h-[44px] border-rose-400/50 text-rose-200 hover:bg-rose-500/20"
+                className="studio-btn-secondary min-h-[44px] border-[var(--alice-primary)]/40 text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
               >
                 {t["mv.cancelExportBtn"]}
               </button>
@@ -2356,7 +2356,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
 
         {exportProgress && exporting ? (
           <div className="space-y-2 rounded-xl border border-white/10 bg-black/35 p-3.5">
-            <div className="flex items-center justify-between text-xs text-white/80">
+            <div className="flex items-center justify-between text-xs text-brand-muted">
               <span className="uppercase tracking-wider">
                 {exportProgress.encoderName} · {exportProgress.phase}
               </span>
@@ -2375,16 +2375,16 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         ) : null}
 
         {exportError ? (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-100">
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3.5 py-2.5 text-xs text-[var(--alice-link)]">
             <IconAlert className="h-4 w-4 shrink-0" />
             <span>{exportError}</span>
           </div>
         ) : null}
 
         {exportResult ? (
-          <div className="space-y-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-4">
+          <div className="space-y-3 rounded-2xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-sm font-bold text-emerald-100">
+              <span className="flex items-center gap-2 text-sm font-bold text-[var(--alice-link)]">
                 <IconCheck className="h-4 w-4" />
                 {t["mv.exportDoneTitle"]} ({exportResult.result.width}×{exportResult.result.height} ·{" "}
                 {(exportResult.result.blob.size / (1024 * 1024)).toFixed(2)} MB)

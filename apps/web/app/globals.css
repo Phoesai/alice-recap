@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./themes/cobalt-dark.css";
+@import "./themes/terracotta-light.css";
 
 @theme inline {
   --color-brand-primary: var(--alice-primary);
@@ -9,39 +11,6 @@
   --color-brand-muted: var(--alice-muted);
   --color-brand-border: var(--alice-border);
   --color-brand-card: var(--alice-card);
-}
-
-:root,
-html[data-brand-theme="cobalt-gold"] {
-  color-scheme: dark;
-  --alice-primary: #0248C1;
-  --alice-accent: #F8D613;
-  --alice-bg: #1A1A1A;
-  --alice-surface: #1A1A1A;
-  --alice-surface-raised: color-mix(in srgb, #1A1A1A 88%, #FBFCFC);
-  --alice-card: #1A1A1A;
-  --alice-fg: #FBFCFC;
-  --alice-muted: color-mix(in srgb, #FBFCFC 68%, #1A1A1A);
-  --alice-border: color-mix(in srgb, #FBFCFC 16%, transparent);
-  --alice-shadow: color-mix(in srgb, #1A1A1A 68%, transparent);
-  --alice-primary-contrast: #FBFCFC;
-  --alice-accent-contrast: #1A1A1A;
-}
-
-html[data-brand-theme="terracotta-amber"] {
-  color-scheme: light;
-  --alice-primary: #EC6426;
-  --alice-accent: #F8A91F;
-  --alice-bg: #FDE3CF;
-  --alice-surface: #FDE3CF;
-  --alice-surface-raised: color-mix(in srgb, #FDE3CF 90%, #632713);
-  --alice-card: #FDE3CF;
-  --alice-fg: #632713;
-  --alice-muted: color-mix(in srgb, #632713 70%, #FDE3CF);
-  --alice-border: color-mix(in srgb, #632713 23%, transparent);
-  --alice-shadow: color-mix(in srgb, #632713 18%, transparent);
-  --alice-primary-contrast: #FBFCFC;
-  --alice-accent-contrast: #632713;
 }
 
 html,
@@ -57,20 +26,20 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--alice-primary) 27%, transparent);
+  background: color-mix(in srgb, var(--alice-primary) 28%, transparent);
   color: var(--alice-fg);
 }
 
-/* Burmese / Thai need a little more line height than Latin. */
 :lang(my),
 :lang(th) {
   line-height: 1.72;
 }
 
+/* Header, Navigation & Footer */
 .alice-app-header {
   color: var(--alice-fg);
   border-color: var(--alice-border);
-  background: color-mix(in srgb, var(--alice-bg) 91%, transparent);
+  background: color-mix(in srgb, var(--alice-bg) 92%, transparent);
   box-shadow: 0 8px 28px -22px var(--alice-shadow);
 }
 
@@ -81,7 +50,7 @@ body {
 .alice-app-footer {
   color: var(--alice-muted);
   border-color: var(--alice-border);
-  background: color-mix(in srgb, var(--alice-surface) 82%, transparent);
+  background: color-mix(in srgb, var(--alice-surface) 88%, transparent);
 }
 
 .alice-menu-surface {
@@ -97,35 +66,35 @@ body {
 
 .alice-nav-link:hover {
   color: var(--alice-fg);
-  background: color-mix(in srgb, var(--alice-primary) 8%, transparent);
+  background: color-mix(in srgb, var(--alice-primary) 12%, transparent);
 }
 
 .alice-nav-active {
-  color: var(--alice-primary);
-  background: color-mix(in srgb, var(--alice-primary) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alice-primary) 18%, transparent);
+  color: var(--alice-link);
+  background: color-mix(in srgb, var(--alice-primary) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alice-primary) 34%, transparent);
 }
 
 .alice-theme-control {
   color: var(--alice-fg);
   border: 1px solid var(--alice-border);
-  background: color-mix(in srgb, var(--alice-surface) 84%, transparent);
+  background: var(--alice-card);
 }
 
 .alice-theme-control:hover {
-  border-color: color-mix(in srgb, var(--alice-primary) 42%, var(--alice-border));
-  background: color-mix(in srgb, var(--alice-primary) 8%, var(--alice-surface));
+  border-color: color-mix(in srgb, var(--alice-primary) 48%, var(--alice-border));
+  background: color-mix(in srgb, var(--alice-primary) 12%, var(--alice-card));
 }
 
 .alice-status-pill {
-  color: var(--alice-primary);
-  border: 1px solid color-mix(in srgb, var(--alice-primary) 24%, transparent);
-  background: color-mix(in srgb, var(--alice-primary) 9%, var(--alice-surface));
+  color: var(--alice-link);
+  border: 1px solid color-mix(in srgb, var(--alice-primary) 34%, transparent);
+  background: color-mix(in srgb, var(--alice-primary) 12%, var(--alice-card));
 }
 
 .alice-bottom-nav {
   border-color: var(--alice-border);
-  background: color-mix(in srgb, var(--alice-bg) 94%, transparent);
+  background: color-mix(in srgb, var(--alice-card) 95%, transparent);
   box-shadow: 0 -12px 34px -24px var(--alice-shadow);
 }
 
@@ -138,8 +107,8 @@ body {
 }
 
 .alice-bottom-tab[aria-current="page"] {
-  color: var(--alice-primary);
-  background: color-mix(in srgb, var(--alice-primary) 12%, transparent);
+  color: var(--alice-link);
+  background: color-mix(in srgb, var(--alice-primary) 16%, transparent);
 }
 
 .alice-brand-mark {
@@ -154,8 +123,8 @@ body {
 .alice-theme-choice:hover,
 .alice-theme-choice[aria-pressed="true"] {
   color: var(--alice-fg);
-  border-color: color-mix(in srgb, var(--alice-primary) 38%, var(--alice-border));
-  background: color-mix(in srgb, var(--alice-primary) 14%, var(--alice-card));
+  border-color: color-mix(in srgb, var(--alice-primary) 46%, var(--alice-border));
+  background: color-mix(in srgb, var(--alice-primary) 16%, var(--alice-card));
 }
 
 .alice-theme-choice-compact,
@@ -185,7 +154,7 @@ body {
 
 .alice-landing-caption {
   color: var(--alice-accent-contrast);
-  background: color-mix(in srgb, var(--alice-accent) 92%, var(--alice-card));
+  background: var(--alice-accent);
 }
 
 .alice-landing-scrim:not(.opacity-0) {
@@ -211,23 +180,109 @@ body {
 
 .alice-accent-chip {
   color: var(--alice-accent-contrast);
-  border: 1px solid color-mix(in srgb, var(--alice-accent) 68%, var(--alice-border));
+  border: 1px solid color-mix(in srgb, var(--alice-accent) 72%, var(--alice-border));
   background: var(--alice-accent);
 }
 
+/* ============================================================================
+   STRICT 4-COLOR & SURFACE-TO-TEXT CONTRAST BRIDGE ACROSS ALL APP PAGES
+   Prevents unreadable white-on-light text and strips off-palette colors.
+   ============================================================================ */
 .alice-app-header [class~="text-white"],
-.alice-menu-surface [class~="text-white"] {
+.alice-menu-surface [class~="text-white"],
+.alice-app-main [class~="text-white"],
+.alice-app-footer [class~="text-white"] {
   color: var(--alice-fg) !important;
 }
 
 .alice-app-header [class*="text-white/"],
-.alice-menu-surface [class*="text-white/"] {
+.alice-menu-surface [class*="text-white/"],
+.alice-app-main [class*="text-white/"],
+.alice-app-footer [class*="text-white/"] {
   color: var(--alice-muted) !important;
 }
 
+.alice-app-main [class*="bg-white/"] {
+  background-color: color-mix(in srgb, var(--alice-fg) 6%, transparent) !important;
+}
+
+.alice-app-main [class*="border-white/"] {
+  border-color: var(--alice-border) !important;
+}
+
+/* Strip off-palette emerald/rose/pink/fuchsia/amber/cyan/sky utilities to strict 4-color family */
+.alice-app-main [class*="text-emerald-"],
+.alice-app-main [class*="text-cyan-"],
+.alice-app-main [class*="text-sky-"],
+.alice-app-main [class*="text-rose-"],
+.alice-app-main [class*="text-pink-"],
+.alice-app-main [class*="text-fuchsia-"],
+.alice-app-main [class*="text-amber-"] {
+  color: var(--alice-link) !important;
+}
+
+.alice-app-main [class*="bg-emerald-"],
+.alice-app-main [class*="bg-cyan-"],
+.alice-app-main [class*="bg-sky-"],
+.alice-app-main [class*="bg-rose-"],
+.alice-app-main [class*="bg-pink-"],
+.alice-app-main [class*="bg-fuchsia-"] {
+  background-color: color-mix(in srgb, var(--alice-primary) 14%, transparent) !important;
+  background-image: none !important;
+}
+
+.alice-app-main [class*="bg-amber-"] {
+  background-color: color-mix(in srgb, var(--alice-accent) 18%, transparent) !important;
+  background-image: none !important;
+}
+
+.alice-app-main [class*="border-emerald-"],
+.alice-app-main [class*="border-cyan-"],
+.alice-app-main [class*="border-sky-"],
+.alice-app-main [class*="border-rose-"],
+.alice-app-main [class*="border-pink-"],
+.alice-app-main [class*="border-fuchsia-"] {
+  border-color: color-mix(in srgb, var(--alice-primary) 38%, var(--alice-border)) !important;
+}
+
+.alice-app-main [class*="border-amber-"] {
+  border-color: color-mix(in srgb, var(--alice-accent) 52%, var(--alice-border)) !important;
+}
+
+/* Preserve high-contrast light ink inside Primary, Hero & Dark Terminal surfaces */
 .alice-app-header .studio-btn-primary,
-.alice-app-header .studio-btn-primary * {
+.alice-app-header .studio-btn-primary *,
+.alice-app-main .studio-btn-primary,
+.alice-app-main .studio-btn-primary *,
+.alice-app-main .hub-hero-gradient,
+.alice-app-main .hub-hero-gradient *,
+.alice-app-main .hub-icon-tile,
+.alice-app-main .hub-icon-tile *,
+.alice-app-main .help-icon-tile,
+.alice-app-main .help-icon-tile *,
+.alice-app-main .alice-surface-primary,
+.alice-app-main .alice-surface-primary *,
+.alice-app-main [class*="bg-black"] {
   color: var(--alice-primary-contrast) !important;
+}
+
+/* Preserve high-contrast dark ink inside Accent (Gold / Amber) surfaces */
+.alice-app-main .alice-accent-chip,
+.alice-app-main .alice-accent-chip *,
+.alice-app-main .hub-accent-chip,
+.alice-app-main .hub-accent-chip *,
+.alice-app-main .alice-surface-accent,
+.alice-app-main .alice-surface-accent * {
+  color: var(--alice-accent-contrast) !important;
+}
+
+/* Preserve high-contrast ink inside Light/Inverted Highlight cards */
+.alice-app-main .alice-surface-light,
+.alice-app-main .alice-surface-light * {
+  color: var(--alice-light-surface-fg) !important;
+}
+.alice-app-main .alice-surface-light .alice-highlight-on-surface {
+  color: var(--alice-light-surface-accent) !important;
 }
 
 /* Mobile-native Home Hub / Help Center surfaces */
@@ -254,7 +309,7 @@ body {
 .help-tutorial-card:hover,
 .help-social-card:hover {
   transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--alice-primary) 46%, var(--alice-border));
+  border-color: color-mix(in srgb, var(--alice-primary) 54%, var(--alice-border));
   box-shadow: 0 18px 34px -24px var(--alice-shadow);
 }
 
@@ -271,7 +326,7 @@ body {
 .hub-hero-credit-panel,
 .hub-hero-action {
   color: var(--alice-primary-contrast);
-  border: 1px solid color-mix(in srgb, var(--alice-primary-contrast) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--alice-primary-contrast) 32%, transparent);
   background: color-mix(in srgb, var(--alice-primary-contrast) 12%, transparent);
 }
 
@@ -281,11 +336,11 @@ body {
 
 .hub-hero-overline,
 .hub-hero-credit-label {
-  color: color-mix(in srgb, var(--alice-primary-contrast) 78%, transparent);
+  color: color-mix(in srgb, var(--alice-primary-contrast) 82%, transparent);
 }
 
 .hub-hero-subtitle {
-  color: color-mix(in srgb, var(--alice-primary-contrast) 88%, transparent);
+  color: color-mix(in srgb, var(--alice-primary-contrast) 90%, transparent);
 }
 
 .hub-card-muted,
@@ -305,14 +360,13 @@ body {
   border: 1px solid color-mix(in srgb, var(--alice-accent) 74%, var(--alice-border));
 }
 
-/* Modern studio utility surfaces */
+/* Studio utility surfaces */
 .studio-card {
   border-radius: 1rem;
   border: 1px solid var(--alice-border);
   color: var(--alice-fg);
   background: var(--alice-card);
-  box-shadow: 0 20px 45px -24px var(--alice-shadow), inset 0 1px 0 0 color-mix(in srgb, var(--alice-fg) 6%, transparent);
-  backdrop-filter: blur(12px);
+  box-shadow: 0 20px 45px -24px var(--alice-shadow);
 }
 
 .studio-subcard {
@@ -335,9 +389,9 @@ body {
 }
 
 .studio-input:focus {
-  border-color: color-mix(in srgb, var(--alice-primary) 68%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--alice-primary) 18%, transparent);
-  background-color: var(--alice-surface);
+  border-color: var(--alice-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--alice-primary) 22%, transparent);
+  background-color: var(--alice-card);
 }
 
 .studio-btn-primary {
@@ -346,19 +400,18 @@ body {
   justify-content: center;
   gap: 0.45rem;
   border-radius: 0.625rem;
-  border: 1px solid color-mix(in srgb, var(--alice-accent) 36%, var(--alice-primary));
+  border: 1px solid color-mix(in srgb, var(--alice-accent) 42%, var(--alice-primary));
   background: var(--alice-primary);
   padding: 0.55rem 1.05rem;
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--alice-primary-contrast);
-  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--alice-primary) 42%, transparent), inset 0 1px 0 color-mix(in srgb, var(--alice-primary-contrast) 20%, transparent);
+  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--alice-primary) 44%, transparent);
   transition: transform 120ms ease, filter 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
 .studio-btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
-  box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--alice-primary) 52%, transparent), inset 0 1px 0 color-mix(in srgb, var(--alice-primary-contrast) 24%, transparent);
 }
 
 .studio-btn-primary:active:not(:disabled) {
@@ -377,7 +430,7 @@ body {
   gap: 0.45rem;
   border-radius: 0.625rem;
   border: 1px solid var(--alice-border);
-  background: color-mix(in srgb, var(--alice-surface) 72%, transparent);
+  background: var(--alice-surface-raised);
   padding: 0.5rem 0.9rem;
   font-size: 0.8125rem;
   font-weight: 500;
@@ -386,8 +439,8 @@ body {
 }
 
 .studio-btn-secondary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--alice-primary) 7%, var(--alice-surface));
-  border-color: color-mix(in srgb, var(--alice-primary) 30%, var(--alice-border));
+  background: color-mix(in srgb, var(--alice-primary) 12%, var(--alice-surface-raised));
+  border-color: color-mix(in srgb, var(--alice-primary) 42%, var(--alice-border));
   color: var(--alice-fg);
 }
 
@@ -415,7 +468,6 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
-/* The controls remain readable at 200% zoom and on narrow phones. */
 @media (max-width: 360px) {
   .alice-hide-xs {
     display: none !important;
@@ -433,18 +485,17 @@ a:focus-visible {
   }
 }
 
-/* Custom scrollbar follows the selected surface palette. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: color-mix(in srgb, var(--alice-surface) 80%, transparent);
+  background: var(--alice-surface);
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--alice-muted) 32%, transparent);
+  background: color-mix(in srgb, var(--alice-muted) 36%, transparent);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--alice-muted) 52%, transparent);
+  background: color-mix(in srgb, var(--alice-muted) 56%, transparent);
 }
