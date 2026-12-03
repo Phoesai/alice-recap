@@ -3,9 +3,7 @@
  * Run hourly in production (`pnpm ledger:audit`), and after every payment test.
  * Exit code 1 on mismatch so cron/CI can alert.
  */
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { prisma } from "../packages/db/src/index";
 
 async function main() {
   const users = await prisma.user.findMany({ select: { id: true, email: true, credits: true } });
