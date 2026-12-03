@@ -3281,7 +3281,7 @@ export function StudioWizard({
                   active
                     ? "border-[var(--alice-primary)]/40 bg-gradient-to-r from-rose-500/20 to-fuchsia-500/10 text-brand-foreground shadow-sm shadow-rose-500/15"
                     : passed
-                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06] text-[var(--alice-link)] hover:border-[var(--alice-primary)]/40"
+                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-surface-raised)] text-[var(--alice-link)] hover:border-[var(--alice-primary)]/40"
                       : "border-white/10 bg-black/30 text-brand-muted hover:border-white/25 hover:text-white"
                 }`}
               >
@@ -3401,7 +3401,7 @@ export function StudioWizard({
 
             {sourceTab === "file" ? (
               <div className="space-y-4">
-                <label className="group block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-6 text-center transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-primary)]/15/[0.04]">
+                <label className="group block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-6 text-center transition hover:border-[var(--alice-primary)]/40 hover:bg-[var(--alice-surface-raised)]">
                   <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.06] text-[var(--alice-link)] transition group-hover:scale-105">
                     <IconUpload className="h-5 w-5" />
                   </span>
@@ -3829,7 +3829,7 @@ export function StudioWizard({
                 {/* Local / External Download Options (1-click yt-dlp CLI + SnapTik) */}
                 <div
                   data-testid="external-downloader-bar"
-                  className="studio-subcard space-y-3 border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.04] p-3.5 text-xs"
+                  className="studio-subcard space-y-3 border-[var(--alice-primary)]/40 bg-[var(--alice-surface-raised)] p-3.5 text-xs"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 font-semibold text-[var(--alice-link)]">
@@ -3908,7 +3908,7 @@ export function StudioWizard({
                 </div>
 
                 {/* Cloud Mode notice */}
-                <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06] p-3.5 text-xs">
+                <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-[var(--alice-primary)]/40 bg-[var(--alice-surface-raised)] p-3.5 text-xs">
                   <div className="space-y-1">
                     <span className="inline-flex items-center rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--alice-link)]">
                       {t["studio.linkCloudBadge"]}
@@ -4156,7 +4156,7 @@ export function StudioWizard({
                     </div>
 
                     {movieContext ? (
-                      <div className="space-y-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06] p-3">
+                      <div className="space-y-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-surface-raised)] p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-semibold text-[var(--alice-link)]">
                             {t["studio.movieVibeReady"]}: {movieContext.title}

@@ -1489,6 +1489,14 @@ export async function startLinkSourceDownload(opts: {
         throw new DOMException("Cancelled", "AbortError");
       }
 
+      onLiveLog({
+        ts: new Date().toISOString(),
+        level: "info",
+        step: "probe",
+        detail: `Connecting to ${initialPlatform} & resolving stream metadata...`,
+      });
+      await flushLogsSnapshot().catch(() => {});
+
       const resolvedUrl = await resolveShortMediaUrl(canonicalInputUrl, {
         cookiesText: initialCookies,
         aiMock: opts.aiMock,
@@ -1710,6 +1718,7 @@ export async function startLinkSourceDownload(opts: {
         await writeMeta(metaRel, failed).catch(() => {});
       });
     } finally {
+      clearTimeout(extractTimeout);
       activeLinkControllers.delete(sourceId);
       await work?.cleanup();
       if (flushTimer) {

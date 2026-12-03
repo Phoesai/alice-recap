@@ -143,14 +143,29 @@ body {
   border-color: var(--alice-border) !important;
 }
 
-/* Explicit high-contrast form controls & native <select>/<option> menus in ALL themes */
+/* Explicit high-contrast, full-width form controls & native <select>/<option> menus */
 .alice-app-main select,
 .alice-app-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
 .alice-app-main textarea,
 .studio-input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  border-radius: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  font-size: 0.875rem;
+  line-height: 1.4;
   background-color: var(--alice-input-bg, var(--alice-bg)) !important;
   color: var(--alice-fg) !important;
   border: 1.5px solid var(--alice-border) !important;
+  box-sizing: border-box;
+}
+
+.alice-app-main input:disabled,
+.alice-app-main select:disabled,
+.alice-app-main textarea:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 .alice-app-main select option,
