@@ -289,6 +289,13 @@ body {
   border-color: var(--alice-border) !important;
 }
 
+.alice-app-main [class*="bg-black"] span[class*="rounded-full"],
+.alice-app-main [class*="bg-black"] span[class*="rounded-md"] {
+  background-color: var(--alice-light-surface) !important;
+  color: var(--alice-light-surface-fg) !important;
+  border-color: var(--alice-border) !important;
+}
+
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
 

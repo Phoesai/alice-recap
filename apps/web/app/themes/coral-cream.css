@@ -1,19 +1,19 @@
-/* Theme 4: Coral Cream (Light) — #FBF5E8, #E25A53, #FDB35D, #A4D9D6 */
+/* Theme 4: Coral Cream (Light) — Strict 4 Colors: #FBF5E8, #E25A53, #FDB35D, #A4D9D6 */
 html[data-brand-theme="coral-cream"] {
   color-scheme: light;
   --alice-primary: #E25A53;
   --alice-accent: #FDB35D;
   --alice-bg: #FBF5E8;
-  --alice-surface: #FFFFFF;
-  --alice-surface-raised: color-mix(in srgb, #A4D9D6 24%, #FFFFFF);
-  --alice-card: color-mix(in srgb, #FBF5E8 35%, #FFFFFF);
-  --alice-input-bg: #FFFFFF;
+  --alice-surface: color-mix(in srgb, #FDB35D 14%, #FBF5E8);
+  --alice-surface-raised: color-mix(in srgb, #A4D9D6 28%, #FBF5E8);
+  --alice-card: color-mix(in srgb, #FDB35D 14%, #FBF5E8);
+  --alice-input-bg: #FBF5E8;
   --alice-fg: #231F1E;
   --alice-muted: #574B47;
   --alice-link: #B83B35;
-  --alice-border: color-mix(in srgb, #231F1E 18%, #A4D9D6);
+  --alice-border: color-mix(in srgb, #231F1E 24%, #A4D9D6);
   --alice-shadow: color-mix(in srgb, #E25A53 14%, transparent);
-  --alice-primary-contrast: #FFFFFF;
+  --alice-primary-contrast: #FBF5E8;
   --alice-accent-contrast: #231F1E;
   --alice-light-surface: #A4D9D6;
   --alice-light-surface-fg: #162B2A;
@@ -22,18 +22,18 @@ html[data-brand-theme="coral-cream"] {
 
 html[data-brand-theme="coral-cream"] .alice-surface-primary {
   background-color: #E25A53 !important;
-  color: #FFFFFF !important;
-  border-color: #C4453E !important;
+  color: #FBF5E8 !important;
+  border-color: #231F1E !important;
 }
 
 html[data-brand-theme="coral-cream"] .alice-surface-accent {
   background-color: #FDB35D !important;
   color: #231F1E !important;
-  border-color: #E0963E !important;
+  border-color: #231F1E !important;
 }
 
 html[data-brand-theme="coral-cream"] .alice-surface-light {
   background-color: #A4D9D6 !important;
   color: #162B2A !important;
-  border-color: #7BB8B4 !important;
+  border-color: #E25A53 !important;
 }

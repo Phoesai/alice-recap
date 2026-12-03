@@ -1,43 +1,43 @@
-/* Theme 3: Urban Chic (Light) — #ECF0F1, #2C3E50, #E74C3C, #3498DB */
+/* Theme 3: Urban Chic (Light) — Strict 4 Colors: #ECF0F1, #2C3E50, #E74C3C, #3498DB */
 html[data-brand-theme="urban-chic"],
 html[data-brand-theme="terracotta-amber"] {
   color-scheme: light;
   --alice-primary: #E74C3C;
   --alice-accent: #3498DB;
   --alice-bg: #ECF0F1;
-  --alice-surface: #FFFFFF;
-  --alice-surface-raised: color-mix(in srgb, #3498DB 8%, #FFFFFF);
-  --alice-card: #FFFFFF;
-  --alice-input-bg: #FFFFFF;
+  --alice-surface: color-mix(in srgb, #2C3E50 7%, #ECF0F1);
+  --alice-surface-raised: color-mix(in srgb, #3498DB 14%, #ECF0F1);
+  --alice-card: color-mix(in srgb, #2C3E50 7%, #ECF0F1);
+  --alice-input-bg: #ECF0F1;
   --alice-fg: #2C3E50;
-  --alice-muted: color-mix(in srgb, #2C3E50 78%, #ECF0F1);
-  --alice-link: #1D6FA5;
-  --alice-border: color-mix(in srgb, #2C3E50 22%, transparent);
-  --alice-shadow: color-mix(in srgb, #2C3E50 14%, transparent);
-  --alice-primary-contrast: #FFFFFF;
-  --alice-accent-contrast: #FFFFFF;
+  --alice-muted: color-mix(in srgb, #2C3E50 82%, #ECF0F1);
+  --alice-link: color-mix(in srgb, #3498DB 78%, #2C3E50);
+  --alice-border: color-mix(in srgb, #2C3E50 30%, transparent);
+  --alice-shadow: color-mix(in srgb, #2C3E50 16%, transparent);
+  --alice-primary-contrast: #ECF0F1;
+  --alice-accent-contrast: #ECF0F1;
   --alice-light-surface: #2C3E50;
-  --alice-light-surface-fg: #FFFFFF;
+  --alice-light-surface-fg: #ECF0F1;
   --alice-light-surface-accent: #3498DB;
 }
 
 html[data-brand-theme="urban-chic"] .alice-surface-primary,
 html[data-brand-theme="terracotta-amber"] .alice-surface-primary {
   background-color: #E74C3C !important;
-  color: #FFFFFF !important;
-  border-color: #C0392B !important;
+  color: #ECF0F1 !important;
+  border-color: #2C3E50 !important;
 }
 
 html[data-brand-theme="urban-chic"] .alice-surface-accent,
 html[data-brand-theme="terracotta-amber"] .alice-surface-accent {
   background-color: #3498DB !important;
-  color: #FFFFFF !important;
-  border-color: #2980B9 !important;
+  color: #ECF0F1 !important;
+  border-color: #2C3E50 !important;
 }
 
 html[data-brand-theme="urban-chic"] .alice-surface-light,
 html[data-brand-theme="terracotta-amber"] .alice-surface-light {
   background-color: #2C3E50 !important;
-  color: #FFFFFF !important;
+  color: #ECF0F1 !important;
   border-color: #3498DB !important;
 }
