@@ -12,6 +12,7 @@ async function checkDb(): Promise<DbState> {
   if (!process.env.DATABASE_URL) return "skipped";
   try {
     const { prisma } = await import("@alice/db");
+    if (typeof prisma?.$queryRaw !== "function") return "skipped";
     await prisma.$queryRaw`SELECT 1`;
     return "up";
   } catch {
