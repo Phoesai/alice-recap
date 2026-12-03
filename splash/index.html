@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="my" data-theme="cobalt">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ALICE Recap — မြန်မာ AI ဗီဒီယို Recap Studio</title>
+  <style>
+    :root,
+    html[data-theme="cobalt"] {
+      --bg: #1A1A1A;
+      --card: #222222;
+      --primary: #0248C1;
+      --accent: #F8D613;
+      --accent-ink: #1A1A1A;
+      --fg: #FBFCFC;
+      --muted: rgba(251, 252, 252, 0.78);
+      --border: rgba(251, 252, 252, 0.14);
+    }
+    html[data-theme="terracotta"] {
+      --bg: #FDE3CF;
+      --card: #FFF6EE;
+      --primary: #EC6426;
+      --accent: #F8A91F;
+      --accent-ink: #632713;
+      --fg: #632713;
+      --muted: rgba(99, 39, 19, 0.82);
+      --border: rgba(99, 39, 19, 0.2);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans Myanmar", sans-serif;
+      line-height: 1.75;
+      padding: 20px 16px;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 180ms ease, color 180ms ease;
+    }
+    .wrap { max-width: 720px; width: 100%; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--primary);
+      animation: pulse 1.1s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+    .theme-btn {
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    h1 { font-size: clamp(23px, 4.8vw, 34px); line-height: 1.45; margin-bottom: 10px; }
+    p.sub { color: var(--muted); margin-bottom: 20px; font-size: 15px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .card h3 { color: var(--primary); font-size: 15px; margin-bottom: 6px; }
+    html[data-theme="cobalt"] .card h3 { color: var(--accent); }
+    .card p { font-size: 13.5px; color: var(--muted); }
+    .status-bar {
+      background: var(--card);
+      border: 1px solid var(--primary);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      background: var(--primary);
+      color: #FBFCFC;
+      text-decoration: none;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="badge"><span class="dot"></span> ALICE Recap Studio ပြင်ဆင်နေပါသည်…</div>
+      <button class="theme-btn" id="themeToggle" type="button">အရောင်ပြောင်းမည်</button>
+    </div>
+
+    <h1>ဇာတ်ကားရှည်တွေကို မိနစ်ပိုင်းအတွင်း မြန်မာ Recap ဗီဒီယို ဖန်တီးပါ</h1>
+    <p class="sub">Cloud Server ကို နောက်ကွယ်မှ အလိုအလျောက် နှိုးနေပါသည်။ အဆင်သင့်ဖြစ်သည်နှင့် Studio ထဲသို့ တိုက်ရိုက် ဝင်ရောက်သွားပါမည်။</p>
+
+    <div class="grid">
+      <div class="card">
+        <h3>AI မြန်မာဇာတ်ကြောင်းပြော</h3>
+        <p>YouTube နှင့် TikTok Link ထည့်ရုံဖြင့် AI ဇာတ်ညွှန်းရေးပြီး သဘာဝကျသော မြန်မာအသံသွင်းပေးပါသည်။</p>
+      </div>
+      <div class="card">
+        <h3>မူရင်းစာတန်းအုပ် & မြန်မာစာတန်း</h3>
+        <p>အောက်ခြေမူရင်းစာတန်းများကို Blur Band ဖြင့် အုပ်ပေးပြီး ကြည်လင်ပြတ်သားသော မြန်မာစာတန်းထိုးပေးပါသည်။</p>
+      </div>
+      <div class="card">
+        <h3>Full Video & 3-Min Splits</h3>
+        <p>ဗီဒီယိုအပြည့်အစုံ (သို့မဟုတ်) TikTok နှင့် Reels အတွက် ၃ မိနစ်စာ အပိုင်းများ အလိုအလျောက် ခွဲထုတ်ပေးပါသည်။</p>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span id="msg" style="font-size:14px;">Cloud Server ချိတ်ဆက်နေသည်… (ခေတ္တစောင့်ပေးပါ)</span>
+      <a class="btn" href="https://alice-recap.onrender.com/hub">တိုက်ရိုက်ဝင်မည် →</a>
+    </div>
+  </div>
+
+  <script>
+    const TARGET = "https://alice-recap.onrender.com";
+    const root = document.documentElement;
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      root.dataset.theme = root.dataset.theme === "cobalt" ? "terracotta" : "cobalt";
+    });
+
+    let attempts = 0;
+    async function wakeAndEnter() {
+      attempts += 1;
+      try {
+        const res = await fetch(TARGET + "/api/health", { mode: "cors", cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok === true) {
+            document.getElementById("msg").textContent = "အဆင်သင့်ဖြစ်ပါပြီ — Studio ထဲသို့ ဝင်ရောက်နေပါသည်…";
+            window.location.replace(TARGET + "/hub");
+            return;
+          }
+        }
+      } catch (_) {}
+      document.getElementById("msg").textContent =
+        "Cloud Server ကို နောက်ကွယ်မှ နှိုးနေပါသည်… (" + (attempts * 3) + " စက္ကန့်)";
+      setTimeout(wakeAndEnter, 3000);
+    }
+    wakeAndEnter();
+  </script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+name: Keep Render Warm
+
+on:
+  schedule:
+    # ၁၀ မိနစ်တစ်ခါ (မြန်မာစံတော်ချိန် မနက် ၆:၃၀ မှ ည ၁၂:၀၀ အတွင်း) လှမ်းနှိုးမည်
+    - cron: "*/10 0-17 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake ALICE Recap on Render
+        run: |
+          curl -fsS -m 60 https://alice-recap.onrender.com/api/health || true
