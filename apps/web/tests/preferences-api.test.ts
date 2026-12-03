@@ -133,7 +133,7 @@ describe("Preference API endpoints", () => {
 
     const patch = await PATCH(
       makeRequest("PATCH", {
-        brandTheme: "terracotta-amber",
+        brandTheme: "urban-chic",
         language: "en",
         aiProvider: "groq",
       }),
@@ -143,7 +143,7 @@ describe("Preference API endpoints", () => {
     expect(saved.source).toBe("local");
     expect(saved.persisted).toBe(true);
     expect(saved.preferences).toEqual({
-      brandTheme: "terracotta-amber",
+      brandTheme: "urban-chic",
       language: "en",
       aiProvider: "groq",
     });
@@ -167,7 +167,7 @@ describe("Preference API endpoints", () => {
       beta: false,
       locale: "my",
       emailVerified: null,
-      prefs: { voice: "my-nilar", brandTheme: "terracotta-amber", colorMode: "dark", aiProvider: "groq" },
+      prefs: { voice: "my-nilar", brandTheme: "urban-chic", colorMode: "dark", aiProvider: "groq" },
       banned: false,
     };
     const sessionId = "sess_preferences_123456789012345678901234";
@@ -177,19 +177,19 @@ describe("Preference API endpoints", () => {
     const current = await getRes.json();
     expect(current.source).toBe("user");
     expect(current.preferences).toEqual({
-      brandTheme: "terracotta-amber",
+      brandTheme: "urban-chic",
       language: "my",
       aiProvider: "groq",
     });
 
     const patchRes = await PATCH(
-      makeRequest("PATCH", { brandTheme: "cobalt-gold", language: "en" }, sessionId),
+      makeRequest("PATCH", { brandTheme: "midnight-crimson", language: "en" }, sessionId),
     );
     expect(patchRes.status).toBe(200);
     const updated = await patchRes.json();
     expect(updated.source).toBe("user");
     expect(updated.preferences).toEqual({
-      brandTheme: "cobalt-gold",
+      brandTheme: "midnight-crimson",
       language: "en",
       aiProvider: "groq",
     });
@@ -201,7 +201,7 @@ describe("Preference API endpoints", () => {
     expect(write?.where?.id).toBe("user_preferences_1");
     expect(write?.data?.locale).toBe("en");
     expect(write?.data?.prefs?.voice).toBe("my-nilar");
-    expect(write?.data?.prefs?.brandTheme).toBe("cobalt-gold");
+    expect(write?.data?.prefs?.brandTheme).toBe("midnight-crimson");
     expect(write?.data?.prefs).not.toHaveProperty("colorMode");
   });
 
