@@ -79,6 +79,7 @@ const createJobSchema = z.object({
   dubbingCues: z.array(dubbingCueSchema).max(5000).optional(),
   movieTitle: z.string().trim().max(255).optional(),
   movieContext: movieContextSchema.optional(),
+  aiProvider: z.string().trim().max(64).optional(),
   localByokKeys: localByokKeysSchema.optional(),
 });
 
@@ -263,6 +264,7 @@ async function createLocalSoloJobResponse(input: {
     sourceUrl: prepared?.url ? prepared.url : resolvedDirectSourceUrl,
     sourceLang: body.sourceLang ?? null,
     lang: body.lang ?? "my",
+    aiProvider: body.aiProvider as Parameters<typeof createLocalSoloJob>[0]["aiProvider"],
     voiceId: body.voiceId ?? null,
     fontId: body.fontId ?? null,
     look: body.look,
@@ -529,7 +531,7 @@ export async function POST(request: NextRequest) {
             sourceUrl: prepared?.url ? prepared.url : resolvedDirectSourceUrl,
             sourceLang: body.sourceLang ?? null,
             lang: body.lang ?? "my",
-            voiceId: body.voiceId ?? null,
+    voiceId: body.voiceId ?? null,
             fontId: body.fontId ?? null,
             look: resolvedLook as object,
             ...(initialScriptData ? { script: initialScriptData as object } : {}),
@@ -604,6 +606,7 @@ export async function POST(request: NextRequest) {
         jobId: job.id,
         mode: job.mode,
         lang: job.lang,
+        aiProvider: body.aiProvider as Parameters<typeof copySourcePrepToJob>[0]["aiProvider"],
       }).catch(() => null);
       if (copied?.srtPath || copied?.script) {
         const cleanMovieTitle = body.movieTitle
