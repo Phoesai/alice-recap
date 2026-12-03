@@ -3,17 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createAiRegistry, synthesizeVoiceoverChunks } from "@alice/ai";
 import { ApiError } from "@alice/core/errors";
-import {
-  MAX_VOICEOVER_CHARACTERS,
-  VOICEOVER_VOICES,
-  cleanBurmeseScript,
-  countVoiceoverCharacters,
-  getVoiceoverVoice,
-  resolveVoiceoverEngineVoice,
-  type VoiceoverLanguage,
-  type VoiceoverStyle,
-  type VoiceoverVoiceId,
-} from "@alice/core";
+import { MAX_VOICEOVER_CHARACTERS, VOICEOVER_VOICES, cleanBurmeseScript, countVoiceoverCharacters, getVoiceoverVoice, resolveVoiceoverEngineVoice, type VoiceoverLanguage, type VoiceoverStyle, type VoiceoverVoiceId } from "@alice/core/voiceover";
 import { concatenateAndMasterVoiceover, storage } from "@alice/pipeline";
 import { requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";

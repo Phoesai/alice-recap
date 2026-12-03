@@ -1,7 +1,7 @@
 import React from "react";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { VOICEOVER_VOICES } from "@alice/core";
+import { VOICEOVER_VOICES } from "@alice/core/voiceover";
 import en from "@alice/core/i18n/en.json";
 import my from "@alice/core/i18n/my.json";
 import { VideoAnalyzerStudio } from "../components/VideoAnalyzerStudio";

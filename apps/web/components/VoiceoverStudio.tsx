@@ -2,17 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
-import {
-  MAX_VOICEOVER_CHARACTERS,
-  VOICEOVER_VOICES,
-  cleanBurmeseScript,
-  countVoiceoverCharacters,
-  getVoiceoverVoice,
-  resolveVoiceoverEngineVoice,
-  type VoiceoverLanguage,
-  type VoiceoverStyle,
-  type VoiceoverVoiceId,
-} from "@alice/core";
+import { MAX_VOICEOVER_CHARACTERS, VOICEOVER_VOICES, cleanBurmeseScript, countVoiceoverCharacters, getVoiceoverVoice, resolveVoiceoverEngineVoice, type VoiceoverLanguage, type VoiceoverStyle, type VoiceoverVoiceId } from "@alice/core/voiceover";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary } from "@/lib/i18n";
 import { requestVoicePreviewBlob } from "@/lib/voice-preview";
