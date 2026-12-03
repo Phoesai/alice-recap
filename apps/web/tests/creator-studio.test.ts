@@ -103,6 +103,8 @@ vi.mock("@alice/db", () => ({
 import { prisma } from "@alice/db";
 
 import { POST as creatorGeneratePOST } from "@/app/api/creator/generate/route";
+import { POST as storyToolGeneratePOST } from "@/app/api/tools/story/generate/route";
+import { POST as contentToolGeneratePOST } from "@/app/api/tools/content/generate/route";
 import { CreatorStudio } from "@/components/CreatorStudio";
 import {
   buildCreatorSystemPrompt,
@@ -219,6 +221,44 @@ describe("Story & Content Prompt Maker (/creator)", () => {
     // Malformed Gemini output falls back safely
     const parsedFallback = parseCreatorGeminiJson("story", "```json\n{bad json\n```", mockStory);
     expect(parsedFallback).toEqual(mockStory);
+  });
+
+  it("uses duration-aware Burmese and English mock narration for social content", () => {
+    for (const language of ["my", "en"] as const) {
+      const base = {
+        mode: "social" as const,
+        topic: "A hidden mystery at the night market",
+        language,
+        stylePreset: "Storytelling Breakdown",
+        aspectRatio: "9:16" as const,
+        goal: "engagement" as const,
+      };
+      const short = buildMockCreatorOutput({ ...base, durationPreset: "1m_6" }) as SocialCreatorOutput;
+      const long = buildMockCreatorOutput({ ...base, durationPreset: "3m_12" }) as SocialCreatorOutput;
+      expect(long.narrationScript).toContain(base.topic);
+      expect(long.narrationScript.length).toBeGreaterThan(short.narrationScript.length * 3);
+    }
+  });
+
+  it("routes Story and Content through mode-specific generation endpoints", async () => {
+    const caller = await mkUserSession("dedicated-tools@example.com");
+    const requestFor = (url: string, mode: "story" | "social") => new NextRequest(url, {
+      method: "POST",
+      headers: { ...caller.headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, topic: "A hidden city beneath the market" }),
+    });
+
+    const storyResponse = await storyToolGeneratePOST(requestFor("http://localhost/api/tools/story/generate", "story"));
+    expect(storyResponse.status).toBe(200);
+    expect((await storyResponse.json()).mode).toBe("story");
+
+    const contentResponse = await contentToolGeneratePOST(requestFor("http://localhost/api/tools/content/generate", "social"));
+    expect(contentResponse.status).toBe(200);
+    expect((await contentResponse.json()).mode).toBe("social");
+
+    const wrongMode = await storyToolGeneratePOST(requestFor("http://localhost/api/tools/story/generate", "social"));
+    expect(wrongMode.status).toBe(400);
+    expect((await wrongMode.json()).code).toBe("VALIDATION_FAILED");
   });
 
   it("enforces CSRF & Auth and returns deterministic bilingual JSON for story and social modes in AI_MOCK=true without DB BYOK persistence", async () => {
@@ -358,6 +398,7 @@ describe("Story & Content Prompt Maker (/creator)", () => {
       stylePreset: "Cinematic 3D",
       durationPreset: "1m_6",
       aspectRatio: "9:16",
+      goal: "engagement",
     }) as StoryCreatorOutput;
 
     const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
@@ -389,6 +430,7 @@ describe("Story & Content Prompt Maker (/creator)", () => {
       stylePreset: "Viral Movie Hook",
       durationPreset: "1m_6",
       aspectRatio: "16:9",
+      goal: "engagement",
     }) as SocialCreatorOutput;
 
     const htmlMy = renderToStaticMarkup(

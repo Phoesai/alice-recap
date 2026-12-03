@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Locale } from "@alice/core/i18n";
 import { dictionary, translate } from "@/lib/i18n";
+import { apiFetch } from "@/lib/client-api";
+import { readLocalByokKeys } from "@/lib/byok-local";
 import { clearThumbnailHandoff, readThumbnailHandoff } from "@/lib/thumbnail-handoff";
 import {
   addThumbnailLayer,
@@ -74,10 +76,15 @@ export function ThumbnailCreator({
   const [customBadgeText, setCustomBadgeText] = useState("");
   const [badgeTheme, setBadgeTheme] = useState<BadgeTheme>(BADGE_THEMES[0]!);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [bgPrompt, setBgPrompt] = useState("");
+  const [bgGenerating, setBgGenerating] = useState(false);
+  const [bgError, setBgError] = useState<string | null>(null);
   const [bgObjectUrl, setBgObjectUrl] = useState<string | null>(null);
+  const [overlayObjectUrl, setOverlayObjectUrl] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgImageRef = useRef<HTMLImageElement | null>(null);
+  const overlayImageRef = useRef<HTMLImageElement | null>(null);
   const hitBoxesRef = useRef<LayerHitBox[]>([]);
   const dragRef = useRef<{
     layerId: string;
@@ -87,9 +94,10 @@ export function ThumbnailCreator({
 
   const dims = useMemo(() => getCanvasDimensions(state.aspectRatio), [state.aspectRatio]);
   const selectedLayer = useMemo(
-    () => state.layers.find((l) => l.id === state.selectedLayerId) ?? state.layers[0] ?? null,
+    () => state.selectedLayerId === "image-overlay" ? null : state.layers.find((l) => l.id === state.selectedLayerId) ?? state.layers[0] ?? null,
     [state.layers, state.selectedLayerId],
   );
+  const selectedOverlay = state.selectedLayerId === "image-overlay" && Boolean(state.imageOverlay);
 
   // Revoke previous object URL when replaced or unmounted
   useEffect(() => {
@@ -97,6 +105,12 @@ export function ThumbnailCreator({
       if (bgObjectUrl) URL.revokeObjectURL(bgObjectUrl);
     };
   }, [bgObjectUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (overlayObjectUrl) URL.revokeObjectURL(overlayObjectUrl);
+    };
+  }, [overlayObjectUrl]);
 
   const redrawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -108,6 +122,10 @@ export function ThumbnailCreator({
       image: img,
       imageNaturalWidth: img?.naturalWidth ?? 0,
       imageNaturalHeight: img?.naturalHeight ?? 0,
+      overlayImage: overlayImageRef.current,
+      overlayImageNaturalWidth: overlayImageRef.current?.naturalWidth ?? 0,
+      overlayImageNaturalHeight: overlayImageRef.current?.naturalHeight ?? 0,
+      themePrimaryColor: typeof window === "undefined" ? undefined : getComputedStyle(document.documentElement).getPropertyValue("--alice-primary").trim(),
       showSafeZones: state.showSafeZones,
       forExport: false,
       selectedLayerId: state.selectedLayerId,
@@ -163,6 +181,71 @@ export function ThumbnailCreator({
     img.src = url;
   }
 
+  function handleSelectOverlay(file: File | null) {
+    if (!file) return;
+    if (overlayObjectUrl) URL.revokeObjectURL(overlayObjectUrl);
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      overlayImageRef.current = img;
+      setOverlayObjectUrl(url);
+      setState((prev) => ({
+        ...prev,
+        selectedLayerId: "image-overlay",
+        imageOverlay: { imageName: file.name, x: 72, y: 50, scale: 0.8, opacity: 1 },
+      }));
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }
+
+  function handleClearOverlay() {
+    overlayImageRef.current = null;
+    if (overlayObjectUrl) URL.revokeObjectURL(overlayObjectUrl);
+    setOverlayObjectUrl(null);
+    setState((prev) => ({
+      ...prev,
+      imageOverlay: null,
+      selectedLayerId: prev.layers[0]?.id ?? null,
+    }));
+  }
+
+  async function handleGenerateBackground() {
+    if (bgPrompt.trim().length < 2 || bgGenerating) return;
+    setBgGenerating(true);
+    setBgError(null);
+    const keys = readLocalByokKeys();
+    const result = await apiFetch<{ imageDataUrl: string; provider?: string }>("/api/images/generate", {
+      method: "POST",
+      body: JSON.stringify({
+        prompt: bgPrompt.trim(),
+        title: selectedLayer?.text.slice(0, 120),
+        ...(keys.geminiApiKey ? { byokGeminiKey: keys.geminiApiKey } : {}),
+      }),
+    });
+    setBgGenerating(false);
+    if (!result.ok || !result.data.imageDataUrl) {
+      setBgError(result.ok ? t.errors.INTERNAL : result.error.error || t.errors.INTERNAL);
+      return;
+    }
+    if (bgObjectUrl) URL.revokeObjectURL(bgObjectUrl);
+    setBgObjectUrl(null);
+    const img = new Image();
+    img.onload = () => {
+      bgImageRef.current = img;
+      setState((prev) => ({
+        ...prev,
+        background: { ...prev.background, hasImage: true, imageName: t["thumbnail.aiGeneratedBackground"] },
+      }));
+    };
+    img.onerror = () => setBgError(t["thumbnail.backgroundGenerateFailed"]);
+    img.src = result.data.imageDataUrl;
+  }
+
+  function readThemeColor(token: "--alice-primary" | "--alice-accent"): string {
+    return getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+  }
+
   function handleClearImage() {
     bgImageRef.current = null;
     if (bgObjectUrl) URL.revokeObjectURL(bgObjectUrl);
@@ -191,7 +274,22 @@ export function ThumbnailCreator({
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     const pt = clientPointToCanvas(e.clientX, e.clientY);
     if (!pt) return;
-    const hit = findTopLayerAtPoint(hitBoxesRef.current, pt.x, pt.y);
+    const overlay = state.imageOverlay;
+    const overlayImage = overlayImageRef.current;
+    let overlayHit: LayerHitBox | null = null;
+    if (overlay && overlayImage && overlayImage.naturalWidth > 0 && overlayImage.naturalHeight > 0) {
+      const maxWidth = dims.width * 0.42 * overlay.scale;
+      const maxHeight = dims.height * 0.42 * overlay.scale;
+      const aspect = overlayImage.naturalWidth / overlayImage.naturalHeight;
+      const overlayWidth = Math.min(maxWidth, maxHeight * aspect);
+      const overlayHeight = overlayWidth / aspect;
+      const centerX = (overlay.x / 100) * dims.width;
+      const centerY = (overlay.y / 100) * dims.height;
+      if (pt.x >= centerX - overlayWidth / 2 && pt.x <= centerX + overlayWidth / 2 && pt.y >= centerY - overlayHeight / 2 && pt.y <= centerY + overlayHeight / 2) {
+        overlayHit = { layerId: "image-overlay", x: centerX - overlayWidth / 2, y: centerY - overlayHeight / 2, width: overlayWidth, height: overlayHeight, centerX, centerY };
+      }
+    }
+    const hit = overlayHit ?? findTopLayerAtPoint(hitBoxesRef.current, pt.x, pt.y);
     if (!hit) return;
 
     try {
@@ -216,6 +314,10 @@ export function ThumbnailCreator({
 
     const nextX = Math.min(100, Math.max(0, ((pt.x - drag.offsetX) / dims.width) * 100));
     const nextY = Math.min(100, Math.max(0, ((pt.y - drag.offsetY) / dims.height) * 100));
+    if (drag.layerId === "image-overlay") {
+      setState((prev) => prev.imageOverlay ? ({ ...prev, imageOverlay: { ...prev.imageOverlay, x: Math.round(nextX * 10) / 10, y: Math.round(nextY * 10) / 10 } }) : prev);
+      return;
+    }
     setState((prev) =>
       updateThumbnailLayer(prev, drag.layerId, {
         x: Math.round(nextX * 10) / 10,
@@ -249,6 +351,9 @@ export function ThumbnailCreator({
       image: img,
       imageNaturalWidth: img?.naturalWidth ?? 0,
       imageNaturalHeight: img?.naturalHeight ?? 0,
+      overlayImage: overlayImageRef.current,
+      overlayImageNaturalWidth: overlayImageRef.current?.naturalWidth ?? 0,
+      overlayImageNaturalHeight: overlayImageRef.current?.naturalHeight ?? 0,
       showSafeZones: false,
       forExport: true,
       selectedLayerId: null,
@@ -298,9 +403,11 @@ export function ThumbnailCreator({
   const ratioContainerClass =
     state.aspectRatio === "9:16"
       ? "aspect-[9/16] w-full max-w-[min(100%,calc(64vh*9/16))] mx-auto"
-      : state.aspectRatio === "1:1"
-        ? "aspect-square w-full max-w-[min(100%,64vh)] mx-auto"
-        : "aspect-[16/9] w-full";
+      : state.aspectRatio === "4:5"
+        ? "aspect-[4/5] w-full max-w-[min(100%,calc(64vh*4/5))] mx-auto"
+        : state.aspectRatio === "1:1"
+          ? "aspect-square w-full max-w-[min(100%,64vh)] mx-auto"
+          : "aspect-[16/9] w-full";
 
   return (
     <div className="space-y-5 overflow-x-hidden pb-8">
@@ -328,6 +435,7 @@ export function ThumbnailCreator({
             type="button"
             onClick={() => {
               handleClearImage();
+              handleClearOverlay();
               setState(
                 createInitialThumbnailState({
                   title: initialParams?.title,
@@ -379,7 +487,7 @@ export function ThumbnailCreator({
           <p className="text-[11px] font-semibold uppercase tracking-wider text-white/55">
             {t["thumbnail.aspectRatio"]}
           </p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {THUMBNAIL_RATIOS.map((r) => {
               const active = state.aspectRatio === r.id;
               const labelKey =
@@ -387,7 +495,9 @@ export function ThumbnailCreator({
                   ? "thumbnail.ratio16x9"
                   : r.id === "9:16"
                     ? "thumbnail.ratio9x16"
-                    : "thumbnail.ratio1x1";
+                    : r.id === "4:5"
+                      ? "thumbnail.ratio4x5"
+                      : "thumbnail.ratio1x1";
               return (
                 <button
                   key={r.id}
@@ -521,6 +631,11 @@ export function ThumbnailCreator({
                     </button>
                   );
                 })}
+                {state.imageOverlay ? (
+                  <button type="button" onClick={() => setState((prev) => ({ ...prev, selectedLayerId: "image-overlay" }))} className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap leading-relaxed ${selectedOverlay ? "studio-accent-chip" : "studio-subcard"}`}>
+                    {t["thumbnail.imageOverlayLayer"]}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -659,6 +774,54 @@ export function ThumbnailCreator({
                       >
                         {t["thumbnail.clearBg"]}
                       </button>
+                    ) : null}
+                  </div>
+
+                  <div className="studio-subcard space-y-2.5 p-3.5">
+                    <label className="block space-y-1">
+                      <span className="font-medium text-[var(--alice-fg)]">{t["thumbnail.aiBackgroundPrompt"]}</span>
+                      <textarea
+                        value={bgPrompt}
+                        onChange={(event) => setBgPrompt(event.target.value)}
+                        rows={2}
+                        maxLength={1200}
+                        placeholder={t["thumbnail.aiBackgroundPlaceholder"]}
+                        className="studio-input leading-relaxed"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={bgGenerating || bgPrompt.trim().length < 2}
+                      onClick={() => void handleGenerateBackground()}
+                      className="studio-btn-primary !text-xs whitespace-nowrap leading-relaxed"
+                    >
+                      <IconSparkles className="h-3.5 w-3.5" />
+                      {bgGenerating ? t["thumbnail.aiBackgroundGenerating"] : t["thumbnail.aiBackgroundGenerate"]}
+                    </button>
+                    {bgError ? <p role="alert" className="leading-relaxed text-[var(--alice-muted)]">{bgError}</p> : null}
+                  </div>
+
+                  <div className="studio-subcard flex flex-wrap items-center gap-2 p-3.5">
+                    <label className="studio-btn-secondary cursor-pointer !text-xs whitespace-nowrap leading-relaxed">
+                      <IconImage className="h-3.5 w-3.5" />
+                      <span>{t["thumbnail.uploadOverlay"]}</span>
+                      <input type="file" accept="image/*" onChange={(event) => handleSelectOverlay(event.target.files?.[0] ?? null)} className="sr-only" />
+                    </label>
+                    {state.imageOverlay ? (
+                      <>
+                        <span className="max-w-36 truncate text-[var(--alice-muted)]">{state.imageOverlay.imageName}</span>
+                        <button type="button" onClick={handleClearOverlay} className="studio-btn-secondary !text-xs whitespace-nowrap leading-relaxed">{t["thumbnail.removeOverlay"]}</button>
+                        <div className="grid w-full grid-cols-2 gap-2">
+                          <label className="space-y-1 text-[var(--alice-muted)]">
+                            <span>{t["thumbnail.overlayScale"]}</span>
+                            <input type="range" min={0.2} max={2} step={0.05} value={state.imageOverlay.scale} onChange={(event) => setState((prev) => prev.imageOverlay ? ({ ...prev, imageOverlay: { ...prev.imageOverlay, scale: Number(event.target.value) } }) : prev)} className="w-full" />
+                          </label>
+                          <label className="space-y-1 text-[var(--alice-muted)]">
+                            <span>{t["thumbnail.overlayOpacity"]}</span>
+                            <input type="range" min={0.1} max={1} step={0.05} value={state.imageOverlay.opacity} onChange={(event) => setState((prev) => prev.imageOverlay ? ({ ...prev, imageOverlay: { ...prev.imageOverlay, opacity: Number(event.target.value) } }) : prev)} className="w-full" />
+                          </label>
+                        </div>
+                      </>
                     ) : null}
                   </div>
 
@@ -1035,6 +1198,15 @@ export function ThumbnailCreator({
                             className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent"
                           />
                         </label>
+                        <div className="col-span-2 flex flex-wrap items-center gap-2">
+                          <span className="text-[var(--alice-muted)]">{t["thumbnail.themeStrokeColors"]}</span>
+                          <button type="button" onClick={() => setState((prev) => updateThumbnailLayer(prev, selectedLayer.id, { strokeColor: readThemeColor("--alice-primary") }))} className="studio-btn-secondary !px-2.5 !py-1 !text-[11px] whitespace-nowrap leading-relaxed">
+                            <span className="h-3 w-3 rounded-full" style={{ backgroundColor: "var(--alice-primary)" }} />{t["theme.brand.cobalt"]}
+                          </button>
+                          <button type="button" onClick={() => setState((prev) => updateThumbnailLayer(prev, selectedLayer.id, { strokeColor: readThemeColor("--alice-accent") }))} className="studio-btn-secondary !px-2.5 !py-1 !text-[11px] whitespace-nowrap leading-relaxed">
+                            <span className="h-3 w-3 rounded-full" style={{ backgroundColor: "var(--alice-accent)" }} />{t["theme.brand.terracotta"]}
+                          </button>
+                        </div>
                         <label className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5">
                           <span className="text-white/75">{t["thumbnail.glowColor"]}</span>
                           <input

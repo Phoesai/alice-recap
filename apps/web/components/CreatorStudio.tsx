@@ -11,11 +11,13 @@ import {
 import { apiFetch } from "@/lib/client-api";
 import {
   buildThumbnailHandoffUrl,
+  CONTENT_GOALS,
   CREATOR_ASPECT_RATIOS,
   extractNarrationForStudio,
   formatCreatorMarkdown,
   SOCIAL_STYLE_PRESETS,
   STORY_STYLE_PRESETS,
+  type ContentGoal,
   type CreatorAspectRatio,
   type CreatorGenerateApiResponse,
   type CreatorLanguage,
@@ -104,6 +106,7 @@ export function CreatorStudio({
   const [socialStyle, setSocialStyle] = useState<string>(SOCIAL_STYLE_PRESETS[0]);
   const [durationPreset, setDurationPreset] = useState<StoryDurationPreset>("1m_6");
   const [aspectRatio, setAspectRatio] = useState<CreatorAspectRatio>("9:16");
+  const [contentGoal, setContentGoal] = useState<ContentGoal>("engagement");
 
   // Browser-local BYOK Gemini key state (alice_byok_keys_v1)
   const [localGeminiKey, setLocalGeminiKey] = useState("");
@@ -171,7 +174,8 @@ export function CreatorStudio({
     setRateLimited(false);
 
     const localAllKeys = readLocalByokKeys();
-    const res = await apiFetch<CreatorGenerateApiResponse>("/api/creator/generate", {
+    const endpoint = mode === "story" ? "/api/tools/story/generate" : "/api/tools/content/generate";
+    const res = await apiFetch<CreatorGenerateApiResponse>(endpoint, {
       method: "POST",
       body: JSON.stringify({
         mode,
@@ -180,6 +184,7 @@ export function CreatorStudio({
         stylePreset: activeStyle,
         durationPreset,
         aspectRatio,
+        goal: contentGoal,
         ...(localGeminiKey.trim() ? { byokGeminiKey: localGeminiKey.trim() } : {}),
         localByokKeys: localAllKeys,
       }),
@@ -357,7 +362,7 @@ export function CreatorStudio({
             type="button"
             data-testid="creator-tab-story"
             onClick={() => setMode("story")}
-            className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition ${
+            className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold whitespace-nowrap leading-relaxed transition ${
               mode === "story"
                 ? "border-rose-400/70 bg-rose-500/20 text-white shadow-sm"
                 : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
@@ -369,7 +374,7 @@ export function CreatorStudio({
             type="button"
             data-testid="creator-tab-social"
             onClick={() => setMode("social")}
-            className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition ${
+            className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold whitespace-nowrap leading-relaxed transition ${
               mode === "social"
                 ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-white shadow-sm"
                 : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
@@ -395,7 +400,7 @@ export function CreatorStudio({
           />
         </label>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {/* Style Preset */}
           <label className="block space-y-1 text-xs">
             <span className="font-medium text-white/75">{t["creator.styleLabel"]}</span>
@@ -435,7 +440,7 @@ export function CreatorStudio({
               <button
                 type="button"
                 onClick={() => setLanguage("my")}
-                className={`rounded-lg border px-2 py-2 text-center font-medium transition ${
+                className={`rounded-lg border px-2 py-2 text-center font-medium whitespace-nowrap leading-relaxed transition ${
                   language === "my"
                     ? "border-rose-400/70 bg-rose-500/20 text-white"
                     : "border-white/12 bg-white/[0.03] text-white/65"
@@ -446,7 +451,7 @@ export function CreatorStudio({
               <button
                 type="button"
                 onClick={() => setLanguage("en")}
-                className={`rounded-lg border px-2 py-2 text-center font-medium transition ${
+                className={`rounded-lg border px-2 py-2 text-center font-medium whitespace-nowrap leading-relaxed transition ${
                   language === "en"
                     ? "border-rose-400/70 bg-rose-500/20 text-white"
                     : "border-white/12 bg-white/[0.03] text-white/65"
@@ -460,13 +465,13 @@ export function CreatorStudio({
           {/* Aspect Ratio */}
           <div className="space-y-1 text-xs">
             <span className="block font-medium text-white/75">{t["creator.aspectRatioLabel"]}</span>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {CREATOR_ASPECT_RATIOS.map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => setAspectRatio(r)}
-                  className={`rounded-lg border px-2 py-2 text-center font-bold transition ${
+                  className={`rounded-lg border px-2 py-2 text-center font-bold whitespace-nowrap leading-relaxed transition ${
                     aspectRatio === r
                       ? "border-sky-400/70 bg-sky-500/20 text-white"
                       : "border-white/12 bg-white/[0.03] text-white/65"
@@ -477,6 +482,17 @@ export function CreatorStudio({
               ))}
             </div>
           </div>
+
+          {mode === "social" ? (
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-[var(--alice-fg)]">{t["creator.goalLabel"]}</span>
+              <select value={contentGoal} onChange={(event) => setContentGoal(event.target.value as ContentGoal)} className="studio-input whitespace-nowrap leading-relaxed">
+                {CONTENT_GOALS.map((goal) => (
+                  <option key={goal} value={goal}>{t[`creator.goal.${goal}`]}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

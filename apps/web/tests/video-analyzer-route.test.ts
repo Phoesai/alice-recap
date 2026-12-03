@@ -109,5 +109,10 @@ describe("Video analyzer API in Local Solo mode", () => {
     const loaded = (await projectResponse.json()).project;
     expect(loaded.characters[0].name).toBe("Blue-haired explorer");
     expect(loaded.userId).toBeUndefined();
+
+    const downloadResponse = await GET(makeRequest(`/api/tools/video-analyzer?id=${projectId}&download=1`, "GET"));
+    expect(downloadResponse.status).toBe(200);
+    expect(downloadResponse.headers.get("content-disposition")).toContain(`alice-analyzer-${projectId}.json`);
+    expect((await downloadResponse.json()).id).toBe(projectId);
   });
 });

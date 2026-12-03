@@ -10,6 +10,19 @@ import { dictionary, translate } from "@/lib/i18n";
 import { IconDownload, IconFilm, IconPlay, IconSliders } from "./Icons";
 import { LookEditor } from "./LookEditor";
 
+function formatBytes(bytes: number): string {
+  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+  if (safe < 1024) return `${Math.round(safe)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = safe / 1024;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[index]}`;
+}
+
 function fmtSplitPartDuration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   if (s < 60) return `${s}s`;
@@ -30,6 +43,26 @@ type SourceItem = {
   bytes: number | null;
   errorMessage: string | null;
   updatedAt: string;
+};
+
+type HistoryEntry = {
+  id: string;
+  category: "job" | "voiceover" | "analyzer";
+  title: string;
+  description: string;
+  createdAt: string;
+  status?: string;
+  mode?: string;
+  durationSeconds?: number;
+  sizeBytes?: number;
+  hasDownload: boolean;
+  downloadUrl?: string;
+};
+
+type HistoryStorage = {
+  usedBytes: number;
+  quotaBytes: number;
+  projectCount: number;
 };
 
 type JobItem = {
@@ -58,6 +91,11 @@ type JobItem = {
 export function LibraryPanel({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
   const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([]);
+  const [storageInfo, setStorageInfo] = useState<HistoryStorage | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<"all" | "job" | "voiceover" | "analyzer">("all");
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historySort, setHistorySort] = useState<"newest" | "oldest" | "name">("newest");
   const [sources, setSources] = useState<SourceItem[]>([]);
   const [resumingJobId, setResumingJobId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -84,9 +122,10 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     if (statusFilter) params.set("status", statusFilter);
     if (modeFilter) params.set("mode", modeFilter);
 
-    const [res, srcRes] = await Promise.all([
+    const [res, srcRes, historyRes] = await Promise.all([
       apiFetch<{ items: JobItem[] }>(`/api/jobs?${params.toString()}`),
       apiFetch<{ sources: SourceItem[] }>("/api/sources/upload"),
+      apiFetch<{ items: HistoryEntry[]; storage: HistoryStorage }>("/api/history?limit=200"),
     ]);
     setLoading(false);
     if (res.ok) {
@@ -98,6 +137,10 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     }
     if (srcRes.ok) {
       setSources(srcRes.data.sources);
+    }
+    if (historyRes.ok) {
+      setHistoryItems(historyRes.data.items.filter((item) => item.category !== "job"));
+      setStorageInfo(historyRes.data.storage);
     }
   }, [errMsg, modeFilter, statusFilter]);
 
@@ -142,6 +185,35 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
       return;
     }
     setSources((prev) => prev.filter((s) => s.sourceId !== sourceId));
+  }
+
+  async function handleDeleteHistoryItem(item: HistoryEntry) {
+    setErrorText(null);
+    const result = await apiFetch<{ ok: boolean }>(`/api/history/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    if (!result.ok) {
+      setErrorText(translate(locale, "history.deleteFailed"));
+      return;
+    }
+    setHistoryItems((previous) => previous.filter((entry) => entry.id !== item.id));
+    setStorageInfo((previous) => previous ? ({
+      ...previous,
+      projectCount: Math.max(0, previous.projectCount - 1),
+      usedBytes: Math.max(0, previous.usedBytes - (item.sizeBytes ?? 0)),
+    }) : previous);
+  }
+
+  async function handleHistoryDownload(item: HistoryEntry) {
+    if (!item.downloadUrl) return;
+    if (item.category !== "job") {
+      window.location.assign(item.downloadUrl);
+      return;
+    }
+    const result = await apiFetch<{ url: string; signedUrl?: string }>(item.downloadUrl);
+    if (!result.ok) {
+      setErrorText(errMsg(result.error.code, result.error.error));
+      return;
+    }
+    window.location.assign(result.data.signedUrl ?? result.data.url);
   }
 
   useEffect(() => {
@@ -227,12 +299,35 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     });
   }
 
-  const allSelected = jobs.length > 0 && selectedIds.size === jobs.length;
+  const normalizedQuery = historyQuery.trim().toLocaleLowerCase();
+  const showJobs = categoryFilter === "all" || categoryFilter === "job";
+  const visibleJobs = jobs
+    .filter((job) => !normalizedQuery || `${job.sourceName ?? ""} ${job.id} ${job.mode} ${job.status}`.toLocaleLowerCase().includes(normalizedQuery))
+    .sort((a, b) => historySort === "name"
+      ? (a.sourceName ?? a.id).localeCompare(b.sourceName ?? b.id)
+      : historySort === "oldest"
+        ? Date.parse(a.createdAt) - Date.parse(b.createdAt)
+        : Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const visibleHistoryItems = historyItems
+    .filter((item) => categoryFilter === "all" || item.category === categoryFilter)
+    .filter((item) => !normalizedQuery || `${item.title} ${item.description}`.toLocaleLowerCase().includes(normalizedQuery))
+    .sort((a, b) => historySort === "name"
+      ? a.title.localeCompare(b.title)
+      : historySort === "oldest"
+        ? Date.parse(a.createdAt) - Date.parse(b.createdAt)
+        : Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const allSelected = visibleJobs.length > 0 && visibleJobs.every((job) => selectedIds.has(job.id));
+  const hasVisibleHistory = visibleHistoryItems.length > 0;
+  const historyEmptyForFilter = !loading && (
+    (categoryFilter === "job" && visibleJobs.length === 0) ||
+    (categoryFilter !== "job" && categoryFilter !== "all" && !hasVisibleHistory) ||
+    (categoryFilter === "all" && visibleJobs.length === 0 && !hasVisibleHistory)
+  );
   function toggleSelectAll() {
     if (allSelected) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(jobs.map((j) => j.id)));
+      setSelectedIds(new Set(visibleJobs.map((j) => j.id)));
     }
   }
 
@@ -256,7 +351,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     await loadJobs();
   }
 
-  const hasFailedOrCancelled = jobs.some(
+  const hasFailedOrCancelled = visibleJobs.some(
     (j) => j.status === "FAILED" || j.status === "CANCELLED" || j.status === "EXPIRED",
   );
 
@@ -277,6 +372,21 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
         </div>
       </div>
 
+      {storageInfo ? (
+        <section className="studio-card space-y-2.5 p-3.5" aria-label={t["history.storageTitle"]}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--alice-fg)]">{t["history.storageTitle"]}</h2>
+            <span className="text-xs text-[var(--alice-muted)]">{translate(locale, "history.storageCount", { count: storageInfo.projectCount })}</span>
+          </div>
+          <p className="text-xs leading-relaxed text-[var(--alice-muted)]">
+            {translate(locale, "history.storageUsed", { used: formatBytes(storageInfo.usedBytes), total: formatBytes(storageInfo.quotaBytes) })}
+          </p>
+          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--alice-surface-raised)]">
+            <div className="h-full rounded-full bg-[var(--alice-primary)]" style={{ width: `${Math.min(100, storageInfo.quotaBytes > 0 ? (storageInfo.usedBytes / storageInfo.quotaBytes) * 100 : 0)}%` }} />
+          </div>
+        </section>
+      ) : null}
+
       {errorText ? (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
           {errorText}
@@ -285,7 +395,28 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
 
       <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3.5">
         <div className="flex flex-wrap items-center gap-3">
-          {jobs.length > 0 ? (
+          <label className="flex items-center gap-2 text-xs text-[var(--alice-muted)]">
+            <span>{t["history.categoryLabel"]}</span>
+            <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value as typeof categoryFilter)} className="studio-input !w-auto !py-1 !text-xs whitespace-nowrap leading-relaxed">
+              <option value="all">{t["history.categoryAll"]}</option>
+              <option value="job">{t["history.categoryJobs"]}</option>
+              <option value="voiceover">{t["history.categoryVoiceovers"]}</option>
+              <option value="analyzer">{t["history.categoryAnalyzers"]}</option>
+            </select>
+          </label>
+          <label className="min-w-[min(100%,14rem)] flex-1 space-y-1 text-xs text-[var(--alice-muted)]">
+            <span className="sr-only">{t["history.searchLabel"]}</span>
+            <input value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder={t["history.searchPlaceholder"]} className="studio-input !py-1.5 !text-xs leading-relaxed" />
+          </label>
+          <label className="flex items-center gap-2 text-xs text-[var(--alice-muted)]">
+            <span>{t["history.sortLabel"]}</span>
+            <select value={historySort} onChange={(event) => setHistorySort(event.target.value as typeof historySort)} className="studio-input !w-auto !py-1 !text-xs whitespace-nowrap leading-relaxed">
+              <option value="newest">{t["history.sortNewest"]}</option>
+              <option value="oldest">{t["history.sortOldest"]}</option>
+              <option value="name">{t["history.sortName"]}</option>
+            </select>
+          </label>
+          {showJobs && visibleJobs.length > 0 ? (
             <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-white/85">
               <input
                 type="checkbox"
@@ -297,44 +428,48 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
             </label>
           ) : null}
 
-          <label className="flex items-center gap-2 text-xs text-white/70">
-            <span>{t["library.filterStatus"]}</span>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="studio-input !w-auto !py-1 !text-xs"
-            >
-              <option value="">{t["library.all"]}</option>
-              <option value="DONE">{t["job.status.DONE"]}</option>
-              <option value="RUNNING">{t["job.status.RUNNING"]}</option>
-              <option value="AWAITING_TRANSLATION">{t["job.status.AWAITING_TRANSLATION"]}</option>
-              <option value="AWAITING_REVIEW">{t["job.status.AWAITING_REVIEW"]}</option>
-              <option value="AWAITING_BROWSER_RENDER">{t["job.status.AWAITING_BROWSER_RENDER"]}</option>
-              <option value="FAILED">{t["job.status.FAILED"]}</option>
-              <option value="CANCELLED">{t["job.status.CANCELLED"]}</option>
-              <option value="EXPIRED">{t["job.status.EXPIRED"]}</option>
-            </select>
-          </label>
+          {showJobs ? (
+            <>
+              <label className="flex items-center gap-2 text-xs text-[var(--alice-muted)]">
+                <span>{t["library.filterStatus"]}</span>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="studio-input !w-auto !py-1 !text-xs"
+                >
+                  <option value="">{t["library.all"]}</option>
+                  <option value="DONE">{t["job.status.DONE"]}</option>
+                  <option value="RUNNING">{t["job.status.RUNNING"]}</option>
+                  <option value="AWAITING_TRANSLATION">{t["job.status.AWAITING_TRANSLATION"]}</option>
+                  <option value="AWAITING_REVIEW">{t["job.status.AWAITING_REVIEW"]}</option>
+                  <option value="AWAITING_BROWSER_RENDER">{t["job.status.AWAITING_BROWSER_RENDER"]}</option>
+                  <option value="FAILED">{t["job.status.FAILED"]}</option>
+                  <option value="CANCELLED">{t["job.status.CANCELLED"]}</option>
+                  <option value="EXPIRED">{t["job.status.EXPIRED"]}</option>
+                </select>
+              </label>
 
-          <label className="flex items-center gap-2 text-xs text-white/70">
-            <span>{t["library.filterMode"]}</span>
-            <select
-              value={modeFilter}
-              onChange={(e) => setModeFilter(e.target.value)}
-              className="studio-input !w-auto !py-1 !text-xs"
-            >
-              <option value="">{t["library.all"]}</option>
-              <option value="AI">AI</option>
-              <option value="PRO">PRO</option>
-              <option value="DUBBING">DUBBING</option>
-              <option value="SUBTITLE">SUBTITLE</option>
-              <option value="MANUAL">MANUAL</option>
-            </select>
-          </label>
+              <label className="flex items-center gap-2 text-xs text-[var(--alice-muted)]">
+                <span>{t["library.filterMode"]}</span>
+                <select
+                  value={modeFilter}
+                  onChange={(e) => setModeFilter(e.target.value)}
+                  className="studio-input !w-auto !py-1 !text-xs"
+                >
+                  <option value="">{t["library.all"]}</option>
+                  <option value="AI">AI</option>
+                  <option value="PRO">PRO</option>
+                  <option value="DUBBING">DUBBING</option>
+                  <option value="SUBTITLE">SUBTITLE</option>
+                  <option value="MANUAL">MANUAL</option>
+                </select>
+              </label>
+            </>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {selectedIds.size > 0 ? (
+          {showJobs && selectedIds.size > 0 ? (
             <button
               type="button"
               disabled={busyDelete}
@@ -468,13 +603,42 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
         </section>
       ) : null}
 
+      {visibleHistoryItems.length > 0 ? (
+        <section className="space-y-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--alice-muted)]">{t["history.creativeProjects"]}</h2>
+          <div className="space-y-2">
+            {visibleHistoryItems.map((item) => (
+              <article key={item.id} className="studio-card flex flex-wrap items-center justify-between gap-3 p-3.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="alice-accent-chip rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase whitespace-nowrap leading-relaxed">
+                      {item.category === "voiceover" ? t["history.categoryVoiceovers"] : t["history.categoryAnalyzers"]}
+                    </span>
+                    <h3 className="truncate text-sm font-semibold text-[var(--alice-fg)]">{item.title}</h3>
+                    {item.durationSeconds ? <span className="text-[11px] text-[var(--alice-muted)]">{fmtSplitPartDuration(item.durationSeconds)}</span> : null}
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--alice-muted)]">{item.description}</p>
+                  <p className="mt-1 text-[10px] text-[var(--alice-muted)]">{new Date(item.createdAt).toLocaleString(locale === "my" ? "my-MM" : "en-US")}{item.sizeBytes ? ` · ${formatBytes(item.sizeBytes)}` : ""}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {item.hasDownload && item.downloadUrl ? <button type="button" onClick={() => void handleHistoryDownload(item)} className="studio-btn-secondary !px-3 !py-1.5 !text-xs whitespace-nowrap leading-relaxed">{t["history.downloadAction"]}</button> : null}
+                  <button type="button" onClick={() => void handleDeleteHistoryItem(item)} className="studio-btn-secondary !px-3 !py-1.5 !text-xs whitespace-nowrap leading-relaxed">{t["common.delete"]}</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {loading ? (
-        <p className="text-sm text-white/60">{t["common.loading"]}</p>
-      ) : jobs.length === 0 ? (
-        <div className="studio-card p-8 text-center text-sm text-white/55">{t["library.empty"]}</div>
-      ) : (
+        <p className="text-sm text-[var(--alice-muted)]">{t["common.loading"]}</p>
+      ) : null}
+      {historyEmptyForFilter ? (
+        <div className="studio-card p-6 text-center text-sm text-[var(--alice-muted)]">{t["history.noItems"]}</div>
+      ) : null}
+      {showJobs && visibleJobs.length > 0 ? (
         <div className="space-y-3">
-          {jobs.map((job) => {
+          {visibleJobs.map((job) => {
             const statusLabel = translate(locale, `job.status.${job.status}`);
             const retention = formatRetentionCountdown(job.expiresAt);
             const checked = selectedIds.has(job.id);
@@ -641,7 +805,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
             );
           })}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

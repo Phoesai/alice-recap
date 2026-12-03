@@ -6,7 +6,7 @@ export interface ThumbnailHandoffPayload {
   imageDataUrl: string;
   title?: string;
   badge?: string;
-  ratio?: "16:9" | "9:16" | "1:1";
+  ratio?: "16:9" | "9:16" | "4:5" | "1:1";
   source?: string;
   createdAt: number;
 }
@@ -32,7 +32,7 @@ function getStorages(customStorage?: HandoffStorageLike | null): HandoffStorageL
 
 export function buildThumbnailCreatorHandoffUrl(opts: {
   source?: string;
-  ratio?: "16:9" | "9:16" | "1:1";
+  ratio?: "16:9" | "9:16" | "4:5" | "1:1";
   title?: string;
   badge?: string;
 }): string {
@@ -95,7 +95,7 @@ export function readThumbnailHandoff(
         imageDataUrl: parsed.imageDataUrl.trim(),
         ...(typeof parsed.title === "string" ? { title: parsed.title } : {}),
         ...(typeof parsed.badge === "string" ? { badge: parsed.badge } : {}),
-        ...(parsed.ratio === "16:9" || parsed.ratio === "9:16" || parsed.ratio === "1:1"
+        ...(parsed.ratio === "16:9" || parsed.ratio === "9:16" || parsed.ratio === "4:5" || parsed.ratio === "1:1"
           ? { ratio: parsed.ratio }
           : {}),
         ...(typeof parsed.source === "string" ? { source: parsed.source } : {}),

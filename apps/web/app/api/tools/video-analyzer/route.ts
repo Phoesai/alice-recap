@@ -82,7 +82,17 @@ export async function GET(request: NextRequest) {
     const projectId = request.nextUrl.searchParams.get("id");
     if (projectId) {
       const project = await readVideoAnalyzerProject(ctx.user.id, projectId);
-      return NextResponse.json({ project: toPublicVideoAnalyzerProject(project) }, { status: 200, headers: { "Cache-Control": "no-store" } });
+      const publicProject = toPublicVideoAnalyzerProject(project);
+      if (request.nextUrl.searchParams.get("download") === "1") {
+        return NextResponse.json(publicProject, {
+          status: 200,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": `attachment; filename="alice-analyzer-${projectId}.json"`,
+          },
+        });
+      }
+      return NextResponse.json({ project: publicProject }, { status: 200, headers: { "Cache-Control": "no-store" } });
     }
     const recentProjects = await listVideoAnalyzerProjects(ctx.user.id);
     return NextResponse.json({ recentProjects }, { status: 200, headers: { "Cache-Control": "no-store" } });

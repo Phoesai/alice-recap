@@ -9,6 +9,9 @@ import { IconCheck, IconSparkles } from "./Icons";
 
 type PlanItem = {
   id: string;
+  name: string;
+  description: string;
+  features: string[];
   credits: number;
   price: { MMK: number; USD: number };
   maxLenMin: number;
@@ -19,8 +22,10 @@ type PlanItem = {
 };
 
 type PlansResponse = {
+  locale: Locale;
   creditsPerMinute: number;
   plans: PlanItem[];
+  user: { tier: string; credits: number; role: string; unlimited: boolean; localSolo: boolean } | null;
   payments: {
     kpay: boolean;
     ayapay: boolean;
@@ -50,7 +55,7 @@ type ActiveOrder = {
 export function PlansCheckout({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
   const [data, setData] = useState<PlansResponse | null>(null);
-  const [currency, setCurrency] = useState<"MMK" | "USD">(locale === "en" ? "USD" : "MMK");
+  const [currency, setCurrency] = useState<"MMK" | "USD">("MMK");
   const [method, setMethod] = useState<PayMethodKey>("KPAY");
   const [activeOrder, setActiveOrder] = useState<ActiveOrder | null>(null);
   const [reference, setReference] = useState("");
@@ -62,7 +67,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const res = await apiFetch<PlansResponse>("/api/plans");
+    const res = await apiFetch<PlansResponse>(`/api/plans?locale=${locale}`);
     if (res.ok) {
       setData(res.data);
       const pm = res.data.payments;
@@ -79,7 +84,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
                 : "KPAY";
       setMethod(firstEnabled);
     }
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     void load();
@@ -182,7 +187,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
   }
 
   if (!data) {
-    return <p className="text-sm text-white/60">{t["common.loading"]}</p>;
+    return <p className="text-sm text-[var(--alice-muted)]">{t["common.loading"]}</p>;
   }
 
   const paymentOptions: Array<{
@@ -212,7 +217,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
               key={c}
               type="button"
               onClick={() => setCurrency(c)}
-              className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
+              className={`rounded-lg px-3.5 py-1.5 font-medium whitespace-nowrap leading-relaxed transition ${
                 currency === c ? "bg-rose-600 text-white" : "text-white/60 hover:text-white"
               }`}
             >
@@ -221,6 +226,19 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
           ))}
         </div>
       </div>
+
+      {data.user ? (
+        <section className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3.5 text-sm">
+          <div className="min-w-0">
+            <p className="text-xs text-[var(--alice-muted)]">{t["plans.current"]}</p>
+            <p className="font-semibold text-[var(--alice-fg)]">{data.user.localSolo ? t["plans.localSolo"] : (data.plans.find((plan) => plan.id === data.user?.tier)?.name ?? data.user.tier)}</p>
+          </div>
+          <p className="text-xs text-[var(--alice-muted)]">
+            {data.user.unlimited ? t["common.unlimited"] : `${data.user.credits.toLocaleString()} ${t["common.credits"]}`}
+          </p>
+          {data.user.localSolo ? <p className="w-full text-xs leading-relaxed text-[var(--alice-muted)]">{t["plans.localSoloNotice"]}</p> : null}
+        </section>
+      ) : null}
 
       {/* Myanmar Payment Method Selector: KBZPay / AYA Pay / MMQR / Wave Money */}
       <div className="studio-card space-y-2.5 p-4">
@@ -267,78 +285,41 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
         </div>
       ) : null}
 
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        {data.plans.map((p) => {
-          const priceText =
-            currency === "MMK" ? `${p.price.MMK.toLocaleString()} Ks` : `$${p.price.USD}`;
-
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {data.plans.filter((plan) => !plan.manualOnly).map((p) => {
+          const priceText = currency === "MMK" ? `${p.price.MMK.toLocaleString()} Ks` : `$${p.price.USD}`;
+          const isCurrent = data.user?.tier === p.id;
           return (
-            <div
-              key={p.id}
-              className={`relative flex flex-col justify-between rounded-2xl border p-6 transition ${
-                p.popular
-                  ? "border-rose-500/60 bg-gradient-to-b from-rose-500/[0.12] via-fuchsia-500/[0.04] to-transparent shadow-xl shadow-rose-500/10"
-                  : "studio-card"
-              }`}
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-widest text-white/75">
-                    {p.id}
-                  </span>
-                  {p.popular ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-rose-500 to-fuchsia-600 px-2.5 py-0.5 text-[10px] font-semibold text-white">
-                      <IconSparkles className="h-3 w-3" />
-                      {t["plans.popular"]}
-                    </span>
-                  ) : null}
+            <article key={p.id} className={`studio-card flex min-w-0 flex-col gap-3 p-4 ${p.popular ? "ring-1 ring-[var(--alice-primary)]" : ""}`}>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--alice-muted)]">{p.name}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--alice-muted)]">{p.description}</p>
                 </div>
-
-                <p className="text-3xl font-bold tracking-tight tabular-nums text-white">
-                  {priceText}
-                </p>
-
-                <p className="text-sm font-medium text-rose-300">
-                  {p.manualOnly ? t["free.manualOnly"] : `${p.credits} ${t["common.credits"]}`}
-                </p>
-
-                <ul className="space-y-2 border-t border-white/10 pt-3 text-xs text-white/65">
-                  <li className="flex items-center gap-2">
-                    <IconCheck className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>{translate(locale, "plans.maxMinutes", { min: p.maxLenMin })}</span>
-                  </li>
-                  {p.priority ? (
-                    <li className="flex items-center gap-2">
-                      <IconCheck className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>{t["plans.priority"]}</span>
-                    </li>
-                  ) : null}
-                  {!p.manualOnly ? (
-                    <li className="flex items-center gap-2">
-                      <IconCheck className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>{t["credit.neverExpire"]}</span>
-                    </li>
-                  ) : null}
+                <div className="flex flex-wrap gap-1.5">
+                  {p.popular ? <span className="alice-accent-chip rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap leading-relaxed">{t["plans.popular"]}</span> : null}
+                  {isCurrent ? <span className="studio-subcard rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap leading-relaxed">{t["plans.current"]}</span> : null}
+                </div>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 border-b border-[var(--alice-border)] pb-3">
+                <p className="text-2xl font-bold tabular-nums text-[var(--alice-fg)]">{priceText}</p>
+                <p className="text-xs font-semibold text-[var(--alice-primary)]">{p.credits.toLocaleString()} {t["common.credits"]}</p>
+              </div>
+              <details className="group">
+                <summary className="studio-btn-secondary inline-flex w-full cursor-pointer justify-center !py-2 text-xs whitespace-nowrap leading-relaxed">{t["plans.features"]}</summary>
+                <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--alice-muted)]">
+                  {p.features.map((feature) => <li key={feature} className="flex gap-2"><IconCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--alice-primary)]" /><span>{feature}</span></li>)}
                 </ul>
-              </div>
-
-              <div className="pt-6">
-                {p.manualOnly ? (
-                  <a href="/studio" className="studio-btn-secondary w-full">
-                    {t["nav.studio"]}
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleCreateOrder(p.id)}
-                    className={p.popular ? "studio-btn-primary w-full" : "studio-btn-secondary w-full hover:!border-rose-500/50"}
-                  >
-                    {t["plans.buy"]}
-                  </button>
-                )}
-              </div>
-            </div>
+              </details>
+              <button
+                type="button"
+                disabled={busy || Boolean(data.user?.localSolo)}
+                onClick={() => void handleCreateOrder(p.id)}
+                className={`mt-auto ${p.popular ? "studio-btn-primary" : "studio-btn-secondary"} w-full whitespace-nowrap leading-relaxed`}
+              >
+                {data.user?.localSolo ? t["plans.localSolo"] : t["plans.buy"]}
+              </button>
+            </article>
           );
         })}
       </div>

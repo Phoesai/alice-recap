@@ -14,6 +14,15 @@ export const metadata: Metadata = {
   title: "ALICE Recap — AI Video Recap & Subtitle Studio",
   description: "Burmese and English recaps and subtitles from any video.",
   applicationName: "ALICE Recap",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icon.svg", sizes: "any", type: "image/svg+xml" },
+    ],
+    apple: "/apple-touch-icon.png",
+  },
   robots: { index: true, follow: true },
 };
 

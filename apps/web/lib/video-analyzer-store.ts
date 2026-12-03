@@ -82,13 +82,13 @@ export async function writeVideoAnalyzerProject(project: VideoAnalyzerProject): 
   });
 }
 
-export async function listVideoAnalyzerProjects(userId: string): Promise<RecentVideoAnalyzerProject[]> {
+export async function listVideoAnalyzerProjects(userId: string, limit = 20): Promise<RecentVideoAnalyzerProject[]> {
   const prefix = projectPrefix(userId);
   const entries = await storage.list(prefix).catch(() => []);
   const projectFiles = entries
     .filter((entry) => entry.key.startsWith(prefix) && entry.key.endsWith(".json"))
     .sort((a, b) => b.lastModified.getTime() - a.lastModified.getTime())
-    .slice(0, 20);
+    .slice(0, Math.max(1, Math.min(200, limit)));
   const projects: RecentVideoAnalyzerProject[] = [];
   for (const entry of projectFiles) {
     try {

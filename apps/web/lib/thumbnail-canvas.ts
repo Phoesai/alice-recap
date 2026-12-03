@@ -4,7 +4,7 @@
  * 1-click Movie Recap presets, and deterministic canvas renderer.
  */
 
-export type ThumbnailAspectRatio = "16:9" | "9:16" | "1:1";
+export type ThumbnailAspectRatio = "16:9" | "9:16" | "4:5" | "1:1";
 
 export type ThumbnailFontFamily =
   | "Pyidaungsu"
@@ -76,6 +76,7 @@ export type ThumbnailLayer = {
 export type ThumbnailState = {
   aspectRatio: ThumbnailAspectRatio;
   background: ThumbnailBackground;
+  imageOverlay: { imageName: string; x: number; y: number; scale: number; opacity: number } | null;
   layers: ThumbnailLayer[];
   selectedLayerId: string | null;
   showSafeZones: boolean;
@@ -110,6 +111,7 @@ export const THUMBNAIL_RATIOS: ReadonlyArray<{
 }> = [
   { id: "16:9", width: 1280, height: 720, shortLabel: "16:9" },
   { id: "9:16", width: 1080, height: 1920, shortLabel: "9:16" },
+  { id: "4:5", width: 1080, height: 1350, shortLabel: "4:5" },
   { id: "1:1", width: 1080, height: 1080, shortLabel: "1:1" },
 ];
 
@@ -208,7 +210,7 @@ export const DEFAULT_THUMBNAIL_FILTERS: ThumbnailFilters = {
 export const MIN_BURMESE_LINE_HEIGHT = 1.35;
 
 export function parseAspectRatio(raw: unknown): ThumbnailAspectRatio {
-  if (raw === "9:16" || raw === "1:1" || raw === "16:9") return raw;
+  if (raw === "9:16" || raw === "4:5" || raw === "1:1" || raw === "16:9") return raw;
   return "16:9";
 }
 
@@ -355,6 +357,7 @@ export function createInitialThumbnailState(opts?: {
       gradientId: "crimson-noir",
       filters: { ...DEFAULT_THUMBNAIL_FILTERS },
     },
+    imageOverlay: null,
     layers: [headlineLayer, badgeLayer],
     selectedLayerId: headlineLayer.id,
     showSafeZones: false,
@@ -842,15 +845,16 @@ export function getSafeZoneGuides(
     ];
   }
 
-  const pad = Math.round(width * 0.06);
+  const padX = Math.round(width * 0.06);
+  const padY = Math.round(height * 0.06);
   return [
     {
-      id: "square-margin",
-      label: "1:1 Safe Margin",
-      x: pad,
-      y: pad,
-      width: width - pad * 2,
-      height: height - pad * 2,
+      id: ratio === "4:5" ? "portrait-margin" : "square-margin",
+      label: ratio === "4:5" ? "4:5 Safe Margin" : "1:1 Safe Margin",
+      x: padX,
+      y: padY,
+      width: width - padX * 2,
+      height: height - padY * 2,
       kind: "margin",
     },
   ];
@@ -902,6 +906,10 @@ export function renderThumbnailToCanvas(
   state: ThumbnailState,
   options?: {
     image?: CanvasImageSource | null;
+    overlayImage?: CanvasImageSource | null;
+    overlayImageNaturalWidth?: number;
+    overlayImageNaturalHeight?: number;
+    themePrimaryColor?: string;
     imageNaturalWidth?: number;
     imageNaturalHeight?: number;
     showSafeZones?: boolean;
@@ -987,7 +995,31 @@ export function renderThumbnailToCanvas(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 3. Render multi-layer text & badge elements
+  // 3. Optional uploaded image overlay, positioned independently from the background.
+  const overlay = state.imageOverlay;
+  if (overlay && options?.overlayImage && (options.overlayImageNaturalWidth ?? 0) > 0 && (options.overlayImageNaturalHeight ?? 0) > 0) {
+    const naturalWidth = options.overlayImageNaturalWidth ?? 0;
+    const naturalHeight = options.overlayImageNaturalHeight ?? 0;
+    const maxWidth = width * 0.42 * overlay.scale;
+    const maxHeight = height * 0.42 * overlay.scale;
+    const aspect = naturalWidth / naturalHeight;
+    const drawWidth = Math.min(maxWidth, maxHeight * aspect);
+    const drawHeight = drawWidth / aspect;
+    const left = (overlay.x / 100) * width - drawWidth / 2;
+    const top = (overlay.y / 100) * height - drawHeight / 2;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, Math.max(0.05, overlay.opacity));
+    ctx.drawImage(options.overlayImage, left, top, drawWidth, drawHeight);
+    if (!forExport && selectedId === "image-overlay" && options?.themePrimaryColor) {
+      ctx.strokeStyle = options.themePrimaryColor;
+      ctx.lineWidth = Math.max(3, width / 640);
+      ctx.setLineDash([10, 6]);
+      ctx.strokeRect(left - 4, top - 4, drawWidth + 8, drawHeight + 8);
+    }
+    ctx.restore();
+  }
+
+  // 4. Render multi-layer text & badge elements
   const hitBoxes: LayerHitBox[] = [];
 
   for (const layer of state.layers) {
@@ -1107,7 +1139,7 @@ export function renderThumbnailToCanvas(
     ctx.restore();
   }
 
-  // 4. Optional Safe-Zone Guides (automatically omitted when forExport=true)
+  // 5. Optional Safe-Zone Guides (automatically omitted when forExport=true)
   if (showSafeZones) {
     const guides = getSafeZoneGuides(width, height, state.aspectRatio);
     for (const g of guides) {
