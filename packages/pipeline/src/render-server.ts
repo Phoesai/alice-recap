@@ -206,7 +206,7 @@ async function inspectStreams(
   try {
     const { stdout } = await execFn(
       "ffprobe",
-      ["-v", "quiet", "-print_format", "json", "-show_streams", absPath],
+      ["-v", "quiet", "-threads", "1", "-print_format", "json", "-show_streams", absPath],
       { timeout: 15_000, signal },
     );
     const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_type?: string }> };
@@ -229,7 +229,7 @@ async function probeDurationSeconds(
   try {
     const { stdout } = await execFn(
       "ffprobe",
-      ["-v", "quiet", "-print_format", "json", "-show_format", absPath],
+      ["-v", "quiet", "-threads", "1", "-print_format", "json", "-show_format", absPath],
       { timeout: 15_000, signal },
     );
     const parsed = JSON.parse(stdout) as { format?: { duration?: string } };
@@ -470,11 +470,17 @@ export async function renderServerVideo(opts: {
     const applyLowMemArgs = (rawArgs: string[], forceLowMem: boolean): string[] => {
       if ((!isLowMem && !forceLowMem) || rawArgs.length < 2) return rawArgs;
       const out = [...rawArgs];
+      const outFile = out.pop()!;
       const tIdx = out.indexOf("-threads");
       if (tIdx >= 0 && tIdx + 1 < out.length) out[tIdx + 1] = "1";
+      const filterThreadsIdx = out.indexOf("-filter_complex_threads");
+      if (filterThreadsIdx >= 0 && filterThreadsIdx + 1 < out.length) {
+        out[filterThreadsIdx + 1] = "1";
+      } else {
+        out.push("-filter_complex_threads", "1");
+      }
       const pIdx = out.indexOf("-preset");
       if (pIdx >= 0 && pIdx + 1 < out.length) out[pIdx + 1] = "ultrafast";
-      const outFile = out.pop()!;
       if (!out.includes("-x264-params")) {
         out.push("-x264-params", "rc-lookahead=8:sync-lookahead=0:threads=1");
       }
@@ -848,7 +854,7 @@ export async function verifyBrowserRenderedMp4(opts: {
     try {
       const { stdout } = await execFileAsync(
         "ffprobe",
-        ["-v", "quiet", "-print_format", "json", "-show_streams", opts.absPath],
+        ["-v", "quiet", "-threads", "1", "-print_format", "json", "-show_streams", opts.absPath],
         { timeout: 15_000, signal: opts.signal },
       );
       const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_type?: string }> };

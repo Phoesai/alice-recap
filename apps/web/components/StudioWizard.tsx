@@ -2510,7 +2510,7 @@ export function StudioWizard({
 
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const localKeys = mode === "MANUAL" ? readLocalByokKeys() : undefined;
-    appendClientProgressLog("submit", `POST /api/jobs started for prepared sourceId=${src.sourceId}.`);
+    appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO", preparedSourceId: src.sourceId, sourceBytes: src.bytes, hasLocalBrowserFile, preferServer: renderOverride === "server", lang, aiProvider, sourceSeconds: src.durationSeconds ?? probedDuration })}`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -2536,6 +2536,11 @@ export function StudioWizard({
         ...(movieContext ? { movieContext } : {}),
       }),
     });
+    appendClientProgressLog(
+      res.ok ? "submit" : "submit-error",
+      `POST /api/jobs response: HTTP ${res.status}; ${res.ok ? JSON.stringify(res.data) : JSON.stringify(res.error)}`,
+      res.ok ? "ok" : "error",
+    );
     setSubmitting(false);
 
     if (!res.ok) {
@@ -2679,7 +2684,7 @@ export function StudioWizard({
             : undefined;
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const localKeys = mode === "MANUAL" ? readLocalByokKeys() : undefined;
-    appendClientProgressLog("submit", `POST /api/jobs started for sourceUrl=${cleanUrl}.`);
+    appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: "LINK", sourceUrl: cleanUrl, sourceName: cleanUrl, lang, aiProvider, preferServer: renderOverride === "server" })}`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -2702,6 +2707,11 @@ export function StudioWizard({
         ...(movieContext ? { movieContext } : {}),
       }),
     });
+    appendClientProgressLog(
+      res.ok ? "submit" : "submit-error",
+      `POST /api/jobs response: HTTP ${res.status}; ${res.ok ? JSON.stringify(res.data) : JSON.stringify(res.error)}`,
+      res.ok ? "ok" : "error",
+    );
     setSubmitting(false);
 
     if (!res.ok) {
@@ -3078,7 +3088,7 @@ export function StudioWizard({
   }, [clientProgressLogs, eventsByJob, trackedProgressJob]);
 
   const showPipelineProgressPanel = Boolean(
-    submitting || uploading || extracting || trackedProgressJob || pipelinePanelError,
+    step === 3 || submitting || uploading || extracting || trackedProgressJob || pipelinePanelError,
   );
 
   const persistentPreviewUrl = useMemo(() => {
@@ -3302,7 +3312,7 @@ export function StudioWizard({
     ) : null;
 
   return (
-    <div className="space-y-5 sm:space-y-8">
+    <div className="space-y-5 pt-4 sm:space-y-8 sm:pt-6">
       {isInAppBrowser ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-4 py-2.5 text-xs text-[var(--alice-link)]">
           <span className="flex items-center gap-2">
@@ -5172,6 +5182,20 @@ export function StudioWizard({
         {step === 3 ? (
           <div className="space-y-4">
             {prepStatusBanner}
+            <PipelineProgressPanel
+              locale={locale}
+              jobTitle={trackedProgressJob?.sourceName ?? preparedSource?.title ?? file?.name ?? null}
+              status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
+              stage={trackedProgressJob?.stage}
+              progress={trackedProgressJob?.progress}
+              sourceSeconds={trackedProgressJob?.sourceSeconds ?? preparedSource?.durationSeconds ?? probedDuration}
+              submitting={submitting}
+              isStalled={trackedProgressJob?.isStalled}
+              elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
+              serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
+              logs={mergedPanelLogs}
+              errorDiagnostic={pipelinePanelError?.message ?? errorText}
+            />
             {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
               <div className="studio-subcard space-y-2.5 border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 p-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">

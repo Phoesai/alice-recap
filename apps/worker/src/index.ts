@@ -30,7 +30,7 @@ import { createQueue, jobOptionsFor, QUEUE_NAME } from "./queue";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 const rawConcurrency = Number(
-  process.env.WORKER_CONCURRENCY ?? process.env.CONCURRENCY ?? 2,
+  process.env.WORKER_CONCURRENCY ?? process.env.CONCURRENCY ?? (process.env.RENDER ? 1 : 2),
 );
 const CONCURRENCY =
   Number.isFinite(rawConcurrency) && rawConcurrency >= 1 ? Math.floor(rawConcurrency) : 1;
