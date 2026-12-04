@@ -1345,7 +1345,7 @@ export async function settleJobFailure(
         stage,
         status: targetStatus,
         level: "error",
-        message: message.slice(0, 500),
+        message: `[error] ${message}`.slice(0, 500),
         meta: { code },
       },
     });
@@ -1520,7 +1520,16 @@ async function executeStageBody(
       stage,
       status: "RUNNING",
       level: "info",
-      message: `Stage started: ${stage}`,
+      message: ({
+        probe: "[probe] Claimed job & inspecting prepared source...",
+        extract: "[stt] Extracting audio & running Whisper STT...",
+        transcribe: "[stt] Extracting audio & running Whisper STT...",
+        translate: "[translate] Generating Burmese subtitles...",
+        "recap-script": "[translate] Preparing recap narration and subtitles...",
+        tts: "[render] Preparing narration audio...",
+        captions: "[render] Preparing captions...",
+        render: "[render] Rendering final MP4...",
+      } satisfies Record<PipelineStage, string>)[stage],
     },
   });
 
@@ -2996,6 +3005,17 @@ export async function runJobPipeline(
     }
 
     return { status: lastStatus };
+  } catch (err) {
+    try {
+      await settleJobFailure(jobId, currentStage ?? "probe", err, opts?.deps);
+    } catch (settleErr) {
+      console.error(
+        "[pipeline:unhandled-failure-settlement]",
+        jobId,
+        settleErr instanceof Error ? settleErr.message : settleErr,
+      );
+    }
+    return { status: "FAILED" };
   } finally {
     clearJobAbort(jobId);
     clearEphemeralJobKeys(jobId);
@@ -3081,7 +3101,11 @@ export async function recoverStalledInlineJob(
         },
         latestEventAt,
       );
-      const ageMs = nowMs - lastHeartbeatMs;
+      const queuedUpdatedAt = fresh.status === "QUEUED" ? new Date(fresh.updatedAt).getTime() : null;
+      const ageMs =
+        queuedUpdatedAt !== null && Number.isFinite(queuedUpdatedAt)
+          ? nowMs - queuedUpdatedAt
+          : nowMs - lastHeartbeatMs;
 
       if (ageMs < thresholdMs) {
         return { ok: false as const, reason: "not_stalled" as const };
@@ -3098,10 +3122,14 @@ export async function recoverStalledInlineJob(
         recoveryCount: nextCount,
       };
 
+      const claimedStatus = fresh.status === "QUEUED" ? "RUNNING" : fresh.status;
       const claimed = await tx.job.updateMany({
-        where: { id: fresh.id, status: fresh.status },
+        where: { id: fresh.id, status: fresh.status, updatedAt: fresh.updatedAt },
         data: {
+          status: claimedStatus,
           stage: resumeStage,
+          ...(fresh.startedAt ? {} : { startedAt: new Date(nowMs) }),
+          updatedAt: new Date(nowMs),
           script: nextScript as object,
         },
       });
@@ -3114,7 +3142,7 @@ export async function recoverStalledInlineJob(
           data: {
             jobId: fresh.id,
             stage: resumeStage,
-            status: fresh.status,
+            status: claimedStatus,
             level: "warn",
             message: `Stalled inline job detected (>${Math.round(thresholdMs / 1000)}s inactive) — auto-resuming from stage ${resumeStage}`,
             meta: {

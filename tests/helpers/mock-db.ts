@@ -180,6 +180,7 @@ function matchesJobWhere(
     status?: string | { in?: string[]; notIn?: string[] };
     mode?: string;
     createdAt?: { gte?: Date };
+    updatedAt?: Date;
   },
 ): boolean {
   if (!where) return true;
@@ -198,6 +199,7 @@ function matchesJobWhere(
     }
   }
   if (where.mode && job.mode !== where.mode) return false;
+  if (where.updatedAt && job.updatedAt.getTime() !== where.updatedAt.getTime()) return false;
   if (where.createdAt?.gte && job.createdAt < where.createdAt.gte) return false;
   if (where.status) {
     if (typeof where.status === "string") {

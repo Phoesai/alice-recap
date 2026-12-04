@@ -220,7 +220,7 @@ export async function POST(
       return nextRow;
     });
 
-    await enqueuePipelineStart(updated.id, plan.startStage, { forceNewJobId: true });
+    await enqueuePipelineStart(updated.id, plan.startStage, { forceNewJobId: true, forceInline: process.env.RENDER === "true" });
 
     return NextResponse.json(
       {

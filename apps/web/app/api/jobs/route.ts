@@ -123,7 +123,7 @@ export async function GET(request: NextRequest) {
     if (recoverableIds.length > 0) {
       const results = await Promise.all(
         recoverableIds.map((jobId) =>
-          recoverStalledJobIfInline(jobId, { thresholdMs: 90_000 }).catch(() => ({ recovered: false })),
+          recoverStalledJobIfInline(jobId, { thresholdMs: 15_000 }).catch(() => ({ recovered: false })),
         ),
       );
       if (results.some((r) => r.recovered)) {
@@ -654,9 +654,9 @@ export async function POST(request: NextRequest) {
           }).catch(() => {});
         }
         await deleteLinkSource(ctx.user.id, prepared.sourceId);
-        await enqueuePipelineStart(job.id, "probe");
+        await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true" });
       } else if (job.sourceKind === "LINK") {
-        await enqueuePipelineStart(job.id, "probe");
+        await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true" });
       }
 
       } catch (err) {

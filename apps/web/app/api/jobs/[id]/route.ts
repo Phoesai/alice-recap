@@ -125,7 +125,7 @@ export async function GET(
     }
 
     if (RECOVERABLE_STALLED_STATUSES.has(job.status)) {
-      const recovery = await recoverStalledJobIfInline(job.id).catch(() => ({
+      const recovery = await recoverStalledJobIfInline(job.id, { thresholdMs: 15_000 }).catch(() => ({
         recovered: false,
       }));
       if (recovery.recovered) {

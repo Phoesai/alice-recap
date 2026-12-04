@@ -5406,54 +5406,6 @@ export function StudioWizard({
               )}
             </div>
 
-            {showPipelineProgressPanel ? (
-              <PipelineProgressPanel
-                locale={locale}
-                jobTitle={
-                  trackedProgressJob?.sourceName ??
-                  preparedSource?.title ??
-                  file?.name ??
-                  (linkUrl.trim() || null)
-                }
-                status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
-                stage={trackedProgressJob?.stage}
-                progress={trackedProgressJob?.progress}
-                sourceSeconds={
-                  trackedProgressJob?.sourceSeconds ??
-                  preparedSource?.durationSeconds ??
-                  probedDuration
-                }
-                uploadPercent={progress?.percent}
-                browserRenderLabel={
-                  trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
-                }
-                browserRenderPct={
-                  trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
-                }
-                submitting={submitting}
-                uploading={uploading}
-                extracting={extracting}
-                isStalled={trackedProgressJob?.isStalled}
-                elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
-                serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
-                logs={mergedPanelLogs}
-                errorDiagnostic={
-                  pipelinePanelError?.message ??
-                  (trackedProgressJob?.errorCode
-                    ? formatApiError(
-                        trackedProgressJob.errorCode,
-                        trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
-                      )
-                    : errorText)
-                }
-                onDismiss={() => {
-                  setActiveJobId(null);
-                  setPipelinePanelError(null);
-                  setClientProgressLogs([]);
-                }}
-              />
-            ) : null}
-
             {/* Collapsed-by-default Advanced / Render & Burmese Lexicon drawer */}
             <div className="studio-subcard overflow-hidden border-white/10">
               <button
@@ -6182,7 +6134,7 @@ export function StudioWizard({
                       </span>
                     ) : null}
 
-                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <div className="flex w-full flex-wrap items-center justify-start gap-2 sm:ml-auto sm:w-auto sm:justify-end">
                       {job.stage ? (
                         <span className="text-xs tabular-nums text-brand-muted">
                           {stageLabel.startsWith("studio.stage.") ? job.stage : stageLabel} ·{" "}
