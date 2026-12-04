@@ -55,7 +55,6 @@ export function PipelineProgressPanel({
   onDismiss,
 }: PipelineProgressPanelProps) {
   const t = dictionary(locale);
-  const [logsExpanded, setLogsExpanded] = useState(true);
   const [logsCopied, setLogsCopied] = useState(false);
   const logViewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -134,10 +133,10 @@ export function PipelineProgressPanel({
   );
 
   useEffect(() => {
-    if (logsExpanded && logViewportRef.current) {
+    if (logViewportRef.current) {
       logViewportRef.current.scrollTop = logViewportRef.current.scrollHeight;
     }
-  }, [logs, logsExpanded]);
+  }, [logs]);
 
   const etaText = useMemo(() => {
     if (eta.statusKind === "done") return t["studio.progressEtaDone"];
@@ -179,7 +178,7 @@ export function PipelineProgressPanel({
 
   async function handleCopyLogs() {
     const lines = logs.map(
-      (line) => `[${formatLogTimestamp(line.at)}] [${line.stage}] ${line.message}`,
+      (line) => `[${formatLogTimestamp(line.at)}] [${line.level.toUpperCase()}] [${line.stage}] ${line.message}`,
     );
     if (errorDiagnostic) {
       lines.push(`[diagnostic] ${errorDiagnostic}`);
@@ -394,25 +393,11 @@ export function PipelineProgressPanel({
         className="overflow-hidden rounded-xl border border-white/10 bg-black/55"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-[11px]">
-          <button
-            type="button"
-            data-testid="pipeline-log-toggle"
-            aria-expanded={logsExpanded}
-            onClick={() => setLogsExpanded((v) => !v)}
-            className="inline-flex items-center gap-1.5 font-medium text-brand-muted hover:text-brand-foreground"
-          >
-            <IconChevronDown
-              className={`h-3.5 w-3.5 transition-transform ${
-                logsExpanded ? "rotate-180" : ""
-              }`}
-            />
-            <span>
-              {t["studio.events"]} ({logs.length})
-            </span>
-            <span className="text-brand-muted">
-              · {logsExpanded ? t["studio.progressHideLogs"] : t["studio.progressShowLogs"]}
-            </span>
-          </button>
+          <div className="inline-flex items-center gap-1.5 font-medium text-brand-muted" aria-live="polite">
+            <IconChevronDown className="h-3.5 w-3.5 rotate-180" />
+            <span>{t["studio.events"]} ({logs.length})</span>
+            <span className="text-brand-muted">· Activity log</span>
+          </div>
 
           <button
             type="button"
@@ -424,10 +409,9 @@ export function PipelineProgressPanel({
           </button>
         </div>
 
-        {logsExpanded ? (
-          <div
+        <div
             ref={logViewportRef}
-            className="max-h-44 space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-[11px] leading-relaxed"
+            className="min-h-[260px] max-h-[480px] space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words"
           >
             {logs.length === 0 ? (
               <p className="text-brand-muted">{t["studio.progressLogsEmpty"]}</p>
@@ -447,15 +431,17 @@ export function PipelineProgressPanel({
                       [{formatLogTimestamp(entry.at)}]
                     </span>
                     <span className="shrink-0 rounded bg-white/10 px-1.5 text-[10px] text-brand-muted">
+                      {entry.level.toUpperCase()}
+                    </span>
+                    <span className="shrink-0 rounded bg-white/10 px-1.5 text-[10px] text-brand-muted">
                       {entry.stage}
                     </span>
-                    <span className="break-words">{entry.message}</span>
+                    <span className="min-w-0 whitespace-pre-wrap break-words">{entry.message}</span>
                   </div>
                 );
               })
             )}
           </div>
-        ) : null}
       </div>
     </div>
   );

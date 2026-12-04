@@ -32,6 +32,7 @@ import {
 } from "@/app/api/sources/upload/[sourceId]/route";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
 import { uploadSourcePrepared } from "@/lib/upload";
+import { POST as uploadCompletePOST } from "@/app/api/sources/upload/[sourceId]/complete/route";
 
 const CSRF = "0123456789abcdef0123456789abcdef";
 
@@ -218,6 +219,18 @@ describe("Step 1 Fast Prepared File Upload, Reload Persistence, IDOR & Missing-D
     expect(completed.sourceId).toBe(persistedId);
     expect(completed.status).toBe("READY");
     expect(completed.bytes).toBe(totalSize);
+    const idempotentComplete = await uploadCompletePOST(
+      new NextRequest(`http://localhost:3000/api/sources/upload/${persistedId}/complete`, {
+        method: "POST",
+        headers: {
+          Cookie: `${SESSION_COOKIE}=${a.sid}; ${CSRF_COOKIE}=${CSRF}`,
+          [CSRF_HEADER]: CSRF,
+        },
+        body: "{}",
+      }),
+      { params: Promise.resolve({ sourceId: persistedId }) },
+    );
+    expect(idempotentComplete.status).toBe(200);
 
     // 4. IDOR: User B cannot view, preview, upload to, or delete User A's Step 1 upload
     const bHeaders = {
