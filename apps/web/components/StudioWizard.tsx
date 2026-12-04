@@ -406,6 +406,7 @@ export function StudioWizard({
   const userEditedBlurSubsRef = useRef(false);
   const skipNextDraftSaveRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
+  const loggedWorkerEventIdsRef = useRef<Set<string>>(new Set());
   activeJobIdRef.current = activeJobId;
 
   const appendClientProgressLog = useCallback(
@@ -417,7 +418,7 @@ export function StudioWizard({
           return prev;
         }
         return [
-          ...prev.slice(-79),
+          ...prev,
           {
             id: `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             at: nowIso,
@@ -481,6 +482,16 @@ export function StudioWizard({
     );
     if (res.ok) {
       setEventsByJob((prev) => ({ ...prev, [jobId]: res.data.events }));
+      for (const event of res.data.events) {
+        if (event.message && !loggedWorkerEventIdsRef.current.has(event.id)) {
+          loggedWorkerEventIdsRef.current.add(event.id);
+          appendClientProgressLog(
+            event.stage ?? "worker",
+            `Worker ${event.status ?? event.level}: ${event.message}`,
+            event.level === "error" ? "error" : event.level === "warn" ? "warn" : "info",
+          );
+        }
+      }
     } else {
       const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
       appendClientProgressLog("events", `Log polling error — ${diag}`, "warn");
@@ -930,6 +941,7 @@ export function StudioWizard({
       if (!retry && lastPrepKeyRef.current === key) return;
       lastPrepKeyRef.current = key;
       const currentLocalByok = prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
+      appendClientProgressLog("prepare", `POST /api/sources/${srcId}/prepare started: mode=${prepMode}, lang=${prepLang}, retry=${retry}.`);
       const res = await apiFetch<{ prep: SourcePrepState | null }>(
         `/api/sources/${encodeURIComponent(srcId)}/prepare`,
         {
@@ -945,6 +957,10 @@ export function StudioWizard({
         },
       );
       if (res.ok && res.data.prep) {
+        appendClientProgressLog("prepare", `Preparation ${res.data.prep.status}: stage=${res.data.prep.stage}, progress=${res.data.prep.progressPct ?? 0}%.`, res.data.prep.status === "FAILED" ? "error" : "info");
+        if (res.data.prep.status === "FAILED") {
+          appendClientProgressLog("prepare-error", `Preparation failed: code=${res.data.prep.errorCode ?? "unknown"}; reason=${res.data.prep.errorMessage ?? "No error details returned."}`, "error");
+        }
         setSourcePrep(res.data.prep);
         if (
           Array.isArray(res.data.prep.dubbingCues) &&
@@ -959,6 +975,7 @@ export function StudioWizard({
         }
       } else if (!res.ok) {
         lastPrepKeyRef.current = null;
+        appendClientProgressLog("prepare-error", `POST /api/sources/${srcId}/prepare failed: HTTP ${res.status}; payload=${JSON.stringify(res.error)}`, "error");
         if (res.status === 0) {
           // The POST may have reached Render even when its response socket closed.
           // Reconcile against the persisted manifest before telling the user to retry.
@@ -975,7 +992,7 @@ export function StudioWizard({
         }
       }
     },
-    [aiProvider, recoverFromStaleDraftSource],
+    [aiProvider, appendClientProgressLog, recoverFromStaleDraftSource],
   );
 
   // Step 2/3 automatic background preparation once Step 1 source is READY
@@ -1010,6 +1027,10 @@ export function StudioWizard({
           return;
         }
         if (res.data.prep) {
+          appendClientProgressLog("prepare-poll", `Preparation poll: status=${res.data.prep.status}, stage=${res.data.prep.stage}, progress=${res.data.prep.progressPct ?? 0}%.`, res.data.prep.status === "FAILED" ? "error" : "info");
+          if (res.data.prep.status === "FAILED") {
+            appendClientProgressLog("prepare-error", `Preparation failed: code=${res.data.prep.errorCode ?? "unknown"}; reason=${res.data.prep.errorMessage ?? "No error details returned."}`, "error");
+          }
           setSourcePrep(res.data.prep);
           if (
             Array.isArray(res.data.prep.dubbingCues) &&
@@ -1026,7 +1047,7 @@ export function StudioWizard({
       });
     }, 2000);
     return () => clearInterval(timer);
-  }, [preparedSource?.sourceId, sourcePrep?.status, recoverFromStaleDraftSource]);
+  }, [preparedSource?.sourceId, sourcePrep?.status, appendClientProgressLog, recoverFromStaleDraftSource]);
 
   useEffect(() => {
     void (async () => {
@@ -1516,6 +1537,8 @@ export function StudioWizard({
       setActivePath(sourceKind);
       void saveLocalVideo("draft:active", targetFile);
 
+      appendClientProgressLog("upload", `Upload initialization requested: name=${targetFile.name}, totalBytes=${payload.size}.`);
+      const loggedUploadMilestones = new Set<number>();
       const done = await uploadSourcePrepared({
         sourceMeta: {
           name: targetFile.name,
@@ -1528,9 +1551,17 @@ export function StudioWizard({
         signal: controller.signal,
         onSourceInit: (src) => {
           setPreparedSource({ ...src, errorCode: null, errorMessage: null });
+          appendClientProgressLog("upload", `Source initialized: sourceId=${src.sourceId}, totalBytes=${payload.size}.`);
           void saveLocalVideoForSource(src.sourceId, targetFile);
         },
+        onLifecycleLog: (entry) => appendClientProgressLog(entry.stage, entry.message, entry.level),
         onProgress: (p) => {
+          for (const milestone of [25, 50, 75, 100]) {
+            if (p.percent >= milestone && !loggedUploadMilestones.has(milestone)) {
+              loggedUploadMilestones.add(milestone);
+              appendClientProgressLog("upload", `Upload progress ${milestone}% (${p.received}/${p.total} bytes).`, milestone === 100 ? "ok" : "info");
+            }
+          }
           setProgress({
             jobId: p.sourceId,
             received: p.received,
@@ -1557,6 +1588,7 @@ export function StudioWizard({
         return null;
       }
       if (err instanceof UploadClientError) {
+        appendClientProgressLog("upload-error", `Upload failed: HTTP ${err.status}; code=${err.code}; message=${err.message}; details=${JSON.stringify(err.details ?? {})}`, "error");
         if (err.status === 404 || err.code === "NOT_FOUND") {
           recoverFromStaleDraftSource(preparedSource?.sourceId);
         } else {
@@ -2478,6 +2510,7 @@ export function StudioWizard({
 
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const localKeys = mode === "MANUAL" ? readLocalByokKeys() : undefined;
+    appendClientProgressLog("submit", `POST /api/jobs started for prepared sourceId=${src.sourceId}.`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -2539,7 +2572,7 @@ export function StudioWizard({
         code: res.error.code,
         message: diag,
       });
-      appendClientProgressLog("error", diag, "error");
+      appendClientProgressLog("error", `${diag}\nServer error payload: ${JSON.stringify(res.error)}`, "error");
       return;
     }
 
@@ -2561,6 +2594,7 @@ export function StudioWizard({
     setDubbingCues([]);
     dubbingCuesSourceRef.current = null;
     lastPrepKeyRef.current = null;
+    appendClientProgressLog("submit", `POST /api/jobs succeeded: jobId=${res.data.job.id}, status=${res.data.job.status}.`, "ok");
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
     appendClientProgressLog("probe", `Job ${res.data.job.id} queued — polling live telemetry…`, "ok");
@@ -2645,6 +2679,7 @@ export function StudioWizard({
             : undefined;
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const localKeys = mode === "MANUAL" ? readLocalByokKeys() : undefined;
+    appendClientProgressLog("submit", `POST /api/jobs started for sourceUrl=${cleanUrl}.`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -2699,10 +2734,11 @@ export function StudioWizard({
         code: res.error.code,
         message: diag,
       });
-      appendClientProgressLog("error", diag, "error");
+      appendClientProgressLog("error", `${diag}\nServer error payload: ${JSON.stringify(res.error)}`, "error");
       return;
     }
 
+    appendClientProgressLog("submit", `POST /api/jobs succeeded: jobId=${res.data.job.id}, status=${res.data.job.status}.`, "ok");
     setLinkUrl("");
     setLinkInspect(null);
     setPreparedSource(null);
@@ -3038,7 +3074,7 @@ export function StudioWizard({
       : [];
     const combined = [...serverEvents, ...clientProgressLogs];
     combined.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
-    return combined.slice(-120);
+    return combined;
   }, [clientProgressLogs, eventsByJob, trackedProgressJob]);
 
   const showPipelineProgressPanel = Boolean(

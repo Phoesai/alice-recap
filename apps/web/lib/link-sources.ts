@@ -249,11 +249,15 @@ export async function readLinkSource(userId: string, sourceId: string): Promise<
   const ageMs = Date.now() - Date.parse(parsed.updatedAt || parsed.createdAt);
   const staleWorker = Number.isFinite(ageMs) && ageMs > 60_000;
   const hasActiveLinkWorker = activeLinkControllers.get(sourceId)?.userId === userId;
+  const uploadLooksComplete =
+    parsed.status === "UPLOADING" &&
+    parsed.totalBytes != null &&
+    (await storage.stat(mediaRel).catch(() => null))?.size === parsed.totalBytes;
   if (
     staleWorker &&
     !hasActiveLinkWorker &&
     ((parsed.kind ?? "LINK") === "LINK" && parsed.status === "DOWNLOADING" ||
-      (parsed.kind === "UPLOAD" && parsed.status === "UPLOADING"))
+      (parsed.kind === "UPLOAD" && parsed.status === "UPLOADING" && !uploadLooksComplete))
   ) {
     parsed = {
       ...parsed,
@@ -1865,58 +1869,62 @@ export async function completeDirectUploadSource(opts: {
   sourceId: string;
   maxUploadBytes: number;
 }): Promise<LinkSourceRecord> {
-  const initialRecord = await readLinkSource(opts.userId, opts.sourceId);
-  if (initialRecord.kind !== "UPLOAD") {
-    throw new ApiError("JOB_NOT_READY", "This source is not a file upload.");
-  }
-  if (initialRecord.status === "READY") {
-    return initialRecord;
-  }
-  if (initialRecord.status !== "UPLOADING") {
-    throw new ApiError("JOB_NOT_READY", "This source upload cannot be completed.");
-  }
-
-  const { mediaRel, metaRel } = sourceRelPaths(opts.userId, opts.sourceId);
-  const st = await storage.stat(mediaRel).catch(() => null);
-  if (!st || st.size <= 0) {
-    throw new ApiError(
-      "UPLOAD_INCOMPLETE",
-      "Uploaded file was not found in cloud storage. Please retry.",
-    );
-  }
-  if (st.size > opts.maxUploadBytes) {
-    await deleteLinkSource(opts.userId, opts.sourceId).catch(() => {});
-    throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
-  }
-  if (initialRecord.totalBytes && st.size !== initialRecord.totalBytes) {
-    throw new ApiError(
-      "UPLOAD_INCOMPLETE",
-      "Uploaded file size does not match declared size. Please retry.",
-    );
-  }
-
-  const mediaKind = initialRecord.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO";
-  const headBuf = await storage.readRange(mediaRel, 0, 64).catch(() => Buffer.alloc(0));
-  const detectedFormat = detectMediaFormat(headBuf, mediaKind);
-  if (!detectedFormat) {
-    await deleteLinkSource(opts.userId, opts.sourceId).catch(() => {});
-    throw new ApiError(
-      "SOURCE_UNSUPPORTED",
-      mediaKind === "AUDIO"
-        ? "This audio file type is not supported. Use WAV, MP3, OGG or AAC."
-        : "This file type is not supported. Use MP4, MOV, MKV or WebM.",
-    );
-  }
-
   return withSourceWriteLock(opts.sourceId, async () => {
-    const latest = await readLinkSource(opts.userId, opts.sourceId);
-    if (latest.status === "READY") return latest;
+    // Serialize completion with final chunk metadata commits before reading status.
+    const initialRecord = await readLinkSource(opts.userId, opts.sourceId);
+    if (initialRecord.kind !== "UPLOAD") {
+      throw new ApiError("JOB_NOT_READY", "This source is not a file upload.");
+    }
+
+    const { mediaRel, metaRel } = sourceRelPaths(opts.userId, opts.sourceId);
+    const st = await storage.stat(mediaRel).catch(() => null);
+    const declaredBytes = initialRecord.totalBytes ?? 0;
+    const actualBytes = st?.size ?? 0;
+    const mismatch = `Uploaded file byte count mismatch: expected ${declaredBytes} bytes, received ${actualBytes} bytes.`;
+
+    if (initialRecord.status === "READY") {
+      if (declaredBytes > 0 && actualBytes === declaredBytes) return initialRecord;
+      throw new ApiError("UPLOAD_INCOMPLETE", mismatch, {
+        expectedBytes: declaredBytes,
+        receivedBytes: actualBytes,
+      });
+    }
+    if (initialRecord.status !== "UPLOADING") {
+      throw new ApiError(
+        "JOB_NOT_READY",
+        `Upload cannot be completed from status ${initialRecord.status}.`,
+        { status: initialRecord.status },
+      );
+    }
+    if (actualBytes <= 0 || !st || declaredBytes <= 0 || actualBytes !== declaredBytes) {
+      throw new ApiError("UPLOAD_INCOMPLETE", mismatch, {
+        expectedBytes: declaredBytes,
+        receivedBytes: actualBytes,
+      });
+    }
+    if (actualBytes > opts.maxUploadBytes) {
+      throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The uploaded file exceeds the maximum allowed size.");
+    }
+
+    const mediaKind = initialRecord.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO";
+    const headBuf = await storage.readRange(mediaRel, 0, 64).catch(() => Buffer.alloc(0));
+    const detectedFormat = detectMediaFormat(headBuf, mediaKind);
+    if (!detectedFormat) {
+      throw new ApiError(
+        "SOURCE_UNSUPPORTED",
+        mediaKind === "AUDIO"
+          ? "This audio file type is not supported. Use WAV, MP3, OGG or AAC."
+          : "This file type is not supported. Use MP4, MOV, MKV or WebM.",
+      );
+    }
+
     const updated: LinkSourceRecord = {
-      ...latest,
+      ...initialRecord,
       status: "READY",
-      bytes: st.size,
-      receivedBytes: st.size,
-      uploadedRanges: [[0, st.size]],
+      bytes: actualBytes,
+      totalBytes: declaredBytes,
+      receivedBytes: actualBytes,
+      uploadedRanges: [[0, actualBytes]],
       format: detectedFormat,
       errorCode: null,
       errorReason: null,

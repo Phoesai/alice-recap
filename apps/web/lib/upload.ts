@@ -571,6 +571,7 @@ export async function uploadSourcePrepared(params: {
   chunkSize?: number;
   concurrency?: number;
   onSourceInit?: (source: PreparedUploadSource) => void;
+  onLifecycleLog?: (entry: { stage: string; level: "info" | "warn" | "error" | "ok"; message: string }) => void;
   onProgress?: (progress: {
     sourceId: string;
     received: number;
@@ -651,6 +652,11 @@ export async function uploadSourcePrepared(params: {
     if (presignJson.directUpload && presignJson.source) {
       const presignedSource = presignJson.source;
       params.onSourceInit?.(presignedSource);
+      params.onLifecycleLog?.({
+        stage: "upload",
+        level: "info",
+        message: `Upload initialized: sourceId=${presignedSource.sourceId}, totalBytes=${total}, chunks=1 (direct R2).`,
+      });
 
       if (presignJson.alreadyReady || presignedSource.status === "READY") {
         params.onProgress?.({
@@ -750,6 +756,7 @@ export async function uploadSourcePrepared(params: {
           const completeEndpoint =
             presignJson.completeUrl ??
             `/api/sources/upload/${encodeURIComponent(presignedSource.sourceId)}/complete`;
+          params.onLifecycleLog?.({ stage: "upload-complete", level: "info", message: `POST ${completeEndpoint} started for sourceId=${presignedSource.sourceId}.` });
           const completeRes = await fetchFn(completeEndpoint, {
             method: "POST",
             signal: params.signal,
@@ -765,6 +772,11 @@ export async function uploadSourcePrepared(params: {
             error?: string;
             details?: Record<string, unknown>;
           };
+          params.onLifecycleLog?.({
+            stage: "upload-complete",
+            level: completeRes.ok ? "ok" : "error",
+            message: `POST ${completeEndpoint} returned HTTP ${completeRes.status}${!completeRes.ok ? `: ${JSON.stringify(completeJson)}` : "."}`,
+          });
           if (!completeRes.ok || !completeJson.source) {
             throw new UploadClientError(
               completeJson.code ?? "UPLOAD_INCOMPLETE",
@@ -791,6 +803,7 @@ export async function uploadSourcePrepared(params: {
     }
   }
 
+  params.onLifecycleLog?.({ stage: "upload-init", level: "info", message: `POST /api/sources/upload started: name=${params.sourceMeta.name}, totalBytes=${total}.` });
   const initRes = await fetchFn("/api/sources/upload", {
     method: "POST",
     signal: params.signal,
@@ -815,6 +828,11 @@ export async function uploadSourcePrepared(params: {
     details?: Record<string, unknown>;
   };
 
+  params.onLifecycleLog?.({
+    stage: "upload-init",
+    level: initRes.ok ? "ok" : "error",
+    message: `POST /api/sources/upload returned HTTP ${initRes.status}${!initRes.ok ? `: ${JSON.stringify(initJson)}` : `; sourceId=${initJson.source?.sourceId ?? "unknown"}.`}`,
+  });
   if (!initRes.ok || !initJson.source) {
     throw new UploadClientError(
       initJson.code ?? "INTERNAL",
@@ -863,6 +881,11 @@ export async function uploadSourcePrepared(params: {
         ? ([[0, completedBytes]] as Array<[number, number]>)
         : [];
   const queue = computeMissingChunkParts(total, chunkSize, initialRanges);
+  params.onLifecycleLog?.({
+    stage: "upload",
+    level: "info",
+    message: `Upload initialized: sourceId=${source.sourceId}, totalBytes=${total}, chunkSize=${chunkSize}, chunks=${Math.ceil(total / chunkSize)} (remaining=${queue.length}).`,
+  });
 
   // Upload chunk 0 first when starting from scratch so invalid file formats fail fast
   let firstChunk: { start: number; end: number } | undefined;
