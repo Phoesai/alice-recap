@@ -25,7 +25,7 @@ services:
       - key: PAYMENTS_MOCK
         value: "false"
       - key: NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER
-        value: "false"
+        value: "true"
       - key: APP_URL
         sync: false
       - key: DATABASE_URL

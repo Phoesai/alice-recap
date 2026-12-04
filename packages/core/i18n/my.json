@@ -1184,6 +1184,7 @@
     "SOURCE_NO_AUDIO": "ဒီဗီဒီယိုမှာ စာသားပြောင်းရန် အသံ မပါပါ။",
     "LINK_UNREACHABLE": "ဒီ link ကို ဖတ်လို့ မရပါ။ ဖိုင်အဖြစ် တင်ကြည့်ပါ။",
     "LINK_IP_BLOCKED": "ဒီ site က ကျွန်ုပ်တို့ server ကို ဒေါင်းလုပ် ခွင့်မပြုပါ။ ဖိုင်အဖြစ် တင်ပေးပါ။",
+    "CLOUD_IP_BLOCKED": "Cloud server IP ပိတ်ဆို့ခံရပါသည် (15 စက္ကန့်ကျော် ကြာနေပါသည်)။ Open SnapWC၊ Send to Local PC Bridge သို့မဟုတ် Upload file ကို အသုံးပြုပါ။",
     "STT_FAILED": "အသံမှ စာသား ပြောင်းလို့ မရပါ။ ပြန်စမ်းပါ။",
     "KEY_INVALID_GROQ": "Groq က သင့် key ကို လက်မခံပါ။",
     "KEY_INVALID_ASSEMBLYAI": "AssemblyAI က သင့် key ကို လက်မခံပါ။",
@@ -1265,5 +1266,18 @@
   "profile.installHint": "အမြန်ဖွင့်ရန် ALICE Recap ကို Home Screen သို့ ထည့်ပါ။",
   "profile.installUnavailable": "ပံ့ပိုးသော Browser များတွင် Browser Menu မှ ထည့်သွင်းနိုင်ပါသည်။",
   "profile.helpLink": "အကူအညီဌာန",
-  "profile.logout": "ထွက်မည်"
+  "profile.logout": "ထွက်မည်",
+  "studio.extDownloaderSnapWC": "Open SnapWC",
+  "studio.extDownloaderSnapWCHint": "YouTube / IG / FB / TikTok MP4 (အခမဲ့)",
+  "studio.localPcBridgeLabel": "Local PC Bridge URL (ရွေးချယ်နိုင်သည်)",
+  "studio.localPcBridgePlaceholder": "http://localhost:3000 သို့မဟုတ် https://your-pc.trycloudflare.com",
+  "studio.localPcBridgeSendBtn": "Send to Local PC Bridge",
+  "studio.localPcBridgeSent": "Local PC Bridge သို့ ပို့ပြီးပါပြီ — သင့် PC Studio Tab တွင် စစ်ဆေးပါ။",
+  "settings.streamRelayTitle": "Stream Resolver နှင့် Cloudflare Worker Relay",
+  "settings.streamRelaySubtitle": "Render Cloud IP ပိတ်ဆို့မှုကို ကျော်လွှားရန် အခမဲ့ Cloudflare Worker Relay၊ Cobalt URL သို့မဟုတ် YouTube Cookies ထည့်သွင်းနိုင်ပါသည်။",
+  "settings.streamResolverUrlLabel": "Custom Stream Resolver / Cloudflare Worker URL",
+  "settings.relaySecretLabel": "Relay Secret (X-Relay-Secret)",
+  "settings.youtubeCookiesLabel": "YouTube Cookies (Netscape cookies.txt သို့မဟုတ် Cookie header)",
+  "settings.streamRelaySaved": "Stream resolver နှင့် YouTube cookie သတ်မှတ်ချက်များကို သိမ်းပြီးပါပြီ။",
+  "ai.offlineDictionaryBadge": "Offline Dictionary (No API Key)"
 }

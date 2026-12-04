@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,7 +24,13 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const MAX_ANALYZER_UPLOAD_BYTES = 200 * 1024 * 1024;
+const MAX_ANALYZER_UPLOAD_BYTES_LOCAL = 200 * 1024 * 1024;
+const MAX_ANALYZER_UPLOAD_BYTES_CLOUD = 32 * 1024 * 1024;
+
+function getAnalyzerMaxUploadBytes(): number {
+  const isLowMem = Boolean(process.env.RENDER) || os.totalmem() <= 768 * 1024 * 1024;
+  return isLowMem ? MAX_ANALYZER_UPLOAD_BYTES_CLOUD : MAX_ANALYZER_UPLOAD_BYTES_LOCAL;
+}
 const jsonRequestSchema = z.object({
   url: z.string().trim().url().max(2_048),
   title: z.string().trim().max(160).optional(),
@@ -118,17 +125,45 @@ export async function POST(request: NextRequest) {
       let durationHintSec: number | undefined;
 
       if (file) {
-        if (file.size <= 0 || file.size > MAX_ANALYZER_UPLOAD_BYTES) {
-          throw new ApiError("VALIDATION_FAILED", "Video file must be between 1 byte and 200 MB.");
+        const maxBytes = getAnalyzerMaxUploadBytes();
+        const maxMb = Math.round(maxBytes / (1024 * 1024));
+        if (file.size <= 0 || file.size > maxBytes) {
+          throw new ApiError(
+            "VALIDATION_FAILED",
+            `Video file must be between 1 byte and ${maxMb} MB.`,
+          );
         }
-        const bytes = Buffer.from(await file.arrayBuffer());
-        const detectedFormat = detectMediaFormat(bytes.subarray(0, 64), "VIDEO");
+        const headerSlice = Buffer.from(await file.slice(0, 64).arrayBuffer());
+        const detectedFormat = detectMediaFormat(headerSlice, "VIDEO");
         if (!detectedFormat) {
           throw new ApiError("SOURCE_UNSUPPORTED", "Use a supported MP4, MOV, MKV, AVI, FLV or WebM video.");
         }
         sourceName = path.basename(file.name || `uploaded-video.${detectedFormat}`).slice(0, 180);
         sourceAbsPath = path.join(tmpDir, `upload.${detectedFormat}`);
-        await fs.writeFile(sourceAbsPath, bytes, { mode: 0o600 });
+
+        const reader = file.stream().getReader();
+        const out = fsSync.createWriteStream(sourceAbsPath, { mode: 0o600 });
+        let written = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            written += value.byteLength;
+            if (written > maxBytes) {
+              throw new ApiError(
+                "VALIDATION_FAILED",
+                `Video file must be between 1 byte and ${maxMb} MB.`,
+              );
+            }
+            await new Promise<void>((resolve, reject) => {
+              out.write(Buffer.from(value), (err) => (err ? reject(err) : resolve()));
+            });
+          }
+        } finally {
+          await new Promise<void>((resolve) => out.end(() => resolve()));
+          reader.releaseLock();
+        }
       } else if (rawUrl) {
         if (!isAllowedSourceUrl(rawUrl)) {
           throw new ApiError("LINK_UNREACHABLE", "Use a supported YouTube, TikTok, Instagram, Facebook, Bilibili or RedNote link.");

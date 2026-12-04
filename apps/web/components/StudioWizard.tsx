@@ -281,6 +281,13 @@ export function StudioWizard({
   const extLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [ytDlpCopied, setYtDlpCopied] = useState(false);
   const ytDlpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [bridgeUrl, setBridgeUrl] = useState("http://localhost:3000");
+  const [bridgeSending, setBridgeSending] = useState(false);
+  const [bridgeResult, setBridgeResult] = useState<{
+    studioUrl: string;
+    sourceId: string;
+  } | null>(null);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [clientProgressLogs, setClientProgressLogs] = useState<PipelineLogLine[]>([]);
   const [activeElapsedSec, setActiveElapsedSec] = useState(0);
   const activeStartMsRef = useRef<number | null>(null);
@@ -2112,6 +2119,86 @@ export function StudioWizard({
       }, 5000);
     }
   }
+
+  async function handleSendToLocalBridge() {
+    const rawUrl = linkUrl.trim();
+    if (!rawUrl) {
+      setBridgeError("Paste a video link first.");
+      return;
+    }
+    const targetBase = bridgeUrl.trim().replace(/\/+$/, "") || "http://localhost:3000";
+    try {
+      window.localStorage.setItem("alice_local_bridge_url", targetBase);
+    } catch {
+      // ignore storage errors
+    }
+    setBridgeSending(true);
+    setBridgeError(null);
+    setBridgeResult(null);
+    try {
+      const res = await fetch(`${targetBase}/api/sources/bridge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: rawUrl, mode, lang }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sourceId?: string;
+        studioUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.sourceId) {
+        setBridgeError(
+          json.error ?? `Local PC Bridge returned HTTP ${res.status}. Make sure your local server is running.`,
+        );
+        return;
+      }
+      setBridgeResult({
+        sourceId: json.sourceId,
+        studioUrl:
+          json.studioUrl ??
+          `${targetBase}/studio?sourceTab=link&url=${encodeURIComponent(rawUrl)}`,
+      });
+    } catch (err) {
+      setBridgeError(
+        err instanceof Error
+          ? `Could not reach Local PC Bridge at ${targetBase}: ${err.message}`
+          : `Could not reach Local PC Bridge at ${targetBase}.`,
+      );
+    } finally {
+      setBridgeSending(false);
+    }
+  }
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const savedBridge = window.localStorage.getItem("alice_local_bridge_url");
+      if (savedBridge) setBridgeUrl(savedBridge);
+    } catch {
+      // ignore
+    }
+    const host = window.location.hostname;
+    const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1";
+    if (!isLocalHost) {
+      setPreferAudio(true);
+      setRenderOverride((prev) => (prev === "auto" ? "webcodecs" : prev));
+    }
+    const params = new URLSearchParams(window.location.search);
+    const qMode = params.get("mode")?.toUpperCase();
+    if (qMode && (MODES as readonly string[]).includes(qMode)) {
+      setMode(qMode as (typeof MODES)[number]);
+    }
+    const qTab = params.get("sourceTab");
+    if (qTab === "link" || qTab === "file") {
+      setSourceTab(qTab);
+    }
+    const qUrl = params.get("url");
+    if (qUrl) {
+      setSourceTab("link");
+      setLinkUrl(qUrl);
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -3990,7 +4077,7 @@ export function StudioWizard({
                     </button>
 
                     <a
-                      href="https://en.savefrom.net/"
+                      href="https://snapwc.com/"
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => void handleQuickLaunchExternalDownloader()}
@@ -3998,10 +4085,10 @@ export function StudioWizard({
                     >
                       <span className="min-w-0">
                         <span className="block truncate font-semibold text-brand-foreground">
-                          Open SaveFrom (YouTube / IG / FB)
+                          Open SnapWC (YouTube / IG / FB)
                         </span>
                         <span className="block truncate text-[11px] text-brand-muted">
-                          YouTube / Instagram / Facebook MP4
+                          Free YouTube / Instagram / Facebook MP4
                         </span>
                       </span>
                       <IconExternalLink className="h-4 w-4 shrink-0 text-[var(--alice-link)]" />
@@ -4046,6 +4133,53 @@ export function StudioWizard({
 
                   <div className="rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 font-mono text-[11px] text-[var(--alice-link)] break-all">
                     {buildLocalYtDlpCommand(linkUrl)}
+                  </div>
+
+                  {/* Local PC Bridge handoff */}
+                  <div className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-brand-foreground">
+                        Local PC Bridge Handoff
+                      </span>
+                      <span className="text-[10px] text-brand-muted">
+                        Send this link to your local PC&apos;s Alice server
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="url"
+                        value={bridgeUrl}
+                        onChange={(e) => setBridgeUrl(e.target.value)}
+                        placeholder="http://localhost:3000"
+                        aria-label="Local PC Bridge URL"
+                        className="studio-input flex-1 !py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        data-testid="send-to-local-bridge-btn"
+                        disabled={bridgeSending || !linkUrl.trim()}
+                        onClick={() => void handleSendToLocalBridge()}
+                        className="studio-btn-secondary shrink-0 !border-[var(--alice-primary)]/40 !px-3 !py-1.5 !text-xs !text-[var(--alice-link)] disabled:opacity-50"
+                      >
+                        {bridgeSending ? "Sending…" : "Send to Local PC Bridge"}
+                      </button>
+                    </div>
+                    {bridgeError ? (
+                      <p className="text-[11px] text-rose-400">{bridgeError}</p>
+                    ) : null}
+                    {bridgeResult ? (
+                      <p className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-400">
+                        <span>✓ Sent to Local PC Bridge ({bridgeResult.sourceId}).</span>
+                        <a
+                          href={bridgeResult.studioUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline"
+                        >
+                          Open Local Studio →
+                        </a>
+                      </p>
+                    ) : null}
                   </div>
 
                   <p className="text-[11px] text-[var(--alice-link)]">
