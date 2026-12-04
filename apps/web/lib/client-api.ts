@@ -33,7 +33,7 @@ export async function ensureCsrfToken(): Promise<string> {
 export async function apiFetch<T>(
   path: string,
   init: RequestInit = {},
-): Promise<{ ok: true; data: T } | { ok: false; status: number; error: ApiErrorPayload }> {
+ ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; error: ApiErrorPayload }> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
 
@@ -61,7 +61,7 @@ export async function apiFetch<T>(
         },
       };
     }
-    return { ok: true, data: json as T };
+    return { ok: true, status: res.status, data: json as T };
   } catch (err) {
     if (
       (err instanceof DOMException && err.name === "AbortError") ||

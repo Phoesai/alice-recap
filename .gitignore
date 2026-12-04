@@ -15,4 +15,3 @@ next-env.d.ts
 *.tsbuildinfo
 bin/
 apps/web/public/vendor/ffmpeg/
-.agents/

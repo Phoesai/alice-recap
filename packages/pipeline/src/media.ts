@@ -280,7 +280,7 @@ async function probeMediaDurationSeconds(
   try {
     const { stdout } = await execFileAsync(
       "ffprobe",
-      ["-v", "quiet", "-print_format", "json", "-show_format", absPath],
+      ["-v", "quiet", "-threads", "1", "-print_format", "json", "-show_format", absPath],
       { timeout: 15_000, signal },
     );
     const parsed = JSON.parse(stdout) as { format?: { duration?: string } };
@@ -2214,7 +2214,7 @@ async function verifyDownloadedStreamWithFfprobe(
   try {
     const { stdout } = await execFileAsync(
       "ffprobe",
-      ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", absPath],
+      ["-v", "error", "-threads", "1", "-print_format", "json", "-show_format", "-show_streams", absPath],
       { timeout: 20_000, signal },
     );
     const parsed = JSON.parse(stdout) as {
@@ -3019,6 +3019,8 @@ export const defaultMediaTools: MediaTools = {
         [
           "-v",
           "quiet",
+          "-threads",
+          "1",
           "-print_format",
           "json",
           "-show_format",
@@ -3442,7 +3444,8 @@ export const defaultMediaTools: MediaTools = {
     }
 
     const frames: ExtractedKeyframe[] = [];
-    const batchSize = 4;
+    // Render runs in 512 MB containers; keep keyframe FFmpeg invocations strictly serial.
+    const batchSize = 1;
 
     for (let i = 0; i < timestamps.length; i += batchSize) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");

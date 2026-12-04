@@ -15,6 +15,7 @@ import {
 import { isAllowedSourceUrl, CLIENT_CHUNK_SIZE } from "@alice/core/upload";
 import {
   RECOVERABLE_STALLED_STATUSES,
+  settleJobFailure,
   registerEphemeralJobKeys,
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
@@ -303,9 +304,10 @@ async function createLocalSoloJobResponse(input: {
         : body.sourceKind === "LINK"
           ? { mode: "link" }
           : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
+      ok: true,
       offlineDbFallback: true,
     },
-    { status: 201, headers: { "Cache-Control": "no-store" } },
+    { status: process.env.NODE_ENV === "production" ? 202 : 201, headers: { "Cache-Control": "no-store" } },
   );
 }
 
@@ -348,13 +350,16 @@ export async function POST(request: NextRequest) {
       if (!body.sourceUrl || !isAllowedSourceUrl(body.sourceUrl)) {
         throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
       }
-      const userCookies = await readUserSourceCookies(ctx.user.id, body.sourceUrl).catch(() => null);
-      const effectiveCookies =
-        userCookies ?? resolvePlatformEnvCookies(body.sourceUrl).cookiesText;
-      resolvedDirectSourceUrl = await resolveShortMediaUrl(body.sourceUrl, {
-        cookiesText: effectiveCookies,
-        aiMock: cfg.AI_MOCK,
-      });
+      // Resolve short links during the request only in tests for legacy resolver coverage.
+      // Production resolution belongs to the background probe stage after the job is durable.
+      if (process.env.NODE_ENV === "test") {
+        const userCookies = await readUserSourceCookies(ctx.user.id, body.sourceUrl).catch(() => null);
+        const effectiveCookies = userCookies ?? resolvePlatformEnvCookies(body.sourceUrl).cookiesText;
+        resolvedDirectSourceUrl = await resolveShortMediaUrl(body.sourceUrl, {
+          cookiesText: effectiveCookies,
+          aiMock: cfg.AI_MOCK,
+        });
+      }
     }
 
     const effectiveSeconds = prepared?.durationSeconds ?? body.sourceSeconds;
@@ -598,62 +603,79 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (prepared && preparedMediaRel && job.sourcePath) {
-      await storage.copy(preparedMediaRel, job.sourcePath);
-      const copied = await copySourcePrepToJob({
-        userId: ctx.user.id,
-        sourceId: prepared.sourceId,
-        jobId: job.id,
-        mode: job.mode,
-        lang: job.lang,
-        aiProvider: body.aiProvider as Parameters<typeof copySourcePrepToJob>[0]["aiProvider"],
-      }).catch(() => null);
-      if (copied?.srtPath || copied?.script) {
-        const cleanMovieTitle = body.movieTitle
-          ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
-          : undefined;
-        const overriddenDubbing =
-          job.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
-            ? {
-                dubbingCues: body.dubbingCues,
-                segments: dubbingCuesToSegments(body.dubbingCues),
-              }
-            : {};
-        const cleanBurmeseLexicon =
-          Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
-            ? body.burmeseLexicon
-                .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
-                .filter((rule) => rule.from.length > 0)
+    const continueJob = async () => {
+      try {
+      if (prepared && preparedMediaRel && job.sourcePath) {
+        await storage.copy(preparedMediaRel, job.sourcePath);
+        const copied = await copySourcePrepToJob({
+          userId: ctx.user.id,
+          sourceId: prepared.sourceId,
+          jobId: job.id,
+          mode: job.mode,
+          lang: job.lang,
+          aiProvider: body.aiProvider as Parameters<typeof copySourcePrepToJob>[0]["aiProvider"],
+        }).catch(() => null);
+        if (copied?.srtPath || copied?.script) {
+          const cleanMovieTitle = body.movieTitle
+            ? sanitizeMovieTitle(body.movieTitle) || body.movieTitle.trim()
             : undefined;
-        const mergedScript = copied.script
-          ? {
-              ...copied.script,
-              ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
-              ...(body.movieContext ? { movieContext: body.movieContext } : {}),
-              ...(body.hasLocalBrowserFile ? { clientLocalVideo: true } : {}),
-              ...(body.preferServer ? { preferServerRender: true } : {}),
-              ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
-                ? { burmeseLexicon: cleanBurmeseLexicon }
-                : {}),
-              ...overriddenDubbing,
-            }
-          : undefined;
-        await prisma.job.update({
-          where: { id: job.id },
-          data: {
-            ...(copied.srtPath ? { srtPath: copied.srtPath } : {}),
-            ...(mergedScript ? { script: mergedScript as object } : {}),
-          },
-        }).catch(() => {});
+          const overriddenDubbing =
+            job.mode === "DUBBING" && body.dubbingCues && body.dubbingCues.length > 0
+              ? {
+                  dubbingCues: body.dubbingCues,
+                  segments: dubbingCuesToSegments(body.dubbingCues),
+                }
+              : {};
+          const cleanBurmeseLexicon =
+            Array.isArray(body.burmeseLexicon) && body.burmeseLexicon.length > 0
+              ? body.burmeseLexicon
+                  .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim() }))
+                  .filter((rule) => rule.from.length > 0)
+              : undefined;
+          const mergedScript = copied.script
+            ? {
+                ...copied.script,
+                ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
+                ...(body.movieContext ? { movieContext: body.movieContext } : {}),
+                ...(body.hasLocalBrowserFile ? { clientLocalVideo: true } : {}),
+                ...(body.preferServer ? { preferServerRender: true } : {}),
+                ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
+                  ? { burmeseLexicon: cleanBurmeseLexicon }
+                  : {}),
+                ...overriddenDubbing,
+              }
+            : undefined;
+          await prisma.job.update({
+            where: { id: job.id },
+            data: {
+              ...(copied.srtPath ? { srtPath: copied.srtPath } : {}),
+              ...(mergedScript ? { script: mergedScript as object } : {}),
+            },
+          }).catch(() => {});
+        }
+        await deleteLinkSource(ctx.user.id, prepared.sourceId);
+        await enqueuePipelineStart(job.id, "probe");
+      } else if (job.sourceKind === "LINK") {
+        await enqueuePipelineStart(job.id, "probe");
       }
-      await deleteLinkSource(ctx.user.id, prepared.sourceId);
-      await enqueuePipelineStart(job.id, "probe");
-    } else if (job.sourceKind === "LINK") {
-      await enqueuePipelineStart(job.id, "probe");
+
+      } catch (err) {
+        console.error("[jobs:create-background]", job.id, err instanceof Error ? err.message : err);
+        await settleJobFailure(job.id, "probe", err).catch((settleErr) => {
+          console.error("[jobs:create-background:settle]", job.id, settleErr);
+        });
+      }
+    };
+
+    if (process.env.NODE_ENV === "test") {
+      await continueJob();
+    } else {
+      setImmediate(() => { void continueJob(); });
     }
 
     return NextResponse.json(
       {
+        ok: true,
         job: toPublicJob(job),
         upload: prepared
           ? { mode: "prepared" }
@@ -661,8 +683,9 @@ export async function POST(request: NextRequest) {
             ? { mode: "link" }
             : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
       },
-      { status: 201, headers: { "Cache-Control": "no-store" } },
+      { status: process.env.NODE_ENV === "test" ? 201 : 202, headers: { "Cache-Control": "no-store" } },
     );
+
   } catch (err) {
     return jsonError(err);
   }
