@@ -3101,11 +3101,7 @@ export async function recoverStalledInlineJob(
         },
         latestEventAt,
       );
-      const queuedUpdatedAt = fresh.status === "QUEUED" ? parseTimestampMs(fresh.updatedAt) : null;
-      const ageMs =
-        queuedUpdatedAt !== null && Number.isFinite(queuedUpdatedAt)
-          ? nowMs - queuedUpdatedAt
-          : nowMs - lastHeartbeatMs;
+      const ageMs = nowMs - lastHeartbeatMs;
 
       if (ageMs < thresholdMs) {
         return { ok: false as const, reason: "not_stalled" as const };
@@ -3124,12 +3120,11 @@ export async function recoverStalledInlineJob(
 
       const claimedStatus = fresh.status === "QUEUED" ? "RUNNING" : fresh.status;
       const claimed = await tx.job.updateMany({
-        where: { id: fresh.id, status: fresh.status, updatedAt: fresh.updatedAt },
+        where: { id: fresh.id, status: fresh.status },
         data: {
           status: claimedStatus,
           stage: resumeStage,
           ...(fresh.startedAt ? {} : { startedAt: new Date(nowMs) }),
-          updatedAt: new Date(nowMs),
           script: nextScript as object,
         },
       });
