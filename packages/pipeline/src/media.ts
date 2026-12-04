@@ -3362,6 +3362,10 @@ export const defaultMediaTools: MediaTools = {
         "ffmpeg",
         [
           "-y",
+          "-threads",
+          "1",
+          "-filter_threads",
+          "1",
           "-i",
           sourceAbsPath,
           "-vn",
@@ -3383,6 +3387,10 @@ export const defaultMediaTools: MediaTools = {
           "ffmpeg",
           [
             "-y",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
             "-i",
             sourceAbsPath,
             "-vn",

@@ -97,6 +97,7 @@ import { LOCAL_SOLO_USER_ID } from "@/lib/auth";
 import {
   resolveTikTokDirectCdnUrl,
   startLinkSourceDownload,
+  readLinkSource,
   toPublicSourceRecord,
   tryFastTikTokDirectDownload,
 } from "@/lib/link-sources";
@@ -157,6 +158,42 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
   });
 
   describe("1. Local Solo Jobs API & Offline DB Fallback (.storage/local-jobs)", () => {
+    it("marks an orphaned stale DOWNLOADING source failed on read and persists it", async () => {
+      const sourceId = "src_staleorphan01";
+      const old = new Date(Date.now() - 120_000).toISOString();
+      await storage.writeFile(
+        `sources/${LOCAL_SOLO_USER_ID}/${sourceId}.json`,
+        JSON.stringify({
+          sourceId,
+          userId: LOCAL_SOLO_USER_ID,
+          kind: "LINK",
+          sourceKind: "VIDEO",
+          url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          platform: "YouTube",
+          title: null,
+          status: "DOWNLOADING",
+          durationSeconds: null,
+          bytes: null,
+          totalBytes: null,
+          receivedBytes: null,
+          uploadedRanges: [],
+          format: null,
+          errorCode: null,
+          errorReason: null,
+          errorMessage: null,
+          logs: [],
+          createdAt: old,
+          updatedAt: old,
+        }),
+        { contentType: "application/json" },
+      );
+
+      const source = await readLinkSource(LOCAL_SOLO_USER_ID, sourceId);
+      expect(source.status).toBe("FAILED");
+      expect(source.errorCode).toBe("WORKER_INTERRUPTED");
+      expect(source.errorMessage).toContain("server restart");
+      expect((await readLinkSource(LOCAL_SOLO_USER_ID, sourceId)).status).toBe("FAILED");
+    });
     it("allows POST /api/jobs (201) -> GET /api/jobs -> GET /api/jobs/[id] -> DONE + SRT download in LOCAL_SOLO_MODE with offline DB", async () => {
       process.env.LOCAL_SOLO_MODE = "true";
       dbMock.throwConnectivityError = true;
@@ -354,7 +391,7 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
         }),
         { params: Promise.resolve({ sourceId }) },
       );
-      expect([200, 202]).toContain(postRes.status);
+      expect(postRes.status).toBe(202);
       const postJson = (await postRes.json()) as {
         prep: { progressPct: number; elapsedSeconds: number; status: string };
       };

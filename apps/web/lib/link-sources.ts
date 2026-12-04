@@ -246,6 +246,34 @@ export async function readLinkSource(userId: string, sourceId: string): Promise<
   if (parsed.userId !== userId || parsed.sourceId !== sourceId) {
     throw new ApiError("NOT_FOUND", "Source not found.");
   }
+  const ageMs = Date.now() - Date.parse(parsed.updatedAt || parsed.createdAt);
+  const staleWorker = Number.isFinite(ageMs) && ageMs > 60_000;
+  const hasActiveLinkWorker = activeLinkControllers.get(sourceId)?.userId === userId;
+  if (
+    staleWorker &&
+    !hasActiveLinkWorker &&
+    ((parsed.kind ?? "LINK") === "LINK" && parsed.status === "DOWNLOADING" ||
+      (parsed.kind === "UPLOAD" && parsed.status === "UPLOADING"))
+  ) {
+    parsed = {
+      ...parsed,
+      status: "FAILED",
+      errorCode: "WORKER_INTERRUPTED",
+      errorReason: "WORKER_INTERRUPTED",
+      errorMessage: "Download interrupted by server restart. Click Retry or use Upload file.",
+      updatedAt: new Date().toISOString(),
+      logs: [
+        ...(parsed.logs ?? []),
+        {
+          ts: new Date().toISOString(),
+          level: "error" as const,
+          step: "error",
+          detail: "Download interrupted by server restart. Click Retry or use Upload file.",
+        },
+      ].slice(-120),
+    };
+    await writeMeta(metaRel, parsed);
+  }
   if (parsed.status === "UPLOADING") {
     if (Array.isArray(parsed.uploadedRanges)) {
       parsed.receivedBytes = rangesTotalBytes(parsed.uploadedRanges);

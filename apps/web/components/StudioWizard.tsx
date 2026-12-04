@@ -959,7 +959,18 @@ export function StudioWizard({
         }
       } else if (!res.ok) {
         lastPrepKeyRef.current = null;
-        if (isMissingSourceNotFound(res)) {
+        if (res.status === 0) {
+          // The POST may have reached Render even when its response socket closed.
+          // Reconcile against the persisted manifest before telling the user to retry.
+          const check = await apiFetch<{ prep: SourcePrepState | null }>(
+            `/api/sources/${encodeURIComponent(srcId)}/prepare`,
+          );
+          if (check.ok && check.data.prep) {
+            setSourcePrep(check.data.prep);
+            return;
+          }
+          setErrorText("Connection to the server was interrupted before preparation started. Please retry preparation; your source file is still available.");
+        } else if (isMissingSourceNotFound(res)) {
           recoverFromStaleDraftSource(srcId);
         }
       }
@@ -2495,6 +2506,27 @@ export function StudioWizard({
     setSubmitting(false);
 
     if (!res.ok) {
+      if (res.status === 0) {
+        const check = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
+        const createdAfter = (activeStartMsRef.current ?? Date.now()) - 30_000;
+        const existing = check.ok
+          ? check.data.items.find((job) =>
+              (job.sourceName === cleanName || job.sourceUrl === src.url) &&
+              Date.parse(job.createdAt) >= createdAfter,
+            )
+          : undefined;
+        if (existing) {
+          setActiveJobId(existing.id);
+          setSelectedJobEventsId(existing.id);
+          appendClientProgressLog("probe", `Job ${existing.id} was created; reconnecting to its progress…`, "ok");
+          await loadJobs();
+          await loadEvents(existing.id);
+          return;
+        }
+        setErrorText("The connection closed before the job could be confirmed. Your prepared source is safe; please retry starting the pipeline.");
+        appendClientProgressLog("error", "Connection lost while starting the job. Retry is safe because no matching job was found.", "error");
+        return;
+      }
       if (isMissingSourceNotFound(res)) {
         recoverFromStaleDraftSource(src.sourceId);
         return;
@@ -2638,6 +2670,27 @@ export function StudioWizard({
     setSubmitting(false);
 
     if (!res.ok) {
+      if (res.status === 0) {
+        const check = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
+        const createdAfter = (activeStartMsRef.current ?? Date.now()) - 30_000;
+        const existing = check.ok
+          ? check.data.items.find((job) =>
+              (job.sourceName === cleanUrl || job.sourceUrl === cleanUrl) &&
+              Date.parse(job.createdAt) >= createdAfter,
+            )
+          : undefined;
+        if (existing) {
+          setActiveJobId(existing.id);
+          setSelectedJobEventsId(existing.id);
+          appendClientProgressLog("probe", `Job ${existing.id} was created; reconnecting to its progress…`, "ok");
+          await loadJobs();
+          await loadEvents(existing.id);
+          return;
+        }
+        setErrorText("The connection closed before the job could be confirmed. Please retry starting the pipeline; no matching job was found.");
+        appendClientProgressLog("error", "Connection lost while starting the job. Retry is safe because no matching job was found.", "error");
+        return;
+      }
       const formatted = formatApiError(res.error.code, res.error.error, res.error.details);
       const diag = `HTTP ${res.status} (${res.error.code}): ${formatted}`;
       setErrorText(diag);
