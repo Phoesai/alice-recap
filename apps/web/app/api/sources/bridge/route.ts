@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
       userId = ctx.user.id;
       maxLenMin = isUnlimitedAdmin(ctx.user)
         ? ADMIN_UNLIMITED_MAX_LEN_MIN
-        : ctx.wallet.plan.maxLenMin;
+        : ctx.wallet.maxLenMin;
     } catch (authErr) {
       // Allow zero-login bridge handoff when this server itself is running locally on loopback.
       const reqHost = request.nextUrl.hostname;

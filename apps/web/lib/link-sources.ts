@@ -27,7 +27,7 @@ import { downloadPureHttpStream, resolvePureHttpStream } from "@/lib/pure-http-r
 import { randomToken } from "@/lib/session";
 import { readUserSourceCookies } from "@/lib/source-cookies";
 import { resolveSafeStoragePath, storage } from "@/lib/storage";
-import { readStreamResolverEffectiveConfig } from "@/lib/stream-resolver-config";
+import { resolveEffectiveStreamResolverConfig } from "@/lib/stream-resolver-config";
 
 export const LINK_SOURCE_ID_RE = /^src_[A-Za-z0-9_-]{8,64}$/;
 const SAFE_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1560,8 +1560,8 @@ export async function startLinkSourceDownload(opts: {
           : opts.dbCookiesText?.trim()
             ? Promise.resolve(opts.dbCookiesText.trim())
             : readUserSourceCookies(opts.userId, canonicalInputUrl).catch(() => null),
-        readStreamResolverEffectiveConfig(opts.userId).catch(() => ({
-          resolverUrl: null,
+        resolveEffectiveStreamResolverConfig(opts.userId).catch(() => ({
+          streamResolverUrl: null,
           relaySecret: null,
           youtubeCookies: null,
           source: { resolverUrl: "none" as const, relaySecret: "none" as const, youtubeCookies: "none" as const },
@@ -1631,10 +1631,11 @@ export async function startLinkSourceDownload(opts: {
       } | null = null;
 
       if (!opts.aiMock) {
-        const pureStream = await resolvePureHttpStream(resolvedUrl, {
-          resolverUrl: streamResolverConfig.resolverUrl,
+        const pureStream = await resolvePureHttpStream({
+          url: resolvedUrl,
+          resolverUrl: streamResolverConfig.streamResolverUrl,
           relaySecret: streamResolverConfig.relaySecret,
-          cookiesText: effectiveProbeCookies,
+          youtubeCookies: effectiveProbeCookies,
           signal: controller.signal,
           onLog: onLiveLog,
         }).catch((err) => {
