@@ -3101,7 +3101,7 @@ export async function recoverStalledInlineJob(
         },
         latestEventAt,
       );
-      const queuedUpdatedAt = fresh.status === "QUEUED" ? new Date(fresh.updatedAt).getTime() : null;
+      const queuedUpdatedAt = fresh.status === "QUEUED" ? parseTimestampMs(fresh.updatedAt) : null;
       const ageMs =
         queuedUpdatedAt !== null && Number.isFinite(queuedUpdatedAt)
           ? nowMs - queuedUpdatedAt
