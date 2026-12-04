@@ -1,4 +1,5 @@
 import path from "node:path";
+import fs from "node:fs/promises";
 import type { AiEnginePreference } from "@alice/core/ai-gateway";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { decryptApiKey, decryptCookieSecret } from "@alice/core/crypto";
@@ -64,14 +65,14 @@ export const PIPELINE_STAGES = [
 export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 
 export const PIPELINE_STAGE_WEIGHT: Record<PipelineStage, number> = {
-  probe: 3,
-  extract: 7,
+  probe: 15,
+  extract: 5,
   transcribe: 25,
   translate: 15,
   "recap-script": 5,
-  tts: 20,
+  tts: 15,
   captions: 2,
-  render: 23,
+  render: 18,
 };
 
 export const PIPELINE_STAGE_ATTEMPTS: Record<PipelineStage, number> = {
@@ -99,6 +100,7 @@ export function cumulativeProgress(stage: PipelineStage, withinStage: number): n
 
 const NON_RETRYABLE_CODES = new Set([
   "SOURCE_UNSUPPORTED",
+  "SOURCE_FILE_MISSING",
   "SOURCE_NO_AUDIO",
   "SOURCE_TOO_LONG",
   "LINK_UNREACHABLE",
@@ -538,6 +540,7 @@ export type JobScriptData = {
   reviewed?: boolean;
   manualAutoRender?: boolean;
   clientLocalVideo?: boolean;
+  preparedSourceId?: string;
   preferServerRender?: boolean;
   burmeseLexicon?: BurmeseLexiconRule[];
   keepNames?: string[];
@@ -621,6 +624,25 @@ async function materializeInputAbs(
     return store.ensureLocalFile(relPath);
   }
   return resolveSafeStoragePath(relPath);
+}
+
+async function withPipelineTimeout<T>(operation: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)} seconds.`);
+          (error as NodeJS.ErrnoException).code = "ETIMEDOUT";
+          reject(error);
+        }, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function resolveOptionalPosterAbs(
@@ -1380,9 +1402,22 @@ async function touchJobHeartbeat(
     ...curScript,
     heartbeatAt: new Date().toISOString(),
   };
+  const heartbeatProgress = Math.min(
+    cumulativeProgress(expectedStage, 0.9),
+    Math.max(cur.progress ?? 0, (cur.progress ?? 0) + 1),
+  );
   await db.job.updateMany({
     where: { id: jobId, status: cur.status },
-    data: { script: nextScript as object },
+    data: { script: nextScript as object, progress: heartbeatProgress },
+  });
+  await db.jobEvent.create({
+    data: {
+      jobId,
+      stage: expectedStage,
+      status: cur.status,
+      level: "info",
+      message: `[${expectedStage}] Still processing — ${heartbeatProgress}% complete.`,
+    },
   });
 }
 
@@ -1414,7 +1449,7 @@ async function executeStageBody(
   opts?: { signal?: AbortSignal; deps?: PipelineDeps },
 ): Promise<{ nextStage: PipelineStage | null; status: JobStatus }> {
   const db = opts?.deps?.db ?? defaultPrisma;
-  const ai =
+  const aiBase =
     opts?.deps?.ai ??
     createAiRegistry({
       aiMock: opts?.deps?.aiMock,
@@ -1439,8 +1474,40 @@ async function executeStageBody(
           .catch(() => {});
       },
     });
-  const media = opts?.deps?.media ?? defaultMediaTools;
-  const store = opts?.deps?.store ?? defaultStorage;
+  const ai = new Proxy(aiBase, {
+    get(target, property, receiver) {
+      const method = Reflect.get(target, property, receiver);
+      if (typeof method !== "function") return method;
+      return (...args: unknown[]) =>
+        withPipelineTimeout(Promise.resolve(method.apply(target, args)), 60_000, `AI ${String(property)} request`);
+    },
+  }) as typeof aiBase;
+  const mediaBase = opts?.deps?.media ?? defaultMediaTools;
+  const media = new Proxy(mediaBase, {
+    get(target, property, receiver) {
+      const method = Reflect.get(target, property, receiver);
+      if (typeof method !== "function") return method;
+      const name = String(property);
+      const timeout =
+        name === "probe"
+          ? 25_000
+          : name === "downloadLink" || name.toLowerCase().includes("render") || name === "extractAudio"
+            ? 120_000
+            : 30_000;
+      return (...args: unknown[]) =>
+        withPipelineTimeout(Promise.resolve(method.apply(target, args)), timeout, `Media ${name}`);
+    },
+  }) as typeof mediaBase;
+  const storeBase = opts?.deps?.store ?? defaultStorage;
+  const store = new Proxy(storeBase, {
+    get(target, property, receiver) {
+      const method = Reflect.get(target, property, receiver);
+      if (typeof method !== "function") return method;
+      const name = String(property);
+      return (...args: unknown[]) =>
+        withPipelineTimeout(Promise.resolve(method.apply(target, args)), 30_000, `Storage ${name}`);
+    },
+  }) as typeof storeBase;
   const aiMock = opts?.deps?.aiMock ?? process.env.AI_MOCK !== "false";
   const signal = opts?.signal;
 
@@ -1475,7 +1542,7 @@ async function executeStageBody(
       data: {
         status: "RUNNING",
         stage,
-        progress: cumulativeProgress(stage, 0.1),
+        progress: stage === "probe" ? 5 : cumulativeProgress(stage, 0.1),
         startedAt: job.startedAt ?? new Date(),
         script: heartbeatScript as object,
       },
@@ -1507,7 +1574,7 @@ async function executeStageBody(
       where: { id: job.id },
       data: {
         stage,
-        progress: cumulativeProgress(stage, 0.1),
+        progress: stage === "probe" ? 5 : cumulativeProgress(stage, 0.1),
         script: heartbeatScript as object,
       },
     });
@@ -1539,23 +1606,53 @@ async function executeStageBody(
 
   switch (stage) {
     case "probe": {
-      const user = await db.user.findUnique({ where: { id: job.userId } });
-      const plan = user ? await db.plan.findUnique({ where: { id: user.planId } }) : null;
+      let probeResult;
+      let resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;
+      const writeProbeCheckpoint = async (progress: number, message: string) => {
+        const script = (job.script as JobScriptData | null) ?? {};
+        const heartbeatScript = { ...script, heartbeatAt: new Date().toISOString() };
+        await withPipelineTimeout(db.job.update({
+          where: { id: job.id },
+          data: { status: "RUNNING", stage: "probe", progress, script: heartbeatScript as object },
+        }), 30_000, "Probe telemetry update");
+        job.script = heartbeatScript as unknown as typeof job.script;
+        await withPipelineTimeout(db.jobEvent.create({
+          data: { jobId: job.id, stage: "probe", status: "RUNNING", level: "info", message },
+        }), 30_000, "Probe activity log write");
+      };
+
+      await writeProbeCheckpoint(5, "[probe] Resolving prepared source and storage path...");
+      const user = await withPipelineTimeout(db.user.findUnique({ where: { id: job.userId } }), 30_000, "User lookup");
+      await writeProbeCheckpoint(6, "[probe] Owner lookup complete; resolving media-length plan...");
+      const plan = user ? await withPipelineTimeout(db.plan.findUnique({ where: { id: user.planId } }), 30_000, "Plan lookup") : null;
       const baseMaxLenMin = plan?.maxLenMin ?? Number(process.env.MAX_VIDEO_MINUTES ?? 15);
       const maxLenMin = isUnlimitedAdmin(user)
         ? Math.max(baseMaxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
         : baseMaxLenMin;
-
-      let probeResult;
-      let resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;
-
-      const prep = await readJobPrepCache(store, job.id);
+      await writeProbeCheckpoint(7, "[probe] Plan resolved; reading preparation metadata...");
+      const prep = await withPipelineTimeout(
+        readJobPrepCache(store, job.id),
+        30_000,
+        "Prepared source metadata read",
+      );
+      await writeProbeCheckpoint(7, "[probe] Prepared source metadata resolved.");
+      let sourceStat: Awaited<ReturnType<typeof store.stat>> = null;
+      try {
+        sourceStat = await withPipelineTimeout(store.stat(resolvedSourcePath), 30_000, "Source storage stat");
+      } catch (err) {
+        await writeProbeCheckpoint(9, `[probe] Source stat failed: ${err instanceof Error ? err.message : String(err)}`);
+        throw err;
+      }
+      await writeProbeCheckpoint(10, sourceStat
+        ? `[probe] Source exists (${sourceStat.size} bytes); checking prepared-source fast path...`
+        : "[probe] Source not on local storage; attempting restore from remote storage...");
       if (
         job.sourceKind !== "LINK" &&
-        prep?.completedStages?.includes("probe") &&
-        (await store.stat(resolvedSourcePath))
+        sourceStat && sourceStat.size > 0 &&
+        typeof job.sourceSeconds === "number" && job.sourceSeconds > 0 &&
+        (job.sourceKind === "AUDIO" || Boolean((job.script as JobScriptData | null)?.preparedSourceId) || prep?.completedStages?.includes("probe"))
       ) {
-        const cachedDur = prep.durationSeconds ?? job.sourceSeconds ?? 60;
+        const cachedDur = prep?.durationSeconds ?? job.sourceSeconds;
         if (cachedDur > maxLenMin * 60) {
           throw new ApiError(
             "PLAN_LIMIT_VIDEO_LENGTH",
@@ -1567,7 +1664,7 @@ async function executeStageBody(
           data: {
             sourcePath: resolvedSourcePath,
             sourceSeconds: cachedDur,
-            progress: cumulativeProgress("probe", 1),
+            progress: 15,
           },
         });
         await db.jobEvent.create({
@@ -1576,18 +1673,20 @@ async function executeStageBody(
             stage: "probe",
             status: "RUNNING",
             level: "info",
-            message: `Media pre-verified in Step 1/2 (${Math.round(cachedDur)}s)`,
+            message: `[probe] Prepared source verified (${sourceStat.size} bytes, ${Math.round(cachedDur)}s) — advancing to STT`,
           },
         });
         return { nextStage: "extract", status: "RUNNING" };
       }
 
       if (job.sourceKind === "LINK") {
+        await writeProbeCheckpoint(8, "[probe] Resolving source URL and saved link media...");
         if (!job.sourceUrl) {
           throw new ApiError("LINK_UNREACHABLE", "Missing video URL.");
         }
         resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;
-        const existingStat = await store.stat(resolvedSourcePath).catch(() => null);
+        const existingStat = await withPipelineTimeout(store.stat(resolvedSourcePath), 30_000, "Downloaded link media stat").catch(() => null);
+        await writeProbeCheckpoint(9, existingStat ? `[probe] Reusing downloaded link media (${existingStat.size} bytes).` : "[probe] Link media not cached; starting source download...");
         if (existingStat && existingStat.size > 0 && (job.sourceSeconds ?? 0) > 0) {
           await db.job.update({
             where: { id: job.id },
@@ -1646,6 +1745,7 @@ async function executeStageBody(
           const absOut = work
             ? path.join(work.dir, "source.bin")
             : resolveSafeStoragePath(resolvedSourcePath);
+          await writeProbeCheckpoint(10, "[probe] Downloading linked source and verifying media streams...");
           probeResult = await media.downloadLink({
             url: job.sourceUrl,
             outAbsPath: absOut,
@@ -1656,6 +1756,7 @@ async function executeStageBody(
             aiMock,
             signal,
           });
+          await writeProbeCheckpoint(14, `[probe] Linked media downloaded (${Math.round(probeResult.durationSeconds)}s); persisting source...`);
           if (work) {
             await store.writeFileFromPath(resolvedSourcePath, absOut, {
               contentType: "video/mp4",
@@ -1667,25 +1768,42 @@ async function executeStageBody(
       } else {
         let absIn: string;
         try {
-          absIn = await materializeInputAbs(store, resolvedSourcePath);
+          await writeProbeCheckpoint(10, `[probe] Resolving source file ${resolvedSourcePath} from local storage/R2...`);
+          absIn = await withPipelineTimeout(
+            materializeInputAbs(store, resolvedSourcePath),
+            30_000,
+            "Source restore from storage",
+          );
+          const localStat = await withPipelineTimeout(fs.stat(absIn), 30_000, "Restored source file stat");
+          if (!localStat.isFile() || localStat.size <= 0) throw Object.assign(new Error("Source file is empty or missing"), { code: "ENOENT" });
+          await writeProbeCheckpoint(12, `[probe] Source ready (${localStat.size} bytes); probing duration and audio/video streams with ffprobe...`);
         } catch (err) {
           const code = (err as { code?: string; statusCode?: number } | null)?.code;
-          if (code === "ENOENT") {
+          if (code === "ENOENT" || !sourceStat) {
             throw new ApiError(
-              "UPLOAD_INCOMPLETE",
-              "Uploaded media file was not found on server — please re-upload.",
+              "SOURCE_FILE_MISSING",
+              "Uploaded source file expired after server restart — please re-upload the file in Step 1.",
             );
           }
           throw err;
         }
-        probeResult = await media.probe({
-          absPath: absIn,
-          sourceKind: job.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
-          durationHintSec: job.sourceSeconds,
-          maxLenMin,
-          aiMock,
-          signal,
-        });
+        try {
+          probeResult = await withPipelineTimeout(media.probe({
+            absPath: absIn,
+            sourceKind: job.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
+            durationHintSec: job.sourceSeconds,
+            maxLenMin,
+            aiMock,
+            signal,
+          }), 25_000, "ffprobe media inspection");
+        } catch (err) {
+          const code = (err as { code?: string } | null)?.code;
+          if (code === "ETIMEDOUT") {
+            throw new ApiError("INTERNAL", "ffprobe timed out after 20 seconds while inspecting the source.");
+          }
+          throw err;
+        }
+        await writeProbeCheckpoint(15, `[probe] ffprobe complete (${Math.round(probeResult.durationSeconds)}s, ${probeResult.format}) — advancing to STT.`);
       }
 
       await db.job.update({

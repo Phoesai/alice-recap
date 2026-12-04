@@ -494,6 +494,7 @@ export async function POST(request: NextRequest) {
           body.movieContext ||
           initialDubbingCues ||
           clientLocalVideo ||
+          prepared?.sourceId ||
           preferServerRender ||
           cleanKeepNames.length > 0 ||
           (cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0)
@@ -501,6 +502,7 @@ export async function POST(request: NextRequest) {
                 ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
                 ...(body.movieContext ? { movieContext: body.movieContext } : {}),
                 ...(clientLocalVideo ? { clientLocalVideo: true } : {}),
+                ...(prepared?.sourceId ? { preparedSourceId: prepared.sourceId } : {}),
                 ...(preferServerRender ? { preferServerRender: true } : {}),
                 ...(cleanKeepNames.length > 0 ? { keepNames: cleanKeepNames } : {}),
                 ...(cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0
