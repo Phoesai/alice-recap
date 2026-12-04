@@ -1731,6 +1731,16 @@ export async function spawnYtDlpStreaming(
       } catch {
         // ignore
       }
+      // Do not leave a child running if it ignores SIGTERM (common with stuck
+      // network reads in yt-dlp). Escalate promptly and make the parent settle.
+      killEscalationTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      }, 400);
+      killEscalationTimer.unref?.();
       fail(new DOMException("Aborted", "AbortError"));
     };
 
@@ -1921,7 +1931,7 @@ export async function executeYtDlpWithCookieFallback(opts: {
     while (true) {
       try {
         await execFn(ytDlpBin, currentArgs, {
-          timeout: 600_000,
+          timeout: 40_000,
           signal: opts.signal,
           throttleGuard,
         });
@@ -2054,7 +2064,7 @@ export async function executeYtDlpWithCookieFallback(opts: {
       );
       try {
         await execFn(ytDlpBin, args, {
-          timeout: 600_000,
+          timeout: 40_000,
           signal: opts.signal,
           throttleGuard,
         });
