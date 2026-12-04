@@ -227,10 +227,10 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(
         buildLocalYtDlpCommand("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
       ).toBe(
-        'yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" "https://www.youtube.com/watch?v=dQw4w9WgXcQ"',
+        'yt-dlp -P "$HOME\\Downloads" -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" "https://www.youtube.com/watch?v=dQw4w9WgXcQ"',
       );
       expect(buildLocalYtDlpCommand("")).toBe(
-        'yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" "<VIDEO_URL>"',
+        'yt-dlp -P "$HOME\\Downloads" -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" "<VIDEO_URL>"',
       );
     });
   });

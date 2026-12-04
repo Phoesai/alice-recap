@@ -105,6 +105,7 @@ const NON_RETRYABLE_CODES = new Set([
   "SOURCE_TOO_LONG",
   "LINK_UNREACHABLE",
   "LINK_IP_BLOCKED",
+  "CLOUD_IP_BLOCKED",
   "KEY_INVALID_GROQ",
   "KEY_INVALID_ASSEMBLYAI",
   "GEMINI_KEY_NEEDED",
@@ -112,6 +113,35 @@ const NON_RETRYABLE_CODES = new Set([
   "JOB_CANCELLED",
   "JOB_NOT_READY",
 ]);
+
+export const STAGE_TIMEOUT_MS = {
+  probe: 20_000,
+  storage: 30_000,
+  stt: 60_000,
+  translate: 60_000,
+  tts: 60_000,
+  render: 120_000,
+} as const;
+
+export async function withStageTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new ApiError("INTERNAL", `${label} timed out after ${Math.round(ms / 1000)}s.`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export function isNonRetryableError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;

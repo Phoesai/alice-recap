@@ -238,7 +238,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlLinkEn).toContain("Local / External Download Options");
     expect(htmlLinkEn).toContain('data-testid="copy-ytdlp-cmd-btn"');
     expect(htmlLinkEn).toContain("Copy yt-dlp Command");
-    expect(htmlLinkEn).toContain("yt-dlp -f");
+    expect(htmlLinkEn).toContain('yt-dlp -P "$HOME\\Downloads" -f');
     expect(htmlLinkEn).toContain('href="https://snaptik.app/"');
     expect(htmlLinkEn).toContain('target="_blank"');
     expect(htmlLinkEn).toContain('rel="noopener noreferrer"');
