@@ -234,7 +234,23 @@ export async function readSourcePrep(
 ): Promise<SourcePrepManifest | null> {
   await readLinkSource(userId, sourceId);
   const { manifestRel } = prepPaths(userId, sourceId);
-  return readJsonSafe<SourcePrepManifest>(manifestRel);
+  const manifest = await readJsonSafe<SourcePrepManifest>(manifestRel);
+  if (
+    manifest?.status === "RUNNING" &&
+    !activePrepControllers.has(sourceId) &&
+    Date.now() - Date.parse(manifest.updatedAt) > 90_000
+  ) {
+    const failed: SourcePrepManifest = {
+      ...manifest,
+      status: "FAILED",
+      errorCode: "WORKER_INTERRUPTED",
+      errorMessage: "Preparation interrupted by server restart. Retry preparation.",
+      updatedAt: new Date().toISOString(),
+    };
+    await writeJsonAtomic(manifestRel, failed);
+    return failed;
+  }
+  return manifest;
 }
 
 export async function readSourcePrepSrt(

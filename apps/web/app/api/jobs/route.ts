@@ -122,7 +122,7 @@ export async function GET(request: NextRequest) {
     if (recoverableIds.length > 0) {
       const results = await Promise.all(
         recoverableIds.map((jobId) =>
-          recoverStalledJobIfInline(jobId).catch(() => ({ recovered: false })),
+          recoverStalledJobIfInline(jobId, { thresholdMs: 90_000 }).catch(() => ({ recovered: false })),
         ),
       );
       if (results.some((r) => r.recovered)) {
