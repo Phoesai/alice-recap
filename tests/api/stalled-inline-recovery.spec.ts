@@ -81,6 +81,7 @@ async function mkSession(email: string, credits = 30) {
 describe("Self-healing inline queue, stalled-job recovery & Cloud-First job options", () => {
   const prevRedisUrl = process.env.REDIS_URL;
   const prevInlineQueue = process.env.INLINE_QUEUE;
+  const prevRender = process.env.RENDER;
 
   beforeEach(() => {
     mockPrisma.__reset();
@@ -88,6 +89,7 @@ describe("Self-healing inline queue, stalled-job recovery & Cloud-First job opti
     clearRecoveryLocksForTests();
     delete process.env.REDIS_URL;
     delete process.env.INLINE_QUEUE;
+    delete process.env.RENDER;
   });
 
   afterEach(() => {
@@ -96,6 +98,8 @@ describe("Self-healing inline queue, stalled-job recovery & Cloud-First job opti
     else process.env.REDIS_URL = prevRedisUrl;
     if (prevInlineQueue === undefined) delete process.env.INLINE_QUEUE;
     else process.env.INLINE_QUEUE = prevInlineQueue;
+    if (prevRender === undefined) delete process.env.RENDER;
+    else process.env.RENDER = prevRender;
   });
 
   it("evaluates inline queue mode, heartbeat fallback precedence, and stage resolution", () => {
@@ -237,6 +241,7 @@ describe("Self-healing inline queue, stalled-job recovery & Cloud-First job opti
         sourceSeconds: 60,
         lang: "my",
         createdAt: staleDate,
+        updatedAt: staleDate,
         script: { heartbeatAt: staleDate.toISOString() },
       },
     });
@@ -259,8 +264,8 @@ describe("Self-healing inline queue, stalled-job recovery & Cloud-First job opti
     expect(redisRes.status).toBe(200);
     expect(spyRunJobPipeline).not.toHaveBeenCalled();
 
-    // With INLINE_QUEUE=true overriding REDIS_URL, GET /api/jobs recovers the stalled job once
-    process.env.INLINE_QUEUE = "true";
+    // Render's single-web-service config forces inline pickup even when REDIS_URL exists.
+    process.env.RENDER = "true";
     const inlineRes = await jobsGET(new NextRequest("http://localhost:3000/api/jobs", { headers }));
     expect(inlineRes.status).toBe(200);
     expect(spyRunJobPipeline).toHaveBeenCalledTimes(1);
@@ -334,6 +339,74 @@ describe("Self-healing inline queue, stalled-job recovery & Cloud-First job opti
     });
     expect(freshOutcome).toEqual({ recovered: false, reason: "not_stalled" });
     expect(spyRunJobPipeline).not.toHaveBeenCalled();
+  });
+
+  it("Render web polling reclaims an orphaned QUEUED job even when Redis is configured", async () => {
+    const a = await mkSession("render-orphan@example.com");
+    const staleDate = new Date(Date.now() - 20_000);
+    const job = await mockPrisma.job.create({
+      data: {
+        id: "job_render_orphan",
+        userId: a.user.id,
+        mode: "SUBTITLE",
+        status: "QUEUED",
+        stage: "probe",
+        progress: 0,
+        sourceKind: "VIDEO",
+        sourceName: "orphan.mp4",
+        sourceSeconds: 30,
+        lang: "my",
+        createdAt: staleDate,
+        updatedAt: staleDate,
+        script: { heartbeatAt: staleDate.toISOString() },
+      },
+    });
+    await mockPrisma.jobEvent.create({
+      data: {
+        jobId: job.id,
+        stage: "probe",
+        status: "QUEUED",
+        level: "info",
+        message: "Worker QUEUED: Job created",
+        at: staleDate,
+      },
+    });
+
+    process.env.RENDER = "true";
+    process.env.REDIS_URL = "redis://127.0.0.1:6379";
+    spyRunJobPipeline.mockImplementationOnce((async (jobId: string) => {
+      await mockPrisma.job.update({
+        where: { id: jobId },
+        data: { status: "RUNNING", stage: "probe", progress: 1, startedAt: new Date() },
+      });
+      await mockPrisma.jobEvent.create({
+        data: {
+          jobId,
+          stage: "probe",
+          status: "RUNNING",
+          level: "info",
+          message: "[probe] Claimed job & inspecting prepared source...",
+        },
+      });
+      return { status: "RUNNING" as const };
+    }) as never);
+
+    const response = await jobGET(
+      new NextRequest(`http://localhost:3000/api/jobs/${job.id}`, {
+        headers: { Cookie: `${SESSION_COOKIE}=${a.sid}` },
+      }),
+      { params: Promise.resolve({ id: job.id }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(spyRunJobPipeline).toHaveBeenCalledWith(job.id, {
+      startStage: "probe",
+      deps: undefined,
+    });
+    const reclaimed = await mockPrisma.job.findUnique({ where: { id: job.id } });
+    expect(reclaimed?.status).toBe("RUNNING");
+    const events = await mockPrisma.jobEvent.findMany({ where: { jobId: job.id } });
+    expect(events.some((event) => event.message.includes("[probe] Claimed job"))).toBe(true);
   });
 
   it("persists preferServer & burmeseLexicon via POST /api/jobs and honors them in pipeline execution", async () => {

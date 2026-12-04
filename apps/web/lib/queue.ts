@@ -36,11 +36,11 @@ const runtimeImport = new Function("spec", "return import(spec)") as (spec: stri
 export async function enqueuePipelineStart(
   jobId: string,
   stage: PipelineStage = "probe",
-  opts?: { syncInTest?: boolean; forceNewJobId?: boolean },
+  opts?: { syncInTest?: boolean; forceNewJobId?: boolean; forceInline?: boolean },
 ): Promise<{ driver: "bullmq" | "inline" }> {
   const redisUrl = env().REDIS_URL;
 
-  if (redisUrl && !isInlineQueueMode(process.env)) {
+  if (redisUrl && !opts?.forceInline && !isInlineQueueMode(process.env)) {
     try {
       const bullmqEsm = pathToFileURL(
         path.resolve(findRepoRoot(), "apps/worker/node_modules/bullmq/dist/esm/index.js"),
@@ -96,7 +96,7 @@ export async function recoverStalledJobIfInline(
     ...opts,
     rawEnv: {
       REDIS_URL: currentEnv.REDIS_URL,
-      INLINE_QUEUE: currentEnv.INLINE_QUEUE,
+      INLINE_QUEUE: process.env.RENDER === "true" ? "1" : currentEnv.INLINE_QUEUE,
       ...opts?.rawEnv,
     },
     triggerPipeline:
