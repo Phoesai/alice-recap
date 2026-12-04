@@ -2538,7 +2538,9 @@ export function StudioWizard({
     });
     appendClientProgressLog(
       res.ok ? "submit" : "submit-error",
-      `POST /api/jobs response: HTTP ${res.status}; ${res.ok ? JSON.stringify(res.data) : JSON.stringify(res.error)}`,
+      res.ok
+        ? `HTTP ${res.status} · jobId=${res.data.job.id} · mode=${res.data.job.mode} · stage=${res.data.job.stage ?? "queued"}`
+        : `HTTP ${res.status} · error=${res.error.code}: ${res.error.error}`,
       res.ok ? "ok" : "error",
     );
     setSubmitting(false);
@@ -2709,7 +2711,9 @@ export function StudioWizard({
     });
     appendClientProgressLog(
       res.ok ? "submit" : "submit-error",
-      `POST /api/jobs response: HTTP ${res.status}; ${res.ok ? JSON.stringify(res.data) : JSON.stringify(res.error)}`,
+      res.ok
+        ? `HTTP ${res.status} · jobId=${res.data.job.id} · mode=${res.data.job.mode} · stage=${res.data.job.stage ?? "queued"}`
+        : `HTTP ${res.status} · error=${res.error.code}: ${res.error.error}`,
       res.ok ? "ok" : "error",
     );
     setSubmitting(false);
@@ -5195,6 +5199,7 @@ export function StudioWizard({
               serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
               logs={mergedPanelLogs}
               errorDiagnostic={pipelinePanelError?.message ?? errorText}
+              onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
             />
             {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
               <div className="studio-subcard space-y-2.5 border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 p-4 text-xs">
@@ -6052,6 +6057,7 @@ export function StudioWizard({
             setPipelinePanelError(null);
             setClientProgressLogs([]);
           }}
+          onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
         />
       ) : null}
 

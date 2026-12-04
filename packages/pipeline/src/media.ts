@@ -3027,7 +3027,7 @@ export const defaultMediaTools: MediaTools = {
           "-show_streams",
           absPath,
         ],
-        { timeout: 30_000, signal },
+        { timeout: 20_000, killSignal: "SIGKILL", signal },
       );
 
       const parsed = JSON.parse(stdout) as {
@@ -3058,6 +3058,9 @@ export const defaultMediaTools: MediaTools = {
     } catch (err) {
       if (err instanceof ApiError) throw err;
       if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if ((err as NodeJS.ErrnoException | null)?.code === "ETIMEDOUT") {
+        throw new ApiError("INTERNAL", "ffprobe timed out after 20 seconds.");
+      }
 
       if (aiMock || isEnoent(err)) {
         if (!aiMock && isEnoent(err)) {

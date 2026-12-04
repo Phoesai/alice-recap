@@ -32,6 +32,7 @@ export type PipelineProgressPanelProps = {
   logs?: PipelineLogLine[];
   errorDiagnostic?: string | null;
   onDismiss?: () => void;
+  onResume?: () => void;
 };
 
 export function PipelineProgressPanel({
@@ -53,6 +54,7 @@ export function PipelineProgressPanel({
   logs = [],
   errorDiagnostic,
   onDismiss,
+  onResume,
 }: PipelineProgressPanelProps) {
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
@@ -383,6 +385,15 @@ export function PipelineProgressPanel({
               {errorDiagnostic ||
                 "Pipeline job appears stalled. Check logs below or resume from the last completed stage."}
             </p>
+            {isStalled && onResume ? (
+              <button
+                type="button"
+                onClick={onResume}
+                className="mt-2 rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/20 px-3 py-1.5 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/30"
+              >
+                {t["studio.progressResumeStage"]}
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

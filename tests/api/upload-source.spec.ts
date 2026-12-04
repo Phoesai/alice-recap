@@ -463,7 +463,7 @@ describe("Step 1 Fast Prepared File Upload, Reload Persistence, IDOR & Missing-D
 
     const events = await mockPrisma.jobEvent.findMany({ where: { jobId: created.job.id } });
     const messages = events.map((e) => e.message ?? "");
-    expect(messages.some((m) => m.includes("Media pre-verified in Step 1/2"))).toBe(true);
+    expect(messages.some((m) => m.includes("Prepared source verified") && m.includes("advancing to STT"))).toBe(true);
     expect(messages.some((m) => m.includes("reused from Step 2 preparation"))).toBe(true);
     expect(messages.some((m) => m.includes("Reused Step 2 transcript"))).toBe(true);
     expect(messages.some((m) => m.includes("Reused Step 2/3 translation"))).toBe(true);

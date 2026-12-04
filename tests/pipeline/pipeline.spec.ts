@@ -11,6 +11,7 @@ import { CircuitBreaker, createAiRegistry, type SttAdapter } from "@alice/ai";
 import {
   renderServerVideo,
   runJobPipeline,
+  defaultMediaTools,
   splitVideoIntoParts,
   storage,
   type MediaTools,
@@ -102,6 +103,110 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     for (const id of jobIds.splice(0)) {
       await storage.removeJobDir(id);
     }
+  });
+
+  it("fast-paths a prepared source through probe to 15% STT and fails missing sources explicitly", async () => {
+    const { user } = await seedUserWithCredits({
+      email: "probe-fastpath@example.com",
+      planId: "starter",
+      credits: 5,
+    });
+    const audioJobId = "job_prepared_audio_probe";
+    jobIds.push(audioJobId);
+    const audioPath = `jobs/${audioJobId}/source.bin`;
+    await mockPrisma.job.create({
+      data: {
+        id: audioJobId,
+        userId: user.id,
+        mode: "SUBTITLE",
+        status: "QUEUED",
+        stage: "probe",
+        progress: 0,
+        sourceKind: "VIDEO",
+        sourceName: "prepared.mp4",
+        sourceSeconds: 42,
+        sourcePath: audioPath,
+        script: { preparedSourceId: "source_ready_probe_test" },
+        lang: "my",
+      },
+    });
+    await storage.writeFile(audioPath, Buffer.alloc(256));
+    const media = {
+      ...defaultMediaTools,
+      async extractAudio() {
+        throw new ApiError("INTERNAL", "Stop after verifying probe-to-STT handoff.");
+      },
+    };
+    await runJobPipeline(audioJobId, {
+      retryDelayMs: 0,
+      deps: { db: mockPrisma as never, media: media as never, aiMock: true },
+    });
+    const audioJob = await mockPrisma.job.findUnique({ where: { id: audioJobId } });
+    expect(audioJob?.status).toBe("FAILED");
+    expect(audioJob?.progress).toBeGreaterThanOrEqual(15);
+    const audioEvents = await mockPrisma.jobEvent.findMany({ where: { jobId: audioJobId } });
+    expect(audioEvents.some((event) => event.message.includes("Prepared source verified (256 bytes, 42s) — advancing to STT"))).toBe(true);
+
+    const missingJobId = "job_missing_source_probe";
+    jobIds.push(missingJobId);
+    await mockPrisma.job.create({
+      data: {
+        id: missingJobId,
+        userId: user.id,
+        mode: "SUBTITLE",
+        status: "QUEUED",
+        stage: "probe",
+        progress: 0,
+        sourceKind: "VIDEO",
+        sourceName: "expired.mp4",
+        sourceSeconds: 42,
+        sourcePath: `jobs/${missingJobId}/source.bin`,
+        lang: "my",
+      },
+    });
+    await runJobPipeline(missingJobId, {
+      retryDelayMs: 0,
+      deps: { db: mockPrisma as never, aiMock: true },
+    });
+    const missingJob = await mockPrisma.job.findUnique({ where: { id: missingJobId } });
+    expect(missingJob?.status).toBe("FAILED");
+    expect(missingJob?.errorCode).toBe("SOURCE_FILE_MISSING");
+    expect(missingJob?.errorMessage).toBe("Uploaded source file expired after server restart — please re-upload the file in Step 1.");
+    const missingEvents = await mockPrisma.jobEvent.findMany({ where: { jobId: missingJobId } });
+    expect(missingEvents.some((event) => event.level === "error" && event.message.startsWith("[error]"))).toBe(true);
+
+    const timeoutJobId = "job_ffprobe_timeout";
+    jobIds.push(timeoutJobId);
+    const timeoutPath = `jobs/${timeoutJobId}/source.bin`;
+    await mockPrisma.job.create({
+      data: {
+        id: timeoutJobId,
+        userId: user.id,
+        mode: "SUBTITLE",
+        status: "QUEUED",
+        stage: "probe",
+        progress: 0,
+        sourceKind: "VIDEO",
+        sourceName: "slow-probe.mp4",
+        sourceSeconds: 42,
+        sourcePath: timeoutPath,
+        lang: "my",
+      },
+    });
+    await storage.writeFile(timeoutPath, Buffer.from("not-a-valid-media-header"));
+    const timeoutMedia = {
+      ...defaultMediaTools,
+      async probe() {
+        throw Object.assign(new Error("operation timed out"), { code: "ETIMEDOUT" });
+      },
+    };
+    await runJobPipeline(timeoutJobId, {
+      retryDelayMs: 0,
+      deps: { db: mockPrisma as never, media: timeoutMedia as never, aiMock: true },
+    });
+    const timeoutJob = await mockPrisma.job.findUnique({ where: { id: timeoutJobId } });
+    expect(timeoutJob?.status).toBe("FAILED");
+    expect(timeoutJob?.errorMessage).toContain("ffprobe timed out after 20 seconds");
   });
 
   it("processes a 10-min SUBTITLE video to DONE with downloadable Burmese SRT and COMMIT ledger (I1/I3)", async () => {
