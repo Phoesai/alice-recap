@@ -1918,6 +1918,9 @@ export function StudioWizard({
     if (!id || cancellingLink) return;
     setCancellingLink(true);
     setErrorText(null);
+    // Optimistically release the URL field immediately; the cancellation API may
+    // itself be delayed by storage/network activity on the server.
+    setPreparedSource((prev) => (prev?.sourceId === id ? { ...prev, status: "CANCELLED" } : prev));
     const res = await apiFetch<{
       cancelled?: boolean;
       logs?: LinkDownloadLogEntry[];

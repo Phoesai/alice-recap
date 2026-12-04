@@ -1558,6 +1558,18 @@ export async function startLinkSourceDownload(opts: {
         });
       }
 
+      // Persist an explicit step before starting either network metadata probing
+      // or yt-dlp. The polling endpoint reads this JSON snapshot, not live memory.
+      if (!fastDirectResult?.ok) {
+        onLiveLog({
+          ts: new Date().toISOString(),
+          level: "info",
+          step: "yt-dlp",
+          detail: "Starting yt-dlp extraction and metadata probe (45s server limit)...",
+        });
+        await flushLogsSnapshot();
+      }
+
       const [metaInfo, probeResult] = fastDirectResult?.ok
         ? await (async () => {
             const probed = await defaultMediaTools.probe({
@@ -1665,7 +1677,7 @@ export async function startLinkSourceDownload(opts: {
         pushLogEntry({
           ts: new Date().toISOString(),
           level: "error",
-          step: "timeout",
+          step: "error",
           detail: timeoutMsg,
         });
         await withSourceWriteLock(sourceId, async () => {
