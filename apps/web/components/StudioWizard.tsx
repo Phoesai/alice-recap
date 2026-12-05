@@ -101,6 +101,7 @@ import {
 import { LookEditor } from "./LookEditor";
 import { PipelineProgressPanel } from "./PipelineProgressPanel";
 import { RenderEnginePicker } from "./RenderEnginePicker";
+import { StudioPreviewStage } from "./StudioPreviewStage";
 
 type FontOption = { id: string; label: string; family: string };
 type VoiceOption = {
@@ -3460,6 +3461,91 @@ export function StudioWizard({
           ) : null}
         </div>
 
+        {/* Sticky Studio Action Header */}
+        <div
+          data-testid="studio-action-header"
+          className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0b0d13]/95 px-3 py-2 backdrop-blur-md"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="max-w-[180px] truncate text-xs font-semibold text-brand-foreground">
+              {file?.name || movieTitle || (sourceTab === "link" && linkUrl ? linkUrl : "No media selected")}
+            </span>
+            <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--alice-link)]">
+              {preferAudio ? "Cloud Audio Fast-Path" : "Local PC"}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "PRO", label: "Recap" },
+                { id: "DUBBING", label: "Dubbing" },
+                { id: "SUBTITLE", label: "Subtitle Only" },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => handleSelectMode(m.id)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                  mode === m.id
+                    ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/20 text-brand-foreground"
+                    : "border-white/10 bg-white/5 text-brand-muted hover:text-brand-foreground"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+
+            {activeJob?.status === "DONE" ? (
+              <a
+                href={`/api/jobs/${encodeURIComponent(activeJob.id)}/download?kind=mp4`}
+                className="studio-btn-primary !px-3 !py-1 !text-xs"
+              >
+                Download Outputs
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled={submitting || (!preparedSource && !linkUrl.trim())}
+                onClick={() => {
+                  if (preparedSource) {
+                    void submitPreparedJob(preparedSource);
+                  } else {
+                    setStep(3);
+                  }
+                }}
+                className="studio-btn-primary !px-3 !py-1 !text-xs disabled:opacity-50"
+              >
+                {submitting ? "Starting…" : "Start Processing"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Split-Pane Studio Workbench: Left Inspector (440px) + Right Sticky Preview */}
+        <div className="grid gap-5 lg:grid-cols-[440px_1fr] lg:items-start">
+          <div className="order-1 lg:order-2 sticky top-12 z-20 lg:top-16">
+            <StudioPreviewStage
+              locale={locale}
+              filePreviewUrl={filePreviewUrl}
+              previewThumbUrl={previewThumbUrl}
+              sourceTab={sourceTab}
+              linkUrl={linkUrl}
+              movieTitle={movieTitle}
+              look={look}
+              onChangeLook={setLook}
+              activeJob={activeJob}
+              progressPercent={progress?.percent ?? null}
+              clientProgressLogs={clientProgressLogs}
+              activeElapsedSec={activeElapsedSec}
+              renderStatus={activeJob ? renderStatusByJob[activeJob.id] ?? null : null}
+              onResumeJob={(jobId) => void handleResumeJob(jobId)}
+              resumingJob={Boolean(activeJob && busyJobIds[activeJob.id])}
+            />
+          </div>
+          <div className="order-2 lg:order-1 min-w-0 space-y-4">
+
         {/* Streamlined 3-step Cloud-First stepper */}
         <div data-testid="studio-wizard-steps" className="grid grid-cols-3 gap-1 border-b border-white/10 pb-3 sm:gap-2 sm:pb-4">
           {stepsMeta.map((s) => {
@@ -5687,6 +5773,8 @@ export function StudioWizard({
           >
             {t["common.next"]} →
           </button>
+        </div>
+          </div>
         </div>
       </section>
 
