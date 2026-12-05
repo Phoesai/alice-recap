@@ -7,11 +7,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import { lookSchema } from "@alice/core/look";
-import { getStorage } from "@alice/pipeline/storage";
 import { requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
-import { findUploadSource } from "@/lib/upload-sources";
+import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
+import { storage } from "@/lib/storage";
 
 const execFileAsync = promisify(execFile);
 
@@ -29,18 +29,18 @@ export async function POST(request: NextRequest) {
     verifyCsrf(request);
     const ctx = await requireLocalSoloOrAuth(request);
     const body = previewRequestSchema.parse(await request.json().catch(() => null));
-    const source = await findUploadSource(body.sourceId, ctx.user.id);
-    if (!source || !source.storageKey) {
+    const record = await readLinkSource(ctx.user.id, body.sourceId);
+    if (record.status !== "READY") {
       throw new ApiError("NOT_FOUND", "Staged source video not found.");
     }
+    const { mediaRel } = getLinkSourceMediaAbsPath(ctx.user.id, body.sourceId);
 
-    const storage = getStorage();
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-preview-8s-"));
     const inputPath = path.join(tmpDir, "input.mp4");
     const outputPath = path.join(tmpDir, "preview-8s.mp4");
 
     try {
-      const data = await storage.getBuffer(source.storageKey);
+      const data = await storage.readFile(mediaRel);
       await fs.writeFile(inputPath, data, { mode: 0o600 });
 
       const maxHeight = process.env.RENDER ? 480 : 720;

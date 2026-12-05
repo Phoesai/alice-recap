@@ -17,7 +17,7 @@ export function revokePreviewClipUrl(url: string | null | undefined): void {
 }
 
 export function resolvePreviewDimensions(
-  aspectRatio: Look["aspectRatio"],
+  ratio: Look["ratio"],
   srcWidth: number,
   srcHeight: number,
   maxHeight = 480,
@@ -28,13 +28,13 @@ export function resolvePreviewDimensions(
   let targetW = safeW;
   let targetH = safeH;
 
-  if (aspectRatio === "9:16") {
+  if (ratio === "9:16") {
     targetH = maxHeight;
     targetW = Math.round((maxHeight * 9) / 16);
-  } else if (aspectRatio === "16:9") {
+  } else if (ratio === "16:9") {
     targetH = maxHeight;
     targetW = Math.round((maxHeight * 16) / 9);
-  } else if (aspectRatio === "1:1") {
+  } else if (ratio === "1:1") {
     targetH = maxHeight;
     targetW = maxHeight;
   } else if (safeH > maxHeight) {
@@ -84,7 +84,7 @@ export async function generateBrowserPreviewClip(opts: {
     const clipDur = Math.min(targetDuration, Math.max(1, totalDur - clampedStart));
 
     const { width, height } = resolvePreviewDimensions(
-      opts.look.aspectRatio,
+      opts.look.ratio,
       video.videoWidth,
       video.videoHeight,
       480,
@@ -138,7 +138,6 @@ export async function generateBrowserPreviewClip(opts: {
       ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, width, height);
 
-      // Draw video frame (cover/contain)
       const vW = video.videoWidth || width;
       const vH = video.videoHeight || height;
       const scale = Math.max(width / vW, height / vH);
@@ -148,7 +147,6 @@ export async function generateBrowserPreviewClip(opts: {
       const drawY = (height - drawH) / 2;
       ctx.drawImage(video, drawX, drawY, drawW, drawH);
 
-      // Source subtitle blur band
       if (opts.look.blurSourceSubs) {
         const blurY = ((opts.look.blurBandY ?? 78) / 100) * height;
         const blurH = ((opts.look.blurBandHeight ?? 18) / 100) * height;
@@ -158,22 +156,24 @@ export async function generateBrowserPreviewClip(opts: {
         ctx.restore();
       }
 
-      // Sample Burmese subtitle
       const subY =
-        typeof opts.look.subtitleYPercent === "number"
-          ? (opts.look.subtitleYPercent / 100) * height
-          : opts.look.position === "top"
+        typeof opts.look.captionStyle?.subtitleYPercent === "number"
+          ? (opts.look.captionStyle.subtitleYPercent / 100) * height
+          : opts.look.captionStyle?.position === "top"
             ? height * 0.14
-            : opts.look.position === "center"
+            : opts.look.captionStyle?.position === "middle"
               ? height * 0.5
               : height * 0.82;
-      const fontSize = Math.max(14, Math.min(26, Math.round((opts.look.fontSize ?? 22) * 0.65)));
+      const fontSize = Math.max(
+        14,
+        Math.min(26, Math.round(18 * ((opts.look.captionStyle?.size ?? 100) / 100))),
+      );
       ctx.save();
       ctx.font = `600 ${fontSize}px "Pyidaungsu", "Noto Sans Myanmar", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const sampleText = "မြန်မာစာတန်း နမူနာ — 8s Look Preview";
-      if (opts.look.captionBox) {
+      if (opts.look.captionStyle?.boxBg) {
         const metrics = ctx.measureText(sampleText);
         ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
         ctx.fillRect(
@@ -184,9 +184,9 @@ export async function generateBrowserPreviewClip(opts: {
         );
       }
       ctx.lineWidth = 3;
-      ctx.strokeStyle = opts.look.outlineColor || "#000000";
+      ctx.strokeStyle = opts.look.captionStyle?.strokeColor || "#000000";
       ctx.strokeText(sampleText, width / 2, subY);
-      ctx.fillStyle = opts.look.fontColor || "#FFFFFF";
+      ctx.fillStyle = opts.look.captionStyle?.color || "#FFFFFF";
       ctx.fillText(sampleText, width / 2, subY);
       ctx.restore();
 
