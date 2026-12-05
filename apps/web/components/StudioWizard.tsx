@@ -105,6 +105,16 @@ import {
   generateBrowserPreviewClip,
   revokePreviewClipUrl,
 } from "@/lib/preview-clip";
+import {
+  batchFileMap,
+  createBatchFileItems,
+  createBatchUrlItems,
+  loadBatchQueue,
+  runBatchQueueSequential,
+  saveBatchQueue,
+  type BatchQueueItem,
+} from "@/lib/batch-queue";
+import { BatchQueuePanel } from "./BatchQueuePanel";
 import { StudioPreviewStage } from "./StudioPreviewStage";
 
 type FontOption = { id: string; label: string; family: string };
@@ -269,6 +279,14 @@ export function StudioWizard({
   const [keepNamesText, setKeepNamesText] = useState("");
   const parsedKeepNames = useMemo(() => parseKeepNamesGlossary(keepNamesText), [keepNamesText]);
   const [sourceTab, setSourceTab] = useState<"file" | "link">(initialSourceTab);
+  const [sourceEntryMode, setSourceEntryMode] = useState<"single" | "batch">("single");
+  const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchPaused, setBatchPaused] = useState(false);
+  const batchPausedRef = useRef(false);
+  const batchCancelledRef = useRef(false);
+  const batchItemsRef = useRef<BatchQueueItem[]>([]);
+  batchItemsRef.current = batchItems;
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [previewClipUrl, setPreviewClipUrl] = useState<string | null>(null);
@@ -2239,6 +2257,7 @@ export function StudioWizard({
     try {
       const savedBridge = window.localStorage.getItem("alice_local_bridge_url");
       if (savedBridge) setBridgeUrl(savedBridge);
+      setBatchItems(loadBatchQueue());
     } catch {
       // ignore
     }
@@ -2271,6 +2290,103 @@ export function StudioWizard({
       }
     };
   }, []);
+
+  function updateBatchItems(updater: (prev: BatchQueueItem[]) => BatchQueueItem[]) {
+    setBatchItems((prev) => {
+      const next = updater(prev);
+      saveBatchQueue(next);
+      return next;
+    });
+  }
+
+  async function handleStartBatchQueue() {
+    if (batchRunning) return;
+    setBatchRunning(true);
+    setBatchPaused(false);
+    batchPausedRef.current = false;
+    batchCancelledRef.current = false;
+    const presetSnapshot = {
+      mode,
+      lang,
+      aiProvider,
+      voiceId,
+      fontId: look.fontId,
+      look,
+    };
+
+    try {
+      await runBatchQueueSequential({
+        getItems: () => batchItemsRef.current,
+        updateItem: (id, patch) => {
+          updateBatchItems((prev) =>
+            prev.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+          );
+        },
+        isPaused: () => batchPausedRef.current,
+        isCancelled: () => batchCancelledRef.current,
+        onLog: (msg, level) => appendClientProgressLog("queue", msg, level ?? "info"),
+        processItem: async (item, _idx, helpers) => {
+          let preparedId: string | undefined;
+          let sourceKind: "LINK" | "AUDIO" | "VIDEO" = "LINK";
+          let sourceName = item.label;
+
+          if (item.kind === "url" && item.url) {
+            const linkRes = await apiFetch<{ source: { sourceId: string } }>(
+              "/api/sources/link",
+              {
+                method: "POST",
+                body: JSON.stringify({ url: item.url }),
+              },
+            );
+            if (!linkRes.ok) {
+              const err = new Error(linkRes.error.error) as Error & { code?: string };
+              err.code = linkRes.error.code;
+              throw err;
+            }
+            preparedId = linkRes.data.source.sourceId;
+            sourceKind = "LINK";
+          } else if (item.kind === "file") {
+            const localFile = batchFileMap.get(item.id);
+            if (!localFile) {
+              const err = new Error(
+                "Local file reference expired after reload — re-select file to retry",
+              ) as Error & { code?: string };
+              err.code = "FILE_EXPIRED";
+              throw err;
+            }
+            const uploaded = await startStep1FileUpload(localFile, 60, preferAudio);
+            if (!uploaded) {
+              throw new Error("File upload failed.");
+            }
+            preparedId = uploaded.sourceId;
+            sourceKind = uploaded.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO";
+          }
+
+          helpers.setStatus("processing", 50);
+          const jobRes = await apiFetch<{ job: JobItem }>("/api/jobs", {
+            method: "POST",
+            body: JSON.stringify({
+              ...presetSnapshot,
+              sourceKind,
+              preparedSourceId: preparedId,
+              sourceUrl: item.url,
+              sourceName,
+            }),
+          });
+          if (!jobRes.ok) {
+            const err = new Error(jobRes.error.error) as Error & { code?: string };
+            err.code = jobRes.error.code;
+            throw err;
+          }
+          return { jobId: jobRes.data.job.id };
+        },
+      });
+    } finally {
+      setBatchRunning(false);
+      setBatchPaused(false);
+      await loadJobs();
+    }
+  }
 
   async function handleClearPreparedSource() {
     abortRef.current?.abort();
@@ -3758,6 +3874,75 @@ export function StudioWizard({
         {/* STEP 1: Upload file | Video link switcher + collapsed Advanced Cookies & Movie Vibe */}
         {step === 1 ? (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-xl border border-white/15 bg-black/45 p-1">
+                <button
+                  type="button"
+                  onClick={() => setSourceEntryMode("single")}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                    sourceEntryMode === "single"
+                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
+                      : "text-brand-muted hover:text-brand-foreground"
+                  }`}
+                >
+                  Single Video
+                </button>
+                <button
+                  type="button"
+                  data-testid="source-mode-batch-btn"
+                  onClick={() => setSourceEntryMode("batch")}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                    sourceEntryMode === "batch"
+                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
+                      : "text-brand-muted hover:text-brand-foreground"
+                  }`}
+                >
+                  Batch Queue (Up to 5)
+                </button>
+              </div>
+            </div>
+
+            {sourceEntryMode === "batch" ? (
+              <BatchQueuePanel
+                items={batchItems}
+                running={batchRunning}
+                paused={batchPaused}
+                onAddUrls={(raw) =>
+                  updateBatchItems((prev) => [...prev, ...createBatchUrlItems(raw, prev)])
+                }
+                onAddFiles={(files) =>
+                  updateBatchItems((prev) => [...prev, ...createBatchFileItems(files, prev)])
+                }
+                onStart={() => void handleStartBatchQueue()}
+                onPause={() => {
+                  batchPausedRef.current = true;
+                  setBatchPaused(true);
+                }}
+                onResume={() => {
+                  batchPausedRef.current = false;
+                  setBatchPaused(false);
+                }}
+                onClearDone={() =>
+                  updateBatchItems((prev) =>
+                    prev.filter((i) => i.status !== "completed" && i.status !== "failed"),
+                  )
+                }
+                onRetryItem={(id) =>
+                  updateBatchItems((prev) =>
+                    prev.map((i) =>
+                      i.id === id
+                        ? { ...i, status: "queued", progressPct: 0, errorCode: undefined, errorMessage: undefined }
+                        : i,
+                    ),
+                  )
+                }
+                onRemoveItem={(id) => {
+                  batchFileMap.delete(id);
+                  updateBatchItems((prev) => prev.filter((i) => i.id !== id));
+                }}
+              />
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div
                 role="tablist"
