@@ -101,6 +101,10 @@ import {
 import { LookEditor } from "./LookEditor";
 import { PipelineProgressPanel } from "./PipelineProgressPanel";
 import { RenderEnginePicker } from "./RenderEnginePicker";
+import {
+  generateBrowserPreviewClip,
+  revokePreviewClipUrl,
+} from "@/lib/preview-clip";
 import { StudioPreviewStage } from "./StudioPreviewStage";
 
 type FontOption = { id: string; label: string; family: string };
@@ -267,6 +271,10 @@ export function StudioWizard({
   const [sourceTab, setSourceTab] = useState<"file" | "link">(initialSourceTab);
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [previewClipUrl, setPreviewClipUrl] = useState<string | null>(null);
+  const [previewClipBusy, setPreviewClipBusy] = useState(false);
+  const [previewClipProgress, setPreviewClipProgress] = useState(0);
+  const [previewStartSec, setPreviewStartSec] = useState(0);
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
   const [probedDuration, setProbedDuration] = useState<number>(60);
   const [cleanupBusy, setCleanupBusy] = useState(false);
@@ -1512,6 +1520,57 @@ export function StudioWizard({
       if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
     };
   }, [filePreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      revokePreviewClipUrl(previewClipUrl);
+    };
+  }, [previewClipUrl]);
+
+  async function handleGeneratePreview8s() {
+    if (!file && !preparedSource?.sourceId) return;
+    setPreviewClipBusy(true);
+    setPreviewClipProgress(0);
+    setErrorText(null);
+    try {
+      if (file) {
+        const res = await generateBrowserPreviewClip({
+          file,
+          look,
+          startSec: previewStartSec,
+          durationSec: 8,
+          onProgress: setPreviewClipProgress,
+        });
+        revokePreviewClipUrl(previewClipUrl);
+        setPreviewClipUrl(res.url);
+      } else if (preparedSource?.sourceId) {
+        const csrf = await ensureCsrfToken();
+        const res = await fetch("/api/studio/preview-clip", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-csrf-token": csrf,
+          },
+          body: JSON.stringify({
+            sourceId: preparedSource.sourceId,
+            startSec: previewStartSec,
+            look,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Preview failed (HTTP ${res.status})`);
+        }
+        const blob = await res.blob();
+        revokePreviewClipUrl(previewClipUrl);
+        setPreviewClipUrl(URL.createObjectURL(blob));
+        setPreviewClipProgress(100);
+      }
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : "Failed to generate 8s preview.");
+    } finally {
+      setPreviewClipBusy(false);
+    }
+  }
 
   function sourceEndpointFor(src: PreparedSource | null | undefined): string {
     return src?.kind === "UPLOAD" ? "/api/sources/upload" : "/api/sources/link";
@@ -3591,6 +3650,17 @@ export function StudioWizard({
               renderStatus={activeJob ? renderStatusByJob[activeJob.id] ?? null : null}
               onResumeJob={(jobId) => void handleResumeJob(jobId)}
               resumingJob={Boolean(activeJob && busyJobIds[activeJob.id])}
+              canPreview8s={Boolean(file || preparedSource?.sourceId)}
+              previewClipUrl={previewClipUrl}
+              previewClipBusy={previewClipBusy}
+              previewClipProgress={previewClipProgress}
+              previewStartSec={previewStartSec}
+              onChangePreviewStartSec={setPreviewStartSec}
+              onGeneratePreview8s={() => void handleGeneratePreview8s()}
+              onClearPreviewClip={() => {
+                revokePreviewClipUrl(previewClipUrl);
+                setPreviewClipUrl(null);
+              }}
             />
           </div>
           <div className="order-2 lg:order-1 min-w-0 space-y-4">
