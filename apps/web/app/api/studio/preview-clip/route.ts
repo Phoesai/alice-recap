@@ -1,0 +1,92 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { ApiError } from "@alice/core/errors";
+import { lookSchema } from "@alice/core/look";
+import { getStorage } from "@alice/pipeline/storage";
+import { requireLocalSoloOrAuth } from "@/lib/auth";
+import { verifyCsrf } from "@/lib/csrf";
+import { jsonError } from "@/lib/http";
+import { findUploadSource } from "@/lib/upload-sources";
+
+const execFileAsync = promisify(execFile);
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+const previewRequestSchema = z.object({
+  sourceId: z.string().min(1).max(128),
+  startSec: z.number().min(0).max(36000).default(0),
+  look: lookSchema.optional(),
+});
+
+export async function POST(request: NextRequest) {
+  try {
+    verifyCsrf(request);
+    const ctx = await requireLocalSoloOrAuth(request);
+    const body = previewRequestSchema.parse(await request.json().catch(() => null));
+    const source = await findUploadSource(body.sourceId, ctx.user.id);
+    if (!source || !source.storageKey) {
+      throw new ApiError("NOT_FOUND", "Staged source video not found.");
+    }
+
+    const storage = getStorage();
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-preview-8s-"));
+    const inputPath = path.join(tmpDir, "input.mp4");
+    const outputPath = path.join(tmpDir, "preview-8s.mp4");
+
+    try {
+      const data = await storage.getBuffer(source.storageKey);
+      await fs.writeFile(inputPath, data, { mode: 0o600 });
+
+      const maxHeight = process.env.RENDER ? 480 : 720;
+      const vf = `scale=-2:'min(${maxHeight},ih)'`;
+
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-ss",
+          String(body.startSec),
+          "-t",
+          "8",
+          "-i",
+          inputPath,
+          "-vf",
+          vf,
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-crf",
+          "28",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "96k",
+          "-movflags",
+          "+faststart",
+          outputPath,
+        ],
+        { timeout: 20_000 },
+      );
+
+      const outBytes = await fs.readFile(outputPath);
+      return new NextResponse(new Uint8Array(outBytes), {
+        status: 200,
+        headers: {
+          "Content-Type": "video/mp4",
+          "Cache-Control": "private, no-store",
+        },
+      });
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  } catch (err) {
+    return jsonError(err);
+  }
+}

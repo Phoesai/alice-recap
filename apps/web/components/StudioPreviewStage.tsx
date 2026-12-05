@@ -49,6 +49,14 @@ export function StudioPreviewStage({
   renderStatus,
   onResumeJob,
   resumingJob,
+  canPreview8s,
+  previewClipUrl,
+  previewClipBusy,
+  previewClipProgress,
+  previewStartSec = 0,
+  onChangePreviewStartSec,
+  onGeneratePreview8s,
+  onClearPreviewClip,
 }: {
   locale: Locale;
   filePreviewUrl: string | null;
@@ -65,6 +73,14 @@ export function StudioPreviewStage({
   renderStatus?: { label: string; pct: number } | null;
   onResumeJob?: (jobId: string) => void;
   resumingJob?: boolean;
+  canPreview8s?: boolean;
+  previewClipUrl?: string | null;
+  previewClipBusy?: boolean;
+  previewClipProgress?: number;
+  previewStartSec?: number;
+  onChangePreviewStartSec?: (sec: number) => void;
+  onGeneratePreview8s?: () => void;
+  onClearPreviewClip?: () => void;
 }) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [dragMode, setDragMode] = useState<DragMode>(null);
@@ -163,17 +179,60 @@ export function StudioPreviewStage({
             {look.aspectRatio}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowSafeZone((v) => !v)}
-          className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
-            showSafeZone
-              ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
-              : "border-white/10 bg-white/5 text-brand-muted hover:text-brand-foreground"
-          }`}
-        >
-          Safe-Zone {showSafeZone ? "On" : "Off"}
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {previewClipUrl ? (
+            <>
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                8s Look Preview
+              </span>
+              {onClearPreviewClip ? (
+                <button
+                  type="button"
+                  onClick={onClearPreviewClip}
+                  className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
+                >
+                  Back to Source
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {onGeneratePreview8s ? (
+            <div className="flex items-center gap-1">
+              {onChangePreviewStartSec ? (
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={previewStartSec}
+                  onChange={(e) => onChangePreviewStartSec(Math.max(0, Number(e.target.value) || 0))}
+                  aria-label="Preview start second"
+                  title="Start second"
+                  className="w-12 rounded border border-white/10 bg-black/50 px-1.5 py-0.5 text-center font-mono text-[11px] text-brand-foreground"
+                />
+              ) : null}
+              <button
+                type="button"
+                data-testid="preview-8s-btn"
+                disabled={!canPreview8s || previewClipBusy}
+                onClick={onGeneratePreview8s}
+                className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] font-medium text-[var(--alice-link)] transition hover:bg-[var(--alice-primary)]/25 disabled:opacity-45"
+              >
+                {previewClipBusy ? `Rendering ${previewClipProgress ?? 0}%` : "Preview 8s"}
+              </button>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setShowSafeZone((v) => !v)}
+            className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
+              showSafeZone
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                : "border-white/10 bg-white/5 text-brand-muted hover:text-brand-foreground"
+            }`}
+          >
+            Safe-Zone {showSafeZone ? "On" : "Off"}
+          </button>
+        </div>
       </div>
 
       {/* Aspect-Ratio Constrained Canvas */}
@@ -185,7 +244,15 @@ export function StudioPreviewStage({
           onPointerCancel={handlePointerUp}
           className={`relative mx-auto overflow-hidden rounded-xl border border-white/15 bg-zinc-950 select-none ${aspectClass}`}
         >
-          {filePreviewUrl ? (
+          {previewClipUrl ? (
+            <video
+              src={previewClipUrl}
+              controls
+              autoPlay
+              playsInline
+              className="h-full w-full object-contain"
+            />
+          ) : filePreviewUrl ? (
             <video
               src={filePreviewUrl}
               poster={previewThumbUrl ?? undefined}
