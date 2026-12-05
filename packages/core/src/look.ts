@@ -62,6 +62,7 @@ export const captionStyleSchema = z.object({
   strokeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#000000"),
   strokeWidth: z.number().min(0).max(10).default(4),
   position: z.enum(CAPTION_POSITIONS).default("bottom"),
+  subtitleYPercent: z.number().min(5).max(95).optional(),
   verticalPct: z.number().min(5).max(94).nullable().default(null),
   maxLines: z.number().int().min(1).max(3).default(2),
   uppercase: z.boolean().default(false),
