@@ -399,11 +399,13 @@ export function PipelineProgressPanel({
       ) : null}
 
       {/* Expandable Timestamped Terminal Log Console */}
-      <div
+      <details
         data-testid="pipeline-log-console"
+        open={isErrorState}
         className="overflow-hidden rounded-xl border border-white/10 bg-black/55"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-[11px]">
+        <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-brand-muted">{t["studio.events"]} ({logs.length}) · Activity log</summary>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-[11px]">
           <div className="inline-flex items-center gap-1.5 font-medium text-brand-muted" aria-live="polite">
             <IconChevronDown className="h-3.5 w-3.5 rotate-180" />
             <span>{t["studio.events"]} ({logs.length})</span>
@@ -453,7 +455,7 @@ export function PipelineProgressPanel({
               })
             )}
           </div>
-      </div>
+        </details>
     </div>
   );
 }

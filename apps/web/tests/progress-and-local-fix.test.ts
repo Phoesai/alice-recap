@@ -266,6 +266,8 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       );
 
       expect(html).toContain('data-testid="pipeline-progress-panel"');
+      expect(html).toContain('<details data-testid="pipeline-log-console"');
+      expect(html).not.toMatch(/<details data-testid="pipeline-log-console"[^>]* open=/);
       expect(html).toContain('data-testid="pipeline-progress-pct"');
       expect(html).toContain("64%");
       expect(html).toContain("Elapsed 00:18");
@@ -304,6 +306,7 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(html).toContain(myDict["studio.p5.stt"]);
       expect(html).toContain(myDict["studio.p5.render"]);
       expect(html).toContain('data-testid="pipeline-error-diagnostic"');
+      expect(html).toMatch(/<details data-testid="pipeline-log-console"[^>]* open=/);
       expect(html).toContain("Speech recognition timed out on segment 4.");
       expect(html).toContain("28%");
     });

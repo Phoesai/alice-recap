@@ -240,6 +240,10 @@ export function StudioWizard({
 }) {
   const t = dictionary(locale);
   const [step, setStep] = useState<StudioStep>(initialStep);
+  const [isLocalHost, setIsLocalHost] = useState(false);
+  useEffect(() => {
+    setIsLocalHost(["localhost", "127.0.0.1"].includes(window.location.hostname));
+  }, []);
   const [advancedSourceOpen, setAdvancedSourceOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
   );
@@ -3316,7 +3320,7 @@ export function StudioWizard({
     ) : null;
 
   return (
-    <div className="space-y-5 pt-4 sm:space-y-8 sm:pt-6">
+    <div className="studio-workbench-root space-y-5 pt-4 sm:space-y-8 sm:pt-6">
       {isInAppBrowser ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-4 py-2.5 text-xs text-[var(--alice-link)]">
           <span className="flex items-center gap-2">
@@ -3333,7 +3337,28 @@ export function StudioWizard({
         </div>
       ) : null}
 
-      <section className="studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
+      <header className="studio-workbench-actionbar">
+        <div className="min-w-0">
+          <h1 className="truncate text-base font-semibold text-brand-foreground">{persistentPreviewTitle || t["studio.title"]}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-brand-muted">
+            <span className="studio-workbench-engine">{isLocalHost ? "Local PC" : "Cloud Audio Fast-Path"}</span>
+            {uploading || extracting ? <span>{extracting ? "Extracting 16 kHz audio…" : `${displayUploadPct}% uploaded`}</span> : null}
+          </div>
+        </div>
+        <div className="studio-workbench-modebar" aria-label="Processing mode">
+          {([{ label: "Recap", value: "AI" }, { label: "Dubbing", value: "DUBBING" }, { label: "Subtitle Only", value: "SUBTITLE" }] as const).map((item) => (
+            <button key={item.value} type="button" aria-pressed={mode === item.value} onClick={() => setMode(item.value)}>{item.label}</button>
+          ))}
+        </div>
+        <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" disabled={submitting || uploading || extracting || (!file && !linkUrl.trim() && preparedSource?.status !== "READY" && activeJob?.status !== "DONE")} onClick={() => {
+          if (activeJob?.status === "DONE") {
+            if (activeJob.hasVideo) void handleDownloadArtifact(activeJob.id, "video");
+            else document.getElementById("studio-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          } else { setStep(2); void handleStart(); }
+        }}>{activeJob?.status === "DONE" ? "Download Outputs" : submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}</button>
+      </header>
+
+      <section className="studio-workbench-inspector studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-brand-foreground">{t["studio.title"]}</h1>
@@ -5186,21 +5211,7 @@ export function StudioWizard({
         {step === 3 ? (
           <div className="space-y-4">
             {prepStatusBanner}
-            <PipelineProgressPanel
-              locale={locale}
-              jobTitle={trackedProgressJob?.sourceName ?? preparedSource?.title ?? file?.name ?? null}
-              status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
-              stage={trackedProgressJob?.stage}
-              progress={trackedProgressJob?.progress}
-              sourceSeconds={trackedProgressJob?.sourceSeconds ?? preparedSource?.durationSeconds ?? probedDuration}
-              submitting={submitting}
-              isStalled={trackedProgressJob?.isStalled}
-              elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
-              serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
-              logs={mergedPanelLogs}
-              errorDiagnostic={pipelinePanelError?.message ?? errorText}
-              onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
-            />
+
             {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
               <div className="studio-subcard space-y-2.5 border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 p-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5556,9 +5567,66 @@ export function StudioWizard({
         </div>
       </section>
 
+      <aside className="studio-workbench-preview" aria-label="Preview and pipeline progress">
+        <div className="studio-workbench-preview-frame" style={{ aspectRatio: look.ratio === "9:16" ? "9 / 16" : look.ratio === "1:1" ? "1 / 1" : look.ratio === "16:9" ? "16 / 9" : "16 / 10" }}>
+          {persistentPreviewUrl && (filePreviewUrl || preparedSource?.sourceKind !== "AUDIO") ? <video src={persistentPreviewUrl} poster={previewThumbUrl ?? undefined} controls playsInline className="absolute inset-0 h-full w-full object-contain" /> : <div className="grid h-full place-items-center px-6 text-center text-sm text-brand-muted">{preparedSource?.sourceKind === "AUDIO" ? "Audio is ready. The original video stays in this browser for final rendering." : linkUrl.trim() || "Choose a video or paste a link to preview your recap."}</div>}
+          {look.blurSourceSubs ? <div aria-hidden="true" className="studio-workbench-blur-band" style={{ top: `${look.blurBandY}%`, height: `${look.blurBandHeight}%`, filter: `blur(${Math.max(2, Math.min(18, Math.round((look.blurStrength ?? 14) / 2)))}px)` }} /> : null}
+          <div aria-hidden="true" className="studio-workbench-subtitle" style={{ bottom: `${100 - (look.captionStyle?.verticalPct ?? 84)}%`, color: look.captionStyle?.color ?? "#ffffff", fontSize: `${Math.max(12, (look.captionStyle?.size ?? 100) / 3)}px`, fontFamily: fonts.find((font) => font.id === look.fontId)?.family ?? "inherit", WebkitTextStroke: `${Math.max(0, (look.captionStyle?.strokeWidth ?? 4) / 3)}px ${look.captionStyle?.strokeColor ?? "#000000"}` }}>မြန်မာ စာတန်းနမူနာ</div>
+        </div>
+      {showPipelineProgressPanel ? (
+        <PipelineProgressPanel
+          locale={locale}
+          jobTitle={
+            trackedProgressJob?.sourceName ??
+            preparedSource?.title ??
+            file?.name ??
+            (linkUrl.trim() || null)
+          }
+          status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
+          stage={trackedProgressJob?.stage}
+          progress={trackedProgressJob?.progress}
+          sourceSeconds={
+            trackedProgressJob?.sourceSeconds ??
+            preparedSource?.durationSeconds ??
+            probedDuration
+          }
+          uploadPercent={progress?.percent}
+          browserRenderLabel={
+            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
+          }
+          browserRenderPct={
+            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
+          }
+          submitting={submitting}
+          uploading={uploading}
+          extracting={extracting}
+          isStalled={trackedProgressJob?.isStalled}
+          elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
+          serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
+          logs={mergedPanelLogs}
+          errorDiagnostic={
+            pipelinePanelError?.message ??
+            (trackedProgressJob?.errorCode
+              ? formatApiError(
+                  trackedProgressJob.errorCode,
+                  trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
+                )
+              : errorText)
+          }
+          onDismiss={() => {
+            setActiveJobId(null);
+            setPipelinePanelError(null);
+            setClientProgressLogs([]);
+          }}
+          onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
+        />
+      ) : null}
+
+      </aside>
+
       {/* Script Review Panel (AWAITING_REVIEW before TTS) */}
       {reviewJob ? (
-        <section className="studio-card space-y-5 border-[var(--alice-accent)]/55 p-6">
+        <section className="studio-workbench-wide studio-card space-y-5 border-[var(--alice-accent)]/55 p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-brand-foreground">{t["studio.reviewTitle"]}</h2>
@@ -5977,7 +6045,7 @@ export function StudioWizard({
 
       {/* Re-render Drawer */}
       {rerenderJob ? (
-        <section className="studio-card space-y-4 border-[var(--alice-primary)]/40 p-6">
+        <section className="studio-workbench-wide studio-card space-y-4 border-[var(--alice-primary)]/40 p-6">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold">
               {t["studio.rerenderTitle"]} — {rerenderJob.sourceName ?? rerenderJob.id}
@@ -6009,56 +6077,6 @@ export function StudioWizard({
             {rerenderBusy ? t["studio.rerendering"] : t["studio.applyRerender"]}
           </button>
         </section>
-      ) : null}
-
-      {/* Live Pipeline Progress (visible even when browsing Steps 1/2) */}
-      {step !== 3 && showPipelineProgressPanel ? (
-        <PipelineProgressPanel
-          locale={locale}
-          jobTitle={
-            trackedProgressJob?.sourceName ??
-            preparedSource?.title ??
-            file?.name ??
-            (linkUrl.trim() || null)
-          }
-          status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
-          stage={trackedProgressJob?.stage}
-          progress={trackedProgressJob?.progress}
-          sourceSeconds={
-            trackedProgressJob?.sourceSeconds ??
-            preparedSource?.durationSeconds ??
-            probedDuration
-          }
-          uploadPercent={progress?.percent}
-          browserRenderLabel={
-            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
-          }
-          browserRenderPct={
-            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
-          }
-          submitting={submitting}
-          uploading={uploading}
-          extracting={extracting}
-          isStalled={trackedProgressJob?.isStalled}
-          elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
-          serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
-          logs={mergedPanelLogs}
-          errorDiagnostic={
-            pipelinePanelError?.message ??
-            (trackedProgressJob?.errorCode
-              ? formatApiError(
-                  trackedProgressJob.errorCode,
-                  trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
-                )
-              : errorText)
-          }
-          onDismiss={() => {
-            setActiveJobId(null);
-            setPipelinePanelError(null);
-            setClientProgressLogs([]);
-          }}
-          onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
-        />
       ) : null}
 
       {/* Recent Jobs */}
