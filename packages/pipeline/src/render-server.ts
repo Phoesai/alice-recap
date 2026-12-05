@@ -1,4 +1,35 @@
 import { execFile, spawn } from "node:child_process";
+import { computeFreezeSyncPlan, type SyncMode } from "@alice/core/look";
+
+export function buildFreezeSyncFilter(opts: {
+  clipDuration: number;
+  ttsDuration: number;
+  syncMode?: SyncMode;
+  maxFreezeSec?: number;
+}): {
+  videoFilter: string | null;
+  audioFilter: string | null;
+  freezeSec: number;
+  atempo: number;
+  videoSpeed: number;
+} {
+  const plan = computeFreezeSyncPlan(opts);
+  const videoFilter =
+    plan.freezeSec > 0
+      ? `tpad=stop_mode=clone:stop_duration=${plan.freezeSec.toFixed(3)}`
+      : plan.videoSpeed < 1.0
+        ? `setpts=${(1 / plan.videoSpeed).toFixed(3)}*PTS`
+        : null;
+  const audioFilter =
+    plan.atempo > 1.0 ? `atempo=${plan.atempo.toFixed(3)}` : null;
+  return {
+    videoFilter,
+    audioFilter,
+    freezeSec: plan.freezeSec,
+    atempo: plan.atempo,
+    videoSpeed: plan.videoSpeed,
+  };
+}
 import { createHash } from "node:crypto";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";

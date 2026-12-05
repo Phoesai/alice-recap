@@ -3523,12 +3523,36 @@ export function StudioWizard({
             ))}
 
             {activeJob?.status === "DONE" ? (
-              <a
-                href={`/api/jobs/${encodeURIComponent(activeJob.id)}/download?kind=mp4`}
-                className="studio-btn-primary !px-3 !py-1 !text-xs"
-              >
-                Download Outputs
-              </a>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(look.exportMode ?? "full_mp4") === "full_mp4" ? (
+                  <a
+                    href={`/api/jobs/${encodeURIComponent(activeJob.id)}/download?kind=mp4`}
+                    className="studio-btn-primary !px-3 !py-1 !text-xs"
+                  >
+                    .mp4 Video
+                  </a>
+                ) : null}
+                {(look.exportMode ?? "full_mp4") !== "script_srt" ? (
+                  <a
+                    href={`/api/jobs/${encodeURIComponent(activeJob.id)}/download?kind=audio`}
+                    className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                  >
+                    .mp3 Voiceover
+                  </a>
+                ) : null}
+                <a
+                  href={`/api/jobs/${encodeURIComponent(activeJob.id)}/download?kind=srt`}
+                  className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                >
+                  .srt Subtitles
+                </a>
+                <a
+                  href={`/api/jobs/${encodeURIComponent(activeJob.id)}/download?kind=script`}
+                  className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
+                >
+                  .txt Script
+                </a>
+              </div>
             ) : (
               <button
                 type="button"
@@ -5669,6 +5693,98 @@ export function StudioWizard({
 
               {advancedExportOpen ? (
                 <div className="space-y-4 border-t border-white/10 p-4 text-xs">
+                  {/* Export Mode & Freeze-Only Smart Sync */}
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-3 text-xs">
+                    <div className="space-y-1.5">
+                      <label className="font-medium text-brand-foreground">
+                        {t["studio.exportModeLabel"]}
+                      </label>
+                      <div className="grid gap-1.5 sm:grid-cols-3">
+                        {(
+                          [
+                            { id: "full_mp4", label: t["studio.exportModeFullMp4"], fast: false },
+                            { id: "audio_srt", label: t["studio.exportModeAudioSrt"], fast: true },
+                            { id: "script_srt", label: t["studio.exportModeScriptSrt"], fast: true },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setLook((prev) => ({ ...prev, exportMode: opt.id }))
+                            }
+                            className={`flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition ${
+                              (look.exportMode ?? "full_mp4") === opt.id
+                                ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
+                            }`}
+                          >
+                            <span className="font-medium">{opt.label}</span>
+                            {opt.fast ? (
+                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                Lightweight Cloud
+                              </span>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                      <label className="font-medium text-brand-foreground">
+                        {t["studio.syncModeLabel"]}
+                      </label>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {(
+                          [
+                            { id: "freeze", label: t["studio.syncModeFreeze"] },
+                            { id: "slowmo", label: t["studio.syncModeSlowmo"] },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setLook((prev) => ({ ...prev, syncMode: opt.id }))
+                            }
+                            className={`rounded-lg border px-2.5 py-1.5 text-left transition ${
+                              (look.syncMode ?? "freeze") === opt.id
+                                ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {(look.syncMode ?? "freeze") === "freeze" ? (
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <span className="text-[11px] text-brand-muted">
+                            {t["studio.maxFreezeSecLabel"]}:{" "}
+                            <strong className="text-brand-foreground">
+                              {(look.maxFreezeSec ?? 2.5).toFixed(1)}s
+                            </strong>
+                          </span>
+                          <input
+                            type="range"
+                            min={1.0}
+                            max={5.0}
+                            step={0.5}
+                            value={look.maxFreezeSec ?? 2.5}
+                            onChange={(e) =>
+                              setLook((prev) => ({
+                                ...prev,
+                                maxFreezeSec: Number(e.target.value),
+                              }))
+                            }
+                            className="w-36 accent-rose-500"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
                   <RenderEnginePicker
                     locale={locale}
                     value={renderOverride}

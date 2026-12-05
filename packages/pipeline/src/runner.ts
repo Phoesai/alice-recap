@@ -2239,6 +2239,45 @@ async function executeStageBody(
         },
       });
 
+      const translateLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      if (translateLook.exportMode === "script_srt") {
+        const srtRel = jobSrtKey(job.id);
+        const srtText = buildSrtFromSegments(
+          translatedSegments.map((s) => ({
+            start: s.start,
+            end: s.end,
+            text: s.translated || s.text,
+          })),
+        );
+        const scriptRel = jobArtifactKey(job.id, "script.txt");
+        const scriptTxt = translatedSegments
+          .map((s) => (s.translated || s.text).trim())
+          .filter(Boolean)
+          .join("\n");
+        await store.put(srtRel, Buffer.from(srtText, "utf8"), { contentType: "application/x-subrip" });
+        await store.put(scriptRel, Buffer.from(scriptTxt, "utf8"), { contentType: "text/plain; charset=utf-8" });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "translate",
+            status: "DONE",
+            level: "info",
+            message: "[export] Fast Export completed (Script + SRT only — skipped TTS & MP4 render)",
+          },
+        });
+        await settleJobSuccess(
+          job.id,
+          {
+            srtPath: srtRel,
+            script: nextScript,
+            progress: 100,
+            stage: "translate",
+          },
+          opts?.deps,
+        );
+        return { nextStage: null, status: "DONE" };
+      }
+
       const nextStage: PipelineStage =
         job.mode === "AI" || job.mode === "PRO" || job.mode === "DUBBING"
           ? "recap-script"
@@ -2688,6 +2727,36 @@ async function executeStageBody(
       const forceServer = Boolean(currentScript.preferServerRender);
       const isLinkJob =
         job.sourceKind === "LINK" || /^https?:\/\//i.test(job.sourceUrl ?? "");
+
+      if (look.exportMode === "audio_srt") {
+        const scriptRel = jobArtifactKey(job.id, "script.txt");
+        const scriptTxt = segments
+          .map((s) => (s.translated || s.text).trim())
+          .filter(Boolean)
+          .join("\n");
+        await store.put(scriptRel, Buffer.from(scriptTxt, "utf8"), { contentType: "text/plain; charset=utf-8" });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "captions",
+            status: "DONE",
+            level: "info",
+            message: "[export] Fast Export completed (Audio + SRT + Script — skipped MP4 render)",
+          },
+        });
+        await settleJobSuccess(
+          job.id,
+          {
+            srtPath: srtRel,
+            postKitPath: postKitRel,
+            script: currentScript,
+            progress: 100,
+            stage: "captions",
+          },
+          opts?.deps,
+        );
+        return { nextStage: null, status: "DONE" };
+      }
 
       if (job.mode === "SUBTITLE" || job.mode === "DUBBING") {
         if (hasClientLocalVideo && !isLinkJob && !currentScript.telegram?.autoServerRender && !forceServer) {

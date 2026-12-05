@@ -63,6 +63,9 @@ export const captionStyleSchema = z.object({
   strokeWidth: z.number().min(0).max(10).default(4),
   position: z.enum(CAPTION_POSITIONS).default("bottom"),
   subtitleYPercent: z.number().min(5).max(95).optional(),
+  exportMode: z.enum(EXPORT_MODES).default("full_mp4"),
+  syncMode: z.enum(SYNC_MODES).default("freeze"),
+  maxFreezeSec: z.number().min(0.5).max(6.0).default(2.5),
   verticalPct: z.number().min(5).max(94).nullable().default(null),
   maxLines: z.number().int().min(1).max(3).default(2),
   uppercase: z.boolean().default(false),
@@ -89,6 +92,54 @@ export const dubbingVoicesSchema = z.object({
 });
 
 export type DubbingVoicesConfig = z.infer<typeof dubbingVoicesSchema>;
+
+export const EXPORT_MODES = ["full_mp4", "audio_srt", "script_srt"] as const;
+export type ExportMode = (typeof EXPORT_MODES)[number];
+
+export const SYNC_MODES = ["freeze", "slowmo"] as const;
+export type SyncMode = (typeof SYNC_MODES)[number];
+
+export function computeFreezeSyncPlan(opts: {
+  clipDuration: number;
+  ttsDuration: number;
+  syncMode?: SyncMode;
+  maxFreezeSec?: number;
+}): {
+  videoSpeed: number;
+  freezeSec: number;
+  atempo: number;
+} {
+  const clip = Math.max(0.1, opts.clipDuration);
+  const tts = Math.max(0, opts.ttsDuration);
+  const mode = opts.syncMode ?? "freeze";
+  const maxFreeze = Math.min(6.0, Math.max(0.5, opts.maxFreezeSec ?? 2.5));
+
+  if (tts <= clip) {
+    return { videoSpeed: 1.0, freezeSec: 0, atempo: 1.0 };
+  }
+
+  const overflow = tts - clip;
+  if (mode === "slowmo") {
+    return {
+      videoSpeed: Math.max(0.25, clip / tts),
+      freezeSec: 0,
+      atempo: 1.0,
+    };
+  }
+
+  const freezeSec = Math.min(overflow, maxFreeze);
+  const remainingOverflow = Math.max(0, overflow - freezeSec);
+  const atempo =
+    remainingOverflow > 0
+      ? Math.min(1.25, Math.max(1.0, tts / (clip + freezeSec)))
+      : 1.0;
+
+  return {
+    videoSpeed: 1.0,
+    freezeSec,
+    atempo,
+  };
+}
 
 export const lookSchema = z.object({
   layout: z.enum(RECAP_LAYOUTS).default("standard"),
