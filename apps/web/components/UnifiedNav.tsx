@@ -339,13 +339,6 @@ export function UnifiedNav({
             >
               <span>{t["nav.plans"]}</span>
             </a>
-            <a
-              href="/help"
-              aria-current={isRouteActive(pathname, "/help") ? "page" : undefined}
-              className={navLinkClass("/help")}
-            >
-              <span>{t["nav.help"]}</span>
-            </a>
 
             {me?.user ? (
               <>

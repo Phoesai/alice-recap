@@ -6251,12 +6251,7 @@ export function StudioWizard({
         </div>
       </section>
 
-      <aside className="studio-workbench-preview" aria-label="Preview and pipeline progress">
-        <div className="studio-workbench-preview-frame" style={{ aspectRatio: look.ratio === "9:16" ? "9 / 16" : look.ratio === "1:1" ? "1 / 1" : look.ratio === "16:9" ? "16 / 9" : "16 / 10" }}>
-          {persistentPreviewUrl && (filePreviewUrl || preparedSource?.sourceKind !== "AUDIO") ? <video src={persistentPreviewUrl} poster={previewThumbUrl ?? undefined} controls playsInline className="absolute inset-0 h-full w-full object-contain" /> : <div className="grid h-full place-items-center px-6 text-center text-sm text-brand-muted">{preparedSource?.sourceKind === "AUDIO" ? "Audio is ready. The original video stays in this browser for final rendering." : linkUrl.trim() || "Choose a video or paste a link to preview your recap."}</div>}
-          {look.blurSourceSubs ? <div aria-hidden="true" className="studio-workbench-blur-band" style={{ top: `${look.blurBandY}%`, height: `${look.blurBandHeight}%`, filter: `blur(${Math.max(2, Math.min(18, Math.round((look.blurStrength ?? 14) / 2)))}px)` }} /> : null}
-          <div aria-hidden="true" className="studio-workbench-subtitle" style={{ bottom: `${100 - (look.captionStyle?.verticalPct ?? 84)}%`, color: look.captionStyle?.color ?? "#ffffff", fontSize: `${Math.max(12, (look.captionStyle?.size ?? 100) / 3)}px`, fontFamily: fonts.find((font) => font.id === look.fontId)?.family ?? "inherit", WebkitTextStroke: `${Math.max(0, (look.captionStyle?.strokeWidth ?? 4) / 3)}px ${look.captionStyle?.strokeColor ?? "#000000"}` }}>မြန်မာ စာတန်းနမူနာ</div>
-        </div>
+      <div className="w-full space-y-4">
       {showPipelineProgressPanel ? (
         <PipelineProgressPanel
           locale={locale}
