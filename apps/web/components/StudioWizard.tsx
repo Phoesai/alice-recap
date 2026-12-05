@@ -6301,7 +6301,7 @@ export function StudioWizard({
         />
       ) : null}
 
-      </aside>
+      </div>
 
       {/* Script Review Panel (AWAITING_REVIEW before TTS) */}
       {reviewJob ? (
