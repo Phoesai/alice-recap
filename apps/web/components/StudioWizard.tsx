@@ -114,6 +114,15 @@ import {
   saveBatchQueue,
   type BatchQueueItem,
 } from "@/lib/batch-queue";
+import {
+  loadComputeTarget,
+  loadLocalWorkerUrl,
+  probeLocalWorker,
+  saveComputeTarget,
+  saveLocalWorkerUrl,
+  type ComputeTarget,
+  type LocalWorkerProbeResult,
+} from "@/lib/local-worker-client";
 import { BatchQueuePanel } from "./BatchQueuePanel";
 import { StudioPreviewStage } from "./StudioPreviewStage";
 
@@ -280,6 +289,10 @@ export function StudioWizard({
   const parsedKeepNames = useMemo(() => parseKeepNamesGlossary(keepNamesText), [keepNamesText]);
   const [sourceTab, setSourceTab] = useState<"file" | "link">(initialSourceTab);
   const [sourceEntryMode, setSourceEntryMode] = useState<"single" | "batch">("single");
+  const [computeTarget, setComputeTarget] = useState<ComputeTarget>("cloud");
+  const [localWorkerUrl, setLocalWorkerUrl] = useState("http://localhost:3000");
+  const [workerProbe, setWorkerProbe] = useState<LocalWorkerProbeResult | null>(null);
+  const [workerProbing, setWorkerProbing] = useState(false);
   const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
   const [batchRunning, setBatchRunning] = useState(false);
   const [batchPaused, setBatchPaused] = useState(false);
@@ -2258,6 +2271,8 @@ export function StudioWizard({
       const savedBridge = window.localStorage.getItem("alice_local_bridge_url");
       if (savedBridge) setBridgeUrl(savedBridge);
       setBatchItems(loadBatchQueue());
+      setComputeTarget(loadComputeTarget());
+      setLocalWorkerUrl(loadLocalWorkerUrl());
     } catch {
       // ignore
     }
@@ -2290,6 +2305,17 @@ export function StudioWizard({
       }
     };
   }, []);
+
+  async function handleTestLocalWorker() {
+    setWorkerProbing(true);
+    saveLocalWorkerUrl(localWorkerUrl);
+    try {
+      const res = await probeLocalWorker(localWorkerUrl);
+      setWorkerProbe(res);
+    } finally {
+      setWorkerProbing(false);
+    }
+  }
 
   function updateBatchItems(updater: (prev: BatchQueueItem[]) => BatchQueueItem[]) {
     setBatchItems((prev) => {
@@ -3900,6 +3926,108 @@ export function StudioWizard({
                   Batch Queue (Up to 5)
                 </button>
               </div>
+            </div>
+
+            {/* Compute Engine Switcher: Cloud Lightweight vs Local PC Worker */}
+            <div className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-brand-foreground">Compute Engine</span>
+                <div className="inline-flex rounded-lg border border-white/15 bg-black/45 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComputeTarget("cloud");
+                      saveComputeTarget("cloud");
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                      computeTarget === "cloud"
+                        ? "bg-[var(--alice-primary)]/20 text-brand-foreground"
+                        : "text-brand-muted hover:text-brand-foreground"
+                    }`}
+                  >
+                    Cloud Lightweight (Render)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="compute-target-local-btn"
+                    onClick={() => {
+                      setComputeTarget("local_pc");
+                      saveComputeTarget("local_pc");
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                      computeTarget === "local_pc"
+                        ? "bg-[var(--alice-primary)]/20 text-brand-foreground"
+                        : "text-brand-muted hover:text-brand-foreground"
+                    }`}
+                  >
+                    Local PC Worker (GPU + Native yt-dlp)
+                  </button>
+                </div>
+              </div>
+
+              {computeTarget === "local_pc" ? (
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="url"
+                      value={localWorkerUrl}
+                      onChange={(e) => setLocalWorkerUrl(e.target.value)}
+                      placeholder="http://localhost:3000"
+                      aria-label="Local Worker URL"
+                      className="studio-input flex-1 !py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      data-testid="test-local-worker-btn"
+                      disabled={workerProbing}
+                      onClick={() => void handleTestLocalWorker()}
+                      className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs"
+                    >
+                      {workerProbing ? "Testing…" : "Test Connection"}
+                    </button>
+                  </div>
+
+                  {workerProbe ? (
+                    workerProbe.reachable && workerProbe.capabilities ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-emerald-300">
+                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5">
+                          Connected ({workerProbe.latencyMs}ms)
+                        </span>
+                        {workerProbe.capabilities.hasYtDlp ? (
+                          <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-brand-foreground">
+                            yt-dlp
+                          </span>
+                        ) : null}
+                        {workerProbe.capabilities.hasFfmpeg ? (
+                          <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-brand-foreground">
+                            FFmpeg
+                          </span>
+                        ) : null}
+                        {workerProbe.capabilities.hasGpuNvenc ? (
+                          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                            NVENC
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                        <span>Offline — Fallback to Cloud Fast-Path</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComputeTarget("cloud");
+                            saveComputeTarget("cloud");
+                            setPreferAudio(true);
+                          }}
+                          className="rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100"
+                        >
+                          Switch to Cloud Audio Fast-Path
+                        </button>
+                      </div>
+                    )
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             {sourceEntryMode === "batch" ? (
