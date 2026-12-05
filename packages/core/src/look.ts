@@ -63,9 +63,6 @@ export const captionStyleSchema = z.object({
   strokeWidth: z.number().min(0).max(10).default(4),
   position: z.enum(CAPTION_POSITIONS).default("bottom"),
   subtitleYPercent: z.number().min(5).max(95).optional(),
-  exportMode: z.enum(EXPORT_MODES).default("full_mp4"),
-  syncMode: z.enum(SYNC_MODES).default("freeze"),
-  maxFreezeSec: z.number().min(0.5).max(6.0).default(2.5),
   verticalPct: z.number().min(5).max(94).nullable().default(null),
   maxLines: z.number().int().min(1).max(3).default(2),
   uppercase: z.boolean().default(false),
@@ -142,6 +139,9 @@ export function computeFreezeSyncPlan(opts: {
 }
 
 export const lookSchema = z.object({
+  exportMode: z.enum(EXPORT_MODES).default("full_mp4"),
+  syncMode: z.enum(SYNC_MODES).default("freeze"),
+  maxFreezeSec: z.number().min(0.5).max(6.0).default(2.5),
   layout: z.enum(RECAP_LAYOUTS).default("standard"),
   frameBg: z.enum(FRAME_BGS).default("crop"),
   blurStrength: z.number().min(0).max(35).default(14),
