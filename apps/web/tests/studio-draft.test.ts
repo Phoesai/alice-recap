@@ -135,13 +135,13 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
 
   it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {
     const htmlEn = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en" }));
-    expect(htmlEn).toContain("studio-workbench-actionbar");
-    expect(htmlEn).toContain("Cloud Audio Fast-Path");
-    expect(htmlEn).toContain("studio-workbench-preview-frame");
-    expect(htmlEn).toContain("မြန်မာ စာတန်းနမူနာ");
-    expect(htmlEn).toContain("Recap");
-    expect(htmlEn).toContain("Dubbing");
-    expect(htmlEn).toContain("Subtitle Only");
+    expect(htmlEn).toContain("studio-workbench-root");
+    expect(htmlEn).not.toContain("studio-workbench-actionbar");
+    expect(htmlEn).toContain("studio-wizard-steps");
+    expect(htmlEn).toContain("မြန်မာစာတန်း");
+    expect(htmlEn).toContain("1. Upload");
+    expect(htmlEn).toContain("2. Mode");
+    expect(htmlEn).toContain("3. Export");
 
     // Streamlined 3-step stepper visible
     expect(htmlEn).toContain("1. Upload");

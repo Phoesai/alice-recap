@@ -47,28 +47,28 @@ export default async function HomePage() {
   ];
 
   return (
-    <div className="space-y-14 pb-6">
+    <div className="mx-auto w-full max-w-6xl space-y-16 pb-8">
       <FunnelPing step="visit" path="/" />
 
-      {/* Hero Section with Pain-Point Copy + Real Interactive Demo Showcase */}
-      <section className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.95fr]">
-        <div className="space-y-6">
-          <div className="alice-status-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-medium">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--alice-accent)]" />
+      {/* Hero Section with Upgraded Visual Hierarchy + Interactive Demo Showcase */}
+      <section className="grid grid-cols-1 items-center gap-10 pt-2 lg:grid-cols-12 lg:gap-12">
+        <div className="min-w-0 space-y-6 lg:col-span-7">
+          <div className="alice-status-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-brand-primary" />
             <span>{t["landing.heroPill"]}</span>
           </div>
 
-          <h1 className="text-[var(--alice-fg)] text-3xl font-bold tracking-tight sm:text-5xl sm:leading-[1.18]">
+          <h1 className="text-3xl font-extrabold tracking-tight text-brand-foreground sm:text-5xl sm:leading-[1.15]">
             {t["landing.heroHeadline"]}
           </h1>
 
-          <p className="max-w-xl text-sm leading-relaxed text-[var(--alice-muted)] sm:text-base">
+          <p className="max-w-xl text-sm leading-relaxed text-brand-muted sm:text-base sm:leading-7">
             {t["landing.heroPain"]}
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3 pt-2">
             <a href="/studio" className="studio-btn-primary !px-5 !py-2.5">
-              <IconSparkles className="h-4 w-4" />
+              <IconSparkles className="h-4 w-4 shrink-0" />
               <span>{t["landing.ctaStart"]}</span>
             </a>
             {googleEnabled ? (
@@ -88,24 +88,30 @@ export default async function HomePage() {
           </div>
         </div>
 
-        <LandingShowcase locale={locale} />
+        <div className="min-w-0 overflow-hidden lg:col-span-5">
+          <LandingShowcase locale={locale} />
+        </div>
       </section>
 
       {/* Creator Pain-Point -> Solution Bento */}
-      <section className="space-y-4">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--alice-muted)]">
+      <section className="space-y-5">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
           {t["landing.painSectionTitle"]}
         </h2>
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {painPoints.map((item) => {
             const Icon = item.icon;
             return (
-              <div key={item.title} className="studio-card space-y-3 p-5">
-                <span className="hub-icon-tile inline-flex h-9 w-9 items-center justify-center rounded-xl">
+              <div key={item.title} className="hub-feature-card min-w-0 space-y-3 p-6">
+                <span className="hub-icon-tile inline-flex h-10 w-10 items-center justify-center rounded-xl">
                   <Icon className="h-4 w-4" />
                 </span>
-                <h3 className="text-sm font-semibold leading-snug text-[var(--alice-fg)]">{item.title}</h3>
-                <p className="text-xs leading-relaxed text-[var(--alice-muted)]">{item.desc}</p>
+                <h3 className="text-base font-semibold leading-snug text-brand-foreground">
+                  {item.title}
+                </h3>
+                <p className="text-xs leading-relaxed text-brand-muted sm:text-sm">
+                  {item.desc}
+                </p>
               </div>
             );
           })}
@@ -113,56 +119,63 @@ export default async function HomePage() {
       </section>
 
       {/* 5 Modes Bento */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--alice-muted)]">
+      <section className="space-y-5">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
             {t["studio.modeLabel"]}
           </h2>
-          <a href="/register" className="text-xs font-medium text-[var(--alice-primary)] hover:underline">
+          <a
+            href="/register"
+            className="shrink-0 text-xs font-semibold text-[var(--alice-link)] hover:underline"
+          >
             {t["auth.signup"]} →
           </a>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {modeCards.map((m) => {
             const Icon = m.icon;
             return (
               <a
                 key={m.id}
                 href="/studio"
-                className="studio-card group rounded-2xl p-5 transition hover:-translate-y-0.5 hover:border-[var(--alice-primary)]"
+                className="hub-creative-card group flex min-w-0 flex-col p-5 hover:border-[var(--alice-primary)]"
               >
-                <div className="flex items-center justify-between">
-                  <span className="hub-icon-tile inline-flex h-9 w-9 items-center justify-center rounded-xl">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="hub-icon-tile inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
                     <Icon className="h-4 w-4" />
                   </span>
-                  <span className="alice-status-pill rounded-full px-2.5 py-0.5 text-[10px] font-medium">
+                  <span className="alice-status-pill shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
                     {m.badge}
                   </span>
                 </div>
-                <h3 className="mt-4 text-base font-semibold text-[var(--alice-fg)]">{m.id}</h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--alice-muted)]">{m.desc}</p>
+                <h3 className="mt-4 text-base font-bold text-brand-foreground">{m.id}</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-brand-muted">{m.desc}</p>
               </a>
             );
           })}
         </div>
       </section>
 
-      {/* 5-step studio workflow strip */}
-      <section className="studio-card p-6">
-        <div className="grid gap-3 sm:grid-cols-5">
+      {/* 5-step Studio Workflow Strip */}
+      <section className="studio-card p-5 sm:p-6">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {steps.map((s, idx) => {
             const Icon = s.icon;
             return (
               <div
                 key={s.label}
-                className="studio-subcard flex items-center gap-3 px-3.5 py-3"
+                className="studio-subcard flex min-w-0 items-center gap-3 px-3.5 py-3"
               >
-                <span className="hub-icon-tile flex h-7 w-7 shrink-0 items-center justify-center rounded-lg">
+                <span className="hub-icon-tile flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
                   <Icon className="h-3.5 w-3.5" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-[10px] font-mono text-[var(--alice-muted)]">0{idx + 1}</p>
-                  <p className="truncate text-xs font-medium text-[var(--alice-fg)]">{s.label}</p>
+                  <p className="font-mono text-[10px] font-semibold text-brand-muted">
+                    0{idx + 1}
+                  </p>
+                  <p className="truncate text-xs font-semibold text-brand-foreground">
+                    {s.label}
+                  </p>
                 </div>
               </div>
             );

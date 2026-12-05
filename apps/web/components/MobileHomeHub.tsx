@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 import { SurfaceBadge, SurfaceCard } from "./ui/theme-surfaces";
 
 type MeResponse = {
@@ -26,7 +25,6 @@ const featuredTools = [
     titleKey: "hub.home.recap.title",
     descriptionKey: "hub.home.recap.desc",
     icon: Film,
-    iconSurface: "alice-surface-primary",
     testId: "hub-feature-recap",
   },
   {
@@ -34,7 +32,6 @@ const featuredTools = [
     titleKey: "hub.home.translator.title",
     descriptionKey: "hub.home.translator.desc",
     icon: Subtitles,
-    iconSurface: "alice-surface-accent",
     testId: "hub-feature-translator",
   },
   {
@@ -42,7 +39,6 @@ const featuredTools = [
     titleKey: "hub.home.voice.title",
     descriptionKey: "hub.home.voice.desc",
     icon: Mic,
-    iconSurface: "alice-surface-light",
     testId: "hub-feature-voice",
   },
 ] as const;
@@ -53,8 +49,6 @@ const creativeTools = [
     titleKey: "hub.home.analyzer.title",
     descriptionKey: "hub.home.analyzer.desc",
     icon: Search,
-    tone: "primary" as const,
-    iconChip: "alice-surface-accent",
     testId: "hub-creative-analyzer",
   },
   {
@@ -62,8 +56,6 @@ const creativeTools = [
     titleKey: "hub.home.thumbnail.title",
     descriptionKey: "hub.home.thumbnail.desc",
     icon: ImageIcon,
-    tone: "accent" as const,
-    iconChip: "alice-surface-light",
     testId: "hub-creative-thumbnail",
   },
   {
@@ -71,8 +63,6 @@ const creativeTools = [
     titleKey: "hub.home.story.title",
     descriptionKey: "hub.home.story.desc",
     icon: Sparkles,
-    tone: "inverted" as const,
-    iconChip: "alice-surface-primary",
     testId: "hub-creative-story",
   },
   {
@@ -80,8 +70,6 @@ const creativeTools = [
     titleKey: "hub.home.content.title",
     descriptionKey: "hub.home.content.desc",
     icon: Film,
-    tone: "default" as const,
-    iconChip: "alice-surface-primary",
     testId: "hub-creative-content",
   },
 ] as const;
@@ -105,8 +93,8 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
   const status = account ? t["hub.home.accountReady"] : t["hub.home.freeReady"];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 pb-6" data-testid="mobile-home-hub">
-      {/* Hero Card: Primary Surface (#0248C1 + White/Gold in Dark | #EC6426 + Cream/Amber in Light) */}
+    <div className="mx-auto max-w-5xl space-y-8 pb-6" data-testid="mobile-home-hub">
+      {/* Hero Card */}
       <SurfaceCard
         tone="primary"
         density="normal"
@@ -147,11 +135,11 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
         </div>
       </SurfaceCard>
 
-      {/* Featured Core Workflows: Compact High-Contrast Rows */}
+      {/* Featured Core Workflows */}
       <section className="space-y-3" aria-labelledby="featured-tools-heading">
         <div className="flex items-end justify-between gap-3 px-1">
           <div>
-            <p className="text-brand-muted text-xs font-semibold uppercase tracking-[0.14em]">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-muted">
               {t["hub.home.toolsEyebrow"]}
             </p>
             <h2 id="featured-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
@@ -160,7 +148,7 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
           </div>
           <a
             href="/help"
-            className="text-xs font-bold text-[var(--alice-link)] hover:underline"
+            className="shrink-0 text-xs font-bold text-[var(--alice-link)] hover:underline"
           >
             {t["nav.help"]} →
           </a>
@@ -174,21 +162,16 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                 key={tool.testId}
                 href={tool.href}
                 data-testid={tool.testId}
-                className="hub-feature-card group flex items-center gap-3.5 rounded-2xl p-4"
+                className="hub-feature-card group flex min-w-0 items-center gap-3.5 rounded-2xl p-4 hover:border-[var(--alice-primary)] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-primary)]"
               >
-                <span
-                  className={cn(
-                    "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border",
-                    tool.iconSurface,
-                  )}
-                >
+                <span className="hub-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
                   <Icon className="h-5 w-5" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
                     {t[tool.titleKey]}
                   </span>
-                  <span className="text-brand-muted mt-0.5 line-clamp-2 block text-xs leading-relaxed">
+                  <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-brand-muted">
                     {t[tool.descriptionKey]}
                   </span>
                 </span>
@@ -200,13 +183,10 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
         </div>
       </section>
 
-      {/* Creative Suite: Compact 4-Color & Color-Theory Paired Cards (No empty square boxes) */}
+      {/* More Creative Tools: Unified Bento Grid matching Featured Tools */}
       <section className="space-y-3" aria-labelledby="more-tools-heading">
         <div className="px-1">
-          <p className="text-brand-muted text-xs font-semibold uppercase tracking-[0.14em]">
-            {t["hub.home.toolsEyebrow"]}
-          </p>
-          <h2 id="more-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
+          <h2 id="more-tools-heading" className="text-lg font-bold text-brand-foreground">
             {t["hub.home.more"]}
           </h2>
         </div>
@@ -214,49 +194,27 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {creativeTools.map((tool) => {
             const Icon = tool.icon;
-            const isDefaultTone = tool.tone === "default";
             return (
               <a
                 key={tool.testId}
                 href={tool.href}
                 data-testid={tool.testId}
-                className="group block rounded-2xl focus-visible:outline-none"
+                className="hub-creative-card group flex h-full min-w-0 items-center justify-between gap-4 rounded-2xl p-4 hover:border-[var(--alice-primary)] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-primary)]"
               >
-                <SurfaceCard
-                  tone={tool.tone}
-                  density="normal"
-                  className="flex h-full items-center justify-between gap-4 transition-transform duration-150 group-hover:-translate-y-0.5"
-                >
-                  <div className="flex min-w-0 items-center gap-3.5">
-                    <span
-                      className={cn(
-                        "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border",
-                        tool.iconChip,
-                      )}
-                    >
-                      <Icon className="h-5 w-5" />
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <span className="hub-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
+                      {t[tool.titleKey]}
                     </span>
-                    <div className="min-w-0">
-                      <span className="block text-[15px] font-bold leading-snug">
-                        {t[tool.titleKey]}
-                      </span>
-                      <span
-                        className={cn(
-                          "mt-0.5 line-clamp-2 block text-xs leading-relaxed",
-                          isDefaultTone ? "text-brand-muted" : "opacity-85",
-                        )}
-                      >
-                        {t[tool.descriptionKey]}
-                      </span>
-                    </div>
+                    <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-brand-muted">
+                      {t[tool.descriptionKey]}
+                    </span>
                   </div>
-                  <ChevronRight
-                    className={cn(
-                      "h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1",
-                      isDefaultTone ? "text-[var(--alice-link)]" : "opacity-90",
-                    )}
-                  />
-                </SurfaceCard>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
               </a>
             );
           })}
