@@ -3648,7 +3648,7 @@ export function StudioWizard({
               clientProgressLogs={clientProgressLogs}
               activeElapsedSec={activeElapsedSec}
               renderStatus={activeJob ? renderStatusByJob[activeJob.id] ?? null : null}
-              onResumeJob={(jobId) => void handleResumeJob(jobId)}
+              onResumeJob={() => { if (activeJob) void handleResumeJob(activeJob); }}
               resumingJob={Boolean(activeJob && busyJobIds[activeJob.id])}
               canPreview8s={Boolean(file || preparedSource?.sourceId)}
               previewClipUrl={previewClipUrl}

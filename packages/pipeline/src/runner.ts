@@ -2241,21 +2241,21 @@ async function executeStageBody(
 
       const translateLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
       if (translateLook.exportMode === "script_srt") {
-        const srtRel = jobSrtKey(job.id);
-        const srtText = buildSrtFromSegments(
+        const srtRel = `jobs/${job.id}/subtitles.srt`;
+        const srtText = segmentsToSrt(
           translatedSegments.map((s) => ({
-            start: s.start,
-            end: s.end,
+            ...s,
             text: s.translated || s.text,
           })),
+          job.lang || "my",
         );
-        const scriptRel = jobArtifactKey(job.id, "script.txt");
+        const scriptRel = `jobs/${job.id}/script.txt`;
         const scriptTxt = translatedSegments
           .map((s) => (s.translated || s.text).trim())
           .filter(Boolean)
           .join("\n");
-        await store.put(srtRel, Buffer.from(srtText, "utf8"), { contentType: "application/x-subrip" });
-        await store.put(scriptRel, Buffer.from(scriptTxt, "utf8"), { contentType: "text/plain; charset=utf-8" });
+        await store.writeFile(srtRel, srtText);
+        await store.writeFile(scriptRel, scriptTxt);
         await db.jobEvent.create({
           data: {
             jobId: job.id,
@@ -2729,12 +2729,12 @@ async function executeStageBody(
         job.sourceKind === "LINK" || /^https?:\/\//i.test(job.sourceUrl ?? "");
 
       if (look.exportMode === "audio_srt") {
-        const scriptRel = jobArtifactKey(job.id, "script.txt");
+        const scriptRel = `jobs/${job.id}/script.txt`;
         const scriptTxt = segments
           .map((s) => (s.translated || s.text).trim())
           .filter(Boolean)
           .join("\n");
-        await store.put(scriptRel, Buffer.from(scriptTxt, "utf8"), { contentType: "text/plain; charset=utf-8" });
+        await store.writeFile(scriptRel, scriptTxt);
         await db.jobEvent.create({
           data: {
             jobId: job.id,

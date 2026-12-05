@@ -88,18 +88,18 @@ export function StudioPreviewStage({
   const [logsOpen, setLogsOpen] = useState(false);
 
   const aspectClass =
-    look.aspectRatio === "9:16"
+    look.ratio === "9:16"
       ? "aspect-[9/16] max-h-[380px] lg:max-h-[460px]"
-      : look.aspectRatio === "1:1"
+      : look.ratio === "1:1"
         ? "aspect-square max-h-[360px] lg:max-h-[420px]"
         : "aspect-video w-full";
 
   const subY =
-    typeof look.subtitleYPercent === "number"
-      ? look.subtitleYPercent
-      : look.position === "top"
+    typeof look.captionStyle?.subtitleYPercent === "number"
+      ? look.captionStyle.subtitleYPercent
+      : look.captionStyle?.position === "top"
         ? 14
-        : look.position === "center"
+        : look.captionStyle?.position === "middle"
           ? 50
           : 82;
 
@@ -127,12 +127,10 @@ export function StudioPreviewStage({
       onChangeLook((prev) => ({ ...prev, blurBandHeight: nextH }));
     } else if (dragMode.type === "sub-move") {
       const nextSubY = Math.round(Math.max(8, Math.min(92, dragMode.origY + deltaPct)));
-      const nextPos = nextSubY < 33 ? "top" : nextSubY > 66 ? "bottom" : "center";
-      onChangeLook((prev) => ({
-        ...prev,
-        subtitleYPercent: nextSubY,
+      const nextPos = nextSubY < 33 ? "top" : nextSubY > 66 ? "bottom" : "middle";
+      onChangeLook((prev) => ({ ...prev, captionStyle: { ...prev.captionStyle, subtitleYPercent: nextSubY,
         position: nextPos,
-      }));
+       } }));
     }
   }
 
@@ -176,7 +174,7 @@ export function StudioPreviewStage({
             {locale === "my" ? "တိုက်ရိုက် အစမ်းကြည့်" : "Interactive Preview"}
           </span>
           <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-brand-muted">
-            {look.aspectRatio}
+            {look.ratio}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -345,10 +343,10 @@ export function StudioPreviewStage({
           >
             <div
               style={{
-                color: look.fontColor || "#FFFFFF",
-                fontSize: `${Math.max(12, Math.min(24, Math.round((look.fontSize ?? 22) * 0.65)))}px`,
-                textShadow: `0 1px 3px ${look.outlineColor || "#000000"}`,
-                backgroundColor: look.captionBox ? "rgba(0,0,0,0.65)" : "transparent",
+                color: look.captionStyle?.color || "#FFFFFF",
+                fontSize: `${Math.max(12, Math.min(24, Math.round(16 * ((look.captionStyle?.size ?? 100) / 100))))}px`,
+                textShadow: `0 1px 3px ${look.captionStyle?.strokeColor || "#000000"}`,
+                backgroundColor: look.captionStyle?.boxBg ? "rgba(0,0,0,0.65)" : "transparent",
               }}
               className="rounded-lg px-3 py-1.5 text-center font-medium leading-[1.65]"
             >
