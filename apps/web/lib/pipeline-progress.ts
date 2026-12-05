@@ -206,7 +206,7 @@ export function buildLocalYtDlpCommand(rawUrl?: string | null): string {
     .replace(/[\r\n\0"']/g, "")
     .trim();
   const target = /^https?:\/\//i.test(sanitized) ? sanitized : "<VIDEO_URL>";
-  return `yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" "${target}"`;
+  return `yt-dlp -P "$HOME\\Downloads" -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" "${target}"`;
 }
 
 export type Step1DownloadDisplay = {

@@ -30,6 +30,20 @@ type VoiceProfileItem = {
   sampleAudioUrl?: string | null;
 };
 
+type StreamResolverUiState = {
+  resolverUrl: string | null;
+  relaySecretSet: boolean;
+  relaySecretLast4: string | null;
+  youtubeCookiesSet: boolean;
+  youtubeCookiesLength: number;
+  updatedAt: string | null;
+  source: {
+    resolverUrl: "user" | "env" | "none";
+    relaySecret: "user" | "env" | "none";
+    youtubeCookies: "user" | "env" | "none";
+  };
+};
+
 const PROVIDERS = ["groq", "assemblyai", "gemini", "openrouter"] as const;
 
 export function SettingsPanel({ locale }: { locale: Locale }) {
@@ -72,6 +86,12 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
   const [vpExternalId, setVpExternalId] = useState("");
   const [vpBusy, setVpBusy] = useState(false);
 
+  const [streamResolverState, setStreamResolverState] = useState<StreamResolverUiState | null>(null);
+  const [streamResolverUrlInput, setStreamResolverUrlInput] = useState("");
+  const [relaySecretInput, setRelaySecretInput] = useState("");
+  const [youtubeCookiesInput, setYoutubeCookiesInput] = useState("");
+  const [relayBusy, setRelayBusy] = useState(false);
+
   const errMsg = useCallback(
     (code: string, fallback: string) => {
       const m = translate(locale, `errors.${code}`);
@@ -81,7 +101,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
   );
 
   const load = useCallback(async () => {
-    const [kRes, pRes, tgRes, vpRes] = await Promise.all([
+    const [kRes, pRes, tgRes, vpRes, srRes] = await Promise.all([
       apiFetch<{ keys: KeysState }>("/api/keys"),
       apiFetch<{
         prefs: { locale: Locale; font: string; voice: string; quality: "720p" | "1080p" };
@@ -98,6 +118,7 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
         configured: boolean;
       }>("/api/telegram/link"),
       apiFetch<{ voiceProfiles: VoiceProfileItem[] }>("/api/voices/profiles"),
+      apiFetch<{ streamResolver: StreamResolverUiState }>("/api/settings/stream-resolver"),
     ]);
     if (kRes.ok) setKeys(kRes.data.keys);
     if (pRes.ok) {
@@ -113,6 +134,14 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
     }
     if (vpRes.ok) {
       setVoiceProfiles(vpRes.data.voiceProfiles);
+    }
+    if (srRes.ok) {
+      setStreamResolverState(srRes.data.streamResolver);
+      setStreamResolverUrlInput(
+        srRes.data.streamResolver.source.resolverUrl === "user"
+          ? srRes.data.streamResolver.resolverUrl ?? ""
+          : "",
+      );
     }
   }, []);
 
@@ -291,6 +320,60 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
     await load();
   }
 
+  async function handleSaveStreamResolver(e: FormEvent) {
+    e.preventDefault();
+    if (relayBusy) return;
+    setErrorText(null);
+    setInfoText(null);
+    setRelayBusy(true);
+    const payload: Record<string, string | null> = {
+      resolverUrl: streamResolverUrlInput.trim() || null,
+    };
+    if (relaySecretInput.trim()) {
+      payload.relaySecret = relaySecretInput.trim();
+    }
+    if (youtubeCookiesInput.trim()) {
+      payload.youtubeCookies = youtubeCookiesInput.trim();
+    }
+    const res = await apiFetch<{ streamResolver: StreamResolverUiState }>(
+      "/api/settings/stream-resolver",
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    );
+    setRelayBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setRelaySecretInput("");
+    setYoutubeCookiesInput("");
+    setStreamResolverState(res.data.streamResolver);
+    setInfoText(t["settings.streamRelaySaved"]);
+  }
+
+  async function handleClearStreamResolver() {
+    if (relayBusy) return;
+    setErrorText(null);
+    setInfoText(null);
+    setRelayBusy(true);
+    const res = await apiFetch<{ streamResolver: StreamResolverUiState }>(
+      "/api/settings/stream-resolver",
+      { method: "DELETE" },
+    );
+    setRelayBusy(false);
+    if (!res.ok) {
+      setErrorText(errMsg(res.error.code, res.error.error));
+      return;
+    }
+    setStreamResolverUrlInput("");
+    setRelaySecretInput("");
+    setYoutubeCookiesInput("");
+    setStreamResolverState(res.data.streamResolver);
+    setInfoText(t["settings.streamRelaySaved"]);
+  }
+
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       <div>
@@ -451,6 +534,104 @@ export function SettingsPanel({ locale }: { locale: Locale }) {
             <button type="submit" className="studio-btn-primary">
               {t["common.save"]}
             </button>
+          </div>
+        </form>
+      </section>
+
+      <section id="stream-relay" className="studio-card space-y-4 p-6">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold">{t["settings.streamRelayTitle"]}</h2>
+            <p className="mt-0.5 text-xs text-brand-muted">{t["settings.streamRelaySubtitle"]}</p>
+          </div>
+          {streamResolverState?.resolverUrl ? (
+            <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--alice-link)]">
+              {streamResolverState.source.resolverUrl === "env" ? "ENV" : t["settings.keySet"]}
+            </span>
+          ) : null}
+        </div>
+
+        <form onSubmit={(e) => void handleSaveStreamResolver(e)} className="space-y-3">
+          <label className="block space-y-1.5 text-xs">
+            <span className="text-brand-muted">{t["settings.streamResolverUrlLabel"]}</span>
+            <input
+              type="url"
+              value={streamResolverUrlInput}
+              onChange={(e) => setStreamResolverUrlInput(e.target.value)}
+              placeholder={
+                streamResolverState?.source.resolverUrl === "env" && streamResolverState.resolverUrl
+                  ? `${streamResolverState.resolverUrl} (env fallback)`
+                  : "https://alice-stream-relay.your-subdomain.workers.dev"
+              }
+              className="studio-input text-xs"
+            />
+          </label>
+
+          <label className="block space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-brand-muted">{t["settings.relaySecretLabel"]}</span>
+              {streamResolverState?.relaySecretSet ? (
+                <span className="text-[11px] text-[var(--alice-link)]">
+                  {streamResolverState.source.relaySecret === "env"
+                    ? "ENV"
+                    : `${t["settings.keySet"]} (••••${streamResolverState.relaySecretLast4 ?? ""})`}
+                </span>
+              ) : null}
+            </div>
+            <input
+              type="password"
+              value={relaySecretInput}
+              onChange={(e) => setRelaySecretInput(e.target.value)}
+              placeholder={
+                streamResolverState?.relaySecretSet
+                  ? "Leave blank to keep existing secret"
+                  : "Optional shared secret header (X-Relay-Secret)"
+              }
+              className="studio-input text-xs"
+            />
+          </label>
+
+          <label className="block space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-brand-muted">{t["settings.youtubeCookiesLabel"]}</span>
+              {streamResolverState?.youtubeCookiesSet ? (
+                <span className="text-[11px] text-[var(--alice-link)]">
+                  {streamResolverState.source.youtubeCookies === "env"
+                    ? "ENV"
+                    : `${t["settings.keySet"]} (${streamResolverState.youtubeCookiesLength} chars)`}
+                </span>
+              ) : null}
+            </div>
+            <textarea
+              rows={3}
+              value={youtubeCookiesInput}
+              onChange={(e) => setYoutubeCookiesInput(e.target.value)}
+              placeholder={
+                streamResolverState?.youtubeCookiesSet
+                  ? "Saved encrypted on server — paste new cookies to overwrite"
+                  : "# Netscape HTTP Cookie File or SID=...; HSID=...;"
+              }
+              className="studio-input font-mono text-xs"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" disabled={relayBusy} className="studio-btn-primary !text-xs">
+              {t["common.save"]}
+            </button>
+            {streamResolverState &&
+            (streamResolverState.source.resolverUrl === "user" ||
+              streamResolverState.source.relaySecret === "user" ||
+              streamResolverState.source.youtubeCookies === "user") ? (
+              <button
+                type="button"
+                disabled={relayBusy}
+                onClick={() => void handleClearStreamResolver()}
+                className="rounded-lg border border-[var(--alice-primary)]/40 px-3 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
+              >
+                {t["settings.removeKey"]}
+              </button>
+            ) : null}
           </div>
         </form>
       </section>

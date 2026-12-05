@@ -23,9 +23,11 @@ import {
   type ParsedYtDlpProgress,
 } from "@alice/pipeline";
 import { isSafeExternalHttpUrl } from "@alice/core/upload";
+import { downloadPureHttpStream, resolvePureHttpStream } from "@/lib/pure-http-resolver";
 import { randomToken } from "@/lib/session";
 import { readUserSourceCookies } from "@/lib/source-cookies";
 import { resolveSafeStoragePath, storage } from "@/lib/storage";
+import { resolveEffectiveStreamResolverConfig } from "@/lib/stream-resolver-config";
 
 export const LINK_SOURCE_ID_RE = /^src_[A-Za-z0-9_-]{8,64}$/;
 const SAFE_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1334,6 +1336,7 @@ export async function startLinkSourceDownload(opts: {
   cookiesText?: string | null;
   dbCookiesText?: string | null;
   aiMock: boolean;
+  initWatchdogMs?: number;
   initialLogs?: LinkDownloadLogEntry[];
 }): Promise<LinkSourceRecord> {
   if (!isAllowedSourceUrl(opts.url)) {
@@ -1413,16 +1416,35 @@ export async function startLinkSourceDownload(opts: {
   const controller = new AbortController();
   let cancelledByUser = false;
   let timedOut = false;
+  let initWatchdogTripped = false;
+  let initStreamResolved = false;
   const maxExtractMs = opts.aiMock ? 15_000 : 45_000;
+  const initWatchdogMs = Math.max(25, opts.initWatchdogMs ?? 15_000);
   const extractTimeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, maxExtractMs);
+  let initWatchdogTimer: ReturnType<typeof setTimeout> | null = !opts.aiMock
+    ? setTimeout(() => {
+        if (!initStreamResolved && !cancelledByUser) {
+          initWatchdogTripped = true;
+          controller.abort();
+        }
+      }, initWatchdogMs)
+    : null;
+  const markInitResolved = () => {
+    initStreamResolved = true;
+    if (initWatchdogTimer) {
+      clearTimeout(initWatchdogTimer);
+      initWatchdogTimer = null;
+    }
+  };
   activeLinkControllers.set(sourceId, {
     userId: opts.userId,
     controller,
     markCancelled: () => {
       cancelledByUser = true;
+      markInitResolved();
     },
   });
 
@@ -1430,8 +1452,8 @@ export async function startLinkSourceDownload(opts: {
     let settled = false;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const isR2 = storage.driver === "r2";
-    const work = isR2 ? await createScopedTempDir("alice-link-dl-") : null;
-    const dlOutAbs = work ? path.join(work.dir, `${sourceId}.mp4`) : mediaAbs;
+    let work: Awaited<ReturnType<typeof createScopedTempDir>> | null = null;
+    let dlOutAbs = mediaAbs;
     let currentUrl = canonicalInputUrl;
     let currentPlatform = initialPlatform;
     const startedAtMs = Date.now();
@@ -1442,6 +1464,7 @@ export async function startLinkSourceDownload(opts: {
     const parseTelemetryFromDetail = (detail: string) => {
       const rawYt = parseYtDlpProgressLine(detail);
       if (rawYt) {
+        if (rawYt.percent > 0) markInitResolved();
         liveDownloadPercent = Math.max(
           liveDownloadPercent ?? 0,
           roundProgressPercent(rawYt.percent),
@@ -1456,6 +1479,7 @@ export async function startLinkSourceDownload(opts: {
       if (fmtMatch) {
         const pct = Number.parseFloat(fmtMatch[1]!);
         if (Number.isFinite(pct)) {
+          if (pct > 0) markInitResolved();
           liveDownloadPercent = Math.max(liveDownloadPercent ?? 0, roundProgressPercent(pct));
         }
         if (fmtMatch[2] && !/^ETA$/i.test(fmtMatch[2])) liveDownloadSpeed = fmtMatch[2];
@@ -1483,6 +1507,7 @@ export async function startLinkSourceDownload(opts: {
     };
 
     const onLiveProgress = (prog: ParsedYtDlpProgress) => {
+      if (prog.percent > 0) markInitResolved();
       liveDownloadPercent = Math.max(
         liveDownloadPercent ?? 0,
         roundProgressPercent(prog.percent),
@@ -1516,12 +1541,40 @@ export async function startLinkSourceDownload(opts: {
     };
 
     try {
-      const dbCookies = requestCookies
-        ? null
-        : opts.dbCookiesText?.trim() ||
-          (await readUserSourceCookies(opts.userId, canonicalInputUrl).catch(() => null));
+      pushLogEntry({
+        ts: new Date().toISOString(),
+        level: "info",
+        step: "extract",
+        detail: "Resolving stream...",
+      });
+      await flushLogsSnapshot().catch(() => {});
+
+      if (isR2) {
+        work = await createScopedTempDir("alice-link-dl-");
+        dlOutAbs = path.join(work.dir, `${sourceId}.mp4`);
+      }
+
+      const [dbCookies, streamResolverConfig] = await Promise.all([
+        requestCookies
+          ? Promise.resolve(null)
+          : opts.dbCookiesText?.trim()
+            ? Promise.resolve(opts.dbCookiesText.trim())
+            : readUserSourceCookies(opts.userId, canonicalInputUrl).catch(() => null),
+        resolveEffectiveStreamResolverConfig(opts.userId).catch(() => ({
+          streamResolverUrl: null,
+          relaySecret: null,
+          youtubeCookies: null,
+          source: { resolverUrl: "none" as const, relaySecret: "none" as const, youtubeCookies: "none" as const },
+        })),
+      ]);
+
+      const settingsYtCookies =
+        initialPlatform === "YouTube" ? streamResolverConfig.youtubeCookies : null;
       const initialCookies =
-        requestCookies ?? dbCookies ?? resolvePlatformEnvCookies(canonicalInputUrl).cookiesText;
+        requestCookies ??
+        dbCookies ??
+        settingsYtCookies ??
+        resolvePlatformEnvCookies(canonicalInputUrl).cookiesText;
 
       if (controller.signal.aborted || cancelledByUser) {
         throw new DOMException("Cancelled", "AbortError");
@@ -1561,9 +1614,12 @@ export async function startLinkSourceDownload(opts: {
         requestCookies || resolvedUrl === canonicalInputUrl
           ? dbCookies
           : await readUserSourceCookies(opts.userId, resolvedUrl).catch(() => dbCookies);
+      const resolvedSettingsYtCookies =
+        currentPlatform === "YouTube" ? streamResolverConfig.youtubeCookies : null;
       const effectiveProbeCookies =
         requestCookies ??
         resolvedDbCookies ??
+        resolvedSettingsYtCookies ??
         resolvePlatformEnvCookies(resolvedUrl).cookiesText;
 
       let fastDirectResult: {
@@ -1574,7 +1630,47 @@ export async function startLinkSourceDownload(opts: {
         format: string | null;
       } | null = null;
 
-      if (!opts.aiMock && currentPlatform === "TikTok") {
+      if (!opts.aiMock) {
+        const pureStream = await resolvePureHttpStream({
+          url: resolvedUrl,
+          resolverUrl: streamResolverConfig.streamResolverUrl,
+          relaySecret: streamResolverConfig.relaySecret,
+          youtubeCookies: effectiveProbeCookies,
+          signal: controller.signal,
+          onLog: onLiveLog,
+        }).catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          if (err instanceof Error && err.name === "AbortError") throw err;
+          return null;
+        });
+
+        if (pureStream) {
+          markInitResolved();
+          const dl = await downloadPureHttpStream({
+            resolved: pureStream,
+            outAbsPath: dlOutAbs,
+            signal: controller.signal,
+            onLog: onLiveLog,
+            onProgress: onLiveProgress,
+          }).catch((err) => {
+            if (err instanceof DOMException && err.name === "AbortError") throw err;
+            if (err instanceof Error && err.name === "AbortError") throw err;
+            if (err instanceof ApiError && err.code === "UPLOAD_SIZE_EXCEEDED") throw err;
+            return null;
+          });
+          if (dl?.ok) {
+            fastDirectResult = {
+              ok: true,
+              title: pureStream.title,
+              durationSeconds: pureStream.durationSeconds,
+              bytes: dl.bytes,
+              format: dl.format,
+            };
+          }
+        }
+      }
+
+      if (!opts.aiMock && !fastDirectResult?.ok && currentPlatform === "TikTok") {
         fastDirectResult = await tryFastTikTokDirectDownload({
           url: resolvedUrl,
           outAbsPath: dlOutAbs,
@@ -1588,6 +1684,9 @@ export async function startLinkSourceDownload(opts: {
           if (err instanceof ApiError && err.code === "UPLOAD_SIZE_EXCEEDED") throw err;
           return null;
         });
+        if (fastDirectResult?.ok) {
+          markInitResolved();
+        }
       }
 
       // Persist an explicit step before starting either network metadata probing
@@ -1607,6 +1706,7 @@ export async function startLinkSourceDownload(opts: {
             const probed = await defaultMediaTools.probe({
               absPath: dlOutAbs,
               sourceKind: "VIDEO",
+              durationHintSec: fastDirectResult.durationSeconds,
               maxLenMin: opts.maxLenMin,
               aiMock: false,
               signal: controller.signal,
@@ -1638,13 +1738,17 @@ export async function startLinkSourceDownload(opts: {
               maxLenMin: opts.maxLenMin,
               includeVideo: true,
               cookiesText: requestCookies,
-              dbCookiesText: resolvedDbCookies,
+              dbCookiesText:
+                resolvedDbCookies ??
+                (currentPlatform === "YouTube" ? streamResolverConfig.youtubeCookies : null),
               aiMock: opts.aiMock,
               signal: controller.signal,
               onLog: onLiveLog,
               onProgress: onLiveProgress,
             }),
           ]);
+
+      markInitResolved();
 
       if (controller.signal.aborted || cancelledByUser) {
         throw new DOMException("Cancelled", "AbortError");
@@ -1703,9 +1807,35 @@ export async function startLinkSourceDownload(opts: {
         await storage.remove(mediaRel).catch(() => {});
       }
 
+      if (initWatchdogTripped && !cancelledByUser) {
+        const blockedMsg =
+          "Cloud stream initialization timed out after 15s (datacenter IP blocked or throttled). Use Open SnapWC, Send to Local PC Bridge, Copy yt-dlp Command, or Upload file.";
+        pushLogEntry({
+          ts: new Date().toISOString(),
+          level: "error",
+          step: "error",
+          detail: blockedMsg,
+        });
+        await withSourceWriteLock(sourceId, async () => {
+          const failed: LinkSourceRecord = {
+            ...initial,
+            url: currentUrl,
+            platform: currentPlatform,
+            status: "FAILED",
+            errorCode: "CLOUD_IP_BLOCKED",
+            errorReason: "CLOUD_IP_BLOCKED",
+            errorMessage: blockedMsg,
+            logs: [...liveLogs],
+            updatedAt: new Date().toISOString(),
+          };
+          await writeMeta(metaRel, failed).catch(() => {});
+        });
+        return;
+      }
+
       if (timedOut && !cancelledByUser) {
         const timeoutMsg =
-          "Server extraction timed out after 45s (cloud server IP may be blocked by YouTube/platform). Copy the yt-dlp command below to download on your PC, or use Upload file.";
+          "Server extraction timed out after 45s (cloud server IP may be blocked by YouTube/platform). Use Open SnapWC, Send to Local PC Bridge, Copy yt-dlp Command, or Upload file.";
         pushLogEntry({
           ts: new Date().toISOString(),
           level: "error",
@@ -1795,6 +1925,10 @@ export async function startLinkSourceDownload(opts: {
       });
     } finally {
       clearTimeout(extractTimeout);
+      if (initWatchdogTimer) {
+        clearTimeout(initWatchdogTimer);
+        initWatchdogTimer = null;
+      }
       activeLinkControllers.delete(sourceId);
       await work?.cleanup();
       if (flushTimer) {
@@ -1903,6 +2037,7 @@ export async function completeDirectUploadSource(opts: {
       });
     }
     if (actualBytes > opts.maxUploadBytes) {
+      await storage.remove(mediaRel).catch(() => {});
       throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The uploaded file exceeds the maximum allowed size.");
     }
 
@@ -1910,6 +2045,7 @@ export async function completeDirectUploadSource(opts: {
     const headBuf = await storage.readRange(mediaRel, 0, 64).catch(() => Buffer.alloc(0));
     const detectedFormat = detectMediaFormat(headBuf, mediaKind);
     if (!detectedFormat) {
+      await storage.remove(mediaRel).catch(() => {});
       throw new ApiError(
         "SOURCE_UNSUPPORTED",
         mediaKind === "AUDIO"
