@@ -900,13 +900,17 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         if (err instanceof ApiError && err.code === "GEMINI_KEY_NEEDED" && !hasRemainingBackup) {
           throw err;
         }
-        breaker.recordFailure(adapter.id);
-        if (!firstFailure) firstFailure = { id: adapter.id, err };
         const httpStatus =
           err instanceof ApiError && typeof err.details?.httpStatus === "number"
             ? err.details.httpStatus
             : undefined;
+        breaker.recordFailure(adapter.id);
+        if (httpStatus === 400 || httpStatus === 401 || httpStatus === 403) {
+          for (let b = 0; b < 4; b += 1) breaker.recordFailure(adapter.id);
+        }
+        if (!firstFailure) firstFailure = { id: adapter.id, err };
         const reason = err instanceof ApiError ? err.code : "provider_error";
+        const errBrief = err instanceof Error ? err.message : reason;
         if (nextAdapter) {
           emitDiagnostic(opts?.onProviderEvent, {
             operation: "translate",
@@ -915,7 +919,16 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             status: "failover",
             httpStatus,
             reason,
-            message: `Translate provider ${adapter.id} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}) — switching to ${nextAdapter.id}`,
+            message: `Translate provider ${adapter.id} failed (${errBrief}) — switching to ${nextAdapter.id}`,
+          });
+        } else {
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "translate",
+            provider: adapter.id,
+            status: "failed",
+            httpStatus,
+            reason,
+            message: `Translate backup ${adapter.id} also failed (${errBrief})`,
           });
         }
       }

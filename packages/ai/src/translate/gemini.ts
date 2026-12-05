@@ -75,11 +75,16 @@ export function createGeminiTranslateAdapter(opts: {
 
         if (!res.ok) {
           const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
-          throw new ApiError("TRANSLATE_UNREACHABLE", `Gemini HTTP ${res.status}`, {
-            provider: "gemini",
-            httpStatus: res.status,
-            detail,
-          });
+          const shortDetail = detail.replace(/\s+/g, " ").trim().slice(0, 140);
+          throw new ApiError(
+            "TRANSLATE_UNREACHABLE",
+            shortDetail ? `Gemini HTTP ${res.status}: ${shortDetail}` : `Gemini HTTP ${res.status}`,
+            {
+              provider: "gemini",
+              httpStatus: res.status,
+              detail,
+            },
+          );
         }
 
         const data = (await res.json()) as {

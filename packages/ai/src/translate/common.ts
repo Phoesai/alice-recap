@@ -4,7 +4,7 @@ import { maxCharsPerLine, type MovieContext } from "@alice/core/pipeline";
 import { ApiError } from "@alice/core/errors";
 import type { Segment } from "../types";
 
-export const TRANSLATE_BATCH_SIZE = 50;
+export const TRANSLATE_BATCH_SIZE = 25;
 
 const translatedBatchSchema = z.object({
   segments: z.array(
