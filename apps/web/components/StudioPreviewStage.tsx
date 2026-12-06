@@ -57,6 +57,7 @@ export function StudioPreviewStage({
   onChangePreviewStartSec,
   onGeneratePreview8s,
   onClearPreviewClip,
+  hideActivityLog = false,
 }: {
   locale: Locale;
   filePreviewUrl: string | null;
@@ -81,6 +82,7 @@ export function StudioPreviewStage({
   onChangePreviewStartSec?: (sec: number) => void;
   onGeneratePreview8s?: () => void;
   onClearPreviewClip?: () => void;
+  hideActivityLog?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [dragMode, setDragMode] = useState<DragMode>(null);
@@ -417,6 +419,7 @@ export function StudioPreviewStage({
       </div>
 
       {/* Collapsible Activity Log */}
+      {!hideActivityLog ? (
       <div className="rounded-xl border border-white/10 bg-black/40 text-xs">
         <button
           type="button"
@@ -449,6 +452,7 @@ export function StudioPreviewStage({
           </div>
         ) : null}
       </div>
+      ) : null}
     </div>
   );
 }
