@@ -22,7 +22,6 @@ const WINDOW_STYLES = {
     casing:
       "border-[#815238] shadow-[inset_0_0_0_2px_rgba(255,244,220,0.82),inset_0_0_20px_rgba(71,35,17,0.36)]",
     innerTrim: "border-[#fff0cb]/80",
-    mullion: "bg-[#fff4dc]/25",
     drape: "from-[#704536]/75 via-[#91614b]/25 to-transparent",
     sillTop:
       "border-[#f6dcad] bg-gradient-to-b from-[#fff0c7] via-[#d7a06b] to-[#9b6644]",
@@ -32,7 +31,6 @@ const WINDOW_STYLES = {
     casing:
       "border-slate-400/80 shadow-[inset_0_0_0_2px_rgba(226,232,240,0.42),inset_0_0_22px_rgba(2,6,23,0.9)]",
     innerTrim: "border-slate-100/55",
-    mullion: "bg-slate-100/20",
     drape: "from-slate-900/80 via-slate-800/35 to-transparent",
     sillTop:
       "border-slate-300/80 bg-gradient-to-b from-slate-300 via-slate-500 to-slate-700",
@@ -125,6 +123,7 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   const [isNight, setIsNight] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const greetingCueArmedRef = useRef(false);
 
   const activePreset =
     MODE_PRESETS.find((item) => item.id === selectedMode) ?? MODE_PRESETS[0]!;
@@ -181,6 +180,7 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
     if (audio && !audio.paused) {
       audio.pause();
       audio.currentTime = 0;
+      greetingCueArmedRef.current = false;
       setIsSpeaking(false);
       setSoundStatus("ready");
     }
@@ -203,14 +203,26 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
     setIsSpeaking(false);
     setSoundStatus("ready");
     video.muted = true;
-    video.currentTime = 0;
+    audio.pause();
+    greetingCueArmedRef.current = true;
+    video.currentTime = 1.4;
     audio.currentTime = 0;
 
     void video.play().catch(() => {
+      greetingCueArmedRef.current = false;
       audio.pause();
       setIsSpeaking(false);
       setSoundStatus("muted");
     });
+  }
+
+  function handleVideoTimeUpdate() {
+    const video = videoRef.current;
+    const audio = audioRef.current;
+    if (!greetingCueArmedRef.current || !video || !audio || video.currentTime < 4.25) return;
+
+    greetingCueArmedRef.current = false;
+    audio.currentTime = 0;
     void audio.play().catch(() => {
       setIsSpeaking(false);
       setSoundStatus("muted");
@@ -218,6 +230,7 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   }
 
   function handleVideoError() {
+    greetingCueArmedRef.current = false;
     setIsSpeaking(false);
     setSoundStatus("muted");
   }
@@ -256,6 +269,7 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
             playsInline
             preload="auto"
             onError={handleVideoError}
+            onTimeUpdate={handleVideoTimeUpdate}
             aria-hidden="true"
             tabIndex={-1}
             className="block h-full w-full object-cover object-top"
@@ -267,14 +281,6 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
           <span
             aria-hidden="true"
             className={`pointer-events-none absolute inset-[13px] rounded-t-[999px] rounded-b-[10px] border ${windowStyle.innerTrim} shadow-[inset_0_0_18px_rgba(5,12,23,0.32)]`}
-          />
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute left-1/2 top-[7%] h-[9%] w-px -translate-x-1/2 ${windowStyle.mullion}`}
-          />
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute left-[38%] right-[38%] top-[16%] h-px ${windowStyle.mullion}`}
           />
           <span
             aria-hidden="true"

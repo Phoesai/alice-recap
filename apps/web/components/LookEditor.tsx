@@ -51,6 +51,7 @@ export function LookEditor({
   const t = dictionary(locale);
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
+  const [logoImageError, setLogoImageError] = useState<string | null>(null);
   const [hooksGenerating, setHooksGenerating] = useState(false);
   const [hookVariation, setHookVariation] = useState(0);
   const [aiCoverPrompt, setAiCoverPrompt] = useState("");
@@ -140,6 +141,33 @@ export function LookEditor({
     } finally {
       setPosterUploading(false);
     }
+  }
+
+  function handleUploadLogoImage(file: File | null) {
+    if (!file) return;
+    setLogoImageError(null);
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setLogoImageError(t["studio.logoImageInvalid"]);
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      setLogoImageError(t["studio.logoImageTooLarge"]);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== "string" || !reader.result.startsWith("data:image/")) {
+        setLogoImageError(t["studio.logoImageReadFailed"]);
+        return;
+      }
+      onChange({
+        ...look,
+        logo: { ...look.logo, enabled: true, imageKey: reader.result },
+      });
+    };
+    reader.onerror = () => setLogoImageError(t["studio.logoImageReadFailed"]);
+    reader.readAsDataURL(file);
   }
 
   async function handleGenerateHooks(opts?: { variation?: number; force?: boolean }) {
@@ -953,6 +981,7 @@ export function LookEditor({
 
         {!compact ? (
           <>
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
             <div className="studio-subcard grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
               <label className="block space-y-1 text-xs">
                 <span className="text-brand-muted">
@@ -1056,6 +1085,54 @@ export function LookEditor({
                   ))}
                 </select>
               </label>
+
+              <div className="space-y-2 sm:col-span-2">
+                <label className="block space-y-1 text-xs">
+                  <span className="text-brand-muted">{t["studio.logoImageUploadLabel"]}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    data-testid="look-logo-image-input"
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0] ?? null;
+                      e.currentTarget.value = "";
+                      handleUploadLogoImage(file);
+                    }}
+                    className="studio-input !py-1.5"
+                  />
+                </label>
+                {logoImageError ? (
+                  <p role="alert" className="text-[11px] text-[var(--alice-link)]">
+                    {logoImageError}
+                  </p>
+                ) : null}
+                {look.logo.imageKey ? (
+                  <div
+                    data-testid="look-logo-image-preview"
+                    className="flex flex-wrap items-center gap-3"
+                  >
+                    <div className="flex h-14 w-24 items-center justify-center rounded-lg border border-white/15 bg-[var(--alice-surface-raised)] p-1.5">
+                      <img
+                        src={look.logo.imageKey}
+                        alt={t["studio.logoImageUploadLabel"]}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="look-logo-image-remove"
+                      onClick={() => {
+                        setLogoImageError(null);
+                        onChange({ ...look, logo: { ...look.logo, imageKey: null } });
+                      }}
+                      className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                    >
+                      {t["studio.logoImageRemove"]}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">

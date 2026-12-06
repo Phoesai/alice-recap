@@ -15,6 +15,13 @@ import {
 
 export const dynamic = "force-dynamic";
 
+function getPrepareStatus(status: "IDLE" | "RUNNING" | "READY" | "FAILED" | null): string {
+  if (status === "RUNNING") return "preparing";
+  if (status === "READY") return "ready";
+  if (status === "FAILED") return "error";
+  return "idle";
+}
+
 const prepareSchema = z.object({
   mode: z.enum(["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"]),
   lang: z.enum(["my", "en"]).default("my"),
@@ -50,7 +57,7 @@ export async function GET(
 
     const prep = await readSourcePrep(ctx.user.id, sourceId);
     return NextResponse.json(
-      { prep: toPublicPrep(prep) },
+      { status: getPrepareStatus(prep?.status ?? null), sourceId, prep: toPublicPrep(prep) },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
@@ -88,8 +95,11 @@ export async function POST(
     });
 
     return NextResponse.json(
-      { prep: toPublicPrep(prep) },
-      { status: prep.status === "READY" ? 200 : 202, headers: { "Cache-Control": "no-store" } },
+      { status: getPrepareStatus(prep.status), sourceId, prep: toPublicPrep(prep) },
+      {
+        status: prep.status === "RUNNING" ? 202 : 200,
+        headers: { "Cache-Control": "no-store" },
+      },
     );
   } catch (err) {
     if (err instanceof ApiError && err.status === 429) {

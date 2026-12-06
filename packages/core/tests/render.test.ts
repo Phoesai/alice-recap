@@ -154,6 +154,41 @@ describe("@alice/core/render", () => {
     expect(filters.audioFilter).toContain("normalize=0,alimiter=limit=0.96");
   });
 
+  it("composites an uploaded logo image in server and concat renders", () => {
+    const look = {
+      ...DEFAULT_LOOK,
+      logo: {
+        ...DEFAULT_LOOK.logo,
+        enabled: true,
+        imageKey: "data:image/png;base64,aGVsbG8=",
+      },
+    };
+    const filters = buildServerFfmpegFilter({
+      look,
+      dims: { width: 720, height: 1280 },
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: true,
+      logoInputIndex: 2,
+    });
+    expect(filters.videoFilter).toContain("[2:v]format=rgba");
+    expect(filters.videoFilter).toContain("[vo][alice_logo]overlay=W-w-24:24");
+    expect(filters.videoFilter).toContain("[vologo]");
+
+    const args = buildFinalConcatFfmpegArgs({
+      concatListAbsPath: "/tmp/concat.txt",
+      narrationAbsPath: null,
+      assPathEscaped: "/tmp/captions.ass",
+      outVideoAbsPath: "/tmp/out.mp4",
+      look,
+      dims: { width: 720, height: 1280 },
+      logoImageAbsPath: "/tmp/logo.png",
+      hasConcatAudio: false,
+      preset: "veryfast",
+    });
+    expect(args).toContain("/tmp/logo.png");
+    expect(args).toContain("[vologo]");
+  });
+
   it("generates PostKit .txt with 3 titles, description, and 15 hashtags", () => {
     const kit = generatePostKit({
       title: "Midnight Cafe Story",

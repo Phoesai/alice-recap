@@ -176,6 +176,25 @@ describe("@alice/core/pipeline", () => {
     expect(normalized.keep.every((r) => r.end - r.start >= 2)).toBe(true);
   });
 
+  it("preserves the complete source timeline for Original Length", () => {
+    expect(computeTargetRecapDuration(600, "original")).toEqual({
+      minSec: 600,
+      maxSec: 600,
+      targetSec: 600,
+    });
+
+    const fallback = buildFallbackRecapPlan(600, "Full Story", "original");
+    expect(fallback.keep).toEqual([{ start: 0, end: 600 }]);
+    expect(validateRecapPlan(fallback, 600, "original")).toBe(true);
+
+    const normalized = normalizeRecapPlan(
+      { keep: [], order: [], title: "Full Story", hook: "A hook" },
+      600,
+      "original",
+    );
+    expect(normalized?.keep).toEqual([{ start: 0, end: 600 }]);
+  });
+
   it("splits beat narration into cues and remaps segments onto cut recap timeline", () => {
     const chunks = splitNarrationIntoCueChunks(
       "ပထမဆုံး ဇာတ်ကောင်က မြို့ဟောင်းထဲကို ရောက်လာပါတယ်။ အဲဒီနောက်မှာတော့ ထူးဆန်းတဲ့ တံခါးတစ်ချပ်ကို တွေ့လိုက်ရပါတယ်။",

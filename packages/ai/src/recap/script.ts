@@ -102,18 +102,25 @@ function buildSystemInstruction(input: {
   }
 
   if (input.mode !== "PRO") {
+    const originalLengthRule =
+      input.targetLength === "original"
+        ? "Preserve the complete source timeline from 0 to duration; do not shorten it."
+        : "";
     return [
       "Select the most engaging intervals for a short video recap.",
       `Target language for title and hook: ${languageDisplayName(input.lang)}.`,
+      originalLengthRule,
       ...ctxLines,
       'Return strict JSON: { "keep": [{"start":0,"end":10}], "order":[0], "title":"...", "hook":"..." }.',
-      "Rules: total kept duration <= 60% of source, each segment >= 2s, no duplicates. Never output raw filenames or .mp4 extensions in title or hook.",
+      input.targetLength === "original"
+        ? "Rules: keep the complete source duration, each segment >= 2s, no duplicates. Never output raw filenames or .mp4 extensions in title or hook."
+        : "Rules: total kept duration <= 60% of source, each segment >= 2s, no duplicates. Never output raw filenames or .mp4 extensions in title or hook.",
     ].join(" ");
   }
 
   const targetLength = input.targetLength ?? "standard";
   const target = computeTargetRecapDuration(input.durationSeconds, targetLength);
-  const guide = getTargetLengthGuide(targetLength);
+  const guide = getTargetLengthGuide(targetLength, input.durationSeconds);
   const targetLang = languageDisplayName(input.lang);
   const paceHint =
     input.lang === "my"
@@ -129,7 +136,9 @@ function buildSystemInstruction(input: {
       ? "You are given timestamped video keyframes AND the spoken dialogue transcript. Look closely at the visual scenes (characters, actions, emotions, locations, twists) together with the dialogue."
       : "Use the timestamped dialogue transcript to reconstruct the complete story arc (setup, conflict, climax, resolution).",
     "Do NOT literally translate dialogue line-by-line. Instead, narrate what happens in the story in engaging third-person storytelling prose (like a movie recap narrator).",
-    `Recap length preset (${guide.label}): keep total selected clip duration concise between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; ~${guide.wordRange}; never exceed 58% of source duration, even for 20+ minute source films, so output stays punchy in 3-5 parts).`,
+    targetLength === "original"
+      ? `Recap length preset (${guide.label}): keep the complete ${target.targetSec}s source timeline without shortening it.`
+      : `Recap length preset (${guide.label}): keep total selected clip duration concise between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; ~${guide.wordRange}; never exceed 58% of source duration, even for 20+ minute source films, so output stays punchy in 3-5 parts).`,
     "Choose 4 to 14 key visual scenes (`keep`), each >= 3s (or >= 2s for short clips), chronological, non-overlapping, within [0, duration].",
     "For each kept clip, write `narration` in the target language describing what unfolds visually and dramatically during that clip.",
     paceHint,
@@ -343,7 +352,7 @@ export function createGeminiRecapAdapter(opts: {
           if (normalized) {
             return normalized;
           }
-          if (validateRecapPlan(candidate, input.durationSeconds)) {
+          if (validateRecapPlan(candidate, input.durationSeconds, targetLength)) {
             return candidate;
           }
           lastError = new ApiError("TRANSLATE_UNREACHABLE", "Gemini recap plan failed validation", {
@@ -487,7 +496,7 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
       };
       const normalized = normalizeRecapPlan(candidate, input.durationSeconds, targetLength);
       if (normalized) return normalized;
-      if (validateRecapPlan(candidate, input.durationSeconds)) return candidate;
+      if (validateRecapPlan(candidate, input.durationSeconds, targetLength)) return candidate;
 
       if (opts.throwOnHttpError) {
         throw new ApiError("TRANSLATE_UNREACHABLE", `${opts.id} recap returned invalid intervals`, {

@@ -289,10 +289,29 @@ function drawCaptionFrame(
   look: Look,
   outTimeSec: number,
   totalSec: number,
+  logoImage: HTMLImageElement | null,
 ) {
   const fontFamily = resolveFontFamily(look.fontId);
 
-  if (look.logo.enabled) {
+  if (look.logo.enabled && logoImage) {
+    const maxWidth = Math.max(32, width * 0.2);
+    const maxHeight = Math.max(24, height * 0.16);
+    const scale = Math.min(maxWidth / logoImage.naturalWidth, maxHeight / logoImage.naturalHeight);
+    const logoWidth = logoImage.naturalWidth * scale;
+    const logoHeight = logoImage.naturalHeight * scale;
+    const isRight = look.logo.corner === "tr" || look.logo.corner === "br";
+    const isBottom = look.logo.corner === "bl" || look.logo.corner === "br";
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.1, Math.min(1, look.logo.opacity));
+    ctx.drawImage(
+      logoImage,
+      isRight ? width - logoWidth - 24 : 24,
+      isBottom ? height - logoHeight - 24 : 24,
+      logoWidth,
+      logoHeight,
+    );
+    ctx.restore();
+  } else if (look.logo.enabled) {
     const logoText = look.logo.text.trim() || "ALICE Recap";
     const logoSize = Math.max(16, Math.round((Math.min(width, height) / 720) * 20));
     ctx.save();
@@ -395,6 +414,22 @@ function drawCaptionFrame(
     ctx.fillText(line, width / 2, lineY, width - 48);
   });
   ctx.restore();
+}
+
+async function loadLogoImage(look: Look): Promise<HTMLImageElement | null> {
+  if (!look.logo.enabled || !look.logo.imageKey) return null;
+  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(look.logo.imageKey)) {
+    throw new ApiError("VALIDATION_FAILED", "Logo image must be a PNG, JPEG, or WebP data URL.");
+  }
+
+  const image = new Image();
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () =>
+      reject(new ApiError("RENDER_UNSUPPORTED_BROWSER", "Uploaded logo image could not be decoded."));
+    image.src = look.logo.imageKey!;
+  });
+  return image;
 }
 
 async function decodeAndMixAudioToAacSamples(opts: {
@@ -613,6 +648,7 @@ export async function renderWithBrowserWebCodecs(
   if (!input.videoUrl) {
     throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Missing source video URL for browser render");
   }
+  const logoImage = await loadLogoImage(input.look);
 
   const video = document.createElement("video");
   video.crossOrigin = "anonymous";
@@ -741,6 +777,7 @@ export async function renderWithBrowserWebCodecs(
         input.look,
         outTimeSec,
         totalSec,
+        logoImage,
       );
 
       if (i === Math.min(12, Math.floor(totalFrames / 4))) {

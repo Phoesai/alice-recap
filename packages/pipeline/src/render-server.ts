@@ -229,6 +229,30 @@ function escapeConcatFilePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/'/g, "'\\''");
 }
 
+const MAX_LOGO_IMAGE_BYTES = 1024 * 1024;
+
+async function materializeLogoImage(look: Look): Promise<{
+  directory: string;
+  path: string;
+} | null> {
+  if (!look.logo.enabled || !look.logo.imageKey) return null;
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+    look.logo.imageKey,
+  );
+  if (!match) {
+    throw new ApiError("VALIDATION_FAILED", "Logo image must be a PNG, JPEG, or WebP data URL.");
+  }
+  const imageBytes = Buffer.from(match[2]!, "base64");
+  if (imageBytes.byteLength === 0 || imageBytes.byteLength > MAX_LOGO_IMAGE_BYTES) {
+    throw new ApiError("VALIDATION_FAILED", "Logo image must be 1 MB or smaller.");
+  }
+  const extension = match[1] === "jpeg" ? "jpg" : match[1]!;
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "alice-logo-"));
+  const imagePath = path.join(directory, `logo.${extension}`);
+  await fs.writeFile(imagePath, imageBytes);
+  return { directory, path: imagePath };
+}
+
 async function inspectStreams(
   absPath: string,
   execFn: ExecFfmpegFn,
@@ -333,6 +357,7 @@ export async function cutAndConcatClips(params: {
   look: Look;
   dims: { width: number; height: number };
   posterBgAbsPath?: string | null;
+  logoImageAbsPath?: string | null;
   hasVideo: boolean;
   hasAudio: boolean;
   preset: string;
@@ -388,6 +413,7 @@ export async function cutAndConcatClips(params: {
         look: params.look,
         dims: params.dims,
         posterBgAbsPath: params.posterBgAbsPath ?? null,
+        logoImageAbsPath: params.logoImageAbsPath ?? null,
         hasConcatAudio: includeSourceAudio,
         preset: params.preset,
         skipSpeedScale: true,
@@ -479,7 +505,9 @@ export async function renderServerVideo(opts: {
     };
   }
 
-  return withServerRenderLock(async () => {
+  const logoImage = await materializeLogoImage(opts.look);
+  try {
+    return await withServerRenderLock(async () => {
     if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const isLowMem = Boolean(process.env.RENDER) || os.totalmem() <= 1.5 * 1024 * 1024 * 1024;
     const preset =
@@ -554,6 +582,7 @@ export async function renderServerVideo(opts: {
             look: pass.look,
             dims: pass.dims,
             posterBgAbsPath: validPosterPath,
+            logoImageAbsPath: logoImage?.path,
             hasVideo,
             hasAudio,
             preset: pass.preset,
@@ -578,6 +607,7 @@ export async function renderServerVideo(opts: {
       if (opts.narrationAbsPath) nextSingleIdx += 1;
       const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
       const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
+      const logoInputIndex = logoImage ? nextSingleIdx++ : null;
 
       let extendSlowFactor: number | undefined;
       let extendPadSec: number | undefined;
@@ -608,6 +638,7 @@ export async function renderServerVideo(opts: {
         hasSourceAudio: hasVideo && hasAudio,
         bgmInputIndex,
         posterInputIndex,
+        logoInputIndex,
         extendSlowFactor,
         extendPadSec,
         sourceDuckVolume: opts.sourceDuckVolume,
@@ -637,24 +668,29 @@ export async function renderServerVideo(opts: {
       if (validPosterPath) {
         args.push("-loop", "1", "-i", validPosterPath);
       }
+      if (logoImage) {
+        args.push("-loop", "1", "-i", logoImage.path);
+      }
       const audioFallbackIdx = !hasVideo && !hasNarration && hasAudio ? nextSingleIdx++ : null;
       if (audioFallbackIdx !== null) {
         args.push("-i", opts.sourceAbsPath);
       }
 
-      const audioOnlyAssExpr = fontsDirEscaped
-        ? `ass='${escapeFilterPath(pass.assAbsPath)}':fontsdir='${fontsDirEscaped}'`
-        : `ass='${escapeFilterPath(pass.assAbsPath)}'`;
-      const resolvedVideoFilter = hasVideo
-        ? videoFilter
-        : `[0:v]${audioOnlyAssExpr},fps=30[vo]`;
+      const resolvedVideoFilter = videoFilter;
       const resolvedAudioFilter =
         !hasVideo && hasNarration && !bgmInputSpec ? `[1:a]aresample=44100[ao]` : audioFilter;
       const filterComplex = resolvedAudioFilter
         ? `${resolvedVideoFilter};${resolvedAudioFilter}`
         : resolvedVideoFilter;
 
-      args.push("-filter_complex", filterComplex, "-map", "[vo]");
+      args.push(
+        "-filter_complex",
+        filterComplex,
+        "-map",
+        logoInputIndex !== null && pass.look.logo.enabled && pass.look.logo.imageKey
+          ? "[vologo]"
+          : "[vo]",
+      );
       if (resolvedAudioFilter) {
         args.push("-map", "[ao]");
       } else if (hasVideo && hasAudio) {
@@ -764,7 +800,12 @@ export async function renderServerVideo(opts: {
         err instanceof Error ? `Server FFmpeg render failed: ${err.message}` : "Render failed",
       );
     }
-  });
+    });
+  } finally {
+    if (logoImage) {
+      await fs.rm(logoImage.directory, { recursive: true, force: true }).catch(() => {});
+    }
+  }
 }
 
 export async function renderThumbnailJpeg(opts: {
