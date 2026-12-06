@@ -864,7 +864,7 @@ export function LookEditor({
         </div>
 
         {/* Video Size / Font / Caption Styles */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
             <select
@@ -1245,7 +1245,7 @@ export function LookEditor({
 
             {mode !== "MANUAL" ? (
               <div className="studio-subcard space-y-3 p-3.5">
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
@@ -1347,7 +1347,7 @@ export function LookEditor({
               </div>
             ) : null}
 
-            <div className="studio-subcard grid gap-3 p-3.5 sm:grid-cols-3">
+            <div className="studio-subcard grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
               <label className="flex items-center gap-2 text-xs text-brand-muted">
                 <input
                   type="checkbox"
