@@ -3718,7 +3718,34 @@ export function StudioWizard({
                 revokePreviewClipUrl(previewClipUrl);
                 setPreviewClipUrl(null);
               }}
+              hideActivityLog={showPipelineProgressPanel}
             />
+            {!showPipelineProgressPanel ? (
+              <div className="studio-subcard mt-3 space-y-2 p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-brand-foreground">
+                    Quick Workflow &amp; Output Summary
+                  </span>
+                  <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--alice-link)]">
+                    {mode}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-[11px] text-brand-muted">
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
+                    <span className="block text-[10px] uppercase tracking-wide">Export</span>
+                    <strong className="text-brand-foreground">{look.exportMode ?? "full_mp4"}</strong>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
+                    <span className="block text-[10px] uppercase tracking-wide">Sync</span>
+                    <strong className="text-brand-foreground">{look.syncMode ?? "freeze"}</strong>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
+                    <span className="block text-[10px] uppercase tracking-wide">Ratio</span>
+                    <strong className="text-brand-foreground">{look.aspectRatio}</strong>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
           <div className="order-2 lg:order-1 lg:col-span-6 min-w-0 space-y-4">
 
@@ -6759,7 +6786,7 @@ export function StudioWizard({
       ) : null}
 
       {/* Recent Jobs */}
-      <section className="space-y-3">
+      <section className="studio-workbench-wide w-full col-span-full space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
             {t["studio.recentJobs"]}
