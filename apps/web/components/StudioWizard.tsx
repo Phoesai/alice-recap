@@ -3741,7 +3741,7 @@ export function StudioWizard({
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
                     <span className="block text-[10px] uppercase tracking-wide">Ratio</span>
-                    <strong className="text-brand-foreground">{look.aspectRatio}</strong>
+                    <strong className="text-brand-foreground">{look.ratio}</strong>
                   </div>
                 </div>
               </div>
