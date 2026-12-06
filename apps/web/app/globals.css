@@ -326,11 +326,67 @@ body {
   background: var(--alice-card);
 }
 
+.hub-feature-card {
+  border-top: 2px solid color-mix(in srgb, var(--alice-primary) 52%, var(--alice-surface-raised));
+}
+
+.hub-creative-card {
+  border-top: 2px solid color-mix(in srgb, var(--alice-accent) 56%, var(--alice-surface-raised));
+}
+
+.studio-card {
+  border-top: 2px solid color-mix(in srgb, var(--alice-primary) 42%, var(--alice-surface-raised));
+}
+
 .studio-subcard {
   border-radius: 0.75rem;
   border: 1.5px solid var(--alice-border);
   color: var(--alice-fg);
   background: var(--alice-surface-raised);
+  border-top: 2px solid color-mix(in srgb, var(--alice-accent) 48%, var(--alice-surface-raised));
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="video"] {
+  color: var(--alice-primary-contrast) !important;
+  background: var(--alice-primary);
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="video"] * {
+  color: var(--alice-primary-contrast) !important;
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="audio"] {
+  color: var(--alice-accent-contrast) !important;
+  background: var(--alice-accent);
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="audio"] * {
+  color: var(--alice-accent-contrast) !important;
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="visual"] {
+  color: var(--alice-fg) !important;
+  background: var(--alice-surface-raised);
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="visual"] * {
+  color: var(--alice-fg) !important;
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="workspace"] {
+  color: var(--alice-fg) !important;
+  background: color-mix(in srgb, var(--alice-primary) 16%, var(--alice-surface-raised));
+}
+
+.alice-app-main .hub-icon-tile[data-tool-category="workspace"] * {
+  color: var(--alice-fg) !important;
+}
+
+.hub-feature-card:hover,
+.hub-creative-card:hover,
+.studio-card:hover,
+.studio-subcard:hover {
+  border-color: var(--alice-primary);
 }
 
 /* Active mode cards & tabs: keep nested pills/badges readable */
@@ -566,11 +622,11 @@ body {
   }
 
   .studio-workbench-inspector {
-    grid-column: span 5 / span 5;
+    grid-column: span 6 / span 6;
   }
 
   .studio-workbench-preview {
-    grid-column: span 7 / span 7;
+    grid-column: span 6 / span 6;
   }
 }
 

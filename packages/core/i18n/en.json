@@ -848,6 +848,8 @@
   "hub.tool.images.desc": "Generate scene artwork, character portraits, and dramatic movie posters from storyboard prompts.",
   "hub.tool.creator.title": "Story & Content Prompt Maker",
   "hub.tool.creator.desc": "Create Character Bibles, 6–12 scene AI video prompts, Facebook posts, and TikTok scripts.",
+  "hub.tool.story.title": "Story & Content Studio",
+  "hub.tool.story.desc": "Build storyboards, character bibles, social posts, hooks, and short-form scripts.",
   "hub.tool.library.title": "Library & Jobs",
   "hub.tool.library.desc": "Download finished videos, SRT subtitles, re-render looks, and manage active jobs.",
   "mv.title": "Hip-Hop Music Video Studio",

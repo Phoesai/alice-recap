@@ -64,6 +64,8 @@ function ToolMiniIcon({ id, className }: { id: CreatorTool["id"]; className?: st
       return <IconSparkles className={className} />;
     case "creator":
       return <IconSparkles className={className} />;
+    case "story":
+      return <IconSparkles className={className} />;
     case "library":
       return <IconLayers className={className} />;
   }
@@ -342,11 +344,16 @@ export function UnifiedNav({
                                           : "text-[var(--alice-link)]"
                                       }`}
                                     />
-                                    <span className="truncate font-medium">
-                                      {translate(locale, tool.i18nTitleKey)}
+                                    <span className="min-w-0">
+                                      <span className="block truncate font-medium">
+                                        {translate(locale, tool.i18nTitleKey)}
+                                      </span>
+                                      <span className="mt-0.5 block line-clamp-1 text-[10px] leading-snug text-brand-muted">
+                                        {translate(locale, tool.i18nDescKey)}
+                                      </span>
                                     </span>
                                   </span>
-                                  <span className="shrink-0 rounded-full border border-brand-border bg-brand-card px-1.5 py-0.5 text-[10px] font-semibold text-brand-muted">
+                                  <span className="mt-0.5 shrink-0 rounded-full border border-brand-border bg-brand-card px-1.5 py-0.5 text-[10px] font-semibold text-brand-muted">
                                     {tool.badge}
                                   </span>
                                 </a>
@@ -758,11 +765,16 @@ export function UnifiedNav({
                                   : "text-[var(--alice-link)]"
                               }`}
                             />
-                            <span className="truncate font-semibold">
-                              {translate(locale, tool.i18nTitleKey)}
+                            <span className="min-w-0">
+                              <span className="block truncate font-semibold">
+                                {translate(locale, tool.i18nTitleKey)}
+                              </span>
+                              <span className="mt-0.5 block line-clamp-2 text-[10px] leading-snug text-brand-muted">
+                                {translate(locale, tool.i18nDescKey)}
+                              </span>
                             </span>
                           </span>
-                          <span className="shrink-0 rounded-full border border-brand-border bg-brand-card px-2 py-0.5 text-[10px] font-semibold text-brand-muted">
+                          <span className="mt-0.5 shrink-0 rounded-full border border-brand-border bg-brand-card px-2 py-0.5 text-[10px] font-semibold text-brand-muted">
                             {tool.badge}
                           </span>
                         </a>

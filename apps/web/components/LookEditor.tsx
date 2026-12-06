@@ -629,7 +629,7 @@ export function LookEditor({
                         setHookVariation(nextV);
                         void handleGenerateHooks({ variation: nextV, force: true });
                       }}
-                      className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-[11px] font-medium text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20 disabled:opacity-50"
+                      className="whitespace-normal rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-left text-[11px] font-medium leading-snug text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20 disabled:opacity-50"
                     >
                       {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
                     </button>
@@ -677,7 +677,7 @@ export function LookEditor({
                     setHookVariation(nextV);
                     void handleGenerateHooks({ variation: nextV, force: true });
                   }}
-                  className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-[11px] font-medium text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20 disabled:opacity-50"
+                  className="whitespace-normal rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-left text-[11px] font-medium leading-snug text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20 disabled:opacity-50"
                 >
                   {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
                 </button>
@@ -723,14 +723,14 @@ export function LookEditor({
                 />
               </label>
 
-              <label className="block space-y-1 text-xs">
+              <label className="block min-w-0 w-full space-y-1 text-xs">
                 <span className="text-brand-muted">{t["look.bgMode"]}</span>
                 <select
                   value={fb.bgMode}
                   onChange={(e) =>
                     patchFbPoster({ bgMode: e.target.value as Look["fbPoster"]["bgMode"] })
                   }
-                  className="studio-input !py-1.5"
+                  className="studio-input !py-1.5 min-w-0 w-full"
                 >
                   <option value="auto_blur">{t["look.bgAutoBlur"]}</option>
                   <option value="poster_image">{t["look.bgPosterImage"]}</option>
@@ -738,14 +738,14 @@ export function LookEditor({
                 </select>
               </label>
 
-              <label className="block space-y-1 text-xs">
+              <label className="block min-w-0 w-full space-y-1 text-xs">
                 <span className="text-brand-muted">{t["look.clipGrade"]}</span>
                 <select
                   value={fb.clipGrade}
                   onChange={(e) =>
                     patchFbPoster({ clipGrade: e.target.value as Look["fbPoster"]["clipGrade"] })
                   }
-                  className="studio-input !py-1.5"
+                  className="studio-input !py-1.5 min-w-0 w-full"
                 >
                   {CLIP_GRADES.map((g) => (
                     <option key={g} value={g}>
@@ -864,14 +864,14 @@ export function LookEditor({
         </div>
 
         {/* Video Size / Font / Caption Styles */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="block space-y-1 text-xs">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block min-w-0 w-full space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
             <select
               disabled={isPosterBg}
               value={isPosterBg ? "9:16" : look.ratio}
               onChange={(e) => onChange({ ...look, ratio: e.target.value as Look["ratio"] })}
-              className="studio-input !py-1.5 disabled:opacity-60"
+              className="studio-input !py-1.5 min-w-0 w-full disabled:opacity-60"
             >
               {RATIOS.map((r) => (
                 <option key={r} value={r}>
@@ -881,12 +881,12 @@ export function LookEditor({
             </select>
           </label>
 
-          <label className="block space-y-1 text-xs">
+          <label className="block min-w-0 w-full space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.qualityLabel"]}</span>
             <select
               value={look.quality}
               onChange={(e) => onChange({ ...look, quality: e.target.value as Look["quality"] })}
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 min-w-0 w-full"
             >
               {QUALITIES.map((q) => (
                 <option key={q} value={q}>
@@ -896,12 +896,12 @@ export function LookEditor({
             </select>
           </label>
 
-          <label className="block space-y-1 text-xs">
+          <label className="block min-w-0 w-full space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.fontLabel"]}</span>
             <select
               value={look.fontId}
               onChange={(e) => onChange({ ...look, fontId: e.target.value })}
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 min-w-0 w-full"
             >
               {fontList.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -911,7 +911,7 @@ export function LookEditor({
             </select>
           </label>
 
-          <label className="block space-y-1 text-xs">
+          <label className="block min-w-0 w-full space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.subLangLabel"]}</span>
             <select
               value={subtitleLangMode}
@@ -921,7 +921,7 @@ export function LookEditor({
                   subtitleLang: e.target.value as Look["subtitleLang"],
                 })
               }
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 min-w-0 w-full"
             >
               {SUBTITLE_LANGUAGES.map((sub) => (
                 <option key={sub} value={sub}>
@@ -931,7 +931,7 @@ export function LookEditor({
             </select>
           </label>
 
-          <label className="block space-y-1 text-xs">
+          <label className="block min-w-0 w-full space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.subSizeLabel"]}</span>
             <select
               value={String(look.captionStyle.size)}
@@ -941,7 +941,7 @@ export function LookEditor({
                   captionStyle: { ...look.captionStyle, size: Number(e.target.value) },
                 })
               }
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 min-w-0 w-full"
             >
               <option value="80">S (80%)</option>
               <option value="100">M (100%)</option>
@@ -950,7 +950,7 @@ export function LookEditor({
             </select>
           </label>
 
-          <label className="block space-y-1 text-xs">
+          <label className="block min-w-0 w-full space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.subPosLabel"]}</span>
             <select
               value={look.captionStyle.position}
@@ -965,7 +965,7 @@ export function LookEditor({
                   },
                 });
               }}
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 min-w-0 w-full"
             >
               {CAPTION_POSITIONS.map((p) => (
                 <option key={p} value={p}>
@@ -975,7 +975,7 @@ export function LookEditor({
             </select>
           </label>
 
-          <label className="block space-y-1 text-xs">
+          <label className="block min-w-0 w-full space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.maxLinesLabel"]}</span>
             <select
               value={String(look.captionStyle.maxLines)}
@@ -985,7 +985,7 @@ export function LookEditor({
                   captionStyle: { ...look.captionStyle, maxLines: Number(e.target.value) },
                 })
               }
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 min-w-0 w-full"
             >
               <option value="1">1</option>
               <option value="2">2</option>
@@ -1050,7 +1050,7 @@ export function LookEditor({
             <span className="text-brand-muted">
               {t["look.captionYLabel"]} ({activeVerticalPct}%)
             </span>
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
               {[
                 { label: t["look.captionPresetTop"], pct: 12 },
                 { label: t["look.captionPresetCenter"], pct: 50 },
@@ -1061,7 +1061,7 @@ export function LookEditor({
                   key={preset.pct}
                   type="button"
                   onClick={() => setCaptionVerticalPct(preset.pct)}
-                  className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] transition ${
+                  className={`min-h-9 w-full min-w-0 whitespace-normal rounded-lg border px-2.5 py-1 text-left text-[11px] leading-snug transition ${
                     Math.abs(activeVerticalPct - preset.pct) <= 3
                       ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
                       : "border-white/10 bg-black/40 text-brand-muted hover:text-white"
@@ -1245,17 +1245,10 @@ export function LookEditor({
 
             {mode !== "MANUAL" ? (
               <div className="studio-subcard space-y-3 p-3.5">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
-                      {suggestedBgm && suggestedBgm !== "none" ? (
-                        <span className="rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
-                          {t["studio.bgmSuggestedBadge"]}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-1.5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 w-full space-y-1 text-xs">
+                    <span className="text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <select
                         value={normalizedBgm}
                         onChange={(e) => {
@@ -1268,7 +1261,7 @@ export function LookEditor({
                             },
                           });
                         }}
-                        className="studio-input !py-1.5 flex-1"
+                        className="studio-input !py-1.5 min-w-0 w-full flex-1"
                       >
                         {GENRE_BGM_PRESETS.map((b) => (
                           <option key={b} value={b}>
@@ -1287,9 +1280,16 @@ export function LookEditor({
                     </div>
                   </div>
 
-                  <label className="block space-y-1 text-xs">
-                    <span className="text-brand-muted">
-                      {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
+                  <label className="block min-w-0 w-full space-y-1 text-xs">
+                    <span className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
+                      <span>
+                        {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
+                      </span>
+                      {suggestedBgm && suggestedBgm !== "none" ? (
+                        <span className="rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
+                          {t["studio.bgmSuggestedBadge"]}
+                        </span>
+                      ) : null}
                     </span>
                     <input
                       type="range"
@@ -1307,7 +1307,7 @@ export function LookEditor({
                     />
                   </label>
 
-                  <label className="block space-y-1 text-xs">
+                  <label className="block min-w-0 w-full space-y-1 text-xs">
                     <span className="text-brand-muted">{t["studio.origAudioLabel"]}</span>
                     <select
                       value={look.originalAudio}
@@ -1317,7 +1317,7 @@ export function LookEditor({
                           originalAudio: e.target.value as Look["originalAudio"],
                         })
                       }
-                      className="studio-input !py-1.5"
+                      className="studio-input !py-1.5 min-w-0 w-full"
                     >
                       {ORIGINAL_AUDIO.map((oa) => (
                         <option key={oa} value={oa}>
@@ -1347,7 +1347,7 @@ export function LookEditor({
               </div>
             ) : null}
 
-            <div className="studio-subcard grid gap-3 p-3.5 sm:grid-cols-3">
+            <div className="studio-subcard grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
               <label className="flex items-center gap-2 text-xs text-brand-muted">
                 <input
                   type="checkbox"
@@ -1374,7 +1374,7 @@ export function LookEditor({
                 />
               </label>
 
-              <label className="block space-y-1 text-xs">
+              <label className="block min-w-0 w-full space-y-1 text-xs">
                 <span className="text-brand-muted">{t["studio.logoCornerLabel"]}</span>
                 <select
                   value={look.logo.corner}
@@ -1384,7 +1384,7 @@ export function LookEditor({
                       logo: { ...look.logo, corner: e.target.value as Look["logo"]["corner"] },
                     })
                   }
-                  className="studio-input !py-1.5"
+                  className="studio-input !py-1.5 min-w-0 w-full"
                 >
                   {LOGO_CORNERS.map((c) => (
                     <option key={c} value={c}>

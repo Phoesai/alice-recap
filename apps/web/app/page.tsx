@@ -89,6 +89,7 @@ export default async function HomePage() {
         </div>
 
         <div className="min-w-0 overflow-hidden lg:col-span-5">
+          {/* Reserved HeroInteractive.tsx slot */}
           <LandingShowcase locale={locale} />
         </div>
       </section>

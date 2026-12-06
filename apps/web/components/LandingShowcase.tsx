@@ -399,7 +399,7 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
               <IconFilm className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
               <span>{t["landing.demoExportLabel"]}</span>
             </span>
-            <span className="shrink-0 font-mono text-[11px] font-semibold text-brand-foreground">
+            <span className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-[11px] font-semibold text-brand-foreground">
               MP4 · Part 1..N · SRT
             </span>
           </div>

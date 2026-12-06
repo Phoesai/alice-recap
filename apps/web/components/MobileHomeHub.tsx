@@ -6,73 +6,35 @@ import {
   ChevronRight,
   Film,
   Image as ImageIcon,
+  Layers,
   Mic,
+  Music,
   Search,
+  Scissors,
   Sparkles,
-  Subtitles,
+  type LucideIcon,
 } from "lucide-react";
 import { apiFetch } from "@/lib/client-api";
-import { dictionary } from "@/lib/i18n";
+import { dictionary, translate } from "@/lib/i18n";
+import { CREATOR_TOOLS, type CreatorToolId } from "@/lib/tool-registry";
 import { SurfaceBadge, SurfaceCard } from "./ui/theme-surfaces";
 
 type MeResponse = {
   user: { credits: number; role: "USER" | "ADMIN"; planId: string } | null;
 };
 
-const featuredTools = [
-  {
-    href: "/studio?mode=AI",
-    titleKey: "hub.home.recap.title",
-    descriptionKey: "hub.home.recap.desc",
-    icon: Film,
-    testId: "hub-feature-recap",
-  },
-  {
-    href: "/studio?mode=SUBTITLE",
-    titleKey: "hub.home.translator.title",
-    descriptionKey: "hub.home.translator.desc",
-    icon: Subtitles,
-    testId: "hub-feature-translator",
-  },
-  {
-    href: "/tools/voice",
-    titleKey: "hub.home.voice.title",
-    descriptionKey: "hub.home.voice.desc",
-    icon: Mic,
-    testId: "hub-feature-voice",
-  },
-] as const;
-
-const creativeTools = [
-  {
-    href: "/tools/analyzer",
-    titleKey: "hub.home.analyzer.title",
-    descriptionKey: "hub.home.analyzer.desc",
-    icon: Search,
-    testId: "hub-creative-analyzer",
-  },
-  {
-    href: "/tools/thumbnail",
-    titleKey: "hub.home.thumbnail.title",
-    descriptionKey: "hub.home.thumbnail.desc",
-    icon: ImageIcon,
-    testId: "hub-creative-thumbnail",
-  },
-  {
-    href: "/tools/story",
-    titleKey: "hub.home.story.title",
-    descriptionKey: "hub.home.story.desc",
-    icon: Sparkles,
-    testId: "hub-creative-story",
-  },
-  {
-    href: "/tools/content",
-    titleKey: "hub.home.content.title",
-    descriptionKey: "hub.home.content.desc",
-    icon: Film,
-    testId: "hub-creative-content",
-  },
-] as const;
+const toolIcons: Record<CreatorToolId, LucideIcon> = {
+  studio: Film,
+  "music-video": Music,
+  splitter: Scissors,
+  analyzer: Search,
+  voices: Mic,
+  thumbnail: ImageIcon,
+  images: Sparkles,
+  creator: Sparkles,
+  story: Sparkles,
+  library: Layers,
+};
 
 export function MobileHomeHub({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
@@ -135,82 +97,47 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
         </div>
       </SurfaceCard>
 
-      {/* Featured Core Workflows */}
-      <section className="space-y-3" aria-labelledby="featured-tools-heading">
-        <div className="flex items-end justify-between gap-3 px-1">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-muted">
-              {t["hub.home.toolsEyebrow"]}
-            </p>
-            <h2 id="featured-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
-              {t["hub.home.featured"]}
-            </h2>
-          </div>
-          <a
-            href="/help"
-            className="shrink-0 text-xs font-bold text-[var(--alice-link)] hover:underline"
-          >
-            {t["nav.help"]} →
-          </a>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {featuredTools.map((tool, index) => {
-            const Icon = tool.icon;
-            return (
-              <a
-                key={tool.testId}
-                href={tool.href}
-                data-testid={tool.testId}
-                className="hub-feature-card group flex min-w-0 items-center gap-3.5 rounded-2xl p-4 hover:border-[var(--alice-primary)] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-primary)]"
-              >
-                <span className="hub-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
-                    {t[tool.titleKey]}
-                  </span>
-                  <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-brand-muted">
-                    {t[tool.descriptionKey]}
-                  </span>
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
-                {index === 0 ? <span className="sr-only">{t["hub.home.recommended"]}</span> : null}
-              </a>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* More Creative Tools: Unified Bento Grid matching Featured Tools */}
-      <section className="space-y-3" aria-labelledby="more-tools-heading">
+      <section className="space-y-3" aria-labelledby="all-tools-heading">
         <div className="px-1">
-          <h2 id="more-tools-heading" className="text-lg font-bold text-brand-foreground">
-            {t["hub.home.more"]}
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-muted">
+            {t["hub.home.toolsEyebrow"]}
+          </p>
+          <h2 id="all-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
+            {t["nav.allTools"]}
           </h2>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {creativeTools.map((tool) => {
-            const Icon = tool.icon;
+          {CREATOR_TOOLS.map((tool) => {
+            const Icon = toolIcons[tool.id];
             return (
               <a
-                key={tool.testId}
+                key={tool.id}
                 href={tool.href}
-                data-testid={tool.testId}
+                data-testid={`hub-tool-card-${tool.id}`}
                 className="hub-creative-card group flex h-full min-w-0 items-center justify-between gap-4 rounded-2xl p-4 hover:border-[var(--alice-primary)] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-primary)]"
               >
                 <div className="flex min-w-0 items-center gap-3.5">
-                  <span className="hub-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
+                  <span
+                    data-tool-category={tool.category}
+                    className="hub-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+                  >
                     <Icon className="h-5 w-5" />
                   </span>
                   <div className="min-w-0">
                     <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
-                      {t[tool.titleKey]}
+                      {translate(locale, tool.i18nTitleKey)}
                     </span>
                     <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-brand-muted">
-                      {t[tool.descriptionKey]}
+                      {translate(locale, tool.i18nDescKey)}
+                    </span>
+                    <span className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="studio-subcard rounded-full px-2 py-0.5 text-[10px] font-medium">
+                        {translate(locale, `hub.category.${tool.category}`)}
+                      </span>
+                      <span className="alice-status-pill rounded-full px-2 py-0.5 text-[10px] font-semibold">
+                        {tool.badge}
+                      </span>
                     </span>
                   </div>
                 </div>

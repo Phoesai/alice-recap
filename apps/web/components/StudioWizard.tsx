@@ -3670,7 +3670,7 @@ export function StudioWizard({
         </div>
 
         {/* Split-Pane Studio Workbench: Left Inspector (6 cols) + Right Sticky Preview (6 cols) */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        <div className="studio-workbench-wide grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
           <div className="order-1 lg:order-2 lg:col-span-6 min-w-0 lg:sticky lg:top-20 z-10">
             <StudioPreviewStage
               locale={locale}
@@ -3684,6 +3684,7 @@ export function StudioWizard({
               activeJob={activeJob}
               progressPercent={progress?.percent ?? null}
               clientProgressLogs={clientProgressLogs}
+              hideActivityLog={showPipelineProgressPanel}
               activeElapsedSec={activeElapsedSec}
               renderStatus={activeJob ? renderStatusByJob[activeJob.id] ?? null : null}
               onResumeJob={() => { if (activeJob) void handleResumeJob(activeJob); }}
@@ -3702,53 +3703,79 @@ export function StudioWizard({
             />
             <div className="mt-4 w-full min-w-0">
               {showPipelineProgressPanel ? (
-        <PipelineProgressPanel
-          locale={locale}
-          jobTitle={
-            trackedProgressJob?.sourceName ??
-            preparedSource?.title ??
-            file?.name ??
-            (linkUrl.trim() || null)
-          }
-          status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
-          stage={trackedProgressJob?.stage}
-          progress={trackedProgressJob?.progress}
-          sourceSeconds={
-            trackedProgressJob?.sourceSeconds ??
-            preparedSource?.durationSeconds ??
-            probedDuration
-          }
-          uploadPercent={progress?.percent}
-          browserRenderLabel={
-            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
-          }
-          browserRenderPct={
-            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
-          }
-          submitting={submitting}
-          uploading={uploading}
-          extracting={extracting}
-          isStalled={trackedProgressJob?.isStalled}
-          elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
-          serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
-          logs={mergedPanelLogs}
-          errorDiagnostic={
-            pipelinePanelError?.message ??
-            (trackedProgressJob?.errorCode
-              ? formatApiError(
-                  trackedProgressJob.errorCode,
-                  trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
-                )
-              : errorText)
-          }
-          onDismiss={() => {
-            setActiveJobId(null);
-            setPipelinePanelError(null);
-            setClientProgressLogs([]);
-          }}
-          onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
-        />
-      ) : null}
+                  <PipelineProgressPanel
+                    locale={locale}
+                    jobTitle={
+                      trackedProgressJob?.sourceName ??
+                      preparedSource?.title ??
+                      file?.name ??
+                      (linkUrl.trim() || null)
+                    }
+                    status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
+                    stage={trackedProgressJob?.stage}
+                    progress={trackedProgressJob?.progress}
+                    sourceSeconds={
+                      trackedProgressJob?.sourceSeconds ??
+                      preparedSource?.durationSeconds ??
+                      probedDuration
+                    }
+                    uploadPercent={progress?.percent}
+                    browserRenderLabel={
+                      trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
+                    }
+                    browserRenderPct={
+                      trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
+                    }
+                    submitting={submitting}
+                    uploading={uploading}
+                    extracting={extracting}
+                    isStalled={trackedProgressJob?.isStalled}
+                    elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
+                    serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
+                    logs={mergedPanelLogs}
+                    errorDiagnostic={
+                      pipelinePanelError?.message ??
+                      (trackedProgressJob?.errorCode
+                        ? formatApiError(
+                            trackedProgressJob.errorCode,
+                            trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
+                          )
+                        : errorText)
+                    }
+                    onDismiss={() => {
+                      setActiveJobId(null);
+                      setPipelinePanelError(null);
+                      setClientProgressLogs([]);
+                    }}
+                    onResume={
+                      trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined
+                    }
+                  />
+                ) : (
+                  <section className="studio-subcard space-y-3 p-3.5">
+                    <h2 className="text-sm font-semibold text-brand-foreground">
+                      Quick Workflow Summary
+                    </h2>
+                    <dl className="grid gap-2 text-xs">
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="shrink-0 text-brand-muted">Step</dt>
+                        <dd className="text-right text-brand-foreground">{step} / 3</dd>
+                      </div>
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="shrink-0 text-brand-muted">Source</dt>
+                        <dd className="max-w-[70%] break-words text-right text-brand-foreground">
+                          {(sourceTab === "file"
+                            ? file?.name || preparedSource?.title
+                            : linkUrl.trim()) || "Not selected"}
+                        </dd>
+                      </div>
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="shrink-0 text-brand-muted">Aspect ratio</dt>
+                        <dd className="text-right text-brand-foreground">{look.ratio}</dd>
+                      </div>
+                    </dl>
+                  </section>
+                )}
             </div>
           </div>
           <div className="order-2 lg:order-1 lg:col-span-6 min-w-0 space-y-4">
@@ -6740,7 +6767,7 @@ export function StudioWizard({
       ) : null}
 
       {/* Recent Jobs */}
-      <section className="space-y-3">
+      <section className="w-full col-span-full studio-workbench-wide space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
             {t["studio.recentJobs"]}

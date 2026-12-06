@@ -45,6 +45,7 @@ export function StudioPreviewStage({
   activeJob,
   progressPercent,
   clientProgressLogs,
+  hideActivityLog = false,
   activeElapsedSec,
   renderStatus,
   onResumeJob,
@@ -69,6 +70,7 @@ export function StudioPreviewStage({
   activeJob: PreviewJobLike | null;
   progressPercent: number | null;
   clientProgressLogs: PipelineLogLine[];
+  hideActivityLog?: boolean;
   activeElapsedSec: number;
   renderStatus?: { label: string; pct: number } | null;
   onResumeJob?: (jobId: string) => void;
@@ -428,39 +430,40 @@ export function StudioPreviewStage({
         ) : null}
       </div>
 
-      {/* Collapsible Activity Log */}
-      <div className="studio-subcard overflow-hidden text-xs">
-        <button
-          type="button"
-          onClick={() => setLogsOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-medium text-brand-muted hover:text-brand-foreground"
-        >
-          <span>Activity log ({clientProgressLogs.length})</span>
-          <span>{logsOpen || hasErrorLog ? "▲" : "▼"}</span>
-        </button>
-        {logsOpen || hasErrorLog ? (
-          <div className="max-h-40 space-y-1 overflow-y-auto border-t border-[var(--alice-border)] p-2.5 font-mono text-[11px]">
-            {clientProgressLogs.length === 0 ? (
-              <div className="text-brand-muted">No activity yet.</div>
-            ) : (
-              clientProgressLogs.slice(-20).map((log) => (
-                <div
-                  key={log.id}
-                  className={
-                    log.level === "error"
-                      ? "text-rose-500"
-                      : log.level === "ok"
-                        ? "text-emerald-500"
-                        : "text-brand-muted"
-                  }
-                >
-                  [{log.stage}] {log.message}
-                </div>
-              ))
-            )}
-          </div>
-        ) : null}
-      </div>
+      {!hideActivityLog ? (
+        <div className="studio-subcard overflow-hidden text-xs">
+          <button
+            type="button"
+            onClick={() => setLogsOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-medium text-brand-muted hover:text-brand-foreground"
+          >
+            <span>Activity log ({clientProgressLogs.length})</span>
+            <span>{logsOpen || hasErrorLog ? "▲" : "▼"}</span>
+          </button>
+          {logsOpen || hasErrorLog ? (
+            <div className="max-h-40 space-y-1 overflow-y-auto border-t border-[var(--alice-border)] p-2.5 font-mono text-[11px]">
+              {clientProgressLogs.length === 0 ? (
+                <div className="text-brand-muted">No activity yet.</div>
+              ) : (
+                clientProgressLogs.slice(-20).map((log) => (
+                  <div
+                    key={log.id}
+                    className={
+                      log.level === "error"
+                        ? "text-rose-500"
+                        : log.level === "ok"
+                          ? "text-emerald-500"
+                          : "text-brand-muted"
+                    }
+                  >
+                    [{log.stage}] {log.message}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
