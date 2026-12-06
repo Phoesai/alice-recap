@@ -148,14 +148,18 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
     });
   });
 
-  describe("2. Studio 3-step pills without mobile truncation", () => {
-    it("uses short concise labels in EN & MY and removes ellipsis truncation from StudioWizard step pills", () => {
-      expect(en["studio.wizardStep1"]).toBe("1. Upload");
-      expect(en["studio.wizardStep2"]).toBe("2. Mode");
-      expect(en["studio.wizardStep3"]).toBe("3. Export");
-      expect(my["studio.wizardStep1"]).toBe("၁. ဖိုင်တင်");
-      expect(my["studio.wizardStep2"]).toBe("၂. ပုံစံရွေး");
-      expect(my["studio.wizardStep3"]).toBe("၃. ထုတ်ယူ");
+  describe("2. Studio five-step pills without mobile truncation", () => {
+    it("renders all five EN & MY labels and removes ellipsis truncation from StudioWizard step pills", () => {
+      expect(en["studio.wizardStep1"]).toBe("1. Source & Mode");
+      expect(en["studio.wizardStep2"]).toBe("2. Language & Voice");
+      expect(en["studio.wizardStep3"]).toBe("3. Look & Captions");
+      expect(en["studio.wizardStep4"]).toBe("4. Export & Render");
+      expect(en["studio.wizardStep5"]).toBe("5. Progress & Output");
+      expect(my["studio.wizardStep1"]).toBe("၁. ရင်းမြစ်နှင့် ပုံစံ");
+      expect(my["studio.wizardStep2"]).toBe("၂. ဘာသာစကားနှင့် အသံ");
+      expect(my["studio.wizardStep3"]).toBe("၃. ရုပ်ပုံနှင့် စာတန်း");
+      expect(my["studio.wizardStep4"]).toBe("၄. ထုတ်ယူနှင့် Render");
+      expect(my["studio.wizardStep5"]).toBe("၅. လုပ်ဆောင်မှုနှင့် ရလဒ်");
 
       const htmlEn = renderToStaticMarkup(
         React.createElement(StudioWizard, { locale: "en" }),
@@ -165,13 +169,17 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
       );
 
       expect(htmlEn).toContain('data-testid="studio-wizard-steps"');
-      expect(htmlEn).toContain("whitespace-nowrap");
-      expect(htmlEn).toContain("1. Upload");
-      expect(htmlEn).toContain("2. Mode");
-      expect(htmlEn).toContain("3. Export");
-      expect(htmlMy).toContain("၁. ဖိုင်တင်");
-      expect(htmlMy).toContain("၂. ပုံစံရွေး");
-      expect(htmlMy).toContain("၃. ထုတ်ယူ");
+      expect(htmlEn).toContain("whitespace-normal");
+      expect(htmlEn).toContain("1. Source &amp; Mode");
+      expect(htmlEn).toContain("2. Language &amp; Voice");
+      expect(htmlEn).toContain("3. Look &amp; Captions");
+      expect(htmlEn).toContain("4. Export &amp; Render");
+      expect(htmlEn).toContain("5. Progress &amp; Output");
+      expect(htmlMy).toContain("၁. ရင်းမြစ်နှင့် ပုံစံ");
+      expect(htmlMy).toContain("၂. ဘာသာစကားနှင့် အသံ");
+      expect(htmlMy).toContain("၃. ရုပ်ပုံနှင့် စာတန်း");
+      expect(htmlMy).toContain("၄. ထုတ်ယူနှင့် Render");
+      expect(htmlMy).toContain("၅. လုပ်ဆောင်မှုနှင့် ရလဒ်");
 
       const stepsMatch = htmlEn.match(
         /data-testid="studio-wizard-steps"[\s\S]*?<\/div>\s*<div/,

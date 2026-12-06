@@ -572,7 +572,7 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
         React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
       );
       expect(collapsedHtml).toContain('data-testid="step2-glossary-toggle"');
-      expect(collapsedHtml).toContain("Advanced / Translation Glossary");
+      expect(collapsedHtml).toContain("Translation Glossary");
       expect(collapsedHtml).not.toContain('data-testid="studio-keep-names-input"');
 
       const openHtml = renderToStaticMarkup(
