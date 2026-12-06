@@ -10,22 +10,41 @@ type ModePreset = {
   id: DemoModeId;
   label: Record<Locale, string>;
   badge: string;
-  speech: Record<Locale, string>;
   outputSummary: Record<Locale, string>;
 };
 
-const GREETING_VIDEO_START = 1.4;
-const GREETING_AUDIO_START = 4.25;
+const DAY_VIDEO_SRC = "/demo/alice-welcome-day.mp4";
+const NIGHT_VIDEO_SRC = "/demo/alice-welcome-night.mp4";
+const GREETING_LINE = "Welcome to ALICE Recap Studio!";
+
+const WINDOW_STYLES = {
+  day: {
+    casing:
+      "border-[#815238] shadow-[inset_0_0_0_2px_rgba(255,244,220,0.82),inset_0_0_20px_rgba(71,35,17,0.36)]",
+    innerTrim: "border-[#fff0cb]/80",
+    mullion: "bg-[#fff4dc]/25",
+    drape: "from-[#704536]/75 via-[#91614b]/25 to-transparent",
+    sillTop:
+      "border-[#f6dcad] bg-gradient-to-b from-[#fff0c7] via-[#d7a06b] to-[#9b6644]",
+    sillFront: "border-[#68412c] bg-[#815238]",
+  },
+  night: {
+    casing:
+      "border-slate-400/80 shadow-[inset_0_0_0_2px_rgba(226,232,240,0.42),inset_0_0_22px_rgba(2,6,23,0.9)]",
+    innerTrim: "border-slate-100/55",
+    mullion: "bg-slate-100/20",
+    drape: "from-slate-900/80 via-slate-800/35 to-transparent",
+    sillTop:
+      "border-slate-300/80 bg-gradient-to-b from-slate-300 via-slate-500 to-slate-700",
+    sillFront: "border-slate-400/70 bg-slate-800",
+  },
+} as const;
 
 const MODE_PRESETS: readonly ModePreset[] = [
   {
     id: "AI",
     label: { en: "AI Recap", my: "AI Recap" },
     badge: "1080p · Burmese TTS",
-    speech: {
-      en: "Hi! Drop any movie link—I'll write the Burmese story, voice it, and sync every scene automatically!",
-      my: "မင်္ဂလာပါ! ဇာတ်ကား Link ထည့်လိုက်ရုံနဲ့ မြန်မာဇာတ်ညွှန်းရေး၊ အသံသွင်းပြီး အရုပ်နဲ့ အလိုအလျောက် ချိန်ပေးမယ်နော်!",
-    },
     outputSummary: {
       en: "Full Burmese narration + smart frame-lock + burned captions",
       my: "မြန်မာဇာတ်ကြောင်းပြောအသံ + Smart Sync + မြန်မာစာတန်းထိုး အပြည့်အစုံ",
@@ -35,10 +54,6 @@ const MODE_PRESETS: readonly ModePreset[] = [
     id: "PRO",
     label: { en: "PRO Cuts", my: "PRO ဖြတ်ညှပ်" },
     badge: "9:16 Reels · Hook Ready",
-    speech: {
-      en: "PRO mode picks the best climax scenes, adds a viral 9:16 hook, and slices 60s TikTok parts for you!",
-      my: "PRO Mode က အကောင်းဆုံး ဇာတ်ဝင်ခန်းတွေကို ရွေးဖြတ်ပြီး TikTok ၁ မိနစ်စာ အပိုင်းလေးတွေ ခွဲထုတ်ပေးပါတယ်!",
-    },
     outputSummary: {
       en: "Auto highlight cuts + 9:16 title hook + 60s TikTok split parts",
       my: "အကောင်းဆုံးအခန်း ရွေးဖြတ် + 9:16 ခေါင်းစဉ် + TikTok ၆၀ စက္ကန့် အပိုင်းခွဲ",
@@ -48,10 +63,6 @@ const MODE_PRESETS: readonly ModePreset[] = [
     id: "DUBBING",
     label: { en: "Dubbing", my: "အသံထပ်" },
     badge: "Multi-Speaker Dub",
-    speech: {
-      en: "Want character voices? I match male and female dialogue timing with smooth original audio ducking!",
-      my: "ဇာတ်ကောင်အလိုက် ကျား/မ အသံခွဲပြီး မူရင်းနောက်ခံအသံနဲ့ ညီအောင် အသံထပ်ပေးနိုင်ပါတယ်!",
-    },
     outputSummary: {
       en: "Male/Female speaker roles + original BGM ducking",
       my: "ကျား/မ ဇာတ်ကောင်အသံခွဲ + နောက်ခံတေးသံ အလိုအလျောက် ညှိပေးမှု",
@@ -61,10 +72,6 @@ const MODE_PRESETS: readonly ModePreset[] = [
     id: "SUBTITLE",
     label: { en: "Subtitle", my: "စာတန်းထိုး" },
     badge: "0.5 cr/min · .mp4 + .srt",
-    speech: {
-      en: "Just need clean Burmese subtitles? I transcribe, translate with your glossary, and export .mp4 + .srt fast!",
-      my: "မြန်မာစာတန်းထိုး သီးသန့်လိုချင်ရင် နာမည်တွေ မလွဲစေဘဲ .mp4 နဲ့ .srt ဖိုင် အမြန်ထုတ်ပေးမယ်!",
-    },
     outputSummary: {
       en: "Auto transcript + glossary-locked Burmese translation + .srt",
       my: "အလိုအလျောက် စာသားဖမ်း + နာမည်ထိန်း ဘာသာပြန် + .srt ဖိုင်",
@@ -82,7 +89,6 @@ const COPY: Record<
     soundMutedLabel: string;
     stageAction: string;
     modeSwitcherLabel: string;
-    outputLabel: string;
     startCta: string;
     hubCta: string;
   }
@@ -95,7 +101,6 @@ const COPY: Record<
     soundMutedLabel: "Muted",
     stageAction: "Play ALICE's wave and greeting",
     modeSwitcherLabel: "Preview ALICE Studio modes",
-    outputLabel: "Output",
     startCta: "Start a recap",
     hubCta: "Browse tools",
   },
@@ -107,7 +112,6 @@ const COPY: Record<
     soundMutedLabel: "အသံပိတ်ထားသည်",
     stageAction: "ALICE ၏ နှုတ်ဆက်မှုကို ဖွင့်ရန်",
     modeSwitcherLabel: "ALICE Studio မုဒ်များကို ကြည့်ရန်",
-    outputLabel: "ထွက်ရှိမည့်ပုံစံ",
     startCta: "Recap စတင်ဖန်တီးမယ်",
     hubCta: "Tool များကို ကြည့်မယ်",
   },
@@ -118,14 +122,14 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   const [selectedMode, setSelectedMode] = useState<DemoModeId>("AI");
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [soundStatus, setSoundStatus] = useState<GreetingAudioStatus>("ready");
+  const [isNight, setIsNight] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
-  const speechCueFrameRef = useRef<number | null>(null);
-  const speechCuePendingRef = useRef(false);
-  const pendingGreetingStartRef = useRef(false);
 
   const activePreset =
     MODE_PRESETS.find((item) => item.id === selectedMode) ?? MODE_PRESETS[0]!;
+  const videoSrc = isNight ? NIGHT_VIDEO_SRC : DAY_VIDEO_SRC;
+  const windowStyle = isNight ? WINDOW_STYLES.night : WINDOW_STYLES.day;
   const soundStatusLabel =
     soundStatus === "speaking"
       ? copy.speakingLabel
@@ -134,131 +138,87 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
         : copy.soundReadyLabel;
   const soundIndicatorClass =
     soundStatus === "speaking"
-      ? "bg-emerald-400"
+      ? "bg-emerald-500"
       : soundStatus === "muted"
-        ? "bg-amber-300"
-        : "bg-white";
+        ? "bg-[var(--alice-muted)]"
+        : "bg-[var(--alice-primary)]";
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const darkModeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateTheme = () => {
+      const theme = root.dataset.theme ?? root.dataset.brandTheme;
+      const lightThemes = ["coral-cream", "urban-chic", "terracotta-amber", "light"];
+      const darkThemes = ["midnight-crimson", "obsidian-gold", "cobalt-gold", "dark"];
+      const usesNightTheme = darkThemes.includes(theme ?? "")
+        ? true
+        : lightThemes.includes(theme ?? "")
+          ? false
+          : root.classList.contains("dark") ||
+            root.style.colorScheme === "dark" ||
+            window.getComputedStyle(root).colorScheme === "dark" ||
+            darkModeMedia.matches;
+
+      setIsNight(usesNightTheme);
+    };
+
+    updateTheme();
+    const observer = new MutationObserver(updateTheme);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-brand-theme", "class", "style"],
+    });
+    darkModeMedia.addEventListener("change", updateTheme);
+
+    return () => {
+      observer.disconnect();
+      darkModeMedia.removeEventListener("change", updateTheme);
+    };
+  }, []);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio && !audio.paused) {
+      audio.pause();
+      audio.currentTime = 0;
+      setIsSpeaking(false);
+      setSoundStatus("ready");
+    }
+  }, [videoSrc]);
 
   useEffect(() => {
     return () => {
-      speechCuePendingRef.current = false;
-      if (speechCueFrameRef.current !== null) {
-        window.cancelAnimationFrame(speechCueFrameRef.current);
-      }
       videoRef.current?.pause();
       audioRef.current?.pause();
     };
   }, []);
 
-  function stopSpeechCueWatcher() {
-    if (speechCueFrameRef.current !== null) {
-      window.cancelAnimationFrame(speechCueFrameRef.current);
-      speechCueFrameRef.current = null;
-    }
-  }
-
-  function playGreetingAudio() {
+  function triggerGreeting() {
+    const video = videoRef.current;
     const audio = audioRef.current;
-    if (!audio) {
-      setSoundStatus("muted");
+    if (!video || !audio) {
       return;
     }
 
+    setIsSpeaking(false);
+    setSoundStatus("ready");
+    video.muted = true;
+    video.currentTime = 0;
     audio.currentTime = 0;
+
+    void video.play().catch(() => {
+      audio.pause();
+      setIsSpeaking(false);
+      setSoundStatus("muted");
+    });
     void audio.play().catch(() => {
       setIsSpeaking(false);
       setSoundStatus("muted");
     });
   }
 
-  function watchForSpeechCue() {
-    if (!speechCuePendingRef.current) {
-      speechCueFrameRef.current = null;
-      return;
-    }
-
-    const video = videoRef.current;
-    if (!video || video.ended || video.paused) {
-      speechCuePendingRef.current = false;
-      speechCueFrameRef.current = null;
-      return;
-    }
-
-    if (video.currentTime >= GREETING_AUDIO_START) {
-      speechCuePendingRef.current = false;
-      speechCueFrameRef.current = null;
-      playGreetingAudio();
-      return;
-    }
-
-    speechCueFrameRef.current = window.requestAnimationFrame(watchForSpeechCue);
-  }
-
-  function startVideoGreeting() {
-    const video = videoRef.current;
-    if (!video) {
-      return;
-    }
-
-    pendingGreetingStartRef.current = false;
-    stopSpeechCueWatcher();
-    speechCuePendingRef.current = true;
-
-    try {
-      video.currentTime = GREETING_VIDEO_START;
-    } catch {
-      speechCuePendingRef.current = false;
-      setSoundStatus("muted");
-      return;
-    }
-
-    void video.play().then(
-      () => {
-        if (speechCuePendingRef.current) {
-          speechCueFrameRef.current = window.requestAnimationFrame(watchForSpeechCue);
-        }
-      },
-      () => {
-        speechCuePendingRef.current = false;
-        setSoundStatus("muted");
-      },
-    );
-  }
-
-  function triggerGreeting() {
-    stopSpeechCueWatcher();
-    speechCuePendingRef.current = false;
-    pendingGreetingStartRef.current = false;
-    audioRef.current?.pause();
-    if (audioRef.current) {
-      audioRef.current.currentTime = 0;
-    }
-    setIsSpeaking(false);
-    setSoundStatus("ready");
-
-    const video = videoRef.current;
-    if (!video) {
-      return;
-    }
-
-    if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
-      pendingGreetingStartRef.current = true;
-      return;
-    }
-
-    startVideoGreeting();
-  }
-
-  function handleVideoLoadedMetadata() {
-    if (pendingGreetingStartRef.current) {
-      startVideoGreeting();
-    }
-  }
-
   function handleVideoError() {
-    pendingGreetingStartRef.current = false;
-    speechCuePendingRef.current = false;
-    stopSpeechCueWatcher();
+    setIsSpeaking(false);
     setSoundStatus("muted");
   }
 
@@ -276,52 +236,68 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
 
       <div
         data-testid="hero-interactive-stage"
-        className="alice-media-stage relative mx-auto w-full max-w-[520px] overflow-hidden rounded-2xl border border-white/15 bg-gradient-to-b from-[#17233b] via-[#1f2942] to-[#111522] p-4 shadow-xl touch-pan-y"
+        className="mx-auto w-full max-w-[520px] bg-transparent p-0"
       >
-        <div className="relative z-20 flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-black/55 px-3 py-1 text-xs font-semibold text-amber-200">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            {copy.statusLive}
-          </span>
-
-          <button
-            type="button"
-            onClick={triggerGreeting}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-accent)]"
-          >
-            {copy.waveBtn}
-          </button>
-        </div>
-
         <button
           type="button"
           onClick={triggerGreeting}
           aria-label={copy.stageAction}
-          className="relative mx-auto mt-3 block h-[360px] w-full max-w-[320px] overflow-hidden rounded-xl border border-white/15 bg-[#07090e] p-0 text-left shadow-md transition duration-200 hover:border-white/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07090e]"
+          className={`relative mx-auto block aspect-[3/4] w-full max-w-[380px] overflow-hidden rounded-t-[999px] rounded-b-xl bg-transparent p-0 shadow-[0_12px_28px_rgba(16,24,40,0.22)] transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-primary)] focus-visible:ring-offset-4 focus-visible:ring-offset-[var(--alice-bg)] ${
+            isNight ? "ring-2 ring-slate-400/40" : "ring-2 ring-[#f2d5a5]"
+          }`}
         >
           <video
+            key={videoSrc}
             ref={videoRef}
-            src="/demo/alice-welcome.mp4"
+            src={videoSrc}
             autoPlay
             loop
             muted
             playsInline
             preload="auto"
-            onLoadedMetadata={handleVideoLoadedMetadata}
             onError={handleVideoError}
             aria-hidden="true"
             tabIndex={-1}
-            className="h-full w-full object-cover object-top"
+            className="block h-full w-full object-cover object-top"
           />
           <span
             aria-hidden="true"
-            className="alice-media-scrim absolute inset-x-0 bottom-0 h-20"
+            className={`pointer-events-none absolute inset-0 rounded-t-[999px] rounded-b-xl border-[12px] ${windowStyle.casing}`}
           />
-          <span className="alice-media-caption absolute bottom-3 left-3 inline-flex items-center gap-2 text-xs">
-            <span className={`h-2 w-2 rounded-full ${soundIndicatorClass}`} />
-            {soundStatusLabel}
-          </span>
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-[13px] rounded-t-[999px] rounded-b-[10px] border ${windowStyle.innerTrim} shadow-[inset_0_0_18px_rgba(5,12,23,0.32)]`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute left-1/2 top-[7%] h-[9%] w-px -translate-x-1/2 ${windowStyle.mullion}`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute left-[38%] right-[38%] top-[16%] h-px ${windowStyle.mullion}`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute left-[12px] top-[20%] h-[38%] w-5 rounded-r-full bg-gradient-to-r ${windowStyle.drape}`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute right-[12px] top-[20%] h-[38%] w-5 rounded-l-full bg-gradient-to-l ${windowStyle.drape}`}
+          />
         </button>
+
+        <div
+          aria-hidden="true"
+          className="pointer-events-none relative mx-auto -mt-[2px] h-6 w-full max-w-[398px]"
+        >
+          <span
+            className={`absolute inset-x-1 top-0 h-3 rounded-sm border shadow-[0_3px_5px_rgba(0,0,0,0.18)] ${windowStyle.sillTop}`}
+          />
+          <span
+            className={`absolute inset-x-0 bottom-0 h-2 rounded-b-lg border shadow-[0_6px_10px_rgba(0,0,0,0.18)] ${windowStyle.sillFront}`}
+          />
+          <span className="absolute inset-x-[8%] top-[2px] h-px bg-white/55" />
+        </div>
 
         <audio
           ref={audioRef}
@@ -344,43 +320,66 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
           }}
         />
 
-        <div className="relative z-20 mt-3 rounded-xl border border-white/15 bg-black/75 p-3.5 text-white backdrop-blur-md">
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold tracking-wide text-amber-300">
+        <div className="mx-auto mt-2 flex w-full max-w-[520px] flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-[var(--alice-fg)]">
+              {copy.statusLive}
+            </span>
+            <span
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--alice-border)] bg-[var(--alice-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--alice-muted)]"
+            >
+              <span className={`h-2 w-2 rounded-full ${soundIndicatorClass}`} />
+              {soundStatusLabel}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={triggerGreeting}
+            className="studio-btn-secondary min-h-11 px-3 py-2 text-sm"
+          >
+            {copy.waveBtn}
+          </button>
+        </div>
+
+        <div className="mx-auto mt-2 w-full max-w-[520px] rounded-xl border border-[var(--alice-border)] bg-[var(--alice-surface)] px-3 py-2.5 text-[var(--alice-fg)] shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <span className="text-xs font-bold text-[var(--alice-primary)]">
               ALICE · {activePreset.label[locale]}
             </span>
 
             {isSpeaking ? (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--alice-fg)]">
                 <span className="inline-flex h-3 items-end gap-0.5" aria-hidden="true">
                   <span
-                    className="alice-sound-bar h-3 w-0.5 bg-emerald-400"
+                    className="alice-sound-bar h-3 w-0.5 bg-[var(--alice-primary)]"
                     style={{ animation: "aliceSoundBar 0.45s ease-in-out infinite" }}
                   />
                   <span
-                    className="alice-sound-bar h-2 w-0.5 bg-emerald-400"
+                    className="alice-sound-bar h-2 w-0.5 bg-[var(--alice-primary)]"
                     style={{ animation: "aliceSoundBar 0.35s ease-in-out 0.1s infinite" }}
                   />
                   <span
-                    className="alice-sound-bar h-3 w-0.5 bg-emerald-400"
+                    className="alice-sound-bar h-3 w-0.5 bg-[var(--alice-primary)]"
                     style={{ animation: "aliceSoundBar 0.5s ease-in-out 0.2s infinite" }}
                   />
                 </span>
                 {copy.speakingLabel}
               </span>
             ) : (
-              <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-white/85">
+              <span className="text-[11px] font-medium text-[var(--alice-muted)]">
                 {activePreset.badge}
               </span>
             )}
           </div>
 
-          <p className="text-sm leading-relaxed text-white/95">
-            “{activePreset.speech[locale]}”
+          <p className="mt-1 text-sm font-semibold leading-snug">
+            “{GREETING_LINE}”
           </p>
-
-          <p className="mt-2 border-t border-white/10 pt-2 text-xs text-amber-200/90">
-            <span className="font-semibold">{copy.outputLabel}:</span>{" "}
+          <p className="mt-1 text-xs leading-snug text-[var(--alice-muted)]">
             {activePreset.outputSummary[locale]}
           </p>
         </div>
@@ -400,7 +399,7 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
               type="button"
               aria-pressed={active}
               onClick={() => setSelectedMode(preset.id)}
-              className={`min-h-10 rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
+              className={`min-h-11 rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
                 active
                   ? "border-[var(--alice-primary)] bg-[var(--alice-primary)] text-[var(--alice-primary-fg)] shadow-sm"
                   : "studio-btn-secondary"
