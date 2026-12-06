@@ -378,12 +378,12 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
             </div>
           </div>
 
-          <div className="studio-subcard flex items-center justify-between p-3">
+          <div className="studio-subcard flex flex-wrap items-center justify-between gap-2 p-3 min-w-0">
             <span className="flex items-center gap-1.5 text-[var(--alice-muted)]">
-              <IconFilm className="h-3.5 w-3.5 text-[var(--alice-primary)]" />
+              <IconFilm className="h-3.5 w-3.5 shrink-0 text-[var(--alice-primary)]" />
               {t["landing.demoExportLabel"]}
             </span>
-            <span className="font-mono text-[11px] font-medium text-[var(--alice-fg)]">
+            <span className="min-w-0 break-words font-mono text-[11px] font-medium text-[var(--alice-fg)]">
               MP4 · Part 1..N · SRT
             </span>
           </div>

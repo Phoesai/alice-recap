@@ -340,6 +340,8 @@ body {
 .help-tutorial-card:hover,
 .help-social-card:hover {
   transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--alice-primary) 42%, var(--alice-border));
+  box-shadow: 0 10px 28px -12px color-mix(in srgb, var(--alice-accent) 32%, transparent);
 }
 
 .studio-btn-primary,
