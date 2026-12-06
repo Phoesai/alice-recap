@@ -281,6 +281,11 @@ body {
   outline: none;
 }
 
+.alice-app-main input#hero-recap-scrub:focus-visible {
+  outline: 2px solid var(--alice-primary) !important;
+  outline-offset: 2px;
+}
+
 /* Primary Buttons & Hero Cards */
 .alice-app-header .studio-btn-primary,
 .alice-app-header .studio-btn-primary *,

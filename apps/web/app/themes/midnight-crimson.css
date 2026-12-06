@@ -14,7 +14,7 @@ html[data-brand-theme="cobalt-gold"] {
   --alice-link: color-mix(in srgb, #FE0032 62%, #F5EAE4);
   --alice-border: color-mix(in srgb, #F5EAE4 20%, #313E60);
   --alice-shadow: #030B18;
-  --alice-primary-contrast: #F5EAE4;
+  --alice-primary-contrast: #030B18;
   --alice-accent-contrast: #030B18;
   --alice-light-surface: #313E60;
   --alice-light-surface-fg: #F5EAE4;

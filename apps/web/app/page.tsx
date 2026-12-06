@@ -11,8 +11,7 @@ import {
   IconSliders,
   IconSparkles,
 } from "@/components/Icons";
-import { LandingShowcase } from "@/components/LandingShowcase";
-import { env } from "@/lib/env";
+import { HeroInteractive } from "@/components/HeroInteractive";
 import { dictionary } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +20,6 @@ export default async function HomePage() {
   const cookieStore = await cookies();
   const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
   const t = dictionary(locale);
-  const cfg = env();
-  const googleEnabled = Boolean(cfg.GOOGLE_CLIENT_ID && cfg.GOOGLE_CLIENT_SECRET);
 
   const modeCards = [
     { id: "AI", badge: "1 credit / min", icon: IconSparkles, desc: t["studio.modeDesc.AI"] },
@@ -66,31 +63,11 @@ export default async function HomePage() {
             {t["landing.heroPain"]}
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <a href="/studio" className="studio-btn-primary !px-5 !py-2.5">
-              <IconSparkles className="h-4 w-4 shrink-0" />
-              <span>{t["landing.ctaStart"]}</span>
-            </a>
-            {googleEnabled ? (
-              <a
-                href="/api/auth/google/start?redirect=/studio"
-                className="studio-btn-secondary !px-4 !py-2.5 text-sm"
-              >
-                <span>{t["auth.signupGoogle"]}</span>
-              </a>
-            ) : null}
-            <a href="/splitter" className="studio-btn-secondary !px-4 !py-2.5">
-              {t["landing.ctaSplitter"]}
-            </a>
-            <a href="/settings#telegram" className="studio-btn-secondary !px-4 !py-2.5">
-              {t["landing.ctaTelegram"]}
-            </a>
-          </div>
         </div>
 
         <div className="min-w-0 overflow-hidden lg:col-span-5">
           {/* Reserved HeroInteractive.tsx slot */}
-          <LandingShowcase locale={locale} />
+          <HeroInteractive locale={locale} />
         </div>
       </section>
 
