@@ -50,7 +50,7 @@ export default async function HomePage() {
     <div className="space-y-14 pb-6">
       <FunnelPing step="visit" path="/" />
 
-      {/* Reserved HeroInteractive.tsx slot: cursor-scrubbed hero with page scroll & mobile touch fallback */}
+      <HeroInteractive locale={locale} />
       {/* Hero Section with Pain-Point Copy + Real Interactive Demo Showcase */}
       <section className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.95fr]">
         <div className="space-y-6">
