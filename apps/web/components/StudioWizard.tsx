@@ -1027,7 +1027,9 @@ export function StudioWizard({
         }
       } else if (!res.ok) {
         lastPrepKeyRef.current = null;
-        appendClientProgressLog("prepare-error", `POST /api/sources/${srcId}/prepare failed: HTTP ${res.status}; payload=${JSON.stringify(res.error)}`, "error");
+        if (!activeJobId) {
+          appendClientProgressLog("prepare-error", `POST /api/sources/${srcId}/prepare failed: HTTP ${res.status}; payload=${JSON.stringify(res.error)}`, "error");
+        }
         if (res.status === 0) {
           // The POST may have reached Render even when its response socket closed.
           // Reconcile against the persisted manifest before telling the user to retry.
