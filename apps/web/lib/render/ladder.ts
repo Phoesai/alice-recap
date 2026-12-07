@@ -304,13 +304,13 @@ export async function runRenderLadder(opts: {
       // preset-BGM/source sidechain mix. Route those jobs to wasm so browser output
       // preserves the selected Look; server FFmpeg remains the normal final fallback.
       const requiresFfmpegFeatures = Boolean(
-        bundle.look.customFontAssetPath ||
-        bundle.look.layout === "collage_3stack" ||
-        bundle.look.frameBorder.enabled ||
-        bundle.look.logo.enabled ||
-        (bundle.look.blurSourceSubs && bundle.look.captionStyle.subOverBlur) ||
-        (bundle.look.bgm.preset !== "none" && bundle.look.bgm.volume > 0) ||
-        (bundle.audioUrl && bundle.look.originalAudio === "duck"),
+        bundle.look?.customFontAssetPath ||
+        bundle.look?.layout === "collage_3stack" ||
+        bundle.look?.frameBorder?.enabled ||
+        bundle.look?.logo?.enabled ||
+        (bundle.look?.blurSourceSubs && bundle.look?.captionStyle?.subOverBlur) ||
+        (bundle.look?.bgm.preset !== "none" && bundle.look?.bgm.volume > 0) ||
+        (bundle.audioUrl && bundle.look?.originalAudio === "duck"),
       );
       if (opts.preferredEngine !== "wasm" && !requiresFfmpegFeatures) {
         try {
