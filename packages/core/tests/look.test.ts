@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds } from "../src/look.js";
+import { autoAssignDubbingCuesToCast, CAST_VOICE_SLOT_IDS, castVoiceModelForLanguage, DEFAULT_CAST_VOICE_SLOTS, DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds } from "../src/look.js";
 
 describe("lookSchema", () => {
   it("fills defaults", () => {
@@ -16,9 +16,28 @@ describe("lookSchema", () => {
     expect(DEFAULT_LOOK.doNotDisturbAutoRetry).toBe(false);
     expect(DEFAULT_LOOK.skipSilentOrBgmSegments).toBe(false);
     expect(DEFAULT_LOOK.maxAutoRetries).toBe(3);
+    expect(DEFAULT_LOOK.castVoices).toHaveLength(14);
     expect(lookSchema.parse({}).maxAutoRetries).toBe(3);
+    expect(lookSchema.parse({}).castVoices).toHaveLength(14);
     expect(lookSchema.parse({ blurSourceSubs: true }).blurSourceSubs).toBe(true);
   });
+  it("seeds and auto-assigns the 14 cast slots by stable speaker identity and gender", () => {
+    expect(DEFAULT_CAST_VOICE_SLOTS).toHaveLength(14);
+    expect(DEFAULT_CAST_VOICE_SLOTS.map((slot) => slot.id)).toEqual(CAST_VOICE_SLOT_IDS);
+    const leadMale = DEFAULT_CAST_VOICE_SLOTS[0]!;
+    const leadFemale = DEFAULT_CAST_VOICE_SLOTS[1]!;
+    expect(castVoiceModelForLanguage(leadMale, "my")).toBe("my-MM-ThihaNeural");
+    expect(castVoiceModelForLanguage(leadFemale, "en")).toBe("en-US-JennyNeural");
+    const assigned = autoAssignDubbingCuesToCast([
+      { index: 0, speaker: "MALE", speakerLabel: "Speaker 1", speakerId: "speaker_1", originalText: "A", translatedText: "A", start: 0, end: 1 },
+      { index: 1, speaker: "FEMALE", speakerLabel: "Speaker 2", speakerId: "speaker_2", originalText: "B", translatedText: "B", start: 1, end: 2 },
+      { index: 2, speaker: "MALE", speakerLabel: "Speaker 1", speakerId: "speaker_1", originalText: "C", translatedText: "C", start: 2, end: 3 },
+    ], DEFAULT_CAST_VOICE_SLOTS);
+    expect(assigned.cues.map((cue) => cue.castVoiceId)).toEqual(["cast_01", "cast_02", "cast_01"]);
+    expect(assigned.slots[0]?.enabled).toBe(true);
+    expect(assigned.slots[1]?.enabled).toBe(true);
+  });
+
   it("accepts fb_poster_bg composite fields", () => {
     const posterLook = lookSchema.parse({
       layout: "fb_poster_bg",

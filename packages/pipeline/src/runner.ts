@@ -4,7 +4,7 @@ import type { AiEnginePreference } from "@alice/core/ai-gateway";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { decryptApiKey, decryptCookieSecret } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
-import { DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds, type Look } from "@alice/core/look";
+import { autoAssignDubbingCuesToCast, castVoiceModelForLanguage, defaultCastGenderForSpeaker, findCastVoiceSlot, DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds, type Look } from "@alice/core/look";
 import { canRerenderJob } from "@alice/core/manual";
 import {
   applyCharacterReplacements,
@@ -782,8 +782,12 @@ export async function synthesizeJobNarration(params: {
     let fallbackNotice: { from: string; to: string; reason: string } | undefined;
 
     for (const cue of rawCues) {
-      const targetVoiceId =
-        cue.speaker === "FEMALE"
+      const castSlot = cue.castVoiceId
+        ? findCastVoiceSlot(look.castVoices, cue.castVoiceId, defaultCastGenderForSpeaker(cue.speaker))
+        : undefined;
+      const targetVoiceId = castSlot
+        ? castVoiceModelForLanguage(castSlot, lang)
+        : cue.speaker === "FEMALE"
           ? dubbingVoices.femaleVoiceId
           : cue.speaker === "NARRATOR"
             ? dubbingVoices.narratorVoiceId || dubbingVoices.femaleVoiceId || voice.id
@@ -791,7 +795,7 @@ export async function synthesizeJobNarration(params: {
 
       const cueProsody = resolveVoiceProsody({
         voiceGenre: look.voiceGenre,
-        speechRate: look.speechRate,
+        speechRate: look.speechRate + (castSlot?.rateOffset ?? 0),
         movieTone: script.movieContext?.suggestedTone,
         preserveExactRate: false,
         lang,
@@ -809,7 +813,7 @@ export async function synthesizeJobNarration(params: {
           lang,
           userVoiceProfiles,
           rate: cueProsody.effectiveRate,
-          pitch: cueProsody.pitchHz,
+          pitch: lang === "my" ? 0 : Math.max(-12, Math.min(12, cueProsody.pitchHz + (castSlot?.pitchOffset ?? 0))),
           genre: cueProsody.resolvedGenre,
         },
         { signal },
@@ -2319,11 +2323,18 @@ async function executeStageBody(
               : null;
 
         if (existingCues) {
-          const syncedSegments = dubbingCuesToSegments(existingCues);
+          const rawLook = (job.look && typeof job.look === "object" ? job.look : {}) as Record<string, unknown>;
+          const hasCastConfig = Object.prototype.hasOwnProperty.call(rawLook, "castVoices");
+          const parsedLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+          const castAssignment = hasCastConfig
+            ? autoAssignDubbingCuesToCast(existingCues, parsedLook.castVoices)
+            : { cues: existingCues, slots: parsedLook.castVoices };
+          const preparedCues = castAssignment.cues;
+          const syncedSegments = dubbingCuesToSegments(preparedCues);
           const nextScript: JobScriptData = {
             ...currentScript,
             ...(prep?.script ?? {}),
-            dubbingCues: existingCues,
+            dubbingCues: preparedCues,
             segments: syncedSegments,
           };
           await db.job.update({
@@ -2331,6 +2342,7 @@ async function executeStageBody(
             data: {
               progress: cumulativeProgress("recap-script", 1),
               script: nextScript as object,
+              ...(hasCastConfig ? { look: { ...parsedLook, castVoices: castAssignment.slots } as object } : {}),
             },
           });
           await db.jobEvent.create({
@@ -2339,7 +2351,7 @@ async function executeStageBody(
               stage: "recap-script",
               status: "RUNNING",
               level: "info",
-              message: `Prepared multi-speaker dubbing dialogue (${existingCues.length} cues)`,
+              message: `Prepared multi-speaker dubbing dialogue (${preparedCues.length} cues)`,
             },
           });
           return { nextStage: "tts", status: "RUNNING" };
@@ -2370,10 +2382,13 @@ async function executeStageBody(
           },
           { providerPreference: currentScript.aiProvider, signal },
         );
-        const dubbingCues = applyLexiconToDubbingCues(
+        const lexiconCues = applyLexiconToDubbingCues(
           rawDubbingCues,
           currentScript.burmeseLexicon,
         );
+        const castLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+        const castAssignment = autoAssignDubbingCuesToCast(lexiconCues, castLook.castVoices);
+        const dubbingCues = castAssignment.cues;
         const syncedSegments = dubbingCuesToSegments(dubbingCues);
         const nextScript: JobScriptData = {
           ...currentScript,
@@ -2389,6 +2404,7 @@ async function executeStageBody(
           data: {
             progress: cumulativeProgress("recap-script", 1),
             script: nextScript as object,
+            look: { ...castLook, castVoices: castAssignment.slots } as object,
           },
         });
         await db.jobEvent.create({

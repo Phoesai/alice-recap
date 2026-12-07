@@ -137,6 +137,8 @@ function normalizeDubbingCues(params: {
   }
 
   let prevSpeaker: DubbingSpeaker | null = null;
+  const diarizedIds = new Map<string, string>();
+  let nextSpeakerId = 1;
   return params.segments.map((seg, index) => {
     const start = Number(Math.max(0, seg.start).toFixed(3));
     const end = Number(Math.max(start + 0.35, seg.end).toFixed(3));
@@ -147,13 +149,21 @@ function normalizeDubbingCues(params: {
 
     const fallbackText = (seg.translated ?? seg.text).trim();
     const translatedText = matched?.translatedText || fallbackText || seg.text;
+    const speakerLabel = matched?.speakerLabel ?? heuristic.speakerLabel;
+    const identityKey = (speakerLabel || `speaker-${speaker}`).trim().toLocaleLowerCase();
+    let speakerId = diarizedIds.get(identityKey);
+    if (!speakerId) {
+      speakerId = `speaker_${nextSpeakerId++}`;
+      diarizedIds.set(identityKey, speakerId);
+    }
 
     return dubbingCueSchema.parse({
       index,
       start,
       end,
       speaker,
-      speakerLabel: matched?.speakerLabel ?? heuristic.speakerLabel,
+      speakerLabel,
+      speakerId,
       originalText: seg.text,
       translatedText,
     });
@@ -236,6 +246,8 @@ export async function generateDubbingScript(
           : null;
 
     if (palette) {
+      const mockSpeakerIds = new Map<string, string>();
+      let nextMockSpeakerId = 1;
       return segments.map((seg, index) => {
         const start = Number(Math.max(0, seg.start).toFixed(3));
         const end = Number(Math.max(start + 0.35, seg.end).toFixed(3));
@@ -244,12 +256,19 @@ export async function generateDubbingScript(
           sample.speaker === "MALE"
             ? movieContext?.characters?.[0] || sample.label
             : movieContext?.characters?.[1] || sample.label;
+        const identity = label.toLocaleLowerCase();
+        let speakerId = mockSpeakerIds.get(identity);
+        if (!speakerId) {
+          speakerId = `speaker_${nextMockSpeakerId++}`;
+          mockSpeakerIds.set(identity, speakerId);
+        }
         return dubbingCueSchema.parse({
           index,
           start,
           end,
           speaker: sample.speaker,
           speakerLabel: label,
+          speakerId,
           originalText: seg.text,
           translatedText: sample.text,
         });

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "./errors";
-import type { SubtitleLanguage, TargetLength } from "./look";
+import { CAST_VOICE_SLOT_IDS, type CastVoiceSlot, type SubtitleLanguage, type TargetLength } from "./look";
 
 export const JOB_STATUSES = [
   "QUEUED",
@@ -114,6 +114,19 @@ export async function withAutoRetry<T>(
   }
 }
 
+export type DubbingTimingBadge =
+  | { kind: "fits"; ratio: number; overflowSeconds: 0 }
+  | { kind: "slow"; ratio: number; overflowSeconds: number };
+
+/** Dubbing lines tolerate a small ADR cushion; overflow is shown for trimming or tempo adjustment. */
+export function resolveDubbingTimingBadge(slotDurationSec: number, speechDurationSec: number): DubbingTimingBadge {
+  const slot = Math.max(0.1, Number.isFinite(slotDurationSec) ? slotDurationSec : 0.1);
+  const speech = Math.max(0, Number.isFinite(speechDurationSec) ? speechDurationSec : 0);
+  const ratio = speech / slot;
+  if (ratio <= 1.05) return { kind: "fits", ratio: Number(ratio.toFixed(3)), overflowSeconds: 0 };
+  return { kind: "slow", ratio: Number(ratio.toFixed(3)), overflowSeconds: Number(Math.max(0, speech - slot).toFixed(1)) };
+}
+
 export const DUBBING_SPEAKERS = ["MALE", "FEMALE", "NARRATOR"] as const;
 export type DubbingSpeaker = (typeof DUBBING_SPEAKERS)[number];
 
@@ -123,11 +136,26 @@ export const dubbingCueSchema = z.object({
   end: z.number().min(0),
   speaker: z.enum(DUBBING_SPEAKERS),
   speakerLabel: z.string().trim().max(60).optional(),
+  /** Stable diarization identity, e.g. speaker_1; optional for legacy jobs. */
+  speakerId: z.string().trim().max(80).optional(),
+  /** Selected cast slot, optional for backward-compatible single male/female jobs. */
+  castVoiceId: z.enum(CAST_VOICE_SLOT_IDS).optional(),
   originalText: z.string(),
   translatedText: z.string(),
 });
 
 export type DubbingCue = z.infer<typeof dubbingCueSchema>;
+
+export function toggleDubbingCueGender(cue: DubbingCue, slots: readonly CastVoiceSlot[]): DubbingCue {
+  const nextGender = cue.speaker === "FEMALE" ? "male" : "female";
+  const slot = slots.find((entry) => entry.enabled && entry.gender === nextGender)
+    ?? slots.find((entry) => entry.gender === nextGender);
+  return {
+    ...cue,
+    speaker: nextGender === "male" ? "MALE" : "FEMALE",
+    ...(slot ? { castVoiceId: slot.id } : {}),
+  };
+}
 
 export function dubbingCuesToSegments(cues: readonly DubbingCue[]): TranscriptSegment[] {
   return cues.map((cue) => ({

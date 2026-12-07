@@ -90,6 +90,102 @@ export const fbPosterSchema = z.object({
   seriesTitle: z.string().max(60).default(""),
 });
 
+export const CAST_VOICE_SLOT_IDS = [
+  "cast_01", "cast_02", "cast_03", "cast_04", "cast_05", "cast_06", "cast_07",
+  "cast_08", "cast_09", "cast_10", "cast_11", "cast_12", "cast_13", "cast_14",
+] as const;
+export type CastVoiceSlotId = (typeof CAST_VOICE_SLOT_IDS)[number];
+export const CAST_GENDERS = ["male", "female", "narrator"] as const;
+export type CastGender = (typeof CAST_GENDERS)[number];
+
+export const castVoiceSlotSchema = z.object({
+  id: z.enum(CAST_VOICE_SLOT_IDS),
+  label: z.string().trim().min(1).max(80),
+  gender: z.enum(CAST_GENDERS).default("male"),
+  enabled: z.boolean().default(false),
+  voiceIdMy: z.string().trim().min(1).max(120),
+  voiceIdEn: z.string().trim().min(1).max(120),
+  pitchOffset: z.number().min(-8).max(8).default(0),
+  /** Additive rate offset, clamped together with the Look speech rate by the TTS layer. */
+  rateOffset: z.number().min(-0.2).max(0.2).default(0),
+});
+export type CastVoiceSlot = z.infer<typeof castVoiceSlotSchema>;
+
+const CAST_SLOT_SEEDS: CastVoiceSlot[] = [
+  { id: "cast_01", label: "မင်းသား (Lead Male)", gender: "male", enabled: true, voiceIdMy: "my-MM-ThihaNeural", voiceIdEn: "en-US-GuyNeural", pitchOffset: 0, rateOffset: 0 },
+  { id: "cast_02", label: "မင်းသမီး (Lead Female)", gender: "female", enabled: true, voiceIdMy: "my-MM-NilarNeural", voiceIdEn: "en-US-JennyNeural", pitchOffset: 1.5, rateOffset: 0.02 },
+  { id: "cast_03", label: "လူငယ်အမျိုးသား (Young Male)", gender: "male", enabled: false, voiceIdMy: "my-MM-ThihaNeural", voiceIdEn: "en-US-GuyNeural", pitchOffset: 3, rateOffset: 0.06 },
+  { id: "cast_04", label: "လူငယ်အမျိုးသမီး (Young Female)", gender: "female", enabled: false, voiceIdMy: "my-MM-NilarNeural", voiceIdEn: "en-US-JennyNeural", pitchOffset: 4, rateOffset: 0.07 },
+  { id: "cast_05", label: "လူကြီးအမျိုးသား (Elder Male)", gender: "male", enabled: false, voiceIdMy: "my-MM-ThihaNeural", voiceIdEn: "en-US-GuyNeural", pitchOffset: -3, rateOffset: -0.08 },
+  { id: "cast_06", label: "လူကြီးအမျိုးသမီး (Elder Female)", gender: "female", enabled: false, voiceIdMy: "my-MM-NilarNeural", voiceIdEn: "en-US-JennyNeural", pitchOffset: -2, rateOffset: -0.06 },
+  { id: "cast_07", label: "ရန်သူ (Antagonist)", gender: "male", enabled: false, voiceIdMy: "my-MM-ThihaNeural", voiceIdEn: "en-US-GuyNeural", pitchOffset: -5, rateOffset: -0.03 },
+  { id: "cast_08", label: "ဇာတ်ကြောင်းပြောသူ (Narrator)", gender: "narrator", enabled: true, voiceIdMy: "my-MM-ThihaNeural", voiceIdEn: "en-US-GuyNeural", pitchOffset: -1, rateOffset: -0.02 },
+  { id: "cast_09", label: "ဇာတ်ပို့အမျိုးသား (Supporting Male)", gender: "male", enabled: false, voiceIdMy: "my-MM-ThihaNeural", voiceIdEn: "en-US-GuyNeural", pitchOffset: 5, rateOffset: 0.1 },
+  { id: "cast_10", label: "ဇာတ်ပို့အမျိုးသမီး (Supporting Female)", gender: "female", enabled: false, voiceIdMy: "my-MM-NilarNeural", voiceIdEn: "en-US-JennyNeural", pitchOffset: -5, rateOffset: 0.09 },
+  { id: "cast_11", label: "ဟာသဇာတ်ကောင် (Comic Relief)", gender: "male", enabled: false, voiceIdMy: "my-MM-ThihaNeural", voiceIdEn: "en-US-GuyNeural", pitchOffset: 6, rateOffset: 0.14 },
+  { id: "cast_12", label: "လျှို့ဝှက်ဆန်းကြယ်သူ (Mysterious Voice)", gender: "female", enabled: false, voiceIdMy: "my-MM-NilarNeural", voiceIdEn: "en-US-JennyNeural", pitchOffset: -6, rateOffset: -0.12 },
+  { id: "cast_13", label: "ကလေးဇာတ်ကောင် (Child Character)", gender: "female", enabled: false, voiceIdMy: "my-MM-NilarNeural", voiceIdEn: "en-US-JennyNeural", pitchOffset: 6, rateOffset: 0.18 },
+  { id: "cast_14", label: "ဇာတ်ကြောင်းပြောသူ ၂ (Narrator 2)", gender: "narrator", enabled: false, voiceIdMy: "my-MM-NilarNeural", voiceIdEn: "en-US-JennyNeural", pitchOffset: 2, rateOffset: 0.04 },
+];
+
+export const castVoiceSlotsSchema = z.array(castVoiceSlotSchema).length(14).default(CAST_SLOT_SEEDS);
+export const DEFAULT_CAST_VOICE_SLOTS: CastVoiceSlot[] = CAST_SLOT_SEEDS.map((slot) => castVoiceSlotSchema.parse(slot));
+
+export function castVoiceModelForLanguage(slot: CastVoiceSlot, lang: string): string {
+  return lang === "en" ? slot.voiceIdEn : slot.voiceIdMy;
+}
+
+export function defaultCastGenderForSpeaker(speaker: string): CastGender {
+  if (speaker === "FEMALE") return "female";
+  if (speaker === "NARRATOR") return "narrator";
+  return "male";
+}
+
+export function findCastVoiceSlot(
+  slots: readonly CastVoiceSlot[],
+  castVoiceId?: string | null,
+  gender: CastGender = "male",
+): CastVoiceSlot | undefined {
+  const explicit = castVoiceId ? slots.find((slot) => slot.id === castVoiceId) : undefined;
+  if (explicit) return explicit;
+  return slots.find((slot) => slot.enabled && slot.gender === gender)
+    ?? slots.find((slot) => slot.gender === gender)
+    ?? slots[0];
+}
+
+/** Assigns stable cast slots to AI diarization labels and enables the needed presets. */
+export function autoAssignDubbingCuesToCast<T extends {
+  speaker: string;
+  speakerLabel?: string;
+  speakerId?: string;
+  castVoiceId?: string;
+}>(cues: readonly T[], inputSlots: readonly CastVoiceSlot[]): { cues: Array<T & { speakerId: string; castVoiceId: CastVoiceSlotId }>; slots: CastVoiceSlot[] } {
+  const slots = inputSlots.map((slot) => ({ ...slot }));
+  const bySpeaker = new Map<string, CastVoiceSlotId>();
+  const assigned = cues.map((cue, idx) => {
+    const identity = (cue.speakerId || cue.speakerLabel || `Speaker ${idx + 1}`).trim().toLocaleLowerCase();
+    const gender = defaultCastGenderForSpeaker(cue.speaker);
+    let slotId = bySpeaker.get(identity);
+    if (!slotId && cue.castVoiceId && CAST_VOICE_SLOT_IDS.includes(cue.castVoiceId as CastVoiceSlotId)) {
+      slotId = cue.castVoiceId as CastVoiceSlotId;
+    }
+    let slot = slotId ? slots.find((entry) => entry.id === slotId) : undefined;
+    if (!slot) {
+      const speakerNumber = identity.match(/speaker[_\s-]*(\d+)/i)?.[1];
+      const indexed = speakerNumber ? slots[Number(speakerNumber) - 1] : undefined;
+      slot = indexed?.gender === gender ? indexed : undefined;
+      slot ??= slots.find((entry) => entry.enabled && entry.gender === gender);
+      slot ??= slots.find((entry) => entry.gender === gender);
+    }
+    if (!slot) slot = slots[0]!;
+    slot.enabled = true;
+    bySpeaker.set(identity, slot.id);
+    const speakerId = cue.speakerId?.trim() || cue.speakerLabel?.trim() || `speaker_${idx + 1}`;
+    return { ...cue, speakerId, castVoiceId: slot.id } as T & { speakerId: string; castVoiceId: CastVoiceSlotId };
+  });
+  return { cues: assigned, slots };
+}
+
 export const dubbingVoicesSchema = z.object({
   maleVoiceId: z.string().trim().min(1).max(120).default("my-MM-ThihaNeural"),
   femaleVoiceId: z.string().trim().min(1).max(120).default("my-MM-NilarNeural"),
@@ -211,6 +307,7 @@ export const lookSchema = z.object({
   outroText: z.string().max(120).default(""),
   originalAudio: z.enum(ORIGINAL_AUDIO).default("duck"),
   dubbingVoices: dubbingVoicesSchema.default({}),
+  castVoices: castVoiceSlotsSchema,
   splitMode: z.enum(SPLIT_MODES).default("none"),
   chunkSeconds: z.number().int().min(0).max(3600).default(0),
   quality: z.enum(QUALITIES).default("720p"),

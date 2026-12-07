@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AliceMascotGuideCard } from "../components/AliceMascotGuideCard";
 import { PartReviewCard } from "../components/PartReviewCard";
+import { CastVoiceManager } from "../components/CastVoiceManager";
+import { SmartDubbingEditor } from "../components/SmartDubbingEditor";
+import { DEFAULT_CAST_VOICE_SLOTS } from "@alice/core/look";
 import { getPartSpeedBadge, formatPartTimecode } from "../lib/part-review";
 
 describe("Studio part review and contextual guide", () => {
@@ -37,5 +40,32 @@ describe("Studio part review and contextual guide", () => {
     expect(card).toContain("part-review-card");
     expect(card).toContain("part-listen-btn");
     expect(card).toContain("part-regenerate-btn");
+  });
+
+  it.each(["en", "my"] as const)("renders all cast slots and line timing controls in %s", (locale) => {
+    const cast = renderToStaticMarkup(React.createElement(CastVoiceManager, {
+      locale,
+      lang: locale,
+      slots: DEFAULT_CAST_VOICE_SLOTS,
+      onChange: () => {},
+      onPreview: () => {},
+    }));
+    expect(cast).toContain("cast-voice-manager");
+    expect(cast).toContain("cast-slot-cast_14");
+    const editor = renderToStaticMarkup(React.createElement(SmartDubbingEditor, {
+      locale,
+      lang: locale,
+      cues: [{ index: 0, start: 1.2, end: 1.4, speaker: "MALE", speakerLabel: "Speaker 1", speakerId: "speaker_1", castVoiceId: "cast_01", originalText: "Original", translatedText: "A much longer line that should overflow its very short timing slot." }],
+      slots: DEFAULT_CAST_VOICE_SLOTS,
+      speechRate: 1,
+      onCuesChange: () => {},
+      onSlotsChange: () => {},
+      onPreview: () => {},
+    }));
+    expect(editor).toContain("smart-dubbing-editor");
+    expect(editor).toContain("dubbing-summary");
+    expect(editor).toContain("dubbing-gender-toggle");
+    expect(editor).toContain("dubbing-cast-select");
+    expect(editor).toContain("dubbing-slow-badge");
   });
 });

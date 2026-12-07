@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_CAST_VOICE_SLOTS } from "../src/look.js";
 import {
   applyCharacterReplacements,
   assertValidTransition,
@@ -9,6 +10,8 @@ import {
   formatSrtTimestamp,
   isNoSpeechOrBgmText,
   resolvePartSpeedBadge,
+  resolveDubbingTimingBadge,
+  toggleDubbingCueGender,
   skipNoSpeechOrBgmSegments,
   withAutoRetry,
   getOrderedRecapClips,
@@ -28,6 +31,15 @@ describe("@alice/core/pipeline", () => {
     expect(isNoSpeechOrBgmText("Hello there!" )).toBe(false);
     expect(skipNoSpeechOrBgmSegments([{ text: "Music" }, { text: "Hello" }], true)).toEqual([{ text: "Hello" }]);
     expect(skipNoSpeechOrBgmSegments([{ text: "Music" }, { text: "Hello" }], false)).toHaveLength(2);
+  });
+
+  it("toggles a dubbing line between primary cast genders and computes fit/slow timing badges", () => {
+    const cue = { index: 0, start: 0, end: 2, speaker: "MALE" as const, originalText: "Hi", translatedText: "Hello there" };
+    const switched = toggleDubbingCueGender(cue, DEFAULT_CAST_VOICE_SLOTS);
+    expect(switched.speaker).toBe("FEMALE");
+    expect(switched.castVoiceId).toBe("cast_02");
+    expect(resolveDubbingTimingBadge(2, 2.1).kind).toBe("fits");
+    expect(resolveDubbingTimingBadge(2, 2.6)).toEqual({ kind: "slow", ratio: 1.3, overflowSeconds: 0.6 });
   });
 
   it("retries transient failures with bounded exponential backoff", async () => {

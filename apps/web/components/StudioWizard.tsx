@@ -12,8 +12,13 @@ import {
   type StudioAccountMode,
 } from "@alice/core/studio";
 import {
+  autoAssignDubbingCuesToCast,
+  castVoiceModelForLanguage,
+  DEFAULT_CAST_VOICE_SLOTS,
   DEFAULT_LOOK,
   defaultBlurSourceSubsForMode,
+  lookSchema,
+  type CastVoiceSlot,
   GENRE_BGM_PRESETS,
   normalizeBgmPreset,
   SUBTITLE_LANGUAGES,
@@ -109,6 +114,8 @@ import {
 import { LookEditor } from "./LookEditor";
 import { PartReviewCard } from "./PartReviewCard";
 import { AliceMascotGuideCard } from "./AliceMascotGuideCard";
+import { CastVoiceManager } from "./CastVoiceManager";
+import { SmartDubbingEditor } from "./SmartDubbingEditor";
 import { PipelineProgressPanel } from "./PipelineProgressPanel";
 import { RenderEnginePicker } from "./RenderEnginePicker";
 import {
@@ -470,6 +477,9 @@ export function StudioWizard({
     Array<{ index: number; start: number; end: number; text: string }>
   >([]);
   const [reviewDubbingCues, setReviewDubbingCues] = useState<DubbingCue[]>([]);
+  const [reviewCastVoices, setReviewCastVoices] = useState<CastVoiceSlot[]>(DEFAULT_CAST_VOICE_SLOTS);
+  const [reviewCastEnabled, setReviewCastEnabled] = useState(false);
+  const [reviewMultiCharacter, setReviewMultiCharacter] = useState(false);
   const [charFrom, setCharFrom] = useState("");
   const [charTo, setCharTo] = useState("");
   const [reviewSpeechRate, setReviewSpeechRate] = useState<number>(1);
@@ -659,6 +669,10 @@ export function StudioWizard({
     setReviewMovieContext(jobCtx ?? null);
     const jobLookObj =
       fresh.look && typeof fresh.look === "object" ? (fresh.look as Partial<Look>) : undefined;
+    const parsedReviewLook = lookSchema.parse(jobLookObj ?? DEFAULT_LOOK);
+    const hasCastConfig = Boolean(jobLookObj && Object.prototype.hasOwnProperty.call(jobLookObj, "castVoices"));
+    setReviewMultiCharacter(parsedReviewLook.narrativePov === "multi_character");
+    setReviewCastEnabled(hasCastConfig);
     setReviewSpeechRate(
       typeof jobLookObj?.speechRate === "number" ? jobLookObj.speechRate : 1,
     );
@@ -677,7 +691,12 @@ export function StudioWizard({
       }))
       .filter((b) => Boolean(b.narration.trim()));
     setReviewBeats(beats);
-    setReviewDubbingCues(Array.isArray(jobDubbingCues) ? jobDubbingCues : []);
+    const rawReviewCues = Array.isArray(jobDubbingCues) ? jobDubbingCues : [];
+    const reviewCastAssignment = hasCastConfig
+      ? autoAssignDubbingCuesToCast(rawReviewCues, parsedReviewLook.castVoices)
+      : { cues: rawReviewCues, slots: parsedReviewLook.castVoices };
+    setReviewCastVoices(reviewCastAssignment.slots);
+    setReviewDubbingCues(reviewCastAssignment.cues);
 
     setReviewSegments(
       segs.map((s, idx) => ({
@@ -1510,6 +1529,7 @@ export function StudioWizard({
       speechRate: nextRate,
       durationFitMode: nextFit,
       action,
+      ...(reviewCastEnabled ? { castVoices: reviewCastVoices } : {}),
     };
 
     if (reviewBeats.length > 0) {
@@ -2681,7 +2701,7 @@ export function StudioWizard({
     });
   }
 
-  async function handlePlayCueAudio(cueId: string, rawText: string, overrideVoiceId?: string) {
+  async function handlePlayCueAudio(cueId: string, rawText: string, overrideVoiceId?: string, voiceOffsets?: { pitchOffset?: number; rateOffset?: number }) {
     if (cuePreviewId === cueId) {
       stopCueAudioPreview();
       return;
@@ -2711,6 +2731,8 @@ export function StudioWizard({
           text: lineText,
           voiceGenre: look.voiceGenre ?? "auto",
           speechRate: reviewSpeechRate || look.speechRate || 1,
+          rateOffset: voiceOffsets?.rateOffset,
+          pitchOffset: voiceOffsets?.pitchOffset,
           movieTone: reviewMovieContext?.suggestedTone ?? movieContext?.suggestedTone,
         },
       });
@@ -2743,6 +2765,25 @@ export function StudioWizard({
     } finally {
       setCuePreviewLoadingId(null);
     }
+  }
+
+  function handlePreviewCastSlot(slot: CastVoiceSlot) {
+    const previewLang = reviewJob?.lang === "en" || reviewJob?.lang === "my" ? reviewJob.lang : lang;
+    const sample = previewLang === "my"
+      ? "မင်္ဂလာပါ၊ ကျွန်တော်တို့ ဇာတ်လမ်းရဲ့ အမှန်တရားကို အတူရှာဖွေကြရအောင်။"
+      : "Hello, let us uncover the truth behind this story together.";
+    void handlePlayCueAudio(`cast-${slot.id}`, sample, castVoiceModelForLanguage(slot, previewLang), {
+      pitchOffset: slot.pitchOffset,
+      rateOffset: slot.rateOffset,
+    });
+  }
+
+  function handlePreviewDubbingLine(cue: DubbingCue, slot: CastVoiceSlot) {
+    const previewLang = reviewJob?.lang === "en" || reviewJob?.lang === "my" ? reviewJob.lang : lang;
+    void handlePlayCueAudio(`dub-line-${cue.index}`, cue.translatedText, castVoiceModelForLanguage(slot, previewLang), {
+      pitchOffset: slot.pitchOffset,
+      rateOffset: slot.rateOffset,
+    });
   }
 
   async function handlePreviewVoice(overrideVoiceId?: string) {
@@ -6651,6 +6692,18 @@ export function StudioWizard({
                 </label>
               </div>
 
+              {reviewJob.mode === "DUBBING" || reviewMultiCharacter ? (
+                <CastVoiceManager
+                  locale={locale}
+                  lang={reviewJob.lang === "en" ? "en" : "my"}
+                  slots={reviewCastVoices}
+                  onChange={(next) => { setReviewCastVoices(next); setReviewCastEnabled(true); }}
+                  onPreview={handlePreviewCastSlot}
+                  previewingId={cuePreviewId?.startsWith("cast-") ? cuePreviewId.slice(5) : null}
+                  loadingId={cuePreviewLoadingId?.startsWith("cast-") ? cuePreviewLoadingId.slice(5) : null}
+                />
+              ) : null}
+
               {/* Collapsed-by-default Burmese Lexicon & Character Name Replacer */}
               <div className="studio-subcard overflow-hidden border-white/10">
                 <button
@@ -6726,34 +6779,18 @@ export function StudioWizard({
                       />;
                     })
                   : reviewDubbingCues.length > 0
-                    ? reviewDubbingCues.map((cue, idx) => {
-                        const cueId = `dub-${cue.index}`;
-                        const playing = cuePreviewId === cueId || cuePreviewId === `${cueId}:regen`;
-                        const loading = cuePreviewLoadingId === cueId || cuePreviewLoadingId === `${cueId}:regen`;
-                        const speakerVoice = cue.speaker === "FEMALE"
-                          ? look.dubbingVoices.femaleVoiceId
-                          : cue.speaker === "NARRATOR"
-                            ? look.dubbingVoices.narratorVoiceId || look.dubbingVoices.femaleVoiceId
-                            : look.dubbingVoices.maleVoiceId;
-                        const nextSpeaker = (): DubbingSpeaker => cue.speaker === "MALE" ? "FEMALE" : cue.speaker === "FEMALE" ? "NARRATOR" : "MALE";
-                        return <PartReviewCard
-                          key={cue.index}
-                          locale={locale}
-                          index={idx + 1}
-                          start={cue.start}
-                          end={cue.end}
-                          text={cue.translatedText}
-                          lang={reviewJob?.lang ?? lang}
-                          speechRate={reviewSpeechRate || look.speechRate || 1}
-                          audioDuration={reviewAudioDurations[cueId]}
-                          playing={playing}
-                          loading={loading}
-                          leading={<button type="button" onClick={() => { clearReviewAudioDuration(cueId); setReviewDubbingCues((prev) => prev.map((item, i) => i === idx ? { ...item, speaker: nextSpeaker() } : item)); }} className="rounded border border-violet-400/45 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200">{cue.speaker}</button>}
-                          onTextChange={(text) => { clearReviewAudioDuration(cueId); setReviewDubbingCues((prev) => prev.map((item, i) => i === idx ? { ...item, translatedText: text } : item)); }}
-                          onListen={() => void handlePlayCueAudio(cueId, cue.translatedText, speakerVoice)}
-                          onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, cue.translatedText, speakerVoice)}
-                        />;
-                      })
+                    ? <SmartDubbingEditor
+                        locale={locale}
+                        lang={reviewJob?.lang === "en" ? "en" : "my"}
+                        cues={reviewDubbingCues}
+                        slots={reviewCastVoices}
+                        speechRate={reviewSpeechRate || look.speechRate || 1}
+                        onCuesChange={setReviewDubbingCues}
+                        onSlotsChange={(next) => { setReviewCastVoices(next); setReviewCastEnabled(true); }}
+                        onPreview={handlePreviewDubbingLine}
+                        previewingId={cuePreviewId}
+                        loadingId={cuePreviewLoadingId}
+                      />
                     : reviewSegments.map((seg, idx) => {
                         const cueId = `seg-${seg.index}`;
                         const playing = cuePreviewId === cueId || cuePreviewId === `${cueId}:regen`;
