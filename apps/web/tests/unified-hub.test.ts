@@ -98,7 +98,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       "images",
       "creator",
     ]);
-    expect(filterToolsByCategory("workspace").map((t) => t.id)).toEqual(["library"]);
+    expect(filterToolsByCategory("workspace").map((t) => t.id)).toEqual(["web", "library"]);
 
     const grouped = groupToolsByCategory();
     const flattened = [

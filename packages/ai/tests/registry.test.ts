@@ -115,7 +115,7 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
       }
 
       // Return 50 or 20 segments depending on call index
-      const count = httpCalls <= 3 ? 50 : 20;
+      const count = httpCalls <= 5 ? 25 : 20;
       const segments = Array.from({ length: count }, (_, i) => ({
         i,
         text: `မြန်မာ_${i}`,
@@ -147,13 +147,13 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
     const first = await registry.translate({ segments: input, from: "en", to: "my" });
     expect(first.segments).toHaveLength(120);
     expect(first.cacheHits).toBe(0);
-    expect(httpCalls).toBe(4);
+    expect(httpCalls).toBe(6);
 
     // Second identical run -> 100% cache hit, 0 provider HTTP calls
     const second = await registry.translate({ segments: input, from: "en", to: "my" });
     expect(second.cacheHits).toBe(120);
     expect(second.provider).toBe("cache");
-    expect(httpCalls).toBe(4);
+    expect(httpCalls).toBe(6);
   });
 
   it("falls back when primary translate returns 429 RATE_LIMITED_PROVIDER", async () => {
