@@ -19,26 +19,12 @@ import {
   type Look,
 } from "@alice/core/look";
 import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
-import { FONTS_CATALOG, resolveFontFamily } from "@alice/core/render";
+import { FONTS_CATALOG } from "@alice/core/render";
 import { ensureCsrfToken } from "@/lib/client-api";
-import { clampLogoPositionPct } from "@/lib/look-preview";
 import { dictionary, translate } from "@/lib/i18n";
 import { CSRF_HEADER } from "@/lib/session";
 
 type FontOption = { id: string; label: string; family: string };
-
-const SAMPLE_CAPTION_BY_LANG: Record<string, string> = {
-  my: "မင်္ဂလာပါ — ဒီဇာတ်လမ်းရဲ့ အဓိကအချက်ကို ကြည့်ကြရအောင်",
-  en: "Watch closely as the story takes an unexpected turn",
-};
-
-const ASPECT_CLASS_BY_RATIO: Record<Look["ratio"], string> = {
-  "9:16": "aspect-[9/16] max-w-[270px]",
-  "4:5": "aspect-[4/5] max-w-[320px]",
-  "1:1": "aspect-square max-w-[350px]",
-  "16:9": "aspect-video max-w-[540px]",
-  original: "aspect-video max-w-[540px]",
-};
 
 function defaultVerticalPct(position: Look["captionStyle"]["position"], isPosterBg: boolean): number {
   if (position === "top") return 12;
@@ -54,9 +40,6 @@ export function LookEditor({
   fonts,
   compact = false,
   mode,
-  previewThumbUrl,
-  previewVideoUrl,
-  sampleCaptionText,
   suggestedBgm,
   movieTitle,
   movieContext,
@@ -69,9 +52,6 @@ export function LookEditor({
   fonts?: FontOption[];
   compact?: boolean;
   mode?: "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
-  previewThumbUrl?: string | null;
-  previewVideoUrl?: string | null;
-  sampleCaptionText?: string | null;
   suggestedBgm?: Look["bgm"]["preset"] | null;
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
@@ -85,17 +65,7 @@ export function LookEditor({
   const [aiCoverPrompt, setAiCoverPrompt] = useState("");
   const [aiCoverGenerating, setAiCoverGenerating] = useState(false);
   const [aiCoverProvider, setAiCoverProvider] = useState<string | null>(null);
-  const [draggingCaption, setDraggingCaption] = useState(false);
-  const [previewPlaying, setPreviewPlaying] = useState(false);
-  const [previewMuted, setPreviewMuted] = useState(true);
-  const [videoTime, setVideoTime] = useState(0);
-  const [videoDuration, setVideoDuration] = useState(0);
-  const [previewVideoSize, setPreviewVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bgmPreviewPlaying, setBgmPreviewPlaying] = useState(false);
-  const previewFrameRef = useRef<HTMLDivElement | null>(null);
-  const logoDraggingRef = useRef(false);
-  const mainVideoRef = useRef<HTMLVideoElement | null>(null);
-  const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
   const autoHooksKeyRef = useRef<string | null>(null);
   const lookRef = useRef(look);
@@ -105,7 +75,6 @@ export function LookEditor({
     fonts && fonts.length > 0
       ? fonts
       : FONTS_CATALOG.map((f) => ({ id: f.id, label: f.label, family: f.family }));
-  const fontFamily = look.customFontFamily || resolveFontFamily(look.fontId);
 
   const isPosterBg = look.layout === "fb_poster_bg";
   const isCollage3Stack = look.layout === "collage_3stack";
@@ -125,26 +94,7 @@ export function LookEditor({
     clipGrade: "natural" as const,
   };
 
-  const sampleImgSrc = previewThumbUrl || "/demo/scene-1.jpg";
   const subtitleLangMode = look.subtitleLang ?? "same";
-  const effectiveSubMode = subtitleLangMode === "same" ? lang : subtitleLangMode;
-  const primarySampleRaw =
-    sampleCaptionText?.trim() || SAMPLE_CAPTION_BY_LANG[lang] || SAMPLE_CAPTION_BY_LANG.my!;
-  const mySample = lang === "my" ? primarySampleRaw : SAMPLE_CAPTION_BY_LANG.my!;
-  const enSample = lang === "en" ? primarySampleRaw : SAMPLE_CAPTION_BY_LANG.en!;
-  const sampleTextRaw =
-    effectiveSubMode === "none"
-      ? ""
-      : effectiveSubMode === "dual"
-        ? `${mySample}\n${enSample}`
-        : effectiveSubMode === "en"
-          ? enSample
-          : mySample;
-  const sampleText = look.captionStyle.uppercase ? sampleTextRaw.toUpperCase() : sampleTextRaw;
-  const previewFontPx = Math.max(
-    13,
-    Math.round((isPosterBg ? 15 : 20) * (look.captionStyle.size / 100)),
-  );
 
   useEffect(() => {
     return () => {
@@ -221,80 +171,10 @@ export function LookEditor({
     return t["studio.subLangSame"];
   }
 
-  useEffect(() => {
-    if (mainVideoRef.current) {
-      mainVideoRef.current.playbackRate = look.speed;
-    }
-    if (bgVideoRef.current) {
-      bgVideoRef.current.playbackRate = look.speed;
-    }
-  }, [look.speed, previewVideoUrl, isPosterBg, isBlurFill]);
-
-  useEffect(() => {
-    setPreviewPlaying(false);
-    setVideoTime(0);
-    setPreviewVideoSize(null);
-  }, [previewVideoUrl]);
-
-  function togglePreviewPlayback() {
-    const main = mainVideoRef.current;
-    if (!main) return;
-    if (main.paused) {
-      void main.play().catch(() => {});
-      if (bgVideoRef.current) {
-        bgVideoRef.current.currentTime = main.currentTime;
-        void bgVideoRef.current.play().catch(() => {});
-      }
-      setPreviewPlaying(true);
-    } else {
-      main.pause();
-      bgVideoRef.current?.pause();
-      setPreviewPlaying(false);
-    }
-  }
-
-  function seekPreviewVideo(nextSec: number) {
-    setVideoTime(nextSec);
-    if (mainVideoRef.current) mainVideoRef.current.currentTime = nextSec;
-    if (bgVideoRef.current) bgVideoRef.current.currentTime = nextSec;
-  }
-
-  function fmtMediaSec(sec: number): string {
-    const whole = Math.max(0, Math.floor(sec));
-    const m = Math.floor(whole / 60);
-    const s = whole % 60;
-    return `${m}:${String(s).padStart(2, "0")}`;
-  }
-
-  const previewAspectByRatio: Record<Look["ratio"], number> = {
-    "9:16": 9 / 16,
-    "4:5": 4 / 5,
-    "1:1": 1,
-    "16:9": 16 / 9,
-    original: previewVideoSize
-      ? previewVideoSize.width / Math.max(1, previewVideoSize.height)
-      : 16 / 9,
-  };
-  const previewCanvasAspect = isPosterBg ? 9 / 16 : previewAspectByRatio[look.ratio];
-  const previewSourceAspect = previewVideoSize
-    ? previewVideoSize.width / Math.max(1, previewVideoSize.height)
-    : previewCanvasAspect;
-  const blurRegionHeight = isPosterBg
-    ? Math.min(1, previewCanvasAspect * (9 / 16))
-    : isBlurFill
-      ? Math.min(1, previewCanvasAspect / Math.max(0.01, previewSourceAspect))
-      : 1;
-  const blurRegionTop = (1 - blurRegionHeight) / 2;
   const blurBandY = Math.max(0, Math.min(98, look.blurBandY ?? 78));
   const blurBandHeight = Math.max(2, Math.min(100 - blurBandY, look.blurBandHeight ?? 18));
-  const blurBandPreviewTopPct = (blurRegionTop + (blurRegionHeight * blurBandY) / 100) * 100;
-  const blurBandPreviewHeightPct = blurRegionHeight * blurBandHeight;
-  const blurBandPreviewStyle = {
-    top: `${blurBandPreviewTopPct}%`,
-    height: `${blurBandPreviewHeightPct}%`,
-  };
   const activeVerticalPct = look.blurSourceSubs && look.captionStyle.subOverBlur
-    ? Math.round(blurBandPreviewTopPct + blurBandPreviewHeightPct / 2)
+    ? Math.round(blurBandY + blurBandHeight / 2)
     : typeof look.captionStyle.verticalPct === "number"
       ? Math.max(8, Math.min(92, look.captionStyle.verticalPct))
       : defaultVerticalPct(look.captionStyle.position, isPosterBg);
@@ -321,31 +201,6 @@ export function LookEditor({
         verticalPct: clamped,
       },
     });
-  }
-
-  function updateLogoPosition(clientX: number, clientY: number) {
-    const frame = previewFrameRef.current;
-    if (!frame) return;
-    const rect = frame.getBoundingClientRect();
-    const position = clampLogoPositionPct(clientX, clientY, rect, look.logo.sizePct);
-    if (!position) return;
-    onChange({ ...look, logo: { ...look.logo, ...position } });
-  }
-
-  function updatePctFromClientY(clientY: number) {
-    const frame = previewFrameRef.current;
-    if (!frame) return;
-    const rect = frame.getBoundingClientRect();
-    if (rect.height <= 0) return;
-    const rawPct = ((clientY - rect.top) / rect.height) * 100;
-    setCaptionVerticalPct(rawPct);
-  }
-
-  function handlePreviewVideoMetadata(video: HTMLVideoElement) {
-    setVideoDuration(video.duration || 0);
-    if (video.videoWidth > 0 && video.videoHeight > 0) {
-      setPreviewVideoSize({ width: video.videoWidth, height: video.videoHeight });
-    }
   }
 
   async function handleUploadPoster(file: File | null) {
@@ -528,11 +383,11 @@ export function LookEditor({
   };
 
   return (
-    <div data-testid="look-editor" className="grid min-w-0 items-start gap-4 lg:gap-6 lg:grid-cols-[1.05fr_1.15fr]">
-      <div className="order-2 min-w-0 space-y-4 lg:order-1">
+    <div data-testid="look-editor" className="w-full min-w-0">
+      <div className="w-full min-w-0 space-y-4">
         {/* Layout Switcher: Standard Frame vs Blur-Fill vs Facebook 9:16 Poster-Background Composite */}
-        <div className="studio-subcard space-y-3 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="studio-subcard w-full min-w-0 space-y-3 overflow-hidden p-3.5">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-brand-muted">{t["look.layoutLabel"]}</span>
               {mode === "PRO" && typeof proClipCount === "number" && proClipCount > 0 ? (
@@ -541,11 +396,11 @@ export function LookEditor({
                 </span>
               ) : null}
             </div>
-            <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1 text-xs">
+            <div className="grid w-full min-w-0 grid-cols-1 gap-2.5 overflow-hidden rounded-xl border border-white/10 bg-black/40 p-2 text-xs sm:grid-cols-3">
               <button
                 type="button"
                 onClick={() => onChange({ ...look, layout: "standard" })}
-                className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                className={`min-w-0 whitespace-normal break-words rounded-lg px-2.5 py-2 text-center font-medium leading-relaxed transition ${
                   look.layout === "standard" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
                 }`}
               >
@@ -554,7 +409,7 @@ export function LookEditor({
               <button
                 type="button"
                 onClick={() => onChange({ ...look, layout: "collage_3stack", ratio: "9:16" })}
-                className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                className={`min-w-0 whitespace-normal break-words rounded-lg px-2.5 py-2 text-center font-medium leading-relaxed transition ${
                   isCollage3Stack ? "bg-gradient-to-r from-amber-500 to-rose-600 text-brand-foreground shadow-sm" : "text-brand-muted hover:text-brand-foreground"
                 }`}
               >
@@ -589,7 +444,7 @@ export function LookEditor({
                     },
                   });
                 }}
-                className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                className={`min-w-0 whitespace-normal break-words rounded-lg px-2.5 py-2 text-center font-medium leading-relaxed transition ${
                   isPosterBg
                     ? "bg-gradient-to-r from-amber-500 to-rose-600 text-brand-foreground shadow-sm"
                     : "text-brand-muted hover:text-brand-foreground"
@@ -601,11 +456,11 @@ export function LookEditor({
           </div>
 
           {isCollage3Stack ? (
-            <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+            <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine1"]}</span><input className="studio-input !py-1.5" value={fb.hookLine1} onChange={(e) => patchFbPoster({ hookLine1: e.target.value })} maxLength={80} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine2"]}</span><input className="studio-input !py-1.5" value={fb.hookLine2} onChange={(e) => patchFbPoster({ hookLine2: e.target.value })} maxLength={80} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageAccent"]}</span><input type="color" className="h-9 w-full rounded border border-white/15 bg-black" value={fb.accentColor} onChange={(e) => patchFbPoster({ accentColor: e.target.value.toUpperCase() })} /></label>
-              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageClipStyle"]}</span><select className="studio-input !py-1.5" value={fb.collageClipStyle} onChange={(e) => patchFbPoster({ collageClipStyle: e.target.value as Look["fbPoster"]["collageClipStyle"] })}>{COLLAGE_CLIP_STYLES.map((style) => <option key={style} value={style}>{t[style === "bw_contrast" ? "look.collageStyleBw" : style === "warm_film" ? "look.collageStyleWarm" : "look.collageStyleZoom"]}</option>)}</select></label>
+              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageClipStyle"]}</span><select className="studio-input !py-1.5 w-full min-w-0 truncate pr-8" value={fb.collageClipStyle} onChange={(e) => patchFbPoster({ collageClipStyle: e.target.value as Look["fbPoster"]["collageClipStyle"] })}>{COLLAGE_CLIP_STYLES.map((style) => <option key={style} value={style}>{t[style === "bw_contrast" ? "look.collageStyleBw" : style === "warm_film" ? "look.collageStyleWarm" : "look.collageStyleZoom"]}</option>)}</select></label>
               <label className="space-y-1 text-xs sm:col-span-2"><span className="text-brand-muted">{t["look.collageSeriesTitle"]}</span><input className="studio-input !py-1.5" value={fb.seriesTitle} onChange={(e) => patchFbPoster({ seriesTitle: e.target.value })} maxLength={60} /></label>
             </div>
           ) : null}
@@ -630,7 +485,7 @@ export function LookEditor({
               </div>
 
               {isBlurFill ? (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid w-full min-w-0 gap-3 sm:grid-cols-2">
                   <label className="block space-y-1 text-xs">
                     <span className="text-brand-muted">
                       {t["look.bgBlur"]} ({blurStrength})
@@ -681,7 +536,7 @@ export function LookEditor({
                       {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
                     </button>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid w-full min-w-0 gap-2 sm:grid-cols-2">
                     <input
                       type="text"
                       maxLength={80}
@@ -711,7 +566,7 @@ export function LookEditor({
               ) : null}
             </div>
           ) : (
-            <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+            <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
                 <span className="text-[11px] text-brand-muted">
                   {movieTitle || movieContext ? t["look.autoHooksHint"] : ""}
@@ -777,7 +632,7 @@ export function LookEditor({
                   onChange={(e) =>
                     patchFbPoster({ bgMode: e.target.value as Look["fbPoster"]["bgMode"] })
                   }
-                  className="studio-input !py-1.5"
+                  className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
                 >
                   <option value="auto_blur">{t["look.bgAutoBlur"]}</option>
                   <option value="poster_image">{t["look.bgPosterImage"]}</option>
@@ -792,7 +647,7 @@ export function LookEditor({
                   onChange={(e) =>
                     patchFbPoster({ clipGrade: e.target.value as Look["fbPoster"]["clipGrade"] })
                   }
-                  className="studio-input !py-1.5"
+                  className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
                 >
                   {CLIP_GRADES.map((g) => (
                     <option key={g} value={g}>
@@ -911,14 +766,14 @@ export function LookEditor({
         </div>
 
         {/* Video Size / Font / Caption Styles */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
             <select
               disabled={isPosterBg || isCollage3Stack}
               value={isPosterBg || isCollage3Stack ? "9:16" : look.ratio}
               onChange={(e) => onChange({ ...look, ratio: e.target.value as Look["ratio"] })}
-              className="studio-input !py-1.5 disabled:opacity-60"
+              className="studio-input !py-1.5 disabled:opacity-60 w-full min-w-0 truncate pr-8"
             >
               {RATIOS.map((r) => (
                 <option key={r} value={r}>
@@ -933,7 +788,7 @@ export function LookEditor({
             <select
               value={look.quality}
               onChange={(e) => onChange({ ...look, quality: e.target.value as Look["quality"] })}
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
             >
               {QUALITIES.map((q) => (
                 <option key={q} value={q}>
@@ -948,7 +803,7 @@ export function LookEditor({
             <select
               value={look.fontId}
               onChange={(e) => onChange({ ...look, fontId: e.target.value })}
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
             >
               {fontList.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -993,7 +848,7 @@ export function LookEditor({
                   subtitleLang: e.target.value as Look["subtitleLang"],
                 })
               }
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
             >
               {SUBTITLE_LANGUAGES.map((sub) => (
                 <option key={sub} value={sub}>
@@ -1013,7 +868,7 @@ export function LookEditor({
                   captionStyle: { ...look.captionStyle, size: Number(e.target.value) },
                 })
               }
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
             >
               <option value="80">S (80%)</option>
               <option value="100">M (100%)</option>
@@ -1037,7 +892,7 @@ export function LookEditor({
                   },
                 });
               }}
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
             >
               {CAPTION_POSITIONS.map((p) => (
                 <option key={p} value={p}>
@@ -1057,7 +912,7 @@ export function LookEditor({
                   captionStyle: { ...look.captionStyle, maxLines: Number(e.target.value) },
                 })
               }
-              className="studio-input !py-1.5"
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
             >
               <option value="1">1</option>
               <option value="2">2</option>
@@ -1117,7 +972,7 @@ export function LookEditor({
         </div>
 
         {/* Fine Caption Position (Y%) + Bold + Box Background */}
-        <div className="studio-subcard space-y-3 p-3.5">
+        <div className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
           <label className="flex items-center gap-2 text-xs text-brand-muted">
             <input
               type="checkbox"
@@ -1131,7 +986,7 @@ export function LookEditor({
             />
             <span>{t["look.subOverBlur"]}</span>
           </label>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid w-full min-w-0 gap-3 sm:grid-cols-2">
             <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.boxOpacity"]} ({Math.round(look.captionStyle.boxOpacity * 100)}%)</span><input type="range" min="0" max="1" step="0.05" value={look.captionStyle.boxOpacity} onChange={(e) => onChange({ ...look, captionStyle: { ...look.captionStyle, boxOpacity: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
             <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.strokeStrength"]} ({look.captionStyle.strokeStrength})</span><input type="range" min="0" max="10" value={look.captionStyle.strokeStrength} onChange={(e) => onChange({ ...look, captionStyle: { ...look.captionStyle, strokeStrength: Number(e.target.value), strokeWidth: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
           </div>
@@ -1243,7 +1098,7 @@ export function LookEditor({
             ) : null}
           </div>
           {look.blurSourceSubs ? (
-            <div data-testid="blur-band-controls" className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+            <div data-testid="blur-band-controls" className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <label className="block min-w-0 space-y-1.5 text-xs">
                 <span className="flex items-center justify-between gap-2 text-brand-muted">
                   <span>{t["studio.blurBandTopLabel"]}</span>
@@ -1287,7 +1142,7 @@ export function LookEditor({
 
         {!compact ? (
           <>
-            <div className="studio-subcard grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <label className="block space-y-1 text-xs">
                 <span className="text-brand-muted">
                   {t["studio.zoomLabel"]} ({look.zoom.toFixed(2)}x)
@@ -1345,36 +1200,31 @@ export function LookEditor({
             </div>
 
             {mode !== "MANUAL" ? (
-              <div className="studio-subcard space-y-3 p-3.5">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-2">
+              <div className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
+                <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-2 sm:col-span-2">
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
                       {suggestedBgm && suggestedBgm !== "none" ? (
-                        <span className="rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
+                        <span className="max-w-full whitespace-normal break-words rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] leading-relaxed text-[var(--alice-link)]">
                           {t["studio.bgmSuggestedBadge"]}
                         </span>
                       ) : null}
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="grid w-full min-w-0 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
                       <select
                         value={normalizedBgm}
                         onChange={(e) => {
                           stopBgmPreview();
                           onChange({
                             ...look,
-                            bgm: {
-                              ...look.bgm,
-                              preset: e.target.value as Look["bgm"]["preset"],
-                            },
+                            bgm: { ...look.bgm, preset: e.target.value as Look["bgm"]["preset"] },
                           });
                         }}
-                        className="studio-input !py-1.5 flex-1"
+                        className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
                       >
                         {GENRE_BGM_PRESETS.map((b) => (
-                          <option key={b} value={b}>
-                            {bgmPresetLabel(b)}
-                          </option>
+                          <option key={b} value={b}>{bgmPresetLabel(b)}</option>
                         ))}
                       </select>
                       <button
@@ -1388,67 +1238,42 @@ export function LookEditor({
                     </div>
                   </div>
 
-                  <label className="block space-y-1 text-xs">
-                    <span className="text-brand-muted">
-                      {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
-                    </span>
+                  <label className="block min-w-0 space-y-1 text-xs">
+                    <span className="text-brand-muted">{t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)</span>
                     <input
-                      type="range"
-                      min={0}
-                      max={0.6}
-                      step={0.05}
-                      value={look.bgm.volume}
-                      onChange={(e) =>
-                        onChange({
-                          ...look,
-                          bgm: { ...look.bgm, volume: Number(e.target.value) },
-                        })
-                      }
+                      type="range" min={0} max={0.6} step={0.05} value={look.bgm.volume}
+                      onChange={(e) => onChange({ ...look, bgm: { ...look.bgm, volume: Number(e.target.value) } })}
                       className="mt-2 w-full accent-rose-500"
                     />
                   </label>
 
-                  <label className="block space-y-1 text-xs">
+                  <label className="block min-w-0 space-y-1 text-xs">
                     <span className="text-brand-muted">{t["studio.origAudioLabel"]}</span>
                     <select
                       value={look.originalAudio}
-                      onChange={(e) =>
-                        onChange({
-                          ...look,
-                          originalAudio: e.target.value as Look["originalAudio"],
-                        })
-                      }
-                      className="studio-input !py-1.5"
+                      onChange={(e) => onChange({ ...look, originalAudio: e.target.value as Look["originalAudio"] })}
+                      className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
                     >
-                      {ORIGINAL_AUDIO.map((oa) => (
-                        <option key={oa} value={oa}>
-                          {audioOptionLabel(oa)}
-                        </option>
-                      ))}
+                      {ORIGINAL_AUDIO.map((oa) => <option key={oa} value={oa}>{audioOptionLabel(oa)}</option>)}
                     </select>
                   </label>
                 </div>
 
                 {normalizedBgm !== "none" ? (
-                  <label className="flex items-center gap-2 text-xs text-brand-muted">
+                  <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-brand-muted">
                     <input
                       type="checkbox"
                       checked={look.bgm.autoDuck !== false}
-                      onChange={(e) =>
-                        onChange({
-                          ...look,
-                          bgm: { ...look.bgm, autoDuck: e.target.checked },
-                        })
-                      }
-                      className="h-4 w-4 accent-rose-500"
+                      onChange={(e) => onChange({ ...look, bgm: { ...look.bgm, autoDuck: e.target.checked } })}
+                      className="h-4 w-4 shrink-0 accent-rose-500"
                     />
-                    <span>{t["studio.bgmAutoDuckLabel"]}</span>
+                    <span className="min-w-0 leading-relaxed">{t["studio.bgmAutoDuckLabel"]}</span>
                   </label>
                 ) : null}
               </div>
             ) : null}
 
-            <div className="studio-subcard grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+            <div className="studio-subcard w-full min-w-0 grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
               <label className="flex items-center gap-2 text-xs text-brand-muted">
                 <input
                   type="checkbox"
@@ -1490,7 +1315,7 @@ export function LookEditor({
                       },
                     })
                   }
-                  className="studio-input !py-1.5"
+                  className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
                 >
                   {LOGO_CORNERS.map((c) => (
                     <option key={c} value={c}>
@@ -1501,21 +1326,21 @@ export function LookEditor({
               </label>
               <label className="block space-y-1 text-xs">
                 <span className="text-brand-muted">{t["look.logoMask"]}</span>
-                <select className="studio-input !py-1.5" value={look.logo.mask} onChange={(e) => onChange({ ...look, logo: { ...look.logo, mask: e.target.value as Look["logo"]["mask"] } })}>{LOGO_MASKS.map((mask) => <option key={mask} value={mask}>{t[mask === "original" ? "look.logoMaskOriginal" : mask === "circle" ? "look.logoMaskCircle" : "look.logoMaskSquare"]}</option>)}</select>
+                <select className="studio-input !py-1.5 w-full min-w-0 truncate pr-8" value={look.logo.mask} onChange={(e) => onChange({ ...look, logo: { ...look.logo, mask: e.target.value as Look["logo"]["mask"] } })}>{LOGO_MASKS.map((mask) => <option key={mask} value={mask}>{t[mask === "original" ? "look.logoMaskOriginal" : mask === "circle" ? "look.logoMaskCircle" : "look.logoMaskSquare"]}</option>)}</select>
               </label>
               <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.logoSize"]} ({look.logo.sizePct}%)</span><input type="range" min="4" max="40" value={look.logo.sizePct} onChange={(e) => onChange({ ...look, logo: { ...look.logo, sizePct: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
               <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.logoX"]} ({look.logo.xPct}%)</span><input type="range" min="0" max="100" value={look.logo.xPct} onChange={(e) => onChange({ ...look, logo: { ...look.logo, xPct: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
               <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.logoY"]} ({look.logo.yPct}%)</span><input type="range" min="0" max="100" value={look.logo.yPct} onChange={(e) => onChange({ ...look, logo: { ...look.logo, yPct: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
             </div>
 
-            <div className="studio-subcard grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+            <div className="studio-subcard w-full min-w-0 grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
               <label className="flex items-center gap-2 text-xs text-brand-muted"><input type="checkbox" checked={look.frameBorder.enabled} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, enabled: e.target.checked } })} className="h-4 w-4 accent-rose-500" /><span>{t["look.frameBorder"]}</span></label>
-              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderColor"]}</span><div className="flex items-center gap-2"><input type="color" value={look.frameBorder.color} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, color: e.target.value.toUpperCase() } })} className="h-9 min-w-0 flex-1 rounded border border-white/15 bg-black" />{FRAME_BORDER_COLORS.map((color) => <button key={color} type="button" title={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} aria-label={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} onClick={() => onChange({ ...look, frameBorder: { ...look.frameBorder, color } })} className="h-6 w-6 rounded-full border border-white/30" style={{ backgroundColor: color }} />)}</div></label>
+              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderColor"]}</span><div className="flex items-center gap-2"><input type="color" value={look.frameBorder.color} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, color: e.target.value.toUpperCase() } })} className="h-9 min-w-0 flex-1 rounded border border-white/15 bg-black" />{FRAME_BORDER_COLORS.map((color) => <button key={color} type="button" title={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} aria-label={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} onClick={() => onChange({ ...look, frameBorder: { ...look.frameBorder, color } })} className="aspect-square h-7 w-7 shrink-0 rounded-full border border-white/30" style={{ backgroundColor: color }} />)}</div></label>
               <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderWidth"]} ({look.frameBorder.width}px)</span><input type="range" min="2" max="16" value={look.frameBorder.width} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, width: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
               <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderInset"]} ({look.frameBorder.inset}px)</span><input type="range" min="0" max="24" value={look.frameBorder.inset} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, inset: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid w-full min-w-0 gap-3 sm:grid-cols-2">
               <label className="block space-y-1 text-xs">
                 <span className="text-brand-muted">{t["studio.introTextLabel"]}</span>
                 <input
@@ -1542,390 +1367,6 @@ export function LookEditor({
         ) : null}
       </div>
 
-      {/* Large Interactive Touch-Draggable Live Preview Canvas Panel */}
-      <div className="studio-subcard order-1 flex min-w-0 flex-col items-center space-y-3 p-3.5 sm:p-5 lg:order-2 lg:sticky lg:top-6">
-        <div className="flex w-full items-center justify-between text-xs text-brand-muted">
-          <span className="flex items-center gap-1.5 font-medium">
-            <span className="h-2 w-2 rounded-full bg-[var(--alice-primary)]/15" />
-            {t["studio.livePreview"]}
-          </span>
-          <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[11px] text-brand-muted">
-            {isPosterBg
-              ? `FB 9:16 · ${look.quality}`
-              : isBlurFill
-                ? `${look.ratio} Blur · ${look.quality}`
-                : `${look.ratio} · ${look.quality}`}
-          </span>
-        </div>
-
-        <div
-          ref={previewFrameRef}
-          onPointerDown={(e) => {
-            if ((e.target as HTMLElement).closest("[data-logo-drag]")) {
-              logoDraggingRef.current = true;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              updateLogoPosition(e.clientX, e.clientY);
-              return;
-            }
-            setDraggingCaption(true);
-            e.currentTarget.setPointerCapture(e.pointerId);
-            updatePctFromClientY(e.clientY);
-          }}
-          onPointerMove={(e) => {
-            if (logoDraggingRef.current) {
-              updateLogoPosition(e.clientX, e.clientY);
-              return;
-            }
-            if (!draggingCaption) return;
-            updatePctFromClientY(e.clientY);
-          }}
-          onPointerUp={(e) => {
-            logoDraggingRef.current = false;
-            if (!draggingCaption) {
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-              return;
-            }
-            setDraggingCaption(false);
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-          }}
-          onPointerCancel={() => { logoDraggingRef.current = false; setDraggingCaption(false); }}
-          className={`relative w-full touch-none select-none overflow-hidden rounded-2xl border bg-black shadow-2xl transition-colors ${
-            draggingCaption ? "border-[var(--alice-primary)]/40 cursor-ns-resize" : "border-white/15 cursor-ns-resize"
-          } ${isPosterBg || isCollage3Stack ? ASPECT_CLASS_BY_RATIO["9:16"] : ASPECT_CLASS_BY_RATIO[look.ratio]}`}
-        >
-          {isCollage3Stack ? (
-            <>
-              <div className="absolute inset-x-0 top-0 z-10 flex h-[28%] flex-col items-center justify-center gap-1 bg-black/90 px-3 text-center">
-                <p className="text-[13px] font-black leading-tight" style={{ color: fb.accentColor, fontFamily }}>{fb.hookLine1 || t["look.collageHeadlineSample"]}</p>
-                {fb.hookLine2 ? <p className="text-[11px] font-bold text-white" style={{ fontFamily }}>{fb.hookLine2}</p> : null}
-              </div>
-              <div className="absolute inset-x-0 top-[28%] h-[38%] overflow-hidden border-y border-white/20 bg-black">
-                {previewVideoUrl ? <video src={previewVideoUrl} muted loop playsInline className="h-full w-full object-cover" style={{ filter: fb.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : fb.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : "saturate(1.15)", transform: fb.collageClipStyle === "zoom_crop" ? "scale(1.25)" : undefined }} /> : <img src={sampleImgSrc} alt="Collage middle clip" className="h-full w-full object-cover" style={{ filter: fb.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : fb.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined }} />}
-              </div>
-              <div className="absolute inset-x-0 bottom-0 h-[34%] overflow-hidden bg-black">
-                {previewVideoUrl ? <video src={previewVideoUrl} muted loop playsInline className="h-full w-full object-cover" /> : <img src={sampleImgSrc} alt="Primary scene" className="h-full w-full object-cover" />}
-                {fb.seriesTitle ? <span className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-[10px] font-semibold text-white">{fb.seriesTitle}</span> : null}
-              </div>
-            </>
-          ) : isPosterBg ? (
-            <>
-              <div
-                className="pointer-events-none absolute inset-0 bg-slate-900"
-                style={{
-                  filter: `blur(${Math.min(14, Math.round(fb.bgBlur / 2))}px)`,
-                }}
-              >
-                {(fb.bgMode === "poster_image" || fb.bgMode === "ai_cover") && fb.bgImagePath ? (
-                  <img
-                    src={`/api/look/poster?path=${encodeURIComponent(fb.bgImagePath)}`}
-                    alt="Poster Background"
-                    className="h-full w-full object-cover"
-                  />
-                ) : previewVideoUrl ? (
-                  <video
-                    ref={bgVideoRef}
-                    src={previewVideoUrl}
-                    muted
-                    loop
-                    playsInline
-                    preload="metadata"
-                    className="h-full w-full object-cover opacity-85"
-                  />
-                ) : (
-                  <img
-                    src={sampleImgSrc}
-                    alt="Auto Blur Preview"
-                    className="h-full w-full object-cover opacity-85"
-                  />
-                )}
-              </div>
-              <div
-                className="pointer-events-none absolute inset-0 bg-black"
-                style={{ opacity: Math.max(0.15, fb.bgDim) }}
-              />
-
-              <div className="pointer-events-none absolute inset-x-2 top-[7%] z-10 flex flex-col items-center space-y-1 text-center">
-                {fb.hookLine1 ? (
-                  <p
-                    className="text-[12px] font-extrabold leading-tight text-yellow-400 drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)]"
-                    style={{ fontFamily }}
-                  >
-                    {fb.hookLine1}
-                  </p>
-                ) : null}
-                {fb.hookLine2 ? (
-                  <p
-                    className="text-[12px] font-extrabold leading-tight text-red-500 drop-shadow-[0_2px_2px_rgba(255,255,255,0.85)]"
-                    style={{ fontFamily }}
-                  >
-                    {fb.hookLine2}
-                  </p>
-                ) : null}
-              </div>
-
-              {fb.titleTag ? (
-                <div className="pointer-events-none absolute inset-x-2 top-[28%] z-10 flex justify-center">
-                  <span
-                    className="rounded bg-black/55 px-2 py-0.5 text-[10px] font-bold text-yellow-300 shadow"
-                    style={{ fontFamily }}
-                  >
-                    {fb.titleTag}
-                  </span>
-                </div>
-              ) : null}
-
-              <div className="pointer-events-none absolute inset-x-0 top-1/2 z-10 aspect-video -translate-y-1/2 overflow-hidden border-y border-white/15 bg-black">
-                {previewVideoUrl ? (
-                  <video
-                    ref={mainVideoRef}
-                    src={previewVideoUrl}
-                    muted={previewMuted}
-                    loop
-                    playsInline
-                    preload="metadata"
-                    onLoadedMetadata={(e) => handlePreviewVideoMetadata(e.currentTarget)}
-                    onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
-                    onEnded={() => setPreviewPlaying(false)}
-                    className="h-full w-full object-cover transition-transform duration-150"
-                    style={{
-                      transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
-                      filter:
-                        fb.clipGrade === "noir_bw"
-                          ? "grayscale(1) contrast(1.18)"
-                          : fb.clipGrade === "cinematic"
-                            ? "contrast(1.1) saturate(1.15)"
-                            : undefined,
-                    }}
-                  />
-                ) : (
-                  <img
-                    src={sampleImgSrc}
-                    alt="Middle Clip"
-                    className="h-full w-full object-cover transition-transform duration-150"
-                    style={{
-                      transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
-                      filter:
-                        fb.clipGrade === "noir_bw"
-                          ? "grayscale(1) contrast(1.18)"
-                          : fb.clipGrade === "cinematic"
-                            ? "contrast(1.1) saturate(1.15)"
-                            : undefined,
-                    }}
-                  />
-                )}
-                {look.blurSourceSubs ? (
-                  <div
-                    className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/45 backdrop-blur-lg"
-                    style={{ top: `${blurBandY}%`, height: `${blurBandHeight}%` }}
-                  />
-                ) : null}
-                {look.logo.enabled || look.watermark ? (
-                  <span className="absolute bottom-1 right-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold text-brand-muted">
-                    {look.logo.text.trim() || "ALICE"}
-                  </span>
-                ) : null}
-              </div>
-            </>
-          ) : isBlurFill ? (
-            <>
-              {previewVideoUrl ? (
-                <video
-                  ref={bgVideoRef}
-                  src={previewVideoUrl}
-                  muted
-                  loop
-                  playsInline
-                  preload="metadata"
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-all duration-150"
-                  style={{
-                    filter: `blur(${Math.max(2, Math.min(18, Math.round(blurStrength / 2)))}px)`,
-                  }}
-                />
-              ) : (
-                <img
-                  src={sampleImgSrc}
-                  alt="Blurred Backdrop"
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-all duration-150"
-                  style={{
-                    filter: `blur(${Math.max(2, Math.min(18, Math.round(blurStrength / 2)))}px)`,
-                  }}
-                />
-              )}
-              <div
-                className="pointer-events-none absolute inset-0 bg-black"
-                style={{ opacity: Math.min(0.65, Math.max(0.1, frameDim)) }}
-              />
-              <div className="pointer-events-none relative z-10 flex h-full w-full items-center justify-center">
-                {previewVideoUrl ? (
-                  <video
-                    ref={mainVideoRef}
-                    src={previewVideoUrl}
-                    muted={previewMuted}
-                    loop
-                    playsInline
-                    preload="metadata"
-                    onLoadedMetadata={(e) => handlePreviewVideoMetadata(e.currentTarget)}
-                    onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
-                    onEnded={() => setPreviewPlaying(false)}
-                    className="max-h-full w-full object-contain transition-transform duration-150"
-                    style={{
-                      transform: `scaleX(${look.mirror ? -1 : 1})`,
-                    }}
-                  />
-                ) : (
-                  <img
-                    src={sampleImgSrc}
-                    alt="Movie Preview Frame"
-                    className="max-h-full w-full object-contain transition-transform duration-150"
-                    style={{
-                      transform: `scaleX(${look.mirror ? -1 : 1})`,
-                    }}
-                  />
-                )}
-              </div>
-            </>
-          ) : previewVideoUrl ? (
-            <video
-              ref={mainVideoRef}
-              src={previewVideoUrl}
-              muted={previewMuted}
-              loop
-              playsInline
-              preload="metadata"
-              onLoadedMetadata={(e) => handlePreviewVideoMetadata(e.currentTarget)}
-              onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
-              onEnded={() => setPreviewPlaying(false)}
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-150"
-              style={{
-                transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
-              }}
-            />
-          ) : (
-            <img
-              src={sampleImgSrc}
-              alt="Movie Preview Frame"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-150"
-              style={{
-                transform: `scale(${look.zoom}) scaleX(${look.mirror ? -1 : 1})`,
-              }}
-            />
-          )}
-
-          {!isPosterBg && look.blurSourceSubs ? (
-            <div
-              className="pointer-events-none absolute inset-x-0 z-10 border-y border-white/15 bg-black/45 backdrop-blur-lg"
-              style={blurBandPreviewStyle}
-            />
-          ) : null}
-
-          {look.introText.trim() ? (
-            <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 rounded-md bg-black/70 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
-              {look.introText}
-            </div>
-          ) : null}
-
-          {!isPosterBg && (look.logo.enabled || look.watermark) ? (
-            <div
-              data-logo-drag
-              className="absolute z-40 flex aspect-square cursor-move items-center justify-center overflow-hidden bg-black/65 px-1 text-center text-[10px] font-semibold text-white backdrop-blur"
-              style={{ left: `${look.logo.xPct}%`, top: `${look.logo.yPct}%`, width: `${look.logo.sizePct}%`, transform: "translate(-50%, -50%)", opacity: look.logo.opacity, borderRadius: look.logo.mask === "circle" ? "50%" : look.logo.mask === "square" ? "0.2rem" : "0.5rem", touchAction: "none" }}
-            >
-              {look.logo.text.trim() || "ALICE Recap"}
-            </div>
-          ) : null}
-
-          {look.frameBorder.enabled ? <div className="pointer-events-none absolute z-50" style={{ inset: `${look.frameBorder.inset}px`, border: `${look.frameBorder.width}px solid ${look.frameBorder.color}` }} /> : null}
-
-          {draggingCaption ? (
-            <div
-              className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-[var(--alice-primary)]/40"
-              style={{ top: `${activeVerticalPct}%` }}
-            />
-          ) : null}
-
-          {sampleText ? (
-            <div
-              className="absolute inset-x-3 z-30 -translate-y-1/2 whitespace-pre-line text-center leading-snug"
-              style={{
-                top: `${activeVerticalPct}%`,
-                fontFamily,
-                fontSize: `${previewFontPx}px`,
-                fontWeight: captionBold ? 700 : 400,
-                color: look.captionStyle.color,
-                textShadow: `0 0 ${Math.max(1, look.captionStyle.strokeWidth)}px ${look.captionStyle.strokeColor}, 1px 1px 2px ${look.captionStyle.strokeColor}`,
-              }}
-            >
-              <span
-                className={`inline-block rounded-lg px-3 py-1 transition ${
-                  captionBoxBg
-                    ? "backdrop-blur-md shadow-lg ring-1 ring-white/15 box-decoration-clone"
-                    : draggingCaption
-                      ? "ring-1 ring-rose-400/80 bg-black/35"
-                      : "hover:ring-1 hover:ring-white/40"
-                }`}
-                style={{ backgroundColor: captionBoxBg ? `rgba(0,0,0,${look.captionStyle.boxOpacity})` : undefined }}
-              >
-                {sampleText}
-              </span>
-            </div>
-          ) : (
-            <div
-              className="pointer-events-none absolute inset-x-3 z-30 -translate-y-1/2 text-center"
-              style={{ top: `${activeVerticalPct}%` }}
-            >
-              <span className="rounded-full border border-white/15 bg-black/60 px-3 py-1 text-[10px] text-brand-muted">
-                {t["studio.subLangNone"]}
-              </span>
-            </div>
-          )}
-
-          <div className="pointer-events-none absolute bottom-1.5 right-2 z-20 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-brand-muted">
-            ↕ Y: {activeVerticalPct}%
-          </div>
-        </div>
-
-        {previewVideoUrl ? (
-          <div className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-black/45 px-3 py-1.5 text-xs">
-            <button
-              type="button"
-              onClick={togglePreviewPlayback}
-              className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-brand-foreground hover:border-[var(--alice-primary)]/40"
-            >
-              {previewPlaying ? "⏸ Pause" : "▶ Play"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewMuted((m) => !m)}
-              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-brand-muted hover:border-white/30"
-              title={previewMuted ? "Unmute" : "Mute"}
-            >
-              {previewMuted ? "🔇" : "🔊"}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, Math.floor(videoDuration || 100))}
-              step={1}
-              value={Math.min(Math.floor(videoTime), Math.floor(videoDuration || 100))}
-              onChange={(e) => seekPreviewVideo(Number(e.target.value))}
-              className="flex-1 accent-rose-500"
-            />
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-brand-muted">
-              {fmtMediaSec(videoTime)} / {fmtMediaSec(videoDuration)}
-            </span>
-          </div>
-        ) : null}
-
-        <p className="text-center text-[11px] font-medium text-[var(--alice-link)]">
-          {t["look.dragHint"]}
-        </p>
-        <p className="text-center text-[11px] text-brand-muted">
-          {fontFamily} ·{" "}
-          {normalizedBgm !== "none" ? `BGM: ${bgmPresetLabel(normalizedBgm)}` : audioOptionLabel(look.originalAudio)}
-        </p>
-      </div>
     </div>
   );
 }

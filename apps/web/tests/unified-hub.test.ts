@@ -231,6 +231,9 @@ describe("Unified Creator Tool Registry & Hub", () => {
       }),
     );
     expect(desktopOpenHtml).toContain('data-testid="unified-nav"');
+    expect(desktopOpenHtml).toContain('data-testid="desktop-primary-links"');
+    expect(desktopOpenHtml).toContain("max-w-full overflow-x-clip");
+    expect(desktopOpenHtml).toContain("gap-1.5 md:flex xl:gap-2.5");
     expect(desktopOpenHtml).toContain('data-testid="mobile-bottom-nav"');
     expect(desktopOpenHtml).toContain('data-testid="theme-quick-controls"');
     expect(desktopOpenHtml).toContain('data-testid="app-status-pill"');
@@ -241,6 +244,15 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(desktopOpenHtml).toContain('href="/profile"');
     expect(desktopOpenHtml).toContain("All Tools");
     expect(desktopOpenHtml).toContain("pb-safe");
+
+    const navSource = fs.readFileSync(
+      path.resolve(process.cwd(), "apps/web/components/UnifiedNav.tsx"),
+      "utf8",
+    );
+    expect(navSource).toContain('data-testid="desktop-account-btn"');
+    expect(navSource).toContain('data-testid="desktop-account-menu"');
+    expect(navSource).toContain("ml-auto flex min-w-0 shrink-0 items-center");
+    expect(navSource).toContain("overflow-x-clip");
 
     for (const tool of CREATOR_TOOLS) {
       expect(desktopOpenHtml).toContain(`href="${tool.href}"`);

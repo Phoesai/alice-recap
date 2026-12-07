@@ -5204,7 +5204,7 @@ export function StudioWizard({
         {step === 2 ? (
           <div className="space-y-4">
             <AliceMascotGuideCard step={2} mode={mode} locale={locale} />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
               {STUDIO_MODE_METADATA.map(({ mode: m }) => {
                 const locked = false;
                 const Icon = modeIcons[m];
@@ -5215,17 +5215,17 @@ export function StudioWizard({
                     aria-pressed={mode === m}
                     data-testid={`studio-mode-${m.toLowerCase()}`}
                     onClick={() => handleSelectMode(m)}
-                    className={`studio-card w-full rounded-2xl p-4 text-left transition hover:border-[var(--alice-primary)] ${
+                    className={`studio-card w-full min-w-0 rounded-2xl p-4 text-left transition hover:border-[var(--alice-primary)] ${
                       mode === m ? "ring-2 ring-[var(--alice-primary)]" : ""
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 font-semibold text-[var(--alice-fg)]">
-                        <Icon className={`h-4 w-4 ${mode === m ? "text-[var(--alice-primary)]" : "text-[var(--alice-muted)]"}`} />
-                        {t[`studio.modeTitle.${m}`]}
+                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                      <span className="inline-flex min-w-0 flex-1 flex-wrap items-center gap-2 font-semibold leading-relaxed text-[var(--alice-fg)]">
+                        <Icon className={`h-4 w-4 shrink-0 ${mode === m ? "text-[var(--alice-primary)]" : "text-[var(--alice-muted)]"}`} />
+                        <span className="min-w-0 break-words">{t[`studio.modeTitle.${m}`]}</span>
                       </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="alice-status-pill rounded-full px-2 py-0.5 text-[10px] font-medium">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="alice-status-pill min-w-0 whitespace-normal break-words rounded-full px-2 py-0.5 text-[10px] font-medium leading-relaxed">
                           {m === "PRO"
                             ? "Visual Recap + Cuts"
                             : m === "AI"
@@ -5939,13 +5939,6 @@ export function StudioWizard({
                     }}
                     fonts={fonts}
                     mode={mode}
-                    previewThumbUrl={previewThumbUrl}
-                    previewVideoUrl={
-                      preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl
-                        ? null
-                        : persistentPreviewUrl
-                    }
-                    sampleCaptionText={sourcePrep?.sampleCaption}
                     suggestedBgm={movieContext?.suggestedBgm ?? null}
                     movieTitle={movieTitle}
                     movieContext={movieContext}

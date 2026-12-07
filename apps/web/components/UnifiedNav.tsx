@@ -91,7 +91,9 @@ export function UnifiedNav({
   const [drawerOpen, setDrawerOpen] = useState(initialDrawerOpen);
   const [quickModesOpen, setQuickModesOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const accountDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const t = dictionary(locale);
   const grouped = useMemo(() => groupToolsByCategory(), []);
@@ -123,11 +125,15 @@ export function UnifiedNav({
         setDrawerOpen(false);
         setQuickModesOpen(false);
         setMobileMoreOpen(false);
+        setAccountOpen(false);
       }
     };
     const onPointerDown = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setToolsOpen(false);
+      }
+      if (accountDropdownRef.current && !accountDropdownRef.current.contains(event.target as Node)) {
+        setAccountOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -173,7 +179,7 @@ export function UnifiedNav({
 
   const navLinkClass = (href: string) => {
     const active = isRouteActive(pathname, href);
-    return `alice-nav-link inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+    return `alice-nav-link inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
       active ? "alice-nav-active" : ""
     }`;
   };
@@ -185,7 +191,7 @@ export function UnifiedNav({
     <>
       <header
         data-testid="unified-nav"
-        className="alice-app-header sticky top-0 z-40 border-b backdrop-blur-xl"
+        className="alice-app-header sticky top-0 z-40 max-w-full overflow-x-clip border-b backdrop-blur-xl"
       >
         {me?.adminTesting ? (
           <div className="flex flex-wrap items-center justify-center gap-3 border-b border-indigo-400/20 bg-indigo-500/15 px-4 py-1.5 text-xs text-indigo-100">
@@ -211,7 +217,7 @@ export function UnifiedNav({
           </div>
         ) : null}
 
-        <nav className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5 sm:px-6">
+        <nav className="mx-auto flex w-full max-w-6xl items-center gap-1.5 overflow-x-clip px-3 py-2.5 sm:px-5 xl:gap-2.5 xl:px-6">
           <a href="/hub" className="group flex shrink-0 items-center gap-2.5">
             <span
               className="alice-brand-mark flex h-8 w-8 items-center justify-center rounded-xl shadow-md transition group-hover:scale-105"
@@ -223,7 +229,7 @@ export function UnifiedNav({
           </a>
 
           {/* Desktop Primary Links */}
-          <div className="ml-3 hidden items-center gap-1 md:flex">
+          <div data-testid="desktop-primary-links" className="ml-2 hidden min-w-0 flex-1 items-center gap-1.5 md:flex xl:gap-2.5">
             <a
               href="/hub"
               aria-current={isRouteActive(pathname, "/hub") ? "page" : undefined}
@@ -352,54 +358,16 @@ export function UnifiedNav({
               <span>{t["nav.plans"]}</span>
             </a>
 
-            {me?.user ? (
-              <>
-                <a
-                  href="/manual"
-                  aria-current={isRouteActive(pathname, "/manual") ? "page" : undefined}
-                  className={navLinkClass("/manual")}
-                >
-                  <span>{t["nav.manual"]}</span>
-                </a>
-                <a
-                  href="/settings"
-                  aria-current={isRouteActive(pathname, "/settings") ? "page" : undefined}
-                  className={navLinkClass("/settings")}
-                >
-                  <span>{t["nav.settings"]}</span>
-                </a>
-                <a
-                  href="/account"
-                  aria-current={isRouteActive(pathname, "/account") ? "page" : undefined}
-                  className={navLinkClass("/account")}
-                >
-                  <span>{t["nav.account"]}</span>
-                </a>
-                {me.user.role === "ADMIN" ? (
-                  <a
-                    href="/admin"
-                    aria-current={isRouteActive(pathname, "/admin") ? "page" : undefined}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                      isRouteActive(pathname, "/admin")
-                        ? "bg-[var(--alice-primary)]/15 text-[var(--alice-link)] ring-1 ring-rose-500/40"
-                        : "text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 hover:text-[var(--alice-link)]"
-                    }`}
-                  >
-                    <IconShield className="h-3.5 w-3.5" />
-                    <span>{t["nav.admin"]}</span>
-                  </a>
-                ) : null}
-              </>
-            ) : null}
+
           </div>
 
           {/* Right Controls (Desktop + Mobile Top Header) */}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 xl:gap-2.5">
             {me?.user ? (
-              <div className="hidden items-center gap-2 sm:flex">
+              <div className="hidden min-w-0 items-center gap-2 sm:flex">
                 <a
                   href="/wallet"
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 hover:bg-white/[0.08]"
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 hover:bg-white/[0.08]"
                 >
                   <IconWallet className="h-3.5 w-3.5 text-[var(--alice-link)]" />
                   {me.user.role === "ADMIN" ? (
@@ -414,13 +382,6 @@ export function UnifiedNav({
                     </>
                   )}
                 </a>
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  className="studio-btn-secondary hidden !px-2.5 !py-1 !text-xs md:inline-flex"
-                >
-                  {t["auth.signout"]}
-                </button>
               </div>
             ) : (
               <div className="hidden items-center gap-2 md:flex">
@@ -433,9 +394,47 @@ export function UnifiedNav({
               </div>
             )}
 
+            {me?.user ? (
+              <div ref={accountDropdownRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  data-testid="desktop-account-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={accountOpen}
+                  onClick={() => setAccountOpen((open) => !open)}
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-brand-muted hover:bg-white/[0.08] hover:text-brand-foreground"
+                >
+                  <IconUser className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t["nav.account"]}</span>
+                  <IconChevronDown className={`h-3 w-3 transition-transform ${accountOpen ? "rotate-180" : ""}`} />
+                </button>
+                {accountOpen ? (
+                  <div
+                    data-testid="desktop-account-menu"
+                    role="menu"
+                    className="alice-menu-surface absolute right-0 top-full z-50 mt-2 w-52 max-w-[90vw] rounded-xl border p-2 shadow-xl"
+                  >
+                    <a role="menuitem" href="/account" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.account"]}</a>
+                    <a role="menuitem" href="/manual" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.manual"]}</a>
+                    <a role="menuitem" href="/help" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.help"]}</a>
+                    <a role="menuitem" href="/settings" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.settings"]}</a>
+                    {me.user.role === "ADMIN" ? <a role="menuitem" href="/admin" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-[var(--alice-link)] hover:bg-white/[0.06]">{t["nav.admin"]}</a> : null}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setAccountOpen(false); void handleLogout(); }}
+                      className="mt-1 block w-full rounded-lg border-t border-white/10 px-3 py-2 text-left text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground"
+                    >
+                      {t["auth.signout"]}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <span
               data-testid="app-status-pill"
-              className="alice-status-pill inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-[10px] font-semibold"
+              className="alice-status-pill inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-[10px] font-semibold"
               title={t["shell.ready"]}
             >
               <IconCheck className="h-3 w-3" />
@@ -444,7 +443,7 @@ export function UnifiedNav({
             <ThemeQuickControls className="shrink-0" />
 
             {/* Locale switcher */}
-            <div className="alice-theme-control flex items-center gap-0.5 rounded-xl p-0.5 text-[11px]">
+            <div className="alice-theme-control flex shrink-0 items-center gap-0.5 rounded-xl p-0.5 text-[11px]">
               {LOCALES.map((loc) => (
                 <button
                   key={loc}
