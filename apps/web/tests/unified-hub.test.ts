@@ -50,7 +50,7 @@ function createMemoryStorage(): RecentToolsStorageLike {
 
 describe("Unified Creator Tool Registry & Hub", () => {
   it("defines all 9 creator tools with valid routes, categories, badges, handoffs, and EN/MY i18n keys", () => {
-    expect(CREATOR_TOOLS).toHaveLength(9);
+    expect(CREATOR_TOOLS).toHaveLength(10);
     expect(CREATOR_TOOLS.map((t) => t.id)).toEqual([...CREATOR_TOOL_IDS]);
 
     const seenHrefs = new Set<string>();
@@ -85,7 +85,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
   });
 
   it("filters and groups tools accurately across all 4 categories", () => {
-    expect(filterToolsByCategory("all")).toHaveLength(9);
+    expect(filterToolsByCategory("all")).toHaveLength(10);
     expect(filterToolsByCategory("video").map((t) => t.id)).toEqual([
       "studio",
       "music-video",
@@ -107,7 +107,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       ...grouped.visual,
       ...grouped.workspace,
     ];
-    expect(flattened).toHaveLength(9);
+    expect(flattened).toHaveLength(10);
     expect(new Set(flattened.map((t) => t.id)).size).toBe(9);
   });
 
@@ -170,7 +170,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(enHtml).toContain('href="/tools/voice"');
     expect(enHtml).toContain('href="/studio"');
     expect(enHtml).toContain('data-testid="hub-recent-tools"');
-    expect(enHtml).toContain("All (9)");
+    expect(enHtml).toContain("All (10)");
     expect(enHtml).toContain("overflow-x-hidden");
     expect(enHtml).toContain("min-h-[44px]");
 
