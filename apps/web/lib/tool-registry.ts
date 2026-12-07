@@ -18,10 +18,7 @@ export const CREATOR_TOOL_IDS = [
   "images",
   "creator",
   "library",
-  "thumbnail"
-  "creator"
-  "library"
-  "web";
+  "web",
 ] as const;
 
 export type CreatorToolId = (typeof CREATOR_TOOL_IDS)[number];
