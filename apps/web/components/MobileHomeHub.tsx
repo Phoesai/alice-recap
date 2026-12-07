@@ -15,6 +15,7 @@ import { apiFetch } from "@/lib/client-api";
 import { dictionary } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { SurfaceBadge, SurfaceCard } from "./ui/theme-surfaces";
+import { ScrollReveal, SpotlightCard } from "./ui/MotionPrimitives";
 
 type MeResponse = {
   user: { credits: number; role: "USER" | "ADMIN"; planId: string } | null;
@@ -148,6 +149,7 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
       </SurfaceCard>
 
       {/* Featured Core Workflows: Compact High-Contrast Rows */}
+      <ScrollReveal>
       <section className="space-y-3" aria-labelledby="featured-tools-heading">
         <div className="flex items-end justify-between gap-3 px-1">
           <div>
@@ -170,11 +172,11 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
           {featuredTools.map((tool, index) => {
             const Icon = tool.icon;
             return (
+              <SpotlightCard key={tool.testId} className="h-full rounded-2xl">
               <a
-                key={tool.testId}
                 href={tool.href}
                 data-testid={tool.testId}
-                className="hub-feature-card group flex items-center gap-3.5 rounded-2xl p-4"
+                className="hub-feature-card alice-card-hover group flex h-full items-center gap-3.5 rounded-2xl p-4"
               >
                 <span
                   className={cn(
@@ -195,12 +197,15 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                 <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
                 {index === 0 ? <span className="sr-only">{t["hub.home.recommended"]}</span> : null}
               </a>
+              </SpotlightCard>
             );
           })}
         </div>
       </section>
+      </ScrollReveal>
 
       {/* Creative Suite: Compact 4-Color & Color-Theory Paired Cards (No empty square boxes) */}
+      <ScrollReveal>
       <section className="space-y-3" aria-labelledby="more-tools-heading">
         <div className="px-1">
           <p className="text-brand-muted text-xs font-semibold uppercase tracking-[0.14em]">
@@ -216,16 +221,16 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
             const Icon = tool.icon;
             const isDefaultTone = tool.tone === "default";
             return (
+              <SpotlightCard key={tool.testId} className="h-full rounded-2xl">
               <a
-                key={tool.testId}
                 href={tool.href}
                 data-testid={tool.testId}
-                className="group block rounded-2xl focus-visible:outline-none"
+                className="group block h-full rounded-2xl focus-visible:outline-none"
               >
                 <SurfaceCard
                   tone={tool.tone}
                   density="normal"
-                  className="flex h-full items-center justify-between gap-4 transition-transform duration-150 group-hover:-translate-y-0.5"
+                  className="alice-card-hover flex h-full items-center justify-between gap-4"
                 >
                   <div className="flex min-w-0 items-center gap-3.5">
                     <span
@@ -258,10 +263,12 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                   />
                 </SurfaceCard>
               </a>
+              </SpotlightCard>
             );
           })}
         </div>
       </section>
+      </ScrollReveal>
     </div>
   );
 }

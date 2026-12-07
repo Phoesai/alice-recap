@@ -26,6 +26,7 @@ import {
   IconSearch,
   IconSparkles,
 } from "./Icons";
+import { ScrollReveal, SpotlightCard } from "./ui/MotionPrimitives";
 
 function ToolIcon({ id, className }: { id: CreatorToolId; className?: string }) {
   switch (id) {
@@ -268,15 +269,16 @@ export function ToolHubDashboard({
       </div>
 
       {/* Compact Responsive Tool Grid */}
+      <ScrollReveal>
       <div
         data-testid="hub-tools-grid"
         className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
       >
         {visibleTools.map((tool) => (
+          <SpotlightCard key={tool.id} className="h-full rounded-2xl">
           <article
-            key={tool.id}
             data-testid={`hub-tool-card-${tool.id}`}
-            className="studio-card flex flex-col justify-between gap-3 p-3.5 transition hover:brightness-[1.03]"
+            className="studio-card alice-card-hover flex h-full flex-col justify-between gap-3 p-3.5"
           >
             <div className="space-y-2.5">
               <div className="flex items-start justify-between gap-2">
@@ -332,8 +334,10 @@ export function ToolHubDashboard({
               </a>
             </div>
           </article>
+          </SpotlightCard>
         ))}
       </div>
+      </ScrollReveal>
     </div>
   );
 }

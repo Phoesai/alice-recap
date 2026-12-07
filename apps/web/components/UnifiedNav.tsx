@@ -191,7 +191,7 @@ export function UnifiedNav({
     <>
       <header
         data-testid="unified-nav"
-        className="alice-app-header sticky top-0 z-40 max-w-full overflow-x-clip border-b backdrop-blur-xl"
+        className="alice-app-header alice-glass-nav max-w-full overflow-x-clip border-b"
       >
         {me?.adminTesting ? (
           <div className="flex flex-wrap items-center justify-center gap-3 border-b border-indigo-400/20 bg-indigo-500/15 px-4 py-1.5 text-xs text-indigo-100">
@@ -268,12 +268,14 @@ export function UnifiedNav({
                 />
               </button>
 
-              {toolsOpen ? (
-                <div
-                  data-testid="desktop-all-tools-menu"
-                  role="menu"
-                  className="alice-menu-surface absolute left-0 top-full z-50 mt-2 w-[540px] max-w-[90vw] rounded-2xl border p-4 backdrop-blur-xl"
-                >
+              <div
+                data-testid="desktop-all-tools-menu"
+                role="menu"
+                data-open={toolsOpen}
+                aria-hidden={!toolsOpen}
+                inert={!toolsOpen}
+                className="alice-menu-surface alice-popover-panel absolute left-0 top-full z-50 mt-2 w-[540px] max-w-[90vw] rounded-2xl border p-4 backdrop-blur-xl"
+              >
                   <button
                     type="button"
                     onClick={() => { setToolsOpen(false); setQuickModesOpen(true); }}
@@ -337,8 +339,7 @@ export function UnifiedNav({
                       {t["nav.hub"]} →
                     </a>
                   </div>
-                </div>
-              ) : null}
+              </div>
             </div>
 
             <a
@@ -408,12 +409,14 @@ export function UnifiedNav({
                   <span>{t["nav.account"]}</span>
                   <IconChevronDown className={`h-3 w-3 transition-transform ${accountOpen ? "rotate-180" : ""}`} />
                 </button>
-                {accountOpen ? (
-                  <div
-                    data-testid="desktop-account-menu"
-                    role="menu"
-                    className="alice-menu-surface absolute right-0 top-full z-50 mt-2 w-52 max-w-[90vw] rounded-xl border p-2 shadow-xl"
-                  >
+                <div
+                  data-testid="desktop-account-menu"
+                  role="menu"
+                  data-open={accountOpen}
+                  aria-hidden={!accountOpen}
+                  inert={!accountOpen}
+                  className="alice-menu-surface alice-popover-panel absolute right-0 top-full z-50 mt-2 w-52 max-w-[90vw] rounded-xl border p-2 shadow-xl"
+                >
                     <a role="menuitem" href="/account" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.account"]}</a>
                     <a role="menuitem" href="/manual" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.manual"]}</a>
                     <a role="menuitem" href="/help" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.help"]}</a>
@@ -427,8 +430,7 @@ export function UnifiedNav({
                     >
                       {t["auth.signout"]}
                     </button>
-                  </div>
-                ) : null}
+                </div>
               </div>
             ) : null}
 

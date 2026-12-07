@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import en from "@alice/core/i18n/en.json";
 import my from "@alice/core/i18n/my.json";
 import { HelpCenter } from "../components/HelpCenter";
+import { LandingShowcase } from "../components/LandingShowcase";
+import { BackToTopButton, MagneticButton, ScrollReveal, SpotlightCard, TiltCard } from "../components/ui/MotionPrimitives";
 import { MobileHomeHub } from "../components/MobileHomeHub";
 import { ToolHubDashboard } from "../components/ToolHubDashboard";
 import { UnifiedNav } from "../components/UnifiedNav";
@@ -173,6 +175,9 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(enHtml).toContain("All (10)");
     expect(enHtml).toContain("overflow-x-hidden");
     expect(enHtml).toContain("min-h-[44px]");
+    expect(enHtml).toContain("alice-card-hover");
+    expect(enHtml).toContain("alice-spotlight");
+    expect(enHtml).toContain('data-scroll-reveal-ready="false"');
 
     for (const tool of CREATOR_TOOLS) {
       expect(enHtml).toContain(`data-testid="hub-tool-card-${tool.id}"`);
@@ -200,6 +205,8 @@ describe("Unified Creator Tool Registry & Hub", () => {
   it("renders the mobile Home Hub and Help Center cards with the requested routes in EN & MY", () => {
     const hubHtml = renderToStaticMarkup(React.createElement(MobileHomeHub, { locale: "en" }));
     expect(hubHtml).toContain('data-testid="mobile-home-hub"');
+    expect(hubHtml).toContain("alice-card-hover");
+    expect(hubHtml).toContain("alice-spotlight");
     expect(hubHtml).toContain("Featured Tools");
     expect(hubHtml).toContain("More Creative Tools");
     expect(hubHtml).toContain('href="/studio?mode=AI"');
@@ -231,6 +238,9 @@ describe("Unified Creator Tool Registry & Hub", () => {
       }),
     );
     expect(desktopOpenHtml).toContain('data-testid="unified-nav"');
+    expect(desktopOpenHtml).toContain("alice-glass-nav");
+    expect(desktopOpenHtml).toContain('data-testid="theme-popover-menu"');
+    expect(desktopOpenHtml).toContain('data-open="true"');
     expect(desktopOpenHtml).toContain('data-testid="desktop-primary-links"');
     expect(desktopOpenHtml).toContain("max-w-full overflow-x-clip");
     expect(desktopOpenHtml).toContain("gap-1.5 md:flex xl:gap-2.5");
@@ -275,6 +285,40 @@ describe("Unified Creator Tool Registry & Hub", () => {
     for (const tool of CREATOR_TOOLS) {
       expect(mobileDrawerOpenHtml).toContain(escapeHtml(translate("my", tool.i18nTitleKey)));
     }
+  });
+
+  it("renders the landing showcase and reusable motion primitives without hiding server content", () => {
+    const showcase = renderToStaticMarkup(React.createElement(LandingShowcase, { locale: "en" }));
+    expect(showcase).toContain("alice-hero-parallax");
+    expect(showcase).toContain("studio-card");
+
+    const primitives = renderToStaticMarkup(React.createElement("div", null,
+      React.createElement(MagneticButton, null, React.createElement("a", { href: "/studio" }, "Open Studio")),
+      React.createElement(SpotlightCard, null, React.createElement("article", null, "Spotlight")),
+      React.createElement(TiltCard, null, React.createElement("article", null, "Tilt")),
+      React.createElement(ScrollReveal, null, React.createElement("section", null, "Reveal")),
+      React.createElement(BackToTopButton),
+    ));
+    expect(primitives).toContain("alice-magnetic");
+    expect(primitives).toContain("alice-spotlight");
+    expect(primitives).toContain("alice-tilt-card");
+    expect(primitives).toContain('data-scroll-reveal-ready="false"');
+    expect(primitives).toContain('data-testid="back-to-top"');
+    expect(primitives).toContain("Open Studio");
+    expect(primitives).toContain("Reveal");
+
+    const homepage = fs.readFileSync(path.resolve(process.cwd(), "apps/web/app/page.tsx"), "utf8");
+    const styles = fs.readFileSync(path.resolve(process.cwd(), "apps/web/app/globals.css"), "utf8");
+    const plans = fs.readFileSync(path.resolve(process.cwd(), "apps/web/components/PlansCheckout.tsx"), "utf8");
+    expect(homepage).toContain("<MagneticButton>");
+    expect(homepage).toContain("<BackToTopButton />");
+    expect(homepage).toContain("<ScrollReveal>");
+    expect(styles).toContain("html {\n  scroll-behavior: smooth;");
+    expect(styles).toContain(".alice-glass-nav");
+    expect(styles).toContain(".alice-card-hover:hover");
+    expect(styles).toContain(".alice-spotlight::before");
+    expect(styles).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(plans).toContain("studio-card alice-card-hover");
   });
 
   it("wires UnifiedNav into RootLayout with mobile bottom-bar clearance and /hub route", () => {

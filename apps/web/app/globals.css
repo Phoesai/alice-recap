@@ -436,3 +436,161 @@ body {
   .studio-workbench-modebar { width: 100%; }
   .studio-workbench-actionbar > button:last-child { margin-left: auto; }
 }
+
+/* Theme-aware motion utilities: keep transforms on composited layers and out of Studio canvases. */
+html {
+  scroll-behavior: smooth;
+}
+
+.alice-glass-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: 1px solid color-mix(in srgb, var(--alice-border) 78%, transparent);
+  background: color-mix(in srgb, var(--alice-bg) 86%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.alice-card-hover {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .alice-card-hover:hover {
+    transform: translate3d(0, -3px, 0);
+    border-color: color-mix(in srgb, var(--alice-primary) 55%, var(--alice-border));
+    box-shadow: 0 16px 34px -22px var(--alice-shadow), 0 6px 14px -10px color-mix(in srgb, var(--alice-primary) 34%, transparent);
+  }
+}
+
+.alice-spotlight {
+  position: relative;
+  isolation: isolate;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+}
+
+.alice-spotlight::before {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(320px circle at var(--spot-x, 50%) var(--spot-y, 50%), color-mix(in srgb, var(--alice-primary) 14%, transparent), transparent 70%);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+.alice-spotlight > * {
+  position: relative;
+  z-index: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .alice-spotlight:hover::before { opacity: 1; }
+}
+
+.alice-magnetic {
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.alice-tilt-card { transform-style: preserve-3d; }
+
+.alice-scroll-reveal {
+  opacity: 1;
+  transform: none;
+}
+
+.alice-scroll-reveal[data-scroll-reveal-ready="true"] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.alice-scroll-reveal[data-scroll-reveal-ready="true"][data-scroll-revealed="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.alice-hero-parallax {
+  transform: translate3d(0, var(--hero-parallax-y, 0px), 0);
+  will-change: transform;
+}
+
+.alice-back-to-top {
+  position: fixed;
+  z-index: 40;
+  right: 1.5rem;
+  bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--alice-border) 80%, transparent);
+  border-radius: 999px;
+  color: var(--alice-fg);
+  background: color-mix(in srgb, var(--alice-card) 82%, transparent);
+  box-shadow: 0 8px 24px -12px var(--alice-shadow);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 8px, 0);
+  transition: opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.alice-back-to-top.is-visible { opacity: 1; pointer-events: auto; transform: translate3d(0, 0, 0); }
+.alice-back-to-top:hover { border-color: var(--alice-primary); }
+.alice-back-to-top:focus-visible { outline: 2px solid var(--alice-primary); outline-offset: 3px; }
+
+.alice-popover-panel {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, -6px, 0) scale(0.985);
+  transform-origin: top right;
+  visibility: hidden;
+  transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.18s;
+}
+.alice-popover-panel[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+  visibility: visible;
+}
+
+@media (min-width: 768px) {
+  .alice-back-to-top { bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .alice-card-hover,
+  .alice-card-hover:hover,
+  .alice-spotlight,
+  .alice-tilt-card,
+  .alice-magnetic,
+  .alice-scroll-reveal,
+  .alice-scroll-reveal[data-scroll-reveal-ready="true"],
+  .alice-scroll-reveal[data-scroll-reveal-ready="true"][data-scroll-revealed="true"],
+  .alice-hero-parallax,
+  .alice-back-to-top,
+  .alice-popover-panel,
+  .alice-popover-panel[data-open="true"] {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    scroll-behavior: auto !important;
+    will-change: auto !important;
+  }
+  .alice-scroll-reveal[data-scroll-reveal-ready="true"] { opacity: 1; }
+}
+
+.landing-showcase > :not(.alice-hero-parallax) {
+  position: relative;
+  z-index: 1;
+}
