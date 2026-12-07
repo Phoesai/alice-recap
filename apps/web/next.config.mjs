@@ -35,6 +35,14 @@ const nextConfig = {
   // Keep Prisma native query engine out of the Next.js webpack bundle (pnpm monorepo fix).
   serverExternalPackages: ["@prisma/client", "prisma"],
   poweredByHeader: false,
+  async headers() {
+    return [
+      {
+        source: "/demo/:path*",
+        headers: [{ key: "Accept-Ranges", value: "bytes" }],
+      },
+    ];
+  },
   experimental: {
     // Long-running route handlers (upload chunks, render callbacks) need room beyond Next's 10MB default.
     serverActions: { bodySizeLimit: "20mb" },

@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
+import { useThemePreferences } from "./ThemeProvider";
+import { translate } from "@/lib/i18n";
+import { HERO_AUDIO_SYNC_SECONDS, HERO_STATIC_ART_SRC, HERO_VIDEO_FALLBACK_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "@/lib/hero-video";
 
 type HeroScene = {
   id: string;
@@ -48,8 +51,18 @@ const HERO_SCENES: readonly HeroScene[] = [
 ];
 
 export function HeroInteractive({ locale }: { locale: Locale }) {
+  const t = (key: string) => translate(locale, key);
   const [activeIdx, setActiveIdx] = useState(0);
   const [autoPlay, setAutoPlay] = useState(true);
+  const { preferences } = useThemePreferences();
+  const preferredVideoSrc = heroVideoSourceForTheme(preferences.brandTheme);
+  const [activeVideoSrc, setActiveVideoSrc] = useState(preferredVideoSrc);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioStartedRef = useRef(false);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -61,10 +74,68 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   }, [autoPlay]);
 
   useEffect(() => {
+    setActiveVideoSrc(preferredVideoSrc);
+    setVideoFailed(false);
+    audioRef.current?.pause();
+    if (audioRef.current) audioRef.current.currentTime = 0;
+    audioStartedRef.current = false;
+  }, [preferredVideoSrc]);
+
+  useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      audioRef.current?.pause();
     };
   }, []);
+
+  function handleVideoError() {
+    const next = nextHeroVideoFallback(activeVideoSrc);
+    if (next) {
+      setActiveVideoSrc(next);
+      return;
+    }
+    setVideoFailed(true);
+  }
+
+  function startSyncedAudio() {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audioStartedRef.current = true;
+    audio.currentTime = 0;
+    void audio.play().catch(() => {
+      audioStartedRef.current = false;
+      setAudioBlocked(true);
+      setAudioEnabled(false);
+    });
+  }
+
+  function handleVideoTimeUpdate() {
+    const video = videoRef.current;
+    if (!video || !audioEnabled) return;
+    if (video.currentTime < 1 && audioStartedRef.current) {
+      audioRef.current?.pause();
+      if (audioRef.current) audioRef.current.currentTime = 0;
+      audioStartedRef.current = false;
+    }
+    if (video.currentTime >= HERO_AUDIO_SYNC_SECONDS && !audioStartedRef.current) {
+      startSyncedAudio();
+    }
+  }
+
+  function handleAudioToggle() {
+    if (audioEnabled) {
+      audioRef.current?.pause();
+      audioStartedRef.current = false;
+      setAudioEnabled(false);
+      setAudioBlocked(false);
+      return;
+    }
+    setAudioBlocked(false);
+    setAudioEnabled(true);
+    if ((videoRef.current?.currentTime ?? 0) >= HERO_AUDIO_SYNC_SECONDS) {
+      startSyncedAudio();
+    }
+  }
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (e.pointerType === "touch") return;
@@ -118,11 +189,38 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
             onPointerMove={handlePointerMove}
             className="alice-media-stage relative aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-zinc-950 select-none"
           >
-            <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center">
-              <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/20 px-3 py-1 text-[11px] font-semibold text-[var(--alice-link)]">
+            {videoFailed ? (
+              <img
+                data-testid="hero-static-alice"
+                src={HERO_STATIC_ART_SRC}
+                alt={locale === "my" ? "အဲလစ် မတ်စ်ကော့" : "Alice mascot"}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            ) : (
+              <video
+                key={activeVideoSrc}
+                ref={videoRef}
+                data-testid="hero-mascot-video"
+                data-video-src={activeVideoSrc}
+                src={activeVideoSrc}
+                autoPlay
+                loop
+                muted
+                playsInline
+                preload="auto"
+                onError={handleVideoError}
+                onTimeUpdate={handleVideoTimeUpdate}
+                onCanPlay={(event) => { void event.currentTarget.play().catch(() => {}); }}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            )}
+            <audio ref={audioRef} src="/demo/alice-welcome.mp3" preload="auto" data-testid="hero-welcome-audio" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/10" />
+            <div className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center">
+              <span className="rounded-full border border-[var(--alice-primary)]/40 bg-black/45 px-3 py-1 text-[11px] font-semibold text-white">
                 {scene.badge}
               </span>
-              <p className="text-base font-semibold text-white">
+              <p className="text-base font-semibold text-white drop-shadow-lg">
                 {locale === "my" ? scene.labelMy : scene.labelEn}
               </p>
             </div>
@@ -155,13 +253,24 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => setAutoPlay((v) => !v)}
-              className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
-            >
-              {autoPlay ? "Auto-play: On" : "Auto-play: Off"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleAudioToggle}
+                aria-pressed={audioEnabled}
+                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
+                data-testid="hero-audio-toggle"
+              >
+                {audioEnabled ? t("hero.audioOn") : audioBlocked ? t("hero.audioBlocked") : t("hero.audioOff")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoPlay((v) => !v)}
+                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
+              >
+                {autoPlay ? "Auto-play: On" : "Auto-play: Off"}
+              </button>
+            </div>
           </div>
         </div>
       </div>

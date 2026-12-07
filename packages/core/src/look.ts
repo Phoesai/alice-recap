@@ -319,6 +319,20 @@ export type FbPosterConfig = z.infer<typeof fbPosterSchema>;
 
 export const DEFAULT_LOOK: Look = lookSchema.parse({});
 
+export function applyStudioLookPreset(look: Look, preset?: string | null): Look {
+  if (preset !== "collage_3stack") return look;
+  return lookSchema.parse({
+    ...look,
+    layout: "collage_3stack",
+    ratio: "9:16",
+    fbPoster: {
+      ...look.fbPoster,
+      hookLine1: look.fbPoster.hookLine1 || "မထင်မှတ်ထားတဲ့ ဇာတ်သိမ်းပိုင်း",
+      collageClipStyle: "bw_contrast",
+    },
+  });
+}
+
 export function resolveLookSplitSeconds(
   look?: Partial<Pick<Look, "splitMode" | "chunkSeconds">> | null,
 ): number {
