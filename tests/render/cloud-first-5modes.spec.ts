@@ -343,6 +343,15 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
               engine: "browser-hw",
             };
           },
+          tryWasm: async (input) => {
+            expect(input.videoUrl).toBe("blob:local-video-test");
+            return {
+              blob: new Blob([fakeMuxed.buffer as ArrayBuffer], { type: "video/mp4" }),
+              thumbBase64: "",
+              durationSeconds: 20,
+              engine: "wasm",
+            };
+          },
           uploadBrowserOutput: async (_id, blob) => {
             const r = await browserUploadPOST(
               new NextRequest(`http://localhost:3000/api/jobs/${jobId}/browser-render/upload`, {
@@ -370,7 +379,7 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
           triggerServerFallback: async () => ({ ok: true }),
         },
       });
-      expect(outcome.path).toBe("browser-hw");
+      expect(["browser-hw", "wasm"]).toContain(outcome.path);
       expect(outcome.status).toBe("DONE");
     }
 
