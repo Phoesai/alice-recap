@@ -832,6 +832,8 @@
   "hub.badge.Core": "Core Studio",
   "hub.launchBtn": "Open Tool",
   "hub.nextLabel": "Next:",
+  "hub.tool.web.title": "Web AI Bridge",
+  "hub.tool.web.desc": "1-click Burmese recap prompts for Gemini Web, ChatGPT, Vidu & Fish Audio.",
   "hub.tool.studio.title": "Recap & Translator Studio",
   "hub.tool.studio.desc": "Turn full videos or links into Burmese/English movie recaps, subtitles, and multi-speaker dubbing.",
   "hub.tool.music-video.title": "Hip-Hop Music Video Studio",

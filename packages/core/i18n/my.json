@@ -832,6 +832,8 @@
   "hub.badge.Core": "Core Studio",
   "hub.launchBtn": "ဖွင့်သုံးမည်",
   "hub.nextLabel": "နောက်တစ်ဆင့်:",
+  "hub.tool.web.title": "Web AI Bridge",
+  "hub.tool.web.desc": "Gemini Web, ChatGPT, Vidu နှင့် Fish Audio အတွက် 1-Click မြန်မာ Prompt များ။",
   "hub.tool.studio.title": "Recap & Translator Studio",
   "hub.tool.studio.desc": "ဗီဒီယိုရှည် သို့မဟုတ် Link များကို မြန်မာ/အင်္ဂလိပ် Recap၊ စာတန်းထိုးနှင့် အသံသွင်း ဗီဒီယိုအဖြစ် ထုတ်ပေးပါသည်။",
   "hub.tool.music-video.title": "Hip-Hop Music Video Studio",
