@@ -29,6 +29,9 @@ const prismaClientEntry = requireFromDb.resolve("@prisma/client");
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
+  outputFileTracingIncludes: {
+    "/api/admin/audit-report": ["../../docs/CRITICAL_HONEST_AUDIT_REPORT.md"],
+  },
   reactStrictMode: true,
   // Workspace packages ship TypeScript sources; Next compiles them.
   transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline"],
