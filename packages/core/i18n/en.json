@@ -1426,5 +1426,6 @@
   "quickModes.utility.ai": "CREATOR AI",
   "hero.audioOn": "Welcome audio: On",
   "hero.audioOff": "Welcome audio: Off",
-  "hero.audioBlocked": "Tap to enable audio"
+  "hero.audioBlocked": "Tap to enable audio",
+  "hero.playVideo": "Tap to play Alice"
 }

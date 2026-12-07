@@ -1426,5 +1426,6 @@
   "quickModes.utility.ai": "CREATOR AI",
   "hero.audioOn": "Welcome အသံ: ဖွင့်ထားသည်",
   "hero.audioOff": "Welcome အသံ: ပိတ်ထားသည်",
-  "hero.audioBlocked": "အသံဖွင့်ရန် နှိပ်ပါ"
+  "hero.audioBlocked": "အသံဖွင့်ရန် နှိပ်ပါ",
+  "hero.playVideo": "Alice ဗီဒီယိုဖွင့်ရန် နှိပ်ပါ"
 }
