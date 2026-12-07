@@ -309,7 +309,7 @@ export async function runRenderLadder(opts: {
         bundle.look?.frameBorder?.enabled ||
         bundle.look?.logo?.enabled ||
         (bundle.look?.blurSourceSubs && bundle.look?.captionStyle?.subOverBlur) ||
-        (bundle.look?.bgm.preset !== "none" && bundle.look?.bgm.volume > 0) ||
+        (bundle.look?.bgm?.preset !== "none" && bundle.look?.bgm?.volume > 0) ||
         (bundle.audioUrl && bundle.look?.originalAudio === "duck"),
       );
       if (opts.preferredEngine !== "wasm" && !requiresFfmpegFeatures) {
