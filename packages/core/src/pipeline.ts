@@ -384,10 +384,7 @@ export function maxCharsPerLine(lang: string): number {
   return lang === "my" ? 35 : 42;
 }
 
-export function getTargetLengthGuide(
-  targetLength: TargetLength = "standard",
-  sourceSeconds?: number,
-): {
+export function getTargetLengthGuide(targetLength: TargetLength = "standard"): {
   label: string;
   minSec: number;
   maxSec: number;
@@ -395,20 +392,6 @@ export function getTargetLengthGuide(
   wordRange: string;
   myCharRange: string;
 } {
-  if (targetLength === "original") {
-    const duration = Math.max(
-      0,
-      Math.round(Number.isFinite(sourceSeconds) ? sourceSeconds ?? 0 : 0),
-    );
-    return {
-      label: "Original length",
-      minSec: duration,
-      maxSec: duration,
-      targetSec: duration,
-      wordRange: "full source duration",
-      myCharRange: "full source duration",
-    };
-  }
   if (targetLength === "short") {
     return {
       label: "Short (2–3m)",
@@ -448,10 +431,6 @@ export function computeTargetRecapDuration(
   targetSec: number;
 } {
   const safe = Math.max(4, Number.isFinite(sourceSeconds) ? sourceSeconds : 60);
-  if (targetLength === "original") {
-    const duration = Math.round(safe);
-    return { minSec: duration, maxSec: duration, targetSec: duration };
-  }
   const guide = getTargetLengthGuide(targetLength);
   const maxAllowedBySource = Math.max(3, Math.round(safe * 0.58));
 
@@ -596,19 +575,12 @@ export function segmentsToSrt(segments: readonly TranscriptSegment[], lang: stri
  * - total kept duration <= 60% of source
  * - no duplicate segments or out-of-range order indices
  */
-export function validateRecapPlan(
-  plan: RecapPlan,
-  sourceSeconds: number,
-  targetLength: TargetLength = "standard",
-): boolean {
+export function validateRecapPlan(plan: RecapPlan, sourceSeconds: number): boolean {
   if (!Array.isArray(plan.keep) || plan.keep.length === 0) return false;
   if (!Array.isArray(plan.order) || plan.order.length !== plan.keep.length) return false;
 
   const minSegLen = sourceSeconds >= 6 ? 2 : 0.5;
-  const maxTotal =
-    targetLength === "original"
-      ? Math.max(minSegLen, sourceSeconds)
-      : Math.max(minSegLen, sourceSeconds * 0.6);
+  const maxTotal = Math.max(minSegLen, sourceSeconds * 0.6);
 
   const seenOrder = new Set<number>();
   for (const idx of plan.order) {
@@ -642,17 +614,8 @@ export function normalizeRecapPlan(
   sourceSeconds: number,
   targetLength: TargetLength = "standard",
 ): RecapPlan | null {
-  const safeDur = Math.max(2, Number.isFinite(sourceSeconds) ? sourceSeconds : 60);
-  if (targetLength === "original") {
-    return {
-      ...raw,
-      keep: [{ start: 0, end: Number(safeDur.toFixed(2)) }],
-      order: [0],
-      title: (raw.title ?? "").trim() || "Video Recap",
-      hook: (raw.hook ?? "").trim(),
-    };
-  }
   if (!Array.isArray(raw.keep) || raw.keep.length === 0) return null;
+  const safeDur = Math.max(2, Number.isFinite(sourceSeconds) ? sourceSeconds : 60);
   const minSegLen = safeDur >= 6 ? 2 : 0.5;
   const target = computeTargetRecapDuration(safeDur, targetLength);
   const maxBudget = Number(Math.max(minSegLen, Math.min(target.maxSec, safeDur * 0.58)).toFixed(2));
@@ -737,7 +700,7 @@ export function normalizeRecapPlan(
     ...(raw.visualAnalyzed !== undefined ? { visualAnalyzed: raw.visualAnalyzed } : {}),
   };
 
-  return validateRecapPlan(candidate, safeDur, targetLength) ? candidate : null;
+  return validateRecapPlan(candidate, safeDur) ? candidate : null;
 }
 
 /**
@@ -884,15 +847,7 @@ export function buildFallbackRecapPlan(
   targetLength: TargetLength = "standard",
 ): RecapPlan {
   const safeDur = Math.max(4, sourceSeconds);
-  if (targetLength === "original") {
-    return {
-      keep: [{ start: 0, end: Number(safeDur.toFixed(2)) }],
-      order: [0],
-      title,
-      hook: title,
-    };
-  }
-  const guide = getTargetLengthGuide(targetLength, safeDur);
+  const guide = getTargetLengthGuide(targetLength);
   const budget =
     safeDur >= 360
       ? Math.min(guide.targetSec, Number((safeDur * 0.55).toFixed(2)))

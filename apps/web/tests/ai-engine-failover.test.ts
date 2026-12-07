@@ -129,17 +129,17 @@ describe("Step 2 AI Engine Picker, BYOK Placeholder, Source Prep & Web Routes (P
     await fs.rm(TMP_ROOT, { recursive: true, force: true }).catch(() => {});
   });
 
-  it("normalizes AI engine choice and renders the Step 1 engine picker cleanly in EN & MY", () => {
+  it("normalizes AI engine choice and renders step2-ai-engine-picker cleanly in EN & MY", () => {
     expect(normalizeAiEngineChoice("auto")).toBe("auto");
     expect(normalizeAiEngineChoice("groq")).toBe("groq");
     expect(normalizeAiEngineChoice("openai-compat")).toBe("openai");
     expect(normalizeAiEngineChoice("invalid-value")).toBe("auto");
 
     const wizardStep2En = renderToStaticMarkup(
-      React.createElement(StudioWizard, { locale: "en", initialStep: 1 }),
+      React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
     );
     const wizardStep2My = renderToStaticMarkup(
-      React.createElement(StudioWizard, { locale: "my", initialStep: 1 }),
+      React.createElement(StudioWizard, { locale: "my", initialStep: 2 }),
     );
     expect(wizardStep2En).toContain('data-testid="step2-ai-engine-picker"');
     expect(wizardStep2En).toContain("AI Engine");

@@ -494,7 +494,7 @@ export function segmentsToAss(
     );
   }
 
-  if (look.logo.enabled && !look.logo.imageKey) {
+  if (look.logo.enabled) {
     const logoSize = Math.max(18, Math.round(((isPosterBg ? dims.width : dims.height) / 720) * 22));
     const logoAlpha = Math.round((1 - Math.max(0.1, Math.min(1, look.logo.opacity))) * 255)
       .toString(16)
@@ -988,7 +988,6 @@ export function buildServerFfmpegFilter(params: {
   hasSourceAudio?: boolean;
   bgmInputIndex?: number | null;
   posterInputIndex?: number | null;
-  logoInputIndex?: number | null;
   extendSlowFactor?: number;
   extendPadSec?: number;
   sourceDuckVolume?: string;
@@ -1002,7 +1001,6 @@ export function buildServerFfmpegFilter(params: {
     hasSourceAudio = true,
     bgmInputIndex = null,
     posterInputIndex = null,
-    logoInputIndex = null,
     extendSlowFactor,
     extendPadSec,
     sourceDuckVolume,
@@ -1089,11 +1087,6 @@ export function buildServerFfmpegFilter(params: {
     }
   }
 
-  if (look.logo.enabled && look.logo.imageKey && logoInputIndex !== null) {
-    const logoFilter = buildLogoImageOverlayFilter(look, dims, logoInputIndex);
-    videoFilter = `${videoFilter};${logoFilter}`;
-  }
-
   const audioFilter = buildAudioMixFilter({
     look,
     hasSourceAudio,
@@ -1104,24 +1097,6 @@ export function buildServerFfmpegFilter(params: {
   });
 
   return { videoFilter, audioFilter };
-}
-
-function buildLogoImageOverlayFilter(
-  look: Look,
-  dims: { width: number; height: number },
-  inputIndex: number,
-): string {
-  const maxWidth = Math.max(32, Math.round(dims.width * 0.2));
-  const maxHeight = Math.max(24, Math.round(dims.height * 0.16));
-  const isRight = look.logo.corner === "tr" || look.logo.corner === "br";
-  const isBottom = look.logo.corner === "bl" || look.logo.corner === "br";
-  const x = isRight ? "W-w-24" : "24";
-  const y = isBottom ? "H-h-24" : "24";
-  const opacity = Math.max(0.1, Math.min(1, look.logo.opacity)).toFixed(2);
-  return [
-    `[${inputIndex}:v]format=rgba,scale=${maxWidth}:${maxHeight}:force_original_aspect_ratio=decrease,colorchannelmixer=aa=${opacity}[alice_logo]`,
-    `[vo][alice_logo]overlay=${x}:${y}:shortest=1:format=auto[vologo]`,
-  ].join(";");
 }
 
 /**
@@ -1287,7 +1262,6 @@ export function buildFinalConcatFfmpegArgs(params: {
   look: Look;
   dims?: { width: number; height: number };
   posterBgAbsPath?: string | null;
-  logoImageAbsPath?: string | null;
   hasConcatAudio: boolean;
   preset: string;
   skipSpeedScale?: boolean;
@@ -1306,7 +1280,6 @@ export function buildFinalConcatFfmpegArgs(params: {
     look,
     dims,
     posterBgAbsPath = null,
-    logoImageAbsPath = null,
     hasConcatAudio,
     preset,
     skipSpeedScale = true,
@@ -1344,12 +1317,6 @@ export function buildFinalConcatFfmpegArgs(params: {
   ) {
     posterIdx = nextIdx++;
     args.push("-loop", "1", "-i", posterBgAbsPath);
-  }
-
-  let logoIdx: number | null = null;
-  if (look.logo.enabled && look.logo.imageKey && logoImageAbsPath) {
-    logoIdx = nextIdx++;
-    args.push("-loop", "1", "-i", logoImageAbsPath);
   }
 
   let videoFilter: string;
@@ -1402,10 +1369,8 @@ export function buildFinalConcatFfmpegArgs(params: {
     sourceDuckVolume,
   });
 
-  const logoOverlayFilter =
-    logoIdx !== null ? buildLogoImageOverlayFilter(look, dims ?? resolveEffectiveRenderDimensions(look), logoIdx) : null;
-  const filterComplex = [videoFilter, audioFilter, logoOverlayFilter].filter(Boolean).join(";");
-  args.push("-filter_complex", filterComplex, "-map", logoOverlayFilter ? "[vologo]" : "[vo]");
+  const filterComplex = audioFilter ? `${videoFilter};${audioFilter}` : videoFilter;
+  args.push("-filter_complex", filterComplex, "-map", "[vo]");
   if (audioFilter) {
     args.push("-map", "[ao]");
   } else if (hasConcatAudio) {

@@ -228,15 +228,15 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
   const progressPct = Math.min(100, Math.max(0, (currentTime / Math.max(1, duration)) * 100));
 
   return (
-    <div className="studio-card relative min-w-0 overflow-hidden p-5">
+    <div className="studio-card relative overflow-hidden p-5">
       {/* Header chrome */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-border pb-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--alice-border)] pb-3 text-xs">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             aria-pressed={viewMode === "recap"}
             onClick={() => handleSelectMode("recap")}
-            className="studio-btn-secondary !rounded-lg !px-2.5 !py-1 !text-[11px]"
+            className="alice-theme-segment rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
           >
             {t["landing.demoTabRecap"]}
           </button>
@@ -244,22 +244,22 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
             type="button"
             aria-pressed={viewMode === "original"}
             onClick={() => handleSelectMode("original")}
-            className="studio-btn-secondary !rounded-lg !px-2.5 !py-1 !text-[11px]"
+            className="alice-theme-segment rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
           >
             {t["landing.demoTabOriginal"]}
           </button>
         </div>
 
-        <span className="alice-status-pill shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
+        <span className="alice-status-pill rounded-full px-2.5 py-0.5 text-[10px] font-medium">
           {t["landing.demoBadge"]}
         </span>
       </div>
 
       {/* Player + Specs */}
-      <div className="mt-4 grid min-w-0 items-start gap-4 sm:grid-cols-[176px_minmax(0,1fr)]">
-        {/* Protected dark 9:16 demo video preview stage */}
-        <div className="relative mx-auto w-[176px] shrink-0 space-y-2">
-          <div className="alice-media-stage group aspect-[9/16] shadow-2xl">
+      <div className="mt-4 grid items-start gap-4 sm:grid-cols-[170px_1fr]">
+        {/* Real playable 9:16 demo video container */}
+        <div className="relative mx-auto w-[168px] space-y-2">
+          <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-xl border border-[var(--alice-border)] bg-[var(--alice-bg)] shadow-2xl">
             <video
               ref={videoRef}
               src={viewMode === "recap" ? "/demo/recap-demo.webm" : "/demo/original-clip.webm"}
@@ -277,28 +277,27 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
               muted={muted}
             />
 
-            {/* Protected bottom dark scrim for captions & timeline legibility */}
-            <div
-              className="alice-media-scrim absolute inset-x-0 bottom-0 z-10 h-1/2"
-              aria-hidden="true"
-            />
+            {/* Synced ASS-style live caption overlay */}
+            {activeCue ? (
+              <div className="alice-landing-caption pointer-events-none absolute inset-x-2 bottom-7 rounded-lg px-2 py-1.5 text-center text-[10px] font-semibold leading-snug shadow backdrop-blur-sm">
+                {activeCue}
+              </div>
+            ) : null}
 
             {/* Play / Pause Overlay Button */}
             <button
               type="button"
               onClick={() => void togglePlay(false)}
               aria-label={playing ? "Pause demo" : "Play demo"}
-              className={`absolute inset-0 z-10 flex items-center justify-center transition ${
-                playing
-                  ? "bg-transparent opacity-0 group-hover:bg-black/25 group-hover:opacity-100"
-                  : "bg-black/30 opacity-100"
+              className={`alice-landing-scrim absolute inset-0 flex items-center justify-center transition ${
+                playing ? "bg-transparent opacity-0 group-hover:opacity-100" : ""
               }`}
             >
-              <span className="studio-btn-primary !h-11 !w-11 !rounded-full !p-0 shadow-lg">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--alice-border)] bg-[var(--alice-primary)] text-[var(--alice-primary-contrast)] shadow-lg">
                 {playing ? (
                   <span className="flex gap-1">
-                    <span className="h-3.5 w-1 rounded bg-current" />
-                    <span className="h-3.5 w-1 rounded bg-current" />
+                    <span className="h-3.5 w-1 rounded bg-[var(--alice-primary-contrast)]" />
+                    <span className="h-3.5 w-1 rounded bg-[var(--alice-primary-contrast)]" />
                   </span>
                 ) : (
                   <IconPlay className="ml-0.5 h-5 w-5" />
@@ -306,15 +305,8 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
               </span>
             </button>
 
-            {/* Synced ASS-style live caption overlay */}
-            {activeCue ? (
-              <div className="alice-media-caption pointer-events-none absolute inset-x-2 bottom-9 z-20 text-center text-[10px] shadow-md">
-                {activeCue}
-              </div>
-            ) : null}
-
-            {/* Bottom scrubber & audio mute toggle */}
-            <div className="absolute inset-x-2 bottom-2 z-20 flex items-center gap-1.5">
+            {/* Bottom scrubber */}
+            <div className="absolute inset-x-2 bottom-2 flex items-center gap-1.5">
               <button
                 type="button"
                 aria-label="Seek demo timeline"
@@ -323,7 +315,7 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
                   const pct = (e.clientX - rect.left) / Math.max(1, rect.width);
                   handleSeek(pct);
                 }}
-                className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/30"
+                className="alice-landing-timeline h-1.5 flex-1 overflow-hidden rounded-full"
               >
                 <span
                   className="block h-full bg-[var(--alice-accent)]"
@@ -333,29 +325,27 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
               <button
                 type="button"
                 onClick={handleToggleMute}
-                className="rounded border border-white/25 bg-black/75 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white transition hover:bg-black/90"
+                className="rounded bg-[var(--alice-bg)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--alice-fg)]"
               >
                 {muted ? "MUTE" : "VOL"}
               </button>
             </div>
           </div>
 
-          <p className="tabular-nums text-center font-mono text-[10px] text-brand-muted">
+          <p className="text-center font-mono text-[10px] text-[var(--alice-muted)]">
             {currentTime.toFixed(1)}s / {duration.toFixed(0)}s
           </p>
         </div>
 
         {/* Interactive Voice Sample Switcher + Real Export Breakdown */}
-        <div className="min-w-0 space-y-3 text-xs">
+        <div className="space-y-3 text-xs">
           <div className="studio-subcard space-y-2 p-3">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-brand-muted">
-              <span className="flex min-w-0 items-center gap-1.5 font-semibold text-brand-foreground">
-                <IconMic className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
-                <span className="truncate">{t["landing.demoVoicesLabel"]}</span>
+            <div className="flex items-center justify-between text-[11px] text-[var(--alice-muted)]">
+              <span className="flex items-center gap-1.5 font-medium text-[var(--alice-fg)]">
+                <IconMic className="h-3.5 w-3.5 text-[var(--alice-primary)]" />
+                {t["landing.demoVoicesLabel"]}
               </span>
-              <span className="alice-status-pill shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px]">
-                Edge TTS
-              </span>
+              <span className="alice-status-pill rounded-full px-2 py-0.5 font-mono text-[10px]">Edge TTS</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {DEMO_VOICES.map((v) => {
@@ -366,9 +356,9 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
                     type="button"
                     onClick={() => handleSelectVoice(v.id)}
                     aria-pressed={active}
-                    className="studio-btn-secondary !w-full !justify-start !rounded-lg !px-2 !py-1.5 !text-left !text-[11px]"
+                    className="alice-theme-segment w-full rounded-lg px-2 py-1.5 text-left text-[11px] transition"
                   >
-                    <span className="truncate">{v.label}</span>
+                    {v.label}
                   </button>
                 );
               })}
@@ -376,30 +366,24 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
           </div>
 
           <div className="studio-subcard space-y-1.5 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] text-brand-muted">
-              <IconSparkles className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--alice-muted)]">
+              <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-accent)]" />
               <span>{t["landing.demoPipelineLabel"]}</span>
             </div>
-            <p className="font-semibold text-brand-foreground">{t["landing.demoPipelineStats"]}</p>
+            <p className="font-medium text-[var(--alice-fg)]">{t["landing.demoPipelineStats"]}</p>
             <div className="flex flex-wrap gap-1.5 pt-1">
-              <span className="alice-status-pill rounded-md px-2 py-0.5 text-[10px] font-medium">
-                BGM + @ALICE
-              </span>
-              <span className="alice-status-pill rounded-md px-2 py-0.5 text-[10px] font-medium">
-                1-Min Split Parts
-              </span>
-              <span className="alice-status-pill rounded-md px-2 py-0.5 text-[10px] font-medium">
-                Script Review
-              </span>
+              <span className="studio-subcard rounded px-2 py-0.5 text-[10px]">BGM + @ALICE</span>
+              <span className="studio-subcard rounded px-2 py-0.5 text-[10px]">1-Min Split Parts</span>
+              <span className="studio-subcard rounded px-2 py-0.5 text-[10px]">Script Review</span>
             </div>
           </div>
 
-          <div className="studio-subcard flex items-center justify-between gap-2 p-3">
-            <span className="flex items-center gap-1.5 text-brand-muted">
-              <IconFilm className="h-3.5 w-3.5 shrink-0 text-[var(--alice-link)]" />
-              <span>{t["landing.demoExportLabel"]}</span>
+          <div className="studio-subcard flex flex-wrap items-center justify-between gap-2 p-3 min-w-0">
+            <span className="flex items-center gap-1.5 text-[var(--alice-muted)]">
+              <IconFilm className="h-3.5 w-3.5 shrink-0 text-[var(--alice-primary)]" />
+              {t["landing.demoExportLabel"]}
             </span>
-            <span className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-[11px] font-semibold text-brand-foreground">
+            <span className="min-w-0 break-words font-mono text-[11px] font-medium text-[var(--alice-fg)]">
               MP4 · Part 1..N · SRT
             </span>
           </div>

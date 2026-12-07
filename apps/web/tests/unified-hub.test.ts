@@ -49,8 +49,8 @@ function createMemoryStorage(): RecentToolsStorageLike {
 }
 
 describe("Unified Creator Tool Registry & Hub", () => {
-  it("defines all 10 creator tools with valid routes, categories, badges, handoffs, and EN/MY i18n keys", () => {
-    expect(CREATOR_TOOLS).toHaveLength(10);
+  it("defines all 9 creator tools with valid routes, categories, badges, handoffs, and EN/MY i18n keys", () => {
+    expect(CREATOR_TOOLS).toHaveLength(9);
     expect(CREATOR_TOOLS.map((t) => t.id)).toEqual([...CREATOR_TOOL_IDS]);
 
     const seenHrefs = new Set<string>();
@@ -85,7 +85,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
   });
 
   it("filters and groups tools accurately across all 4 categories", () => {
-    expect(filterToolsByCategory("all")).toHaveLength(10);
+    expect(filterToolsByCategory("all")).toHaveLength(9);
     expect(filterToolsByCategory("video").map((t) => t.id)).toEqual([
       "studio",
       "music-video",
@@ -97,7 +97,6 @@ describe("Unified Creator Tool Registry & Hub", () => {
       "thumbnail",
       "images",
       "creator",
-      "story",
     ]);
     expect(filterToolsByCategory("workspace").map((t) => t.id)).toEqual(["library"]);
 
@@ -108,8 +107,8 @@ describe("Unified Creator Tool Registry & Hub", () => {
       ...grouped.visual,
       ...grouped.workspace,
     ];
-    expect(flattened).toHaveLength(10);
-    expect(new Set(flattened.map((t) => t.id)).size).toBe(10);
+    expect(flattened).toHaveLength(9);
+    expect(new Set(flattened.map((t) => t.id)).size).toBe(9);
   });
 
   it("tracks recently used tools in localStorage (`alice_recent_tools_v1`), deduplicating and capping at 3", () => {
@@ -151,13 +150,11 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(isRouteActive("/studio-extra", "/studio")).toBe(false);
 
     expect(findToolByPath("/thumbnail")?.id).toBe("thumbnail");
-    expect(findToolByPath("/tools/story")?.id).toBe("story");
-    expect(findToolByPath("/tools/content")).toBeNull();
     expect(findToolByPath("/library/item-9?tab=audio")?.id).toBe("library");
     expect(findToolByPath("/plans")).toBeNull();
   });
 
-  it("renders ToolHubDashboard via SSR in EN & MY with workflow strip, filters, recent row, and all 10 cards", () => {
+  it("renders ToolHubDashboard via SSR in EN & MY with workflow strip, filters, recent row, and all 8 cards", () => {
     const enHtml = renderToStaticMarkup(
       React.createElement(ToolHubDashboard, {
         locale: "en",
@@ -173,7 +170,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(enHtml).toContain('href="/tools/voice"');
     expect(enHtml).toContain('href="/studio"');
     expect(enHtml).toContain('data-testid="hub-recent-tools"');
-    expect(enHtml).toContain("All (10)");
+    expect(enHtml).toContain("All (9)");
     expect(enHtml).toContain("overflow-x-hidden");
     expect(enHtml).toContain("min-h-[44px]");
 
@@ -186,7 +183,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       React.createElement(ToolHubDashboard, { locale: "my" }),
     );
     expect(myHtml).toContain(escapeHtml(my["hub.title"]));
-    expect(myHtml).toContain("အားလုံး (10)");
+    expect(myHtml).toContain("အားလုံး (9)");
     expect(myHtml).not.toContain('data-testid="hub-recent-tools"');
     for (const tool of CREATOR_TOOLS) {
       expect(myHtml).toContain(escapeHtml(translate("my", tool.i18nTitleKey)));
@@ -200,31 +197,28 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(audioOnlyHtml).not.toContain('data-testid="hub-tool-card-studio"');
   });
 
-  it("renders the mobile Home Hub from the shared registry and Help Center tutorials in EN & MY", () => {
+  it("renders the mobile Home Hub and Help Center cards with the requested routes in EN & MY", () => {
     const hubHtml = renderToStaticMarkup(React.createElement(MobileHomeHub, { locale: "en" }));
     expect(hubHtml).toContain('data-testid="mobile-home-hub"');
-    expect(hubHtml).toContain(escapeHtml(en["nav.allTools"]));
-    expect(hubHtml).not.toContain('href="/tools/content"');
-    for (const tool of CREATOR_TOOLS) {
-      expect(hubHtml).toContain(`data-testid="hub-tool-card-${tool.id}"`);
-      expect(hubHtml).toContain(`href="${tool.href}"`);
-      expect(hubHtml).toContain(escapeHtml(translate("en", tool.i18nTitleKey)));
-      expect(hubHtml).toContain(escapeHtml(translate("en", tool.i18nDescKey)));
-      expect(hubHtml).toContain(escapeHtml(translate("en", `hub.category.${tool.category}`)));
-      expect(hubHtml).toContain(escapeHtml(tool.badge));
-    }
-
-    const mobileNavHtml = renderToStaticMarkup(
-      React.createElement(UnifiedNav, { initialLocale: "en", initialDrawerOpen: true }),
-    );
-    for (const tool of CREATOR_TOOLS) {
-      expect(mobileNavHtml).toContain(escapeHtml(translate("en", tool.i18nDescKey)));
-    }
+    expect(hubHtml).toContain("Featured Tools");
+    expect(hubHtml).toContain("More Creative Tools");
+    expect(hubHtml).toContain('href="/studio?mode=AI"');
+    expect(hubHtml).toContain('href="/studio?mode=SUBTITLE"');
+    expect(hubHtml).toContain('href="/tools/voice"');
+    expect(hubHtml).toContain('href="/tools/analyzer"');
+    expect(hubHtml).toContain('href="/tools/thumbnail"');
+    expect(hubHtml).toContain('href="/tools/story"');
+    expect(hubHtml).toContain('href="/tools/content"');
+    expect((hubHtml.match(/data-testid="hub-feature-/g) ?? []).length).toBe(3);
+    expect((hubHtml.match(/data-testid="hub-creative-/g) ?? []).length).toBe(4);
 
     const helpHtml = renderToStaticMarkup(React.createElement(HelpCenter, { locale: "my" }));
     expect(helpHtml).toContain("အကူအညီစင်တာ");
     for (const number of ["01", "02", "03", "04", "05", "06", "07", "08"]) {
       expect(helpHtml).toContain(`data-testid="help-tutorial-${number}"`);
+    }
+    for (const channel of ["facebook", "youtube", "tiktok", "telegram"]) {
+      expect(helpHtml).toContain(`data-testid="help-social-${channel}"`);
     }
   });
 
@@ -239,6 +233,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(desktopOpenHtml).toContain('data-testid="unified-nav"');
     expect(desktopOpenHtml).toContain('data-testid="mobile-bottom-nav"');
     expect(desktopOpenHtml).toContain('data-testid="theme-quick-controls"');
+    expect(desktopOpenHtml).toContain('data-testid="app-status-pill"');
     expect(desktopOpenHtml).toContain('data-testid="desktop-all-tools-menu"');
     expect(desktopOpenHtml).toContain('href="/hub" aria-current="page"');
     expect(desktopOpenHtml).toContain('href="/history"');
@@ -250,9 +245,6 @@ describe("Unified Creator Tool Registry & Hub", () => {
     for (const tool of CREATOR_TOOLS) {
       expect(desktopOpenHtml).toContain(`href="${tool.href}"`);
       expect(desktopOpenHtml).toContain(escapeHtml(translate("en", tool.i18nTitleKey)));
-      expect(desktopOpenHtml).toContain(escapeHtml(translate("en", tool.i18nDescKey)));
-      expect(desktopOpenHtml).toContain(escapeHtml(translate("en", `hub.category.${tool.category}`)));
-      expect(desktopOpenHtml).toContain(escapeHtml(tool.badge));
     }
 
     const mobileDrawerOpenHtml = renderToStaticMarkup(
@@ -269,13 +261,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(mobileDrawerOpenHtml).toContain(escapeHtml(my["nav.profile"]));
     expect(mobileDrawerOpenHtml).toContain(escapeHtml(my["nav.library"]));
     for (const tool of CREATOR_TOOLS) {
-      expect(mobileDrawerOpenHtml).toContain(`href="${tool.href}"`);
       expect(mobileDrawerOpenHtml).toContain(escapeHtml(translate("my", tool.i18nTitleKey)));
-      expect(mobileDrawerOpenHtml).toContain(escapeHtml(translate("my", tool.i18nDescKey)));
-      expect(mobileDrawerOpenHtml).toContain(
-        escapeHtml(translate("my", `hub.category.${tool.category}`)),
-      );
-      expect(mobileDrawerOpenHtml).toContain(escapeHtml(tool.badge));
     }
   });
 

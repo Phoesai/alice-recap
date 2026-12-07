@@ -45,7 +45,6 @@ export function StudioPreviewStage({
   activeJob,
   progressPercent,
   clientProgressLogs,
-  hideActivityLog = false,
   activeElapsedSec,
   renderStatus,
   onResumeJob,
@@ -58,6 +57,7 @@ export function StudioPreviewStage({
   onChangePreviewStartSec,
   onGeneratePreview8s,
   onClearPreviewClip,
+  hideActivityLog = false,
 }: {
   locale: Locale;
   filePreviewUrl: string | null;
@@ -70,7 +70,6 @@ export function StudioPreviewStage({
   activeJob: PreviewJobLike | null;
   progressPercent: number | null;
   clientProgressLogs: PipelineLogLine[];
-  hideActivityLog?: boolean;
   activeElapsedSec: number;
   renderStatus?: { label: string; pct: number } | null;
   onResumeJob?: (jobId: string) => void;
@@ -83,6 +82,7 @@ export function StudioPreviewStage({
   onChangePreviewStartSec?: (sec: number) => void;
   onGeneratePreview8s?: () => void;
   onClearPreviewClip?: () => void;
+  hideActivityLog?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [dragMode, setDragMode] = useState<DragMode>(null);
@@ -130,14 +130,9 @@ export function StudioPreviewStage({
     } else if (dragMode.type === "sub-move") {
       const nextSubY = Math.round(Math.max(8, Math.min(92, dragMode.origY + deltaPct)));
       const nextPos = nextSubY < 33 ? "top" : nextSubY > 66 ? "bottom" : "middle";
-      onChangeLook((prev) => ({
-        ...prev,
-        captionStyle: {
-          ...prev.captionStyle,
-          subtitleYPercent: nextSubY,
-          position: nextPos,
-        },
-      }));
+      onChangeLook((prev) => ({ ...prev, captionStyle: { ...prev.captionStyle, subtitleYPercent: nextSubY,
+        position: nextPos,
+       } }));
     }
   }
 
@@ -172,29 +167,29 @@ export function StudioPreviewStage({
   return (
     <div
       data-testid="studio-preview-stage"
-      className="studio-card flex flex-col gap-3 p-3 sm:p-4"
+      className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0b0d13] p-3 sm:p-4"
     >
       {/* Preview Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--alice-border)] pb-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5 text-xs">
         <div className="flex items-center gap-2">
           <span className="font-semibold text-brand-foreground">
             {locale === "my" ? "တိုက်ရိုက် အစမ်းကြည့်" : "Interactive Preview"}
           </span>
-          <span className="rounded border border-[var(--alice-border)] bg-[var(--alice-surface-raised)] px-1.5 py-0.5 font-mono text-[10px] text-brand-muted">
+          <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-brand-muted">
             {look.ratio}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {previewClipUrl ? (
             <>
-              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-500">
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                 8s Look Preview
               </span>
               {onClearPreviewClip ? (
                 <button
                   type="button"
                   onClick={onClearPreviewClip}
-                  className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                  className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
                 >
                   Back to Source
                 </button>
@@ -212,7 +207,7 @@ export function StudioPreviewStage({
                   onChange={(e) => onChangePreviewStartSec(Math.max(0, Number(e.target.value) || 0))}
                   aria-label="Preview start second"
                   title="Start second"
-                  className="studio-input w-12 !px-1.5 !py-0.5 text-center font-mono text-[11px]"
+                  className="w-12 rounded border border-white/10 bg-black/50 px-1.5 py-0.5 text-center font-mono text-[11px] text-brand-foreground"
                 />
               ) : null}
               <button
@@ -220,7 +215,7 @@ export function StudioPreviewStage({
                 data-testid="preview-8s-btn"
                 disabled={!canPreview8s || previewClipBusy}
                 onClick={onGeneratePreview8s}
-                className="studio-btn-primary !px-2.5 !py-1 !text-[11px] disabled:opacity-45"
+                className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] font-medium text-[var(--alice-link)] transition hover:bg-[var(--alice-primary)]/25 disabled:opacity-45"
               >
                 {previewClipBusy ? `Rendering ${previewClipProgress ?? 0}%` : "Preview 8s"}
               </button>
@@ -229,10 +224,10 @@ export function StudioPreviewStage({
           <button
             type="button"
             onClick={() => setShowSafeZone((v) => !v)}
-            className={`studio-btn-secondary !px-2.5 !py-1 !text-[11px] ${
+            className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
               showSafeZone
-                ? "!border-[var(--alice-primary)]/50 !bg-[var(--alice-primary)]/15 !text-[var(--alice-link)]"
-                : ""
+                ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                : "border-white/10 bg-white/5 text-brand-muted hover:text-brand-foreground"
             }`}
           >
             Safe-Zone {showSafeZone ? "On" : "Off"}
@@ -240,14 +235,14 @@ export function StudioPreviewStage({
         </div>
       </div>
 
-      {/* Aspect-Ratio Constrained Canvas (always dark in both Coral Cream & Midnight Crimson) */}
-      <div className="alice-media-stage flex items-center justify-center rounded-xl p-2 sm:p-3">
+      {/* Aspect-Ratio Constrained Canvas */}
+      <div className="flex items-center justify-center rounded-xl bg-black/70 p-2 sm:p-3">
         <div
           ref={frameRef}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className={`alice-media-stage relative mx-auto overflow-hidden rounded-xl border border-white/15 select-none ${aspectClass}`}
+          className={`relative mx-auto overflow-hidden rounded-xl border border-white/15 bg-zinc-950 select-none ${aspectClass}`}
         >
           {previewClipUrl ? (
             <video
@@ -273,26 +268,20 @@ export function StudioPreviewStage({
             />
           ) : (
             <div className="flex h-full min-h-[200px] w-full flex-col items-center justify-center gap-2 p-6 text-center">
-              <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-medium text-zinc-200">
+              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-medium text-brand-muted">
                 {sourceTab === "link" && linkUrl
                   ? "Link Source Ready"
                   : "Upload or Paste Link"}
               </span>
-              <p className="max-w-xs truncate text-xs text-zinc-300">
+              <p className="max-w-xs truncate text-xs text-brand-muted">
                 {movieTitle || (sourceTab === "link" && linkUrl ? linkUrl : "Drag blur band & Burmese subtitle here")}
               </p>
             </div>
           )}
 
-          {/* Protective Media Scrim */}
-          <div
-            aria-hidden="true"
-            className="alice-media-scrim pointer-events-none absolute inset-0"
-          />
-
           {/* Safe-Zone Guide */}
           {showSafeZone ? (
-            <div className="pointer-events-none absolute inset-[6%] rounded-lg border border-dashed border-white/25" />
+            <div className="pointer-events-none absolute inset-[6%] rounded-lg border border-dashed border-white/20" />
           ) : null}
 
           {/* Draggable & Resizable Source Blur Band */}
@@ -322,7 +311,7 @@ export function StudioPreviewStage({
                 className="touch-none absolute inset-x-0 -top-1.5 h-3 cursor-n-resize"
               />
               <div className="flex h-full items-center justify-center">
-                <span className="rounded bg-black/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                <span className="rounded bg-black/75 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
                   Blur Y: {blurY}% · H: {blurH}%
                 </span>
               </div>
@@ -352,17 +341,16 @@ export function StudioPreviewStage({
               e.currentTarget.setPointerCapture(e.pointerId);
               setDragMode({ type: "sub-move", startY: e.clientY, origY: subY });
             }}
-            className="touch-none absolute inset-x-3 z-20 flex cursor-ns-resize justify-center sm:inset-x-4"
+            className="touch-none absolute inset-x-4 z-20 flex cursor-ns-resize justify-center"
           >
             <div
               style={{
                 color: look.captionStyle?.color || "#FFFFFF",
                 fontSize: `${Math.max(12, Math.min(24, Math.round(16 * ((look.captionStyle?.size ?? 100) / 100))))}px`,
                 textShadow: `0 1px 3px ${look.captionStyle?.strokeColor || "#000000"}`,
+                backgroundColor: look.captionStyle?.boxBg ? "rgba(0,0,0,0.65)" : "transparent",
               }}
-              className={`alice-media-caption w-full rounded-full px-4 py-1.5 text-center font-medium leading-[1.65] ${
-                look.captionStyle?.boxBg ? "ring-1 ring-white/20" : ""
-              }`}
+              className="rounded-lg px-3 py-1.5 text-center font-medium leading-[1.65]"
             >
               မြန်မာစာတန်း နမူနာ — နေရာကို ဆွဲရွှေ့နိုင်ပါသည်
             </div>
@@ -371,7 +359,7 @@ export function StudioPreviewStage({
       </div>
 
       {/* Compact 5-Stage Progress Strip */}
-      <div className="studio-subcard space-y-2 p-3 text-xs">
+      <div className="space-y-2 rounded-xl border border-white/10 bg-black/40 p-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-brand-foreground">
             {renderStatus?.label ??
@@ -385,7 +373,7 @@ export function StudioPreviewStage({
           </span>
         </div>
 
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--alice-border)]">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
           <div
             className="h-full rounded-full bg-[var(--alice-primary)] transition-all duration-300"
             style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
@@ -401,10 +389,10 @@ export function StudioPreviewStage({
                 key={st.id}
                 className={`truncate rounded border px-1.5 py-1 text-center ${
                   done
-                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-500"
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                     : current
                       ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
-                      : "border-[var(--alice-border)] bg-[var(--alice-surface-raised)] text-brand-muted"
+                      : "border-white/10 bg-white/[0.02] text-brand-muted"
                 }`}
               >
                 {idx + 1}. {st.label}
@@ -414,7 +402,7 @@ export function StudioPreviewStage({
         </div>
 
         {isStalled && activeJob && onResumeJob ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-[11px] text-brand-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
             <span>
               {activeJob.errorMessage || "Job stalled or failed. Resume from last checkpoint."}
             </span>
@@ -422,7 +410,7 @@ export function StudioPreviewStage({
               type="button"
               disabled={resumingJob}
               onClick={() => onResumeJob(activeJob.id)}
-              className="studio-btn-secondary !border-amber-500/50 !px-2.5 !py-1 !text-[11px]"
+              className="studio-btn-secondary !border-amber-400/50 !px-2.5 !py-1 !text-[11px] !text-amber-200"
             >
               {resumingJob ? "Resuming…" : "Resume / Retry Stage"}
             </button>
@@ -430,39 +418,40 @@ export function StudioPreviewStage({
         ) : null}
       </div>
 
+      {/* Collapsible Activity Log */}
       {!hideActivityLog ? (
-        <div className="studio-subcard overflow-hidden text-xs">
-          <button
-            type="button"
-            onClick={() => setLogsOpen((v) => !v)}
-            className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-medium text-brand-muted hover:text-brand-foreground"
-          >
-            <span>Activity log ({clientProgressLogs.length})</span>
-            <span>{logsOpen || hasErrorLog ? "▲" : "▼"}</span>
-          </button>
-          {logsOpen || hasErrorLog ? (
-            <div className="max-h-40 space-y-1 overflow-y-auto border-t border-[var(--alice-border)] p-2.5 font-mono text-[11px]">
-              {clientProgressLogs.length === 0 ? (
-                <div className="text-brand-muted">No activity yet.</div>
-              ) : (
-                clientProgressLogs.slice(-20).map((log) => (
-                  <div
-                    key={log.id}
-                    className={
-                      log.level === "error"
-                        ? "text-rose-500"
-                        : log.level === "ok"
-                          ? "text-emerald-500"
-                          : "text-brand-muted"
-                    }
-                  >
-                    [{log.stage}] {log.message}
-                  </div>
-                ))
-              )}
-            </div>
-          ) : null}
-        </div>
+      <div className="rounded-xl border border-white/10 bg-black/40 text-xs">
+        <button
+          type="button"
+          onClick={() => setLogsOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-medium text-brand-muted hover:text-brand-foreground"
+        >
+          <span>Activity log ({clientProgressLogs.length})</span>
+          <span>{logsOpen || hasErrorLog ? "▲" : "▼"}</span>
+        </button>
+        {logsOpen || hasErrorLog ? (
+          <div className="max-h-40 space-y-1 overflow-y-auto border-t border-white/10 p-2.5 font-mono text-[11px]">
+            {clientProgressLogs.length === 0 ? (
+              <div className="text-brand-muted">No activity yet.</div>
+            ) : (
+              clientProgressLogs.slice(-20).map((log) => (
+                <div
+                  key={log.id}
+                  className={
+                    log.level === "error"
+                      ? "text-rose-400"
+                      : log.level === "ok"
+                        ? "text-emerald-400"
+                        : "text-brand-muted"
+                  }
+                >
+                  [{log.stage}] {log.message}
+                </div>
+              ))
+            )}
+          </div>
+        ) : null}
+      </div>
       ) : null}
     </div>
   );

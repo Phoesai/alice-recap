@@ -280,7 +280,7 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(html).toContain("Whisper transcribed 24 cues");
       expect(html).toContain(">OK</span>");
       expect(html).toContain("min-h-[260px]");
-      expect(html).toContain("max-h-[400px]");
+      expect(html).toContain("max-h-[480px]");
       expect(html).toContain("whitespace-pre-wrap");
       expect(html).not.toContain("pipeline-log-toggle");
       expect(html).toContain("Copy Logs");

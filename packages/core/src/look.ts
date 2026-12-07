@@ -7,7 +7,7 @@ import { z } from "zod";
 
 export const RATIOS = ["16:9", "9:16", "1:1", "4:5", "original"] as const;
 export const QUALITIES = ["720p", "1080p"] as const;
-export const TARGET_LENGTHS = ["short", "standard", "extended", "original"] as const;
+export const TARGET_LENGTHS = ["short", "standard", "extended"] as const;
 export const VOICE_GENRES = ["auto", "horror", "romance", "action", "mystery"] as const;
 export const SUBTITLE_LANGUAGES = ["same", "my", "en", "dual", "none"] as const;
 export const GENRE_BGM_PRESETS = [
@@ -176,7 +176,7 @@ export const lookSchema = z.object({
       corner: z.enum(LOGO_CORNERS).default("tr"),
       opacity: z.number().min(0.1).max(1).default(0.8),
       text: z.string().max(40).default(""),
-      imageKey: z.string().max(1_500_000).nullable().default(null),
+      imageKey: z.string().nullable().default(null),
     })
     .default({}),
   introText: z.string().max(120).default(""),

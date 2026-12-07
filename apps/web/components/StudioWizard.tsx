@@ -9,7 +9,6 @@ import {
   defaultBlurSourceSubsForMode,
   GENRE_BGM_PRESETS,
   normalizeBgmPreset,
-  ORIGINAL_AUDIO,
   SUBTITLE_LANGUAGES,
   TARGET_LENGTHS,
   VOICE_GENRES,
@@ -32,7 +31,10 @@ import {
   extractAudioOnlyWav,
   probeVideoDurationSeconds,
 } from "@/lib/audio-extract";
-import { readLocalByokKeys } from "@/lib/byok-local";
+import {
+  hasAnyLocalByokKey,
+  readLocalByokKeys,
+} from "@/lib/byok-local";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import {
@@ -64,13 +66,11 @@ import {
   clearStaleSourceDraft,
   DEFAULT_STUDIO_UI_STATE,
   isMissingSourceNotFound,
-  isStudioStep,
   migrateLegacyStudioStep,
   normalizeAiEngineChoice,
   normalizeRenderOverrideMode,
   sanitizeBurmeseLexiconRules,
   STUDIO_DRAFT_STORAGE_KEY,
-  STUDIO_DRAFT_STEP_VERSION,
   type AiEngineChoice,
   type BurmeseLexiconRule,
   type RenderOverrideMode,
@@ -82,6 +82,7 @@ import {
   type PreparedUploadSource,
   type UploadProgress,
 } from "@/lib/upload";
+import { ByokLocalDrawer } from "./ByokLocalDrawer";
 import {
   IconAlert,
   IconCheck,
@@ -123,7 +124,6 @@ import {
   type LocalWorkerProbeResult,
 } from "@/lib/local-worker-client";
 import { BatchQueuePanel } from "./BatchQueuePanel";
-import { ManualWorkspace } from "./ManualWorkspace";
 import { StudioPreviewStage } from "./StudioPreviewStage";
 
 type FontOption = { id: string; label: string; family: string };
@@ -226,7 +226,6 @@ type SourcePrepState = {
   sourceId: string;
   mode: "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
   lang: "my" | "en";
-  aiProvider?: AiEngineChoice;
   status: "IDLE" | "RUNNING" | "READY" | "FAILED";
   stage: string;
   completedStages: string[];
@@ -251,20 +250,17 @@ type SourcePrepState = {
 
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
 const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"] as const;
-type StudioMode = (typeof MODES)[number];
 
 export function StudioWizard({
   locale,
   initialStep = 1,
   initialSourceTab = "file",
   initialGlossaryOpen = false,
-  initialMode = "MANUAL",
 }: {
   locale: Locale;
   initialStep?: StudioStep;
   initialSourceTab?: "file" | "link";
   initialGlossaryOpen?: boolean;
-  initialMode?: StudioMode;
 }) {
   const t = dictionary(locale);
   const [step, setStep] = useState<StudioStep>(initialStep);
@@ -274,6 +270,9 @@ export function StudioWizard({
   }, []);
   const [advancedSourceOpen, setAdvancedSourceOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
+  );
+  const [customizeVoiceLookOpen, setCustomizeVoiceLookOpen] = useState(
+    DEFAULT_STUDIO_UI_STATE.customizeVoiceLookOpen,
   );
   const [step2GlossaryOpen, setStep2GlossaryOpen] = useState(initialGlossaryOpen);
   const [advancedExportOpen, setAdvancedExportOpen] = useState(
@@ -346,6 +345,7 @@ export function StudioWizard({
   const step1StartMsRef = useRef<number | null>(null);
   const [step2PrepElapsedSec, setStep2PrepElapsedSec] = useState(0);
   const step2StartMsRef = useRef<number | null>(null);
+  const [byokDrawerOpen, setByokDrawerOpen] = useState(false);
   const linkLogsViewportRef = useRef<HTMLDivElement | null>(null);
   const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
   const [cookieText, setCookieText] = useState("");
@@ -366,15 +366,10 @@ export function StudioWizard({
   const [cookieBusy, setCookieBusy] = useState(false);
   const [preparedSource, setPreparedSource] = useState<PreparedSource | null>(null);
   const [sourcePrep, setSourcePrep] = useState<SourcePrepState | null>(null);
-  const [sourcePrepPendingSourceId, setSourcePrepPendingSourceId] = useState<string | null>(null);
   const lastPrepKeyRef = useRef<string | null>(null);
-  const lastPrepPollLogKeyRef = useRef<string | null>(null);
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
-  const [mode, setMode] = useState<StudioMode>(initialMode);
+  const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING">("MANUAL");
   const [lang, setLang] = useState<"my" | "en">("my");
-  useEffect(() => {
-    if (mode === "SUBTITLE") setStep2GlossaryOpen(true);
-  }, [mode]);
   const [aiProvider, setAiProvider] = useState<AiEngineChoice>("auto");
   const [preferAudio, setPreferAudio] = useState(true);
   const [voiceId, setVoiceId] = useState("my-nilar");
@@ -680,7 +675,6 @@ export function StudioWizard({
       if (saved) {
         const parsed = JSON.parse(saved) as {
           step?: number;
-          wizardStepVersion?: number;
           sourceTab?: "file" | "link";
           linkUrl?: string;
           preparedSourceId?: string | null;
@@ -698,11 +692,7 @@ export function StudioWizard({
           activeJobId?: string | null;
         };
         if (typeof parsed.step === "number" && !urlSource) {
-          setStep(
-            parsed.wizardStepVersion === STUDIO_DRAFT_STEP_VERSION && isStudioStep(parsed.step)
-              ? parsed.step
-              : migrateLegacyStudioStep(parsed.step),
-          );
+          setStep(migrateLegacyStudioStep(parsed.step));
         }
         if ((parsed.sourceTab === "file" || parsed.sourceTab === "link") && !urlSource) {
           setSourceTab(parsed.sourceTab);
@@ -804,7 +794,7 @@ export function StudioWizard({
       if (urlJob) {
         setActiveJobId(urlJob);
         setSelectedJobEventsId(urlJob);
-        setStep(5);
+        setStep(3);
         void loadEvents(urlJob);
         void apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(urlJob)}`).then(
           (jRes) => {
@@ -889,7 +879,6 @@ export function StudioWizard({
       window.localStorage.setItem(
         STUDIO_DRAFT_STORAGE_KEY,
         JSON.stringify({
-          wizardStepVersion: STUDIO_DRAFT_STEP_VERSION,
           step,
           sourceTab,
           linkUrl,
@@ -1003,11 +992,9 @@ export function StudioWizard({
       const key = `${srcId}:${prepMode}:${prepLang}:${effectiveEngine}`;
       if (!retry && lastPrepKeyRef.current === key) return;
       lastPrepKeyRef.current = key;
-      lastPrepPollLogKeyRef.current = null;
-      setSourcePrepPendingSourceId(null);
       const currentLocalByok = prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
       appendClientProgressLog("prepare", `POST /api/sources/${srcId}/prepare started: mode=${prepMode}, lang=${prepLang}, retry=${retry}.`);
-      const res = await apiFetch<{ status?: string; sourceId?: string; prep: SourcePrepState | null }>(
+      const res = await apiFetch<{ prep: SourcePrepState | null }>(
         `/api/sources/${encodeURIComponent(srcId)}/prepare`,
         {
           method: "POST",
@@ -1027,7 +1014,6 @@ export function StudioWizard({
           appendClientProgressLog("prepare-error", `Preparation failed: code=${res.data.prep.errorCode ?? "unknown"}; reason=${res.data.prep.errorMessage ?? "No error details returned."}`, "error");
         }
         setSourcePrep(res.data.prep);
-        setSourcePrepPendingSourceId(null);
         if (
           Array.isArray(res.data.prep.dubbingCues) &&
           res.data.prep.dubbingCues.length > 0 &&
@@ -1039,46 +1025,25 @@ export function StudioWizard({
         if (res.data.prep.movieContext) {
           setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
         }
-      } else if (res.ok) {
-        setSourcePrepPendingSourceId(srcId);
-      } else {
-        appendClientProgressLog("prepare-error", `POST /api/sources/${srcId}/prepare failed: HTTP ${res.status}; payload=${JSON.stringify(res.error)}`, "error");
+      } else if (!res.ok) {
+        lastPrepKeyRef.current = null;
+        if (!activeJobId) {
+          appendClientProgressLog("prepare-error", `POST /api/sources/${srcId}/prepare failed: HTTP ${res.status}; payload=${JSON.stringify(res.error)}`, "error");
+        }
         if (res.status === 0) {
           // The POST may have reached Render even when its response socket closed.
-          // Reconcile against the persisted manifest and keep polling if it is not visible yet.
-          const check = await apiFetch<{ status?: string; sourceId?: string; prep: SourcePrepState | null }>(
+          // Reconcile against the persisted manifest before telling the user to retry.
+          const check = await apiFetch<{ prep: SourcePrepState | null }>(
             `/api/sources/${encodeURIComponent(srcId)}/prepare`,
           );
           if (check.ok && check.data.prep) {
-            const prep = check.data.prep;
-            if (
-              prep.mode === prepMode &&
-              prep.lang === prepLang &&
-              (prep.aiProvider ?? "auto") === effectiveEngine
-            ) {
-              setSourcePrep(prep);
-            }
-            setSourcePrepPendingSourceId(
-              prep.mode === prepMode &&
-                prep.lang === prepLang &&
-                (prep.aiProvider ?? "auto") === effectiveEngine &&
-                prep.status !== "RUNNING"
-                ? null
-                : srcId,
-            );
+            setSourcePrep(check.data.prep);
             return;
           }
-          if (!check.ok && isMissingSourceNotFound(check)) {
-            setSourcePrepPendingSourceId(null);
-            recoverFromStaleDraftSource(srcId);
-            return;
-          }
-          setSourcePrepPendingSourceId(srcId);
-          return;
+          setErrorText("Connection to the server was interrupted before preparation started. Please retry preparation; your source file is still available.");
+        } else if (isMissingSourceNotFound(res)) {
+          recoverFromStaleDraftSource(srcId);
         }
-        lastPrepKeyRef.current = null;
-        setSourcePrepPendingSourceId(null);
-        if (isMissingSourceNotFound(res)) recoverFromStaleDraftSource(srcId);
       }
     },
     [aiProvider, appendClientProgressLog, recoverFromStaleDraftSource],
@@ -1102,108 +1067,41 @@ export function StudioWizard({
     triggerSourcePrep,
   ]);
 
-  // Reconcile preparation status until the matching manifest reaches a terminal state.
+  // Poll Step 2/3 background preparation status while RUNNING
   useEffect(() => {
-    const sourceId = preparedSource?.sourceId;
-    const sourcePrepMatchesSelection =
-      sourcePrep !== null &&
-      sourcePrep.sourceId === sourceId &&
-      sourcePrep.mode === mode &&
-      sourcePrep.lang === lang &&
-      (sourcePrep.aiProvider ?? "auto") === aiProvider;
-    if (
-      !sourceId ||
-      (sourcePrepPendingSourceId !== sourceId &&
-        !(sourcePrepMatchesSelection && sourcePrep?.status === "RUNNING"))
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleNextPoll = () => {
-      timer = setTimeout(() => void poll(), 2000);
-    };
-    const poll = async () => {
-      const res = await apiFetch<{ status?: string; sourceId?: string; prep: SourcePrepState | null }>(
-        `/api/sources/${encodeURIComponent(sourceId)}/prepare`,
-      );
-      if (cancelled) return;
-      if (!res.ok) {
-        if (isMissingSourceNotFound(res)) {
-          setSourcePrepPendingSourceId(null);
-          recoverFromStaleDraftSource(sourceId);
+    if (!preparedSource?.sourceId || sourcePrep?.status !== "RUNNING") return;
+    const timer = setInterval(() => {
+      void apiFetch<{ prep: SourcePrepState | null }>(
+        `/api/sources/${encodeURIComponent(preparedSource.sourceId)}/prepare`,
+      ).then((res) => {
+        if (!res.ok) {
+          if (isMissingSourceNotFound(res)) {
+            recoverFromStaleDraftSource(preparedSource.sourceId);
+          }
           return;
         }
-        if (res.status !== 0 && res.status < 500) {
-          setSourcePrepPendingSourceId(null);
-          setErrorText("Unable to read preparation status. Please refresh and try again.");
-          return;
-        }
-        scheduleNextPoll();
-        return;
-      }
-
-      const prep = res.data.prep;
-      if (
-        prep &&
-        prep.mode === mode &&
-        prep.lang === lang &&
-        (prep.aiProvider ?? "auto") === aiProvider
-      ) {
-        const logKey = `${prep.status}:${prep.stage}:${prep.progressPct ?? 0}`;
-        if (lastPrepPollLogKeyRef.current !== logKey) {
-          lastPrepPollLogKeyRef.current = logKey;
-          appendClientProgressLog(
-            "prepare-poll",
-            `Preparation poll: status=${prep.status}, stage=${prep.stage}, progress=${prep.progressPct ?? 0}%.`,
-            prep.status === "FAILED" ? "error" : "info",
-          );
-          if (prep.status === "FAILED") {
-            appendClientProgressLog(
-              "prepare-error",
-              `Preparation failed: code=${prep.errorCode ?? "unknown"}; reason=${prep.errorMessage ?? "No error details returned."}`,
-              "error",
-            );
+        if (res.data.prep) {
+          appendClientProgressLog("prepare-poll", `Preparation poll: status=${res.data.prep.status}, stage=${res.data.prep.stage}, progress=${res.data.prep.progressPct ?? 0}%.`, res.data.prep.status === "FAILED" ? "error" : "info");
+          if (res.data.prep.status === "FAILED") {
+            appendClientProgressLog("prepare-error", `Preparation failed: code=${res.data.prep.errorCode ?? "unknown"}; reason=${res.data.prep.errorMessage ?? "No error details returned."}`, "error");
+          }
+          setSourcePrep(res.data.prep);
+          if (
+            Array.isArray(res.data.prep.dubbingCues) &&
+            res.data.prep.dubbingCues.length > 0 &&
+            dubbingCuesSourceRef.current !== `${preparedSource.sourceId}:${res.data.prep.lang}`
+          ) {
+            setDubbingCues(res.data.prep.dubbingCues);
+            dubbingCuesSourceRef.current = `${preparedSource.sourceId}:${res.data.prep.lang}`;
+          }
+          if (res.data.prep.movieContext) {
+            setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
           }
         }
-        setSourcePrep(prep);
-        setSourcePrepPendingSourceId(null);
-        if (
-          Array.isArray(prep.dubbingCues) &&
-          prep.dubbingCues.length > 0 &&
-          dubbingCuesSourceRef.current !== `${sourceId}:${prep.lang}`
-        ) {
-          setDubbingCues(prep.dubbingCues);
-          dubbingCuesSourceRef.current = `${sourceId}:${prep.lang}`;
-        }
-        if (prep.movieContext) {
-          setMovieContext((prev) => prev ?? prep.movieContext ?? null);
-        }
-        if (prep.status !== "RUNNING") return;
-      }
-      scheduleNextPoll();
-    };
-
-    scheduleNextPoll();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [
-    preparedSource?.sourceId,
-    sourcePrep?.sourceId,
-    sourcePrep?.mode,
-    sourcePrep?.lang,
-    sourcePrep?.aiProvider,
-    sourcePrep?.status,
-    sourcePrepPendingSourceId,
-    mode,
-    lang,
-    aiProvider,
-    appendClientProgressLog,
-    recoverFromStaleDraftSource,
-  ]);
+      });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [preparedSource?.sourceId, sourcePrep?.status, appendClientProgressLog, recoverFromStaleDraftSource]);
 
   useEffect(() => {
     void (async () => {
@@ -1860,6 +1758,12 @@ export function StudioWizard({
 
   function handleSelectMode(nextMode: (typeof MODES)[number]) {
     setMode(nextMode);
+    if (nextMode === "MANUAL") {
+      const currentKeys = readLocalByokKeys();
+      setByokDrawerOpen(!hasAnyLocalByokKey(currentKeys));
+    } else {
+      setCustomizeVoiceLookOpen(true);
+    }
     const autoBlurSubs = defaultBlurSourceSubsForMode(nextMode);
     if (nextMode === "SUBTITLE") {
       setLook((prev) => ({
@@ -1922,6 +1826,7 @@ export function StudioWizard({
     setReviewJob(null);
     setStep(1);
     setAdvancedSourceOpen(false);
+    setCustomizeVoiceLookOpen(false);
     userEditedBlurSubsRef.current = false;
     setAdvancedExportOpen(false);
     setReviewLexiconOpen(false);
@@ -2575,7 +2480,7 @@ export function StudioWizard({
         },
       });
     }
-    setStep(5);
+    setStep(3);
     void loadEvents(job.id);
     if (job.status === "AWAITING_REVIEW") {
       void openReviewModal(job);
@@ -2949,7 +2854,6 @@ export function StudioWizard({
         if (existing) {
           setActiveJobId(existing.id);
           setSelectedJobEventsId(existing.id);
-          setStep(5);
           appendClientProgressLog("probe", `Job ${existing.id} was created; reconnecting to its progress…`, "ok");
           await loadJobs();
           await loadEvents(existing.id);
@@ -2996,7 +2900,6 @@ export function StudioWizard({
     appendClientProgressLog("submit", `POST /api/jobs succeeded: jobId=${res.data.job.id}, status=${res.data.job.status}.`, "ok");
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
-    setStep(5);
     appendClientProgressLog("probe", `Job ${res.data.job.id} queued — polling live telemetry…`, "ok");
     await loadJobs();
     await loadEvents(res.data.job.id);
@@ -3124,7 +3027,6 @@ export function StudioWizard({
         if (existing) {
           setActiveJobId(existing.id);
           setSelectedJobEventsId(existing.id);
-          setStep(5);
           appendClientProgressLog("probe", `Job ${existing.id} was created; reconnecting to its progress…`, "ok");
           await loadJobs();
           await loadEvents(existing.id);
@@ -3152,7 +3054,6 @@ export function StudioWizard({
     setPreparedSource(null);
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
-    setStep(5);
     await loadJobs();
     await loadEvents(res.data.job.id);
     window.dispatchEvent(new Event("alice-auth-change"));
@@ -3442,10 +3343,8 @@ export function StudioWizard({
 
   const stepsMeta = [
     { num: 1 as const, label: t["studio.wizardStep1"], icon: IconFilm },
-    { num: 2 as const, label: t["studio.wizardStep2"], icon: IconMic },
-    { num: 3 as const, label: t["studio.wizardStep3"], icon: IconSliders },
-    { num: 4 as const, label: t["studio.wizardStep4"], icon: IconPlay },
-    { num: 5 as const, label: t["studio.wizardStep5"], icon: IconCheck },
+    { num: 2 as const, label: t["studio.wizardStep2"], icon: IconSparkles },
+    { num: 3 as const, label: t["studio.wizardStep3"], icon: IconPlay },
   ];
 
   const modeIcons = {
@@ -3455,113 +3354,6 @@ export function StudioWizard({
     PRO: IconFilm,
     DUBBING: IconMic,
   } as const;
-
-  const originalAudioOptionLabel = (option: (typeof ORIGINAL_AUDIO)[number]) =>
-    option === "duck"
-      ? t["studio.origAudioDub"]
-      : option === "keep"
-        ? t["studio.origAudioKeep"]
-        : t["studio.origAudioMute"];
-
-  const modeSelection = (
-    <div className="space-y-4">
-      {wallet?.manualOnly && !wallet?.unlimited ? (
-        <p className="rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs text-[var(--alice-link)]">
-          {t["free.manualOnly"]}
-        </p>
-      ) : null}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {MODES.map((m) => {
-          const locked = Boolean(!wallet?.unlimited && wallet?.manualOnly && m !== "MANUAL");
-          const Icon = modeIcons[m];
-          return (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={mode === m}
-              data-testid={`studio-mode-${m.toLowerCase()}`}
-              onClick={() => handleSelectMode(m)}
-              className={`studio-card w-full rounded-2xl p-4 text-left transition hover:border-[var(--alice-primary)] ${
-                mode === m ? "ring-2 ring-[var(--alice-primary)]" : ""
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 font-semibold text-[var(--alice-fg)]">
-                  <Icon className={`h-4 w-4 ${mode === m ? "text-[var(--alice-primary)]" : "text-[var(--alice-muted)]"}`} />
-                  {m}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <span className="alice-status-pill rounded-full px-2 py-0.5 text-[10px] font-medium">
-                    {m === "PRO"
-                      ? "Visual Recap + Cuts"
-                      : m === "AI"
-                        ? "Narration Recap"
-                        : m === "DUBBING"
-                          ? "Multi-Speaker Dub"
-                          : m === "SUBTITLE"
-                            ? "Video + Captions"
-                            : "BYOK / SRT"}
-                  </span>
-                  {m === "PRO" &&
-                  mode === "PRO" &&
-                  typeof sourcePrep?.clipCount === "number" &&
-                  sourcePrep.clipCount > 0 ? (
-                    <span className="studio-subcard rounded-full px-2 py-0.5 text-[10px] font-medium">
-                      {translate(locale, "studio.proClipCount", {
-                        count: sourcePrep.clipCount,
-                      })}
-                    </span>
-                  ) : null}
-                  {locked ? (
-                    <span className="alice-accent-chip rounded-full px-2.5 py-0.5 text-[10px] font-medium">
-                      {t["plans.buy"]}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-[var(--alice-muted)]">
-                {t[`studio.modeDesc.${m}`]}
-              </p>
-            </button>
-          );
-        })}
-      </div>
-      <div
-        data-testid="step2-ai-engine-picker"
-        className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-xs sm:px-3.5"
-      >
-        <span className="font-medium text-brand-muted">{t["studio.aiEngineLabel"]}</span>
-        <select
-          aria-label={t["studio.aiEngineLabel"]}
-          value={aiProvider}
-          onChange={(e) => {
-            const nextEngine = normalizeAiEngineChoice(e.target.value);
-            setAiProvider(nextEngine);
-            if (preparedSource?.status === "READY") {
-              lastPrepKeyRef.current = null;
-              if (sourcePrep?.status === "FAILED") {
-                void triggerSourcePrep(
-                  preparedSource.sourceId,
-                  mode,
-                  lang,
-                  true,
-                  movieTitle,
-                  nextEngine,
-                );
-              }
-            }
-          }}
-          className="studio-input !w-full min-w-0 !py-1.5 !text-xs sm:!w-auto sm:min-w-[200px]"
-        >
-          <option value="auto">{t["studio.aiEngineAuto"]}</option>
-          <option value="gemini">{t["studio.aiEngineGemini"]}</option>
-          <option value="groq">{t["studio.aiEngineGroq"]}</option>
-          <option value="openrouter">{t["studio.aiEngineOpenRouter"]}</option>
-          <option value="openai">{t["studio.aiEngineOpenAI"]}</option>
-        </select>
-      </div>
-    </div>
-  );
 
   const activeJob = useMemo(
     () => (activeJobId ? jobs.find((j) => j.id === activeJobId) ?? null : null),
@@ -3596,7 +3388,7 @@ export function StudioWizard({
   }, [clientProgressLogs, eventsByJob, trackedProgressJob]);
 
   const showPipelineProgressPanel = Boolean(
-    step === 5 || submitting || uploading || extracting || trackedProgressJob || pipelinePanelError,
+    step === 3 || submitting || uploading || extracting || trackedProgressJob || pipelinePanelError,
   );
 
   const persistentPreviewUrl = useMemo(() => {
@@ -3700,14 +3492,8 @@ export function StudioWizard({
       })
     : null;
 
-  const sourcePrepMatchesSelection =
-    sourcePrep?.sourceId === preparedSource?.sourceId &&
-    sourcePrep?.mode === mode &&
-    sourcePrep?.lang === lang &&
-    (sourcePrep?.aiProvider ?? "auto") === aiProvider;
-
   const prepStatusBanner =
-    preparedSource?.status === "READY" && sourcePrep && sourcePrepMatchesSelection ? (
+    preparedSource?.status === "READY" && sourcePrep ? (
       <div className="studio-subcard space-y-2.5 border-white/15 p-3.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -3823,293 +3609,7 @@ export function StudioWizard({
           <p className="text-[11px] text-[var(--alice-link)]">{sourcePrep.errorMessage}</p>
         ) : null}
       </div>
-    ) : preparedSource?.status === "READY" &&
-      sourcePrepPendingSourceId === preparedSource.sourceId ? (
-      <div
-        data-testid="step2-prep-status-checking"
-        role="status"
-        className="studio-subcard flex items-center gap-2 p-3.5 text-xs text-brand-muted"
-      >
-        <IconSparkles className="h-4 w-4 animate-pulse text-[var(--alice-link)]" />
-        <span>{t["studio.prepStatusChecking"]}</span>
-      </div>
     ) : null;
-
-  const advancedSourcePanel = (
-            <div className="studio-subcard overflow-hidden border-white/10">
-              <button
-                type="button"
-                data-testid="advanced-source-toggle"
-                aria-expanded={advancedSourceOpen}
-                onClick={() => setAdvancedSourceOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
-              >
-                <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-brand-muted" />
-                  <span>{t["studio.linkCookiesAdvancedToggle"]}</span>
-                  {cookieSaved ? (
-                    <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
-                      ✓ Cookie saved
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-[11px] text-brand-muted">
-                  {advancedSourceOpen ? "▲" : "▼"}
-                </span>
-              </button>
-
-              {advancedSourceOpen ? (
-                <div className="space-y-4 border-t border-white/10 p-4 text-xs">
-                  {sourceTab === "file" ? (
-                    <div className="studio-subcard space-y-1.5 p-3.5">
-                      <label className="flex items-center gap-2.5 text-sm text-brand-muted">
-                        <input
-                          type="checkbox"
-                          checked={preferAudio}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setPreferAudio(checked);
-                            if (file) {
-                              void startStep1FileUpload(file, probedDuration, checked);
-                            }
-                          }}
-                          className="h-4 w-4 accent-rose-500"
-                        />
-                        <span>{t["studio.preferAudio"]}</span>
-                      </label>
-                      <p className="pl-6 text-xs text-brand-muted">
-                        {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
-                      </p>
-                      <p className="pl-6 text-[11px] text-[var(--alice-link)]">
-                        {t["studio.renderPathCloudFirst"]}
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {/* Platform Cookies Helper (YouTube, TikTok, Bilibili & RedNote) */}
-                  <div className="studio-subcard overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setCookiePanelOpen((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
-                    >
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span>{t["studio.linkBrowsePanelTitle"]}</span>
-                        {(
-                          [
-                            { key: "youtube", label: "YouTube" },
-                            { key: "tiktok", label: "TikTok" },
-                            { key: "bilibili", label: "Bilibili" },
-                            { key: "rednote", label: "RedNote" },
-                          ] as const
-                        ).map(({ key, label }) => {
-                          const isSaved = savedCookiePlatforms[key];
-                          const isEnv = envCookiePlatforms[key];
-                          if (!isSaved && !isEnv) return null;
-                          return (
-                            <span
-                              key={key}
-                              title={
-                                isSaved
-                                  ? t["studio.cookieSavedStatus"]
-                                  : t["studio.cookieServerBadgeNote"]
-                              }
-                              className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                                isSaved
-                                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
-                                  : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
-                              }`}
-                            >
-                              {label} ✓
-                            </span>
-                          );
-                        })}
-                      </span>
-                      <span className="text-[11px] text-brand-muted">
-                        {cookiePanelOpen ? "▲" : "▼"}
-                      </span>
-                    </button>
-
-                    {cookiePanelOpen ? (
-                      <div className="space-y-3 border-t border-white/10 p-3.5 text-xs">
-                        <p className="leading-relaxed text-brand-muted">
-                          {t["studio.linkCookiesHelperDetail"]}
-                        </p>
-                        <p className="leading-relaxed text-brand-muted">
-                          {t["studio.cookieHelperHint"]}
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <a
-                            href="https://www.youtube.com/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                          >
-                            {t["studio.openYouTubeBtn"]}
-                          </a>
-                          <a
-                            href="https://www.tiktok.com/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                          >
-                            {t["studio.openTikTokBtn"]}
-                          </a>
-                          <a
-                            href="https://www.bilibili.com/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                          >
-                            {t["studio.openBilibiliBtn"]}
-                          </a>
-                          <a
-                            href="https://www.xiaohongshu.com/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-                          >
-                            {t["studio.openRedNoteBtn"]}
-                          </a>
-                        </div>
-
-                        <label className="block space-y-1">
-                          <span className="font-medium text-brand-muted">
-                            {t["studio.cookieInputLabel"]}
-                          </span>
-                          <textarea
-                            rows={2}
-                            value={cookieText}
-                            onChange={(e) => setCookieText(e.target.value)}
-                            placeholder={t["studio.cookieInputPlaceholder"]}
-                            className="studio-input font-mono text-[11px]"
-                          />
-                        </label>
-
-                        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-brand-muted">
-                          <input
-                            type="checkbox"
-                            checked={saveCookiesPermanently}
-                            onChange={(e) => setSaveCookiesPermanently(e.target.checked)}
-                            className="h-3.5 w-3.5 rounded border-white/30 bg-white/10 accent-emerald-500"
-                          />
-                          <span>{t["studio.cookieSavePermanentLabel"]}</span>
-                        </label>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={!cookieText.trim() || cookieBusy}
-                            onClick={() => void handleSaveCookies()}
-                            className="studio-btn-primary !px-3 !py-1.5 !text-xs disabled:opacity-45"
-                          >
-                            {cookieBusy ? t["common.loading"] : t["studio.cookieSaveBtn"]}
-                          </button>
-                          <label className="studio-btn-secondary cursor-pointer !px-3 !py-1.5 !text-xs">
-                            <IconUpload className="h-3.5 w-3.5" />
-                            <span>{t["studio.cookieUploadBtn"]}</span>
-                            <input
-                              type="file"
-                              accept=".txt,text/plain"
-                              disabled={cookieBusy}
-                              onChange={(e) => {
-                                const picked = e.target.files?.[0] ?? null;
-                                e.target.value = "";
-                                void handleUploadCookiesFile(picked);
-                              }}
-                              className="hidden"
-                            />
-                          </label>
-                          {cookieSaved ? (
-                            <button
-                              type="button"
-                              disabled={cookieBusy}
-                              onClick={() => void handleClearCookies()}
-                              className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
-                            >
-                              {t["studio.cookieClearBtn"]}
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  {/* Movie Title & AI Vibe / Context Analyzer (optional) */}
-                  <div className="studio-subcard space-y-3 p-3.5 text-xs">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                      <label className="block flex-1 space-y-1">
-                        <span className="font-medium text-brand-muted">{t["studio.movieTitleLabel"]}</span>
-                        <input
-                          type="text"
-                          maxLength={200}
-                          value={movieTitle}
-                          onChange={(e) => {
-                            setMovieTitle(e.target.value);
-                            if (!e.target.value.trim()) setMovieContext(null);
-                          }}
-                          placeholder={t["studio.movieTitlePlaceholder"]}
-                          className="studio-input !py-1.5 text-xs"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        disabled={!movieTitle.trim() || movieLookupLoading}
-                        onClick={() => void handleLookupMovieContext()}
-                        className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs disabled:opacity-45"
-                      >
-                        <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-link)]" />
-                        {movieLookupLoading ? t["studio.movieLookingUp"] : t["studio.movieLookupBtn"]}
-                      </button>
-                    </div>
-
-                    {movieContext ? (
-                      <div className="space-y-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-surface-raised)] p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-[var(--alice-link)]">
-                            {t["studio.movieVibeReady"]}: {movieContext.title}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                            <span className="rounded-full bg-[var(--alice-primary)]/15 px-2 py-0.5 uppercase text-[var(--alice-link)]">
-                              {movieContext.genre}
-                            </span>
-                            <span className="rounded-full bg-[var(--alice-accent)]/20 px-2 py-0.5 text-[var(--alice-link)]">
-                              {t["studio.movieSuggestedTone"]}: {movieContext.suggestedTone} · {movieContext.suggestedBgm}
-                            </span>
-                          </div>
-                        </div>
-                        {movieContext.vibeSummary ? (
-                          <p className="text-brand-muted">{movieContext.vibeSummary}</p>
-                        ) : null}
-                        {movieContext.plotContext ? (
-                          <p className="text-[11px] leading-relaxed text-brand-muted">
-                            <strong className="text-brand-muted">{t["studio.moviePlotLabel"]}:</strong>{" "}
-                            {movieContext.plotContext}
-                          </p>
-                        ) : null}
-                        {movieContext.characters.length > 0 ? (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] text-brand-muted">
-                              {t["studio.movieCharactersLabel"]}:
-                            </span>
-                            {movieContext.characters.map((ch) => (
-                              <span
-                                key={ch}
-                                className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-brand-muted"
-                              >
-                                {ch}
-                              </span>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-  );
 
   return (
     <div className="studio-workbench-root space-y-5 pt-4 sm:space-y-8 sm:pt-6">
@@ -4129,7 +3629,28 @@ export function StudioWizard({
         </div>
       ) : null}
 
-      <section className="studio-workbench-wide studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
+      <header className="studio-workbench-actionbar">
+        <div className="min-w-0">
+          <h1 className="truncate text-base font-semibold text-brand-foreground">{persistentPreviewTitle || t["studio.title"]}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-brand-muted">
+            <span className="studio-workbench-engine">{isLocalHost ? "Local PC" : "Cloud Audio Fast-Path"}</span>
+            {uploading || extracting ? <span>{extracting ? "Extracting 16 kHz audio…" : `${displayUploadPct}% uploaded`}</span> : null}
+          </div>
+        </div>
+        <div className="studio-workbench-modebar" aria-label="Processing mode">
+          {([{ label: "Recap", value: "AI" }, { label: "Dubbing", value: "DUBBING" }, { label: "Subtitle Only", value: "SUBTITLE" }] as const).map((item) => (
+            <button key={item.value} type="button" aria-pressed={mode === item.value} onClick={() => setMode(item.value)}>{item.label}</button>
+          ))}
+        </div>
+        <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" disabled={submitting || uploading || extracting || (!file && !linkUrl.trim() && preparedSource?.status !== "READY" && activeJob?.status !== "DONE")} onClick={() => {
+          if (activeJob?.status === "DONE") {
+            if (activeJob.hasVideo) void handleDownloadArtifact(activeJob.id, "video");
+            else document.getElementById("studio-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          } else { setStep(2); void handleStart(); }
+        }}>{activeJob?.status === "DONE" ? "Download Outputs" : submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}</button>
+      </header>
+
+      <section className="studio-workbench-inspector studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-brand-foreground">{t["studio.title"]}</h1>
@@ -4170,7 +3691,7 @@ export function StudioWizard({
         </div>
 
         {/* Split-Pane Studio Workbench: Left Inspector (6 cols) + Right Sticky Preview (6 cols) */}
-        <div className="studio-workbench-wide grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
           <div className="order-1 lg:order-2 lg:col-span-6 min-w-0 lg:sticky lg:top-20 z-10">
             <StudioPreviewStage
               locale={locale}
@@ -4184,7 +3705,6 @@ export function StudioWizard({
               activeJob={activeJob}
               progressPercent={progress?.percent ?? null}
               clientProgressLogs={clientProgressLogs}
-              hideActivityLog={showPipelineProgressPanel}
               activeElapsedSec={activeElapsedSec}
               renderStatus={activeJob ? renderStatusByJob[activeJob.id] ?? null : null}
               onResumeJob={() => { if (activeJob) void handleResumeJob(activeJob); }}
@@ -4200,41 +3720,39 @@ export function StudioWizard({
                 revokePreviewClipUrl(previewClipUrl);
                 setPreviewClipUrl(null);
               }}
+              hideActivityLog={showPipelineProgressPanel}
             />
-            <div className="mt-4 w-full min-w-0">
-              {!showPipelineProgressPanel ? (
-                <section className="studio-subcard space-y-3 p-3.5">
-                    <h2 className="text-sm font-semibold text-brand-foreground">
-                      Quick Workflow Summary
-                    </h2>
-                    <dl className="grid gap-2 text-xs">
-                      <div className="flex items-start justify-between gap-3">
-                        <dt className="shrink-0 text-brand-muted">Step</dt>
-                        <dd className="text-right text-brand-foreground">{step} / 5</dd>
-                      </div>
-                      <div className="flex items-start justify-between gap-3">
-                        <dt className="shrink-0 text-brand-muted">Source</dt>
-                        <dd className="max-w-[70%] break-words text-right text-brand-foreground">
-                          {(sourceTab === "file"
-                            ? file?.name || preparedSource?.title
-                            : linkUrl.trim()) || "Not selected"}
-                        </dd>
-                      </div>
-                      <div className="flex items-start justify-between gap-3">
-                        <dt className="shrink-0 text-brand-muted">Aspect ratio</dt>
-                        <dd className="text-right text-brand-foreground">{look.ratio}</dd>
-                      </div>
-                    </dl>
-                </section>
-              ) : null}
-            </div>
+            {!showPipelineProgressPanel ? (
+              <div className="studio-subcard mt-3 space-y-2 p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-brand-foreground">
+                    Quick Workflow &amp; Output Summary
+                  </span>
+                  <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--alice-link)]">
+                    {mode}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-[11px] text-brand-muted">
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
+                    <span className="block text-[10px] uppercase tracking-wide">Export</span>
+                    <strong className="text-brand-foreground">{look.exportMode ?? "full_mp4"}</strong>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
+                    <span className="block text-[10px] uppercase tracking-wide">Sync</span>
+                    <strong className="text-brand-foreground">{look.syncMode ?? "freeze"}</strong>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
+                    <span className="block text-[10px] uppercase tracking-wide">Ratio</span>
+                    <strong className="text-brand-foreground">{look.ratio}</strong>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
           <div className="order-2 lg:order-1 lg:col-span-6 min-w-0 space-y-4">
 
-        <div
-          data-testid="studio-wizard-steps"
-          className="grid grid-cols-2 gap-2 border-b border-white/10 pb-3 sm:grid-cols-5 sm:gap-2 sm:pb-4"
-        >
+        {/* Streamlined 3-step Cloud-First stepper */}
+        <div data-testid="studio-wizard-steps" className="grid grid-cols-3 gap-1 border-b border-white/10 pb-3 sm:gap-2 sm:pb-4">
           {stepsMeta.map((s) => {
             const Icon = s.icon;
             const active = step === s.num;
@@ -4246,7 +3764,7 @@ export function StudioWizard({
                 onClick={() => setStep(s.num)}
                 aria-label={s.label}
                 title={s.label}
-                className={`flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-center text-[10px] font-medium transition sm:justify-start sm:gap-2 sm:px-2.5 sm:text-left sm:text-xs ${
+                className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl border px-1.5 py-2.5 text-center text-[10px] font-medium transition sm:justify-start sm:gap-2 sm:px-3 sm:py-2 sm:text-left sm:text-sm ${
                   active
                     ? "border-[var(--alice-primary)]/40 bg-gradient-to-r from-rose-500/20 to-fuchsia-500/10 text-brand-foreground shadow-sm shadow-rose-500/15"
                     : passed
@@ -4265,7 +3783,7 @@ export function StudioWizard({
                 >
                   {passed ? <IconCheck className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
                 </span>
-                <span className="min-w-0 whitespace-normal leading-tight">{s.label}</span>
+                <span className="min-w-0 whitespace-nowrap leading-tight">{s.label}</span>
               </button>
             );
           })}
@@ -4284,7 +3802,7 @@ export function StudioWizard({
           </div>
         ) : null}
 
-        {/* Compact Source Status Strip on Steps 2–5 */}
+        {/* Compact Source Status Strip on Steps 2 and 3 */}
         {step !== 1 && (persistentPreviewTitle || uploading || extracting) ? (
           <div className="studio-subcard space-y-2 border-[var(--alice-primary)]/40 px-3.5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
@@ -5033,7 +4551,6 @@ export function StudioWizard({
                   ) : null}
                 </div>
 
-                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                 {/* Local / External Download Options (1-click yt-dlp CLI + SnapTik) */}
                 <div
                   data-testid="external-downloader-bar"
@@ -5201,8 +4718,6 @@ export function StudioWizard({
                     </p>
                   ) : null}
                 </div>
-                  {advancedSourcePanel}
-                </div>
 
                 {/* Cloud Mode notice */}
                 <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 border-[var(--alice-primary)]/40 bg-[var(--alice-surface-raised)] p-3.5 text-xs">
@@ -5223,101 +4738,450 @@ export function StudioWizard({
               </div>
             )}
 
-            {sourceTab === "file" ? advancedSourcePanel : null}
+            {/* Collapsed-by-default Advanced: Platform Cookies & Movie Vibe */}
+            <div className="studio-subcard overflow-hidden border-white/10">
+              <button
+                type="button"
+                data-testid="advanced-source-toggle"
+                aria-expanded={advancedSourceOpen}
+                onClick={() => setAdvancedSourceOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <IconSliders className="h-3.5 w-3.5 text-brand-muted" />
+                  <span>{t["studio.linkCookiesAdvancedToggle"]}</span>
+                  {cookieSaved ? (
+                    <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
+                      ✓ Cookie saved
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-[11px] text-brand-muted">
+                  {advancedSourceOpen ? "▲" : "▼"}
+                </span>
+              </button>
+
+              {advancedSourceOpen ? (
+                <div className="space-y-4 border-t border-white/10 p-4 text-xs">
+                  {sourceTab === "file" ? (
+                    <div className="studio-subcard space-y-1.5 p-3.5">
+                      <label className="flex items-center gap-2.5 text-sm text-brand-muted">
+                        <input
+                          type="checkbox"
+                          checked={preferAudio}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setPreferAudio(checked);
+                            if (file) {
+                              void startStep1FileUpload(file, probedDuration, checked);
+                            }
+                          }}
+                          className="h-4 w-4 accent-rose-500"
+                        />
+                        <span>{t["studio.preferAudio"]}</span>
+                      </label>
+                      <p className="pl-6 text-xs text-brand-muted">
+                        {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
+                      </p>
+                      <p className="pl-6 text-[11px] text-[var(--alice-link)]">
+                        {t["studio.renderPathCloudFirst"]}
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {/* Platform Cookies Helper (YouTube, TikTok, Bilibili & RedNote) */}
+                  <div className="studio-subcard overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setCookiePanelOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
+                    >
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span>{t["studio.linkBrowsePanelTitle"]}</span>
+                        {(
+                          [
+                            { key: "youtube", label: "YouTube" },
+                            { key: "tiktok", label: "TikTok" },
+                            { key: "bilibili", label: "Bilibili" },
+                            { key: "rednote", label: "RedNote" },
+                          ] as const
+                        ).map(({ key, label }) => {
+                          const isSaved = savedCookiePlatforms[key];
+                          const isEnv = envCookiePlatforms[key];
+                          if (!isSaved && !isEnv) return null;
+                          return (
+                            <span
+                              key={key}
+                              title={
+                                isSaved
+                                  ? t["studio.cookieSavedStatus"]
+                                  : t["studio.cookieServerBadgeNote"]
+                              }
+                              className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                                isSaved
+                                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                                  : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                              }`}
+                            >
+                              {label} ✓
+                            </span>
+                          );
+                        })}
+                      </span>
+                      <span className="text-[11px] text-brand-muted">
+                        {cookiePanelOpen ? "▲" : "▼"}
+                      </span>
+                    </button>
+
+                    {cookiePanelOpen ? (
+                      <div className="space-y-3 border-t border-white/10 p-3.5 text-xs">
+                        <p className="leading-relaxed text-brand-muted">
+                          {t["studio.linkCookiesHelperDetail"]}
+                        </p>
+                        <p className="leading-relaxed text-brand-muted">
+                          {t["studio.cookieHelperHint"]}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href="https://www.youtube.com/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                          >
+                            {t["studio.openYouTubeBtn"]}
+                          </a>
+                          <a
+                            href="https://www.tiktok.com/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                          >
+                            {t["studio.openTikTokBtn"]}
+                          </a>
+                          <a
+                            href="https://www.bilibili.com/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                          >
+                            {t["studio.openBilibiliBtn"]}
+                          </a>
+                          <a
+                            href="https://www.xiaohongshu.com/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+                          >
+                            {t["studio.openRedNoteBtn"]}
+                          </a>
+                        </div>
+
+                        <label className="block space-y-1">
+                          <span className="font-medium text-brand-muted">
+                            {t["studio.cookieInputLabel"]}
+                          </span>
+                          <textarea
+                            rows={2}
+                            value={cookieText}
+                            onChange={(e) => setCookieText(e.target.value)}
+                            placeholder={t["studio.cookieInputPlaceholder"]}
+                            className="studio-input font-mono text-[11px]"
+                          />
+                        </label>
+
+                        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-brand-muted">
+                          <input
+                            type="checkbox"
+                            checked={saveCookiesPermanently}
+                            onChange={(e) => setSaveCookiesPermanently(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-white/30 bg-white/10 accent-emerald-500"
+                          />
+                          <span>{t["studio.cookieSavePermanentLabel"]}</span>
+                        </label>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!cookieText.trim() || cookieBusy}
+                            onClick={() => void handleSaveCookies()}
+                            className="studio-btn-primary !px-3 !py-1.5 !text-xs disabled:opacity-45"
+                          >
+                            {cookieBusy ? t["common.loading"] : t["studio.cookieSaveBtn"]}
+                          </button>
+                          <label className="studio-btn-secondary cursor-pointer !px-3 !py-1.5 !text-xs">
+                            <IconUpload className="h-3.5 w-3.5" />
+                            <span>{t["studio.cookieUploadBtn"]}</span>
+                            <input
+                              type="file"
+                              accept=".txt,text/plain"
+                              disabled={cookieBusy}
+                              onChange={(e) => {
+                                const picked = e.target.files?.[0] ?? null;
+                                e.target.value = "";
+                                void handleUploadCookiesFile(picked);
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                          {cookieSaved ? (
+                            <button
+                              type="button"
+                              disabled={cookieBusy}
+                              onClick={() => void handleClearCookies()}
+                              className="rounded-lg border border-[var(--alice-primary)]/40 px-2.5 py-1.5 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
+                            >
+                              {t["studio.cookieClearBtn"]}
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Movie Title & AI Vibe / Context Analyzer (optional) */}
+                  <div className="studio-subcard space-y-3 p-3.5 text-xs">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                      <label className="block flex-1 space-y-1">
+                        <span className="font-medium text-brand-muted">{t["studio.movieTitleLabel"]}</span>
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={movieTitle}
+                          onChange={(e) => {
+                            setMovieTitle(e.target.value);
+                            if (!e.target.value.trim()) setMovieContext(null);
+                          }}
+                          placeholder={t["studio.movieTitlePlaceholder"]}
+                          className="studio-input !py-1.5 text-xs"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={!movieTitle.trim() || movieLookupLoading}
+                        onClick={() => void handleLookupMovieContext()}
+                        className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs disabled:opacity-45"
+                      >
+                        <IconSparkles className="h-3.5 w-3.5 text-[var(--alice-link)]" />
+                        {movieLookupLoading ? t["studio.movieLookingUp"] : t["studio.movieLookupBtn"]}
+                      </button>
+                    </div>
+
+                    {movieContext ? (
+                      <div className="space-y-2 rounded-xl border border-[var(--alice-primary)]/40 bg-[var(--alice-surface-raised)] p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[var(--alice-link)]">
+                            {t["studio.movieVibeReady"]}: {movieContext.title}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="rounded-full bg-[var(--alice-primary)]/15 px-2 py-0.5 uppercase text-[var(--alice-link)]">
+                              {movieContext.genre}
+                            </span>
+                            <span className="rounded-full bg-[var(--alice-accent)]/20 px-2 py-0.5 text-[var(--alice-link)]">
+                              {t["studio.movieSuggestedTone"]}: {movieContext.suggestedTone} · {movieContext.suggestedBgm}
+                            </span>
+                          </div>
+                        </div>
+                        {movieContext.vibeSummary ? (
+                          <p className="text-brand-muted">{movieContext.vibeSummary}</p>
+                        ) : null}
+                        {movieContext.plotContext ? (
+                          <p className="text-[11px] leading-relaxed text-brand-muted">
+                            <strong className="text-brand-muted">{t["studio.moviePlotLabel"]}:</strong>{" "}
+                            {movieContext.plotContext}
+                          </p>
+                        ) : null}
+                        {movieContext.characters.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-brand-muted">
+                              {t["studio.movieCharactersLabel"]}:
+                            </span>
+                            {movieContext.characters.map((ch) => (
+                              <span
+                                key={ch}
+                                className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-brand-muted"
+                              >
+                                {ch}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
 
             <p className="text-xs text-brand-muted">{t["studio.copyright"]}</p>
-            <section className="space-y-3 border-t border-white/10 pt-4">
-              <h2 className="text-sm font-semibold text-brand-foreground">
-                {t["studio.modeLabel"]}
-              </h2>
-              {modeSelection}
-            </section>
           </div>
         ) : null}
 
-        {/* STEP 2: Language & Voice */}
+        {/* STEP 2: Mode */}
         {step === 2 ? (
           <div className="space-y-4">
-            {prepStatusBanner}
-
-            <div data-testid="customize-voice-look-toggle" className="space-y-4">
-              {mode === "MANUAL" ? (
-                <>
-                  <label className="block space-y-1.5 text-xs">
-                    <span className="font-medium text-brand-muted">{t["studio.langLabel"]}</span>
-                    <select
-                      value={lang}
-                      onChange={(e) => setLang(e.target.value as typeof lang)}
-                      className="studio-input"
-                    >
-                      <option value="my">Burmese (my)</option>
-                      <option value="en">English (en)</option>
-                    </select>
-                  </label>
-                  <ManualWorkspace locale={locale} />
-                </>
-              ) : mode === "SUBTITLE" ? (
-                <section className="studio-subcard space-y-4 border-white/10 p-4">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="block min-w-0 space-y-1.5 text-xs">
-                      <span className="font-medium text-brand-muted">{t["studio.langLabel"]}</span>
-                      <select
-                        value={lang}
-                        onChange={(e) => setLang(e.target.value as typeof lang)}
-                        className="studio-input min-w-0 w-full"
-                      >
-                        <option value="my">Burmese (my)</option>
-                        <option value="en">English (en)</option>
-                      </select>
-                    </label>
-
-                    <label className="block min-w-0 space-y-1.5 text-xs">
-                      <span className="font-medium text-brand-muted">{t["studio.subLangLabel"]}</span>
-                      <select
-                        value={look.subtitleLang ?? "same"}
-                        onChange={(e) =>
-                          setLook((prev) => ({
-                            ...prev,
-                            subtitleLang: e.target.value as Look["subtitleLang"],
-                          }))
-                        }
-                        className="studio-input min-w-0 w-full"
-                      >
-                        {SUBTITLE_LANGUAGES.map((sub) => (
-                          <option key={sub} value={sub}>
-                            {sub === "my"
-                              ? t["studio.subLangMy"]
-                              : sub === "en"
-                                ? t["studio.subLangEn"]
-                                : sub === "dual"
-                                  ? t["studio.subLangDual"]
-                                  : sub === "none"
-                                    ? t["studio.subLangNone"]
-                                    : t["studio.subLangSame"]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                </section>
-              ) : (
-                <section className="studio-subcard space-y-5 border-white/10 p-4">
-                  <h2 className="text-sm font-semibold text-brand-foreground">
-                    {t["studio.customizeVoiceLookToggle"]}
-                  </h2>
-                  <div className="space-y-5">
-                  <div
-                    className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                      mode === "DUBBING"
-                        ? "border-violet-500/35 bg-violet-500/10 text-violet-100"
-                        : "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+            {wallet?.manualOnly && !wallet?.unlimited ? (
+              <p className="rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs text-[var(--alice-link)]">
+                {t["free.manualOnly"]}
+              </p>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {MODES.map((m) => {
+                const locked = Boolean(!wallet?.unlimited && wallet?.manualOnly && m !== "MANUAL");
+                const Icon = modeIcons[m];
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={mode === m}
+                    data-testid={`studio-mode-${m.toLowerCase()}`}
+                    onClick={() => handleSelectMode(m)}
+                    className={`studio-card w-full rounded-2xl p-4 text-left transition hover:border-[var(--alice-primary)] ${
+                      mode === m ? "ring-2 ring-[var(--alice-primary)]" : ""
                     }`}
                   >
-                    {mode === "DUBBING"
-                      ? t["studio.modeDesc.DUBBING"]
-                      : mode === "PRO"
-                        ? t["studio.modeProNote"]
-                        : t["studio.modeAiNote"]}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 font-semibold text-[var(--alice-fg)]">
+                        <Icon className={`h-4 w-4 ${mode === m ? "text-[var(--alice-primary)]" : "text-[var(--alice-muted)]"}`} />
+                        {m}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="alice-status-pill rounded-full px-2 py-0.5 text-[10px] font-medium">
+                          {m === "PRO"
+                            ? "Visual Recap + Cuts"
+                            : m === "AI"
+                              ? "Narration Recap"
+                              : m === "DUBBING"
+                                ? "Multi-Speaker Dub"
+                                : m === "SUBTITLE"
+                                  ? "Video + Captions"
+                                  : "BYOK / SRT"}
+                        </span>
+                        {m === "PRO" &&
+                        mode === "PRO" &&
+                        typeof sourcePrep?.clipCount === "number" &&
+                        sourcePrep.clipCount > 0 ? (
+                          <span className="studio-subcard rounded-full px-2 py-0.5 text-[10px] font-medium">
+                            {translate(locale, "studio.proClipCount", {
+                              count: sourcePrep.clipCount,
+                            })}
+                          </span>
+                        ) : null}
+                        {locked ? (
+                          <span className="alice-accent-chip rounded-full px-2.5 py-0.5 text-[10px] font-medium">
+                            {t["plans.buy"]}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--alice-muted)]">
+                      {t[`studio.modeDesc.${m}`]}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+            {mode === "MANUAL" ? (
+              <ByokLocalDrawer
+                locale={locale}
+                open={byokDrawerOpen}
+                onToggle={() => setByokDrawerOpen((v) => !v)}
+                onKeysChange={(next) => {
+                  if (preparedSource?.status === "READY" && hasAnyLocalByokKey(next)) {
+                    lastPrepKeyRef.current = null;
+                    void triggerSourcePrep(
+                      preparedSource.sourceId,
+                      "MANUAL",
+                      lang,
+                      true,
+                      movieTitle,
+                      aiProvider,
+                    );
+                  }
+                }}
+              />
+            ) : null}
+            <div
+              data-testid="step2-ai-engine-picker"
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-xs sm:px-3.5"
+            >
+              <span className="font-medium text-brand-muted">{t["studio.aiEngineLabel"]}</span>
+              <select
+                aria-label={t["studio.aiEngineLabel"]}
+                value={aiProvider}
+                onChange={(e) => {
+                  const nextEngine = normalizeAiEngineChoice(e.target.value);
+                  setAiProvider(nextEngine);
+                  if (preparedSource?.status === "READY") {
+                    lastPrepKeyRef.current = null;
+                    if (sourcePrep?.status === "FAILED") {
+                      void triggerSourcePrep(
+                        preparedSource.sourceId,
+                        mode,
+                        lang,
+                        true,
+                        movieTitle,
+                        nextEngine,
+                      );
+                    }
+                  }
+                }}
+                className="studio-input !w-full min-w-0 !py-1.5 !text-xs sm:!w-auto sm:min-w-[200px]"
+              >
+                <option value="auto">{t["studio.aiEngineAuto"]}</option>
+                <option value="gemini">{t["studio.aiEngineGemini"]}</option>
+                <option value="groq">{t["studio.aiEngineGroq"]}</option>
+                <option value="openrouter">{t["studio.aiEngineOpenRouter"]}</option>
+                <option value="openai">{t["studio.aiEngineOpenAI"]}</option>
+              </select>
+            </div>
+            {prepStatusBanner}
+
+            {/* Collapsed-by-default Voice, BGM & Look (Optional) drawer */}
+            <div className="studio-subcard overflow-hidden border-white/10">
+              <button
+                type="button"
+                data-testid="customize-voice-look-toggle"
+                aria-expanded={customizeVoiceLookOpen}
+                onClick={() => setCustomizeVoiceLookOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <IconSliders className="h-3.5 w-3.5 text-[var(--alice-link)]" />
+                  <span>{t["studio.customizeVoiceLookToggle"]}</span>
+                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-brand-muted">
+                    {lang.toUpperCase()} · {look.ratio} · {look.quality}
+                  </span>
+                </span>
+                <span className="text-[11px] text-brand-muted">
+                  {customizeVoiceLookOpen ? "▲" : "▼"}
+                </span>
+              </button>
+
+              {customizeVoiceLookOpen ? (
+                <div className="space-y-5 border-t border-white/10 p-4">
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                      mode === "PRO"
+                        ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                        : mode === "AI"
+                          ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                          : mode === "DUBBING"
+                            ? "border-violet-500/35 bg-violet-500/10 text-violet-100"
+                            : mode === "SUBTITLE"
+                              ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
+                              : "border-white/15 bg-white/[0.04] text-brand-muted"
+                    }`}
+                  >
+                    {mode === "SUBTITLE"
+                      ? t["studio.modeSubtitleNotice"]
+                      : mode === "MANUAL"
+                        ? t["studio.modeManualNotice"]
+                        : mode === "DUBBING"
+                          ? t["studio.modeDesc.DUBBING"]
+                          : mode === "PRO"
+                            ? t["studio.modeProNote"]
+                            : t["studio.modeAiNote"]}
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2">
@@ -5330,6 +5194,34 @@ export function StudioWizard({
                 >
                   <option value="my">Burmese (my)</option>
                   <option value="en">English (en)</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium text-brand-muted">{t["studio.subLangLabel"]}</span>
+                <select
+                  value={look.subtitleLang ?? "same"}
+                  onChange={(e) =>
+                    setLook((prev) => ({
+                      ...prev,
+                      subtitleLang: e.target.value as Look["subtitleLang"],
+                    }))
+                  }
+                  className="studio-input"
+                >
+                  {SUBTITLE_LANGUAGES.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub === "my"
+                        ? t["studio.subLangMy"]
+                        : sub === "en"
+                          ? t["studio.subLangEn"]
+                          : sub === "dual"
+                            ? t["studio.subLangDual"]
+                            : sub === "none"
+                              ? t["studio.subLangNone"]
+                              : t["studio.subLangSame"]}
+                    </option>
+                  ))}
                 </select>
               </label>
 
@@ -5359,9 +5251,40 @@ export function StudioWizard({
                     </optgroup>
                   </select>
                 </label>
+              ) : mode === "MANUAL" ? (
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium text-brand-muted">{t["studio.modeManualVoiceLabel"]}</span>
+                  <select
+                    value={voiceId}
+                    onChange={(e) => {
+                      const nextV = e.target.value;
+                      setVoiceId(nextV);
+                      if (nextV !== "none") setPreferAudio(false);
+                    }}
+                    className="studio-input"
+                  >
+                    <option value="none">{t["studio.noVoiceSubtitlesOnly"]}</option>
+                    {voiceProfiles.length > 0 ? (
+                      <optgroup label={t["studio.voiceProfiles.savedGroup"]}>
+                        {voiceProfiles.map((vp) => (
+                          <option key={vp.id} value={vp.id}>
+                            ★ {vp.name} ({vp.gender} · {vp.provider})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    <optgroup label={t["studio.voiceProfiles.builtinGroup"]}>
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} ({v.gender})
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
               ) : null}
 
-              {mode === "AI" || mode === "PRO" || mode === "DUBBING" ? (
+              {mode === "PRO" ? (
                 <label className="block space-y-1.5 text-xs">
                   <span className="font-medium text-brand-muted">{t["studio.targetLengthLabel"]}</span>
                   <select
@@ -5378,8 +5301,6 @@ export function StudioWizard({
                       <option key={tl} value={tl}>
                         {tl === "short"
                           ? t["studio.targetLengthShort"]
-                          : tl === "original"
-                            ? t["studio.targetLengthOriginal"]
                           : tl === "extended"
                             ? t["studio.targetLengthExtended"]
                             : t["studio.targetLengthStandard"]}
@@ -5719,17 +5640,17 @@ export function StudioWizard({
                   ) : null}
                 </div>
 
-                <div className="grid min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
                       {movieContext?.suggestedBgm && movieContext.suggestedBgm !== "none" ? (
-                        <span className="shrink-0 rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
+                        <span className="rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
                           {t["studio.bgmSuggestedBadge"]}
                         </span>
                       ) : null}
                     </div>
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <div className="flex items-center gap-1.5">
                       <select
                         value={normalizeBgmPreset(look.bgm.preset)}
                         onChange={(e) => {
@@ -5742,7 +5663,7 @@ export function StudioWizard({
                             },
                           }));
                         }}
-                        className="studio-input !py-1.5 min-w-0 flex-1"
+                        className="studio-input !py-1.5 flex-1"
                       >
                         {GENRE_BGM_PRESETS.map((b) => (
                           <option key={b} value={b}>
@@ -5804,33 +5725,46 @@ export function StudioWizard({
                       </label>
                     </div>
                   ) : null}
-                  <label className="block min-w-0 space-y-1.5">
-                    <span className="font-medium text-brand-muted">
-                      {t["studio.origAudioLabel"]}
-                    </span>
-                    <select
-                      value={look.originalAudio}
-                      onChange={(e) =>
-                        setLook((prev) => ({
-                          ...prev,
-                          originalAudio: e.target.value as Look["originalAudio"],
-                        }))
-                      }
-                      className="studio-input !py-1.5 min-w-0 w-full"
-                    >
-                      {ORIGINAL_AUDIO.map((option) => (
-                        <option key={option} value={option}>
-                          {originalAudioOptionLabel(option)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                 </div>
               </div>
             ) : null}
+                  <LookEditor
+                    locale={locale}
+                    lang={lang}
+                    look={look}
+                    onChange={(nextLook) => {
+                      if (nextLook.blurSourceSubs !== look.blurSourceSubs) {
+                        userEditedBlurSubsRef.current = true;
+                      }
+                      setLook(nextLook);
+                    }}
+                    fonts={fonts}
+                    mode={mode}
+                    previewThumbUrl={previewThumbUrl}
+                    previewVideoUrl={
+                      preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl
+                        ? null
+                        : persistentPreviewUrl
+                    }
+                    sampleCaptionText={sourcePrep?.sampleCaption}
+                    suggestedBgm={movieContext?.suggestedBgm ?? null}
+                    movieTitle={movieTitle}
+                    movieContext={movieContext}
+                    proClipCount={
+                      mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
+                    }
+                  />
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveDefaults()}
+                      className="studio-btn-secondary !text-xs"
+                    >
+                      {t["studio.saveDefaults"]}
+                    </button>
+                  </div>
                 </div>
-                </section>
-              )}
+              ) : null}
             </div>
 
             {/* Collapsed-by-default Advanced / Translation Glossary (Keep Names lock) */}
@@ -5892,39 +5826,8 @@ export function StudioWizard({
           </div>
         ) : null}
 
-        {/* STEP 3: Look & Captions */}
+        {/* STEP 3: Export */}
         {step === 3 ? (
-          <div className="space-y-4">
-            <LookEditor
-              locale={locale}
-              lang={lang}
-              look={look}
-              onChange={(nextLook) => {
-                if (nextLook.blurSourceSubs !== look.blurSourceSubs) {
-                  userEditedBlurSubsRef.current = true;
-                }
-                setLook(nextLook);
-              }}
-              fonts={fonts}
-              mode={mode}
-              movieTitle={movieTitle}
-              movieContext={movieContext}
-              proClipCount={
-                mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
-              }
-            />
-            <button
-              type="button"
-              onClick={() => void handleSaveDefaults()}
-              className="studio-btn-secondary !text-xs"
-            >
-              {t["studio.saveDefaults"]}
-            </button>
-          </div>
-        ) : null}
-
-        {/* STEP 4: Export & Render */}
-        {step === 4 ? (
           <div className="space-y-4">
             {prepStatusBanner}
 
@@ -6088,92 +5991,6 @@ export function StudioWizard({
               </div>
             </div>
 
-            <div className="studio-subcard space-y-4 p-4 text-xs">
-              <div className="space-y-2">
-                <label className="font-medium text-brand-foreground">
-                  {t["studio.exportModeLabel"]}
-                </label>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  {(
-                    [
-                      { id: "full_mp4", label: t["studio.exportModeFullMp4"], fast: false },
-                      { id: "audio_srt", label: t["studio.exportModeAudioSrt"], fast: true },
-                      { id: "script_srt", label: t["studio.exportModeScriptSrt"], fast: true },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setLook((prev) => ({ ...prev, exportMode: opt.id }))}
-                      className={`flex min-w-0 flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition ${
-                        (look.exportMode ?? "full_mp4") === opt.id
-                          ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
-                          : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
-                      }`}
-                    >
-                      <span className="font-medium">{opt.label}</span>
-                      {opt.fast ? (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                          Lightweight Cloud
-                        </span>
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2 border-t border-white/10 pt-3">
-                <label className="font-medium text-brand-foreground">
-                  {t["studio.syncModeLabel"]}
-                </label>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {(
-                    [
-                      { id: "freeze", label: t["studio.syncModeFreeze"] },
-                      { id: "slowmo", label: t["studio.syncModeSlowmo"] },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setLook((prev) => ({ ...prev, syncMode: opt.id }))}
-                      className={`rounded-lg border px-3 py-2 text-left transition ${
-                        (look.syncMode ?? "freeze") === opt.id
-                          ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
-                          : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                {(look.syncMode ?? "freeze") === "freeze" ? (
-                  <label className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px] text-brand-muted">
-                    <span>
-                      {t["studio.maxFreezeSecLabel"]}:{" "}
-                      <strong className="text-brand-foreground">
-                        {(look.maxFreezeSec ?? 2.5).toFixed(1)}s
-                      </strong>
-                    </span>
-                    <input
-                      type="range"
-                      min={1.0}
-                      max={5.0}
-                      step={0.5}
-                      value={look.maxFreezeSec ?? 2.5}
-                      onChange={(e) =>
-                        setLook((prev) => ({
-                          ...prev,
-                          maxFreezeSec: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full max-w-48 accent-rose-500"
-                    />
-                  </label>
-                ) : null}
-              </div>
-            </div>
-
             <div className="flex flex-wrap items-center gap-3">
               {preparedSource?.status === "READY" ? (
                 <button
@@ -6251,6 +6068,98 @@ export function StudioWizard({
 
               {advancedExportOpen ? (
                 <div className="space-y-4 border-t border-white/10 p-4 text-xs">
+                  {/* Export Mode & Freeze-Only Smart Sync */}
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-3 text-xs">
+                    <div className="space-y-1.5">
+                      <label className="font-medium text-brand-foreground">
+                        {t["studio.exportModeLabel"]}
+                      </label>
+                      <div className="grid gap-1.5 sm:grid-cols-3">
+                        {(
+                          [
+                            { id: "full_mp4", label: t["studio.exportModeFullMp4"], fast: false },
+                            { id: "audio_srt", label: t["studio.exportModeAudioSrt"], fast: true },
+                            { id: "script_srt", label: t["studio.exportModeScriptSrt"], fast: true },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setLook((prev) => ({ ...prev, exportMode: opt.id }))
+                            }
+                            className={`flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition ${
+                              (look.exportMode ?? "full_mp4") === opt.id
+                                ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
+                            }`}
+                          >
+                            <span className="font-medium">{opt.label}</span>
+                            {opt.fast ? (
+                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                Lightweight Cloud
+                              </span>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                      <label className="font-medium text-brand-foreground">
+                        {t["studio.syncModeLabel"]}
+                      </label>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {(
+                          [
+                            { id: "freeze", label: t["studio.syncModeFreeze"] },
+                            { id: "slowmo", label: t["studio.syncModeSlowmo"] },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setLook((prev) => ({ ...prev, syncMode: opt.id }))
+                            }
+                            className={`rounded-lg border px-2.5 py-1.5 text-left transition ${
+                              (look.syncMode ?? "freeze") === opt.id
+                                ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
+                                : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {(look.syncMode ?? "freeze") === "freeze" ? (
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <span className="text-[11px] text-brand-muted">
+                            {t["studio.maxFreezeSecLabel"]}:{" "}
+                            <strong className="text-brand-foreground">
+                              {(look.maxFreezeSec ?? 2.5).toFixed(1)}s
+                            </strong>
+                          </span>
+                          <input
+                            type="range"
+                            min={1.0}
+                            max={5.0}
+                            step={0.5}
+                            value={look.maxFreezeSec ?? 2.5}
+                            onChange={(e) =>
+                              setLook((prev) => ({
+                                ...prev,
+                                maxFreezeSec: Number(e.target.value),
+                              }))
+                            }
+                            className="w-36 accent-rose-500"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
                   <RenderEnginePicker
                     locale={locale}
                     value={renderOverride}
@@ -6328,95 +6237,6 @@ export function StudioWizard({
           </div>
         ) : null}
 
-        {/* STEP 5: Progress & Output */}
-        {step === 5 ? (
-          <section
-            data-testid="studio-step5-outputs"
-            className="studio-subcard space-y-3 p-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-brand-foreground">
-                {t["studio.wizardStep5"]}
-              </h2>
-              {activeJob ? (
-                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-brand-foreground">
-                  {translate(locale, `job.status.${activeJob.status}`)}
-                </span>
-              ) : null}
-            </div>
-            {activeJob ? (
-              <>
-                <p className="text-xs text-brand-muted">
-                  {activeJob.sourceName ?? activeJob.id}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeJob.hasVideo ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadArtifact(activeJob.id, "video")}
-                      className="studio-btn-primary !px-2.5 !py-1 !text-xs"
-                    >
-                      <IconDownload className="h-3.5 w-3.5" />
-                      {t["studio.downloadVideo"]}
-                    </button>
-                  ) : null}
-                  {activeJob.splitParts?.map((part) => (
-                    <button
-                      key={part.index}
-                      type="button"
-                      onClick={() =>
-                        void handleDownloadArtifact(activeJob.id, "part", part.index)
-                      }
-                      className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs text-[var(--alice-link)]"
-                    >
-                      {translate(locale, "studio.downloadPart", {
-                        n: part.index,
-                        sec: Math.round(part.seconds),
-                      })}
-                    </button>
-                  ))}
-                  {activeJob.hasSrt ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadArtifact(activeJob.id, "srt")}
-                      className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
-                    >
-                      {t["studio.downloadSrt"]}
-                    </button>
-                  ) : null}
-                  {activeJob.hasThumb ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadArtifact(activeJob.id, "thumb")}
-                      className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
-                    >
-                      {t["studio.downloadThumb"]}
-                    </button>
-                  ) : null}
-                  {activeJob.hasPostKit ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenPostKit(activeJob.id)}
-                      className="studio-btn-secondary !px-2.5 !py-1 !text-xs"
-                    >
-                      Copy PostKit
-                    </button>
-                  ) : null}
-                </div>
-                {!activeJob.hasVideo &&
-                !activeJob.hasSrt &&
-                !activeJob.hasThumb &&
-                !activeJob.hasPostKit &&
-                !activeJob.splitParts?.length ? (
-                  <p className="text-xs text-brand-muted">{t["studio.noJobs"]}</p>
-                ) : null}
-              </>
-            ) : (
-              <p className="text-xs text-brand-muted">{t["studio.noJobs"]}</p>
-            )}
-          </section>
-        ) : null}
-
         {/* Step Navigation Footer */}
         <div className="flex items-center justify-between border-t border-white/10 pt-4">
           <button
@@ -6429,7 +6249,7 @@ export function StudioWizard({
           </button>
           <button
             type="button"
-            disabled={step === 5 || (step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING")}
+            disabled={step === 3 || (step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING")}
             onClick={() => {
               if (
                 step === 1 &&
@@ -6449,7 +6269,7 @@ export function StudioWizard({
                   void handleLookupMovieContext();
                 }
               }
-              setStep((prev) => (prev < 5 ? ((prev + 1) as StudioStep) : prev));
+              setStep((prev) => (prev < 3 ? ((prev + 1) as StudioStep) : prev));
             }}
             className="studio-btn-primary !text-xs"
           >
@@ -6457,62 +6277,60 @@ export function StudioWizard({
           </button>
         </div>
           </div>
-          {showPipelineProgressPanel ? (
-            <div className="order-3 col-span-full w-full min-w-0">
-              <PipelineProgressPanel
-                locale={locale}
-                jobTitle={
-                  trackedProgressJob?.sourceName ??
-                  preparedSource?.title ??
-                  file?.name ??
-                  (linkUrl.trim() || null)
-                }
-                status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
-                stage={trackedProgressJob?.stage}
-                progress={trackedProgressJob?.progress}
-                sourceSeconds={
-                  trackedProgressJob?.sourceSeconds ??
-                  preparedSource?.durationSeconds ??
-                  probedDuration
-                }
-                uploadPercent={progress?.percent}
-                browserRenderLabel={
-                  trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
-                }
-                browserRenderPct={
-                  trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
-                }
-                submitting={submitting}
-                uploading={uploading}
-                extracting={extracting}
-                isStalled={trackedProgressJob?.isStalled}
-                elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
-                serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
-                logs={mergedPanelLogs}
-                errorDiagnostic={
-                  pipelinePanelError?.message ??
-                  (trackedProgressJob?.errorCode
-                    ? formatApiError(
-                        trackedProgressJob.errorCode,
-                        trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
-                      )
-                    : errorText)
-                }
-                onDismiss={() => {
-                  setActiveJobId(null);
-                  setPipelinePanelError(null);
-                  setClientProgressLogs([]);
-                }}
-                onResume={
-                  trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined
-                }
-              />
-            </div>
-          ) : null}
         </div>
       </section>
 
-      
+      <div className="w-full space-y-4">
+      {showPipelineProgressPanel ? (
+        <PipelineProgressPanel
+          locale={locale}
+          jobTitle={
+            trackedProgressJob?.sourceName ??
+            preparedSource?.title ??
+            file?.name ??
+            (linkUrl.trim() || null)
+          }
+          status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
+          stage={trackedProgressJob?.stage}
+          progress={trackedProgressJob?.progress}
+          sourceSeconds={
+            trackedProgressJob?.sourceSeconds ??
+            preparedSource?.durationSeconds ??
+            probedDuration
+          }
+          uploadPercent={progress?.percent}
+          browserRenderLabel={
+            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.label : null
+          }
+          browserRenderPct={
+            trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
+          }
+          submitting={submitting}
+          uploading={uploading}
+          extracting={extracting}
+          isStalled={trackedProgressJob?.isStalled}
+          elapsedSec={Math.max(activeElapsedSec, trackedProgressJob?.elapsedSeconds ?? 0)}
+          serverEtaSeconds={trackedProgressJob?.etaSeconds ?? null}
+          logs={mergedPanelLogs}
+          errorDiagnostic={
+            pipelinePanelError?.message ??
+            (trackedProgressJob?.errorCode
+              ? formatApiError(
+                  trackedProgressJob.errorCode,
+                  trackedProgressJob.errorMessage ?? trackedProgressJob.errorCode,
+                )
+              : errorText)
+          }
+          onDismiss={() => {
+            setActiveJobId(null);
+            setPipelinePanelError(null);
+            setClientProgressLogs([]);
+          }}
+          onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
+        />
+      ) : null}
+
+      </div>
 
       {/* Script Review Panel (AWAITING_REVIEW before TTS) */}
       {reviewJob ? (
@@ -6970,8 +6788,7 @@ export function StudioWizard({
       ) : null}
 
       {/* Recent Jobs */}
-      {step === 5 ? (
-      <section className="w-full col-span-full studio-workbench-wide space-y-3">
+      <section className="studio-workbench-wide w-full col-span-full space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-muted">
             {t["studio.recentJobs"]}
@@ -7318,7 +7135,6 @@ export function StudioWizard({
           </div>
         )}
       </section>
-      ) : null}
 
       {postKitJobId ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">

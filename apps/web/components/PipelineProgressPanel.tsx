@@ -424,7 +424,7 @@ export function PipelineProgressPanel({
 
         <div
             ref={logViewportRef}
-            className="min-h-[260px] max-h-[400px] space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words"
+            className="min-h-[260px] max-h-[480px] space-y-1 overflow-y-auto px-3 py-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words"
           >
             {logs.length === 0 ? (
               <p className="text-brand-muted">{t["studio.progressLogsEmpty"]}</p>

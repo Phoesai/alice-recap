@@ -6,35 +6,85 @@ import {
   ChevronRight,
   Film,
   Image as ImageIcon,
-  Layers,
   Mic,
-  Music,
   Search,
-  Scissors,
   Sparkles,
-  type LucideIcon,
+  Subtitles,
 } from "lucide-react";
 import { apiFetch } from "@/lib/client-api";
-import { dictionary, translate } from "@/lib/i18n";
-import { CREATOR_TOOLS, type CreatorToolId } from "@/lib/tool-registry";
+import { dictionary } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { SurfaceBadge, SurfaceCard } from "./ui/theme-surfaces";
 
 type MeResponse = {
   user: { credits: number; role: "USER" | "ADMIN"; planId: string } | null;
 };
 
-const toolIcons: Record<CreatorToolId, LucideIcon> = {
-  studio: Film,
-  "music-video": Music,
-  splitter: Scissors,
-  analyzer: Search,
-  voices: Mic,
-  thumbnail: ImageIcon,
-  images: Sparkles,
-  creator: Sparkles,
-  story: Sparkles,
-  library: Layers,
-};
+const featuredTools = [
+  {
+    href: "/studio?mode=AI",
+    titleKey: "hub.home.recap.title",
+    descriptionKey: "hub.home.recap.desc",
+    icon: Film,
+    iconSurface: "alice-surface-primary",
+    testId: "hub-feature-recap",
+  },
+  {
+    href: "/studio?mode=SUBTITLE",
+    titleKey: "hub.home.translator.title",
+    descriptionKey: "hub.home.translator.desc",
+    icon: Subtitles,
+    iconSurface: "alice-surface-accent",
+    testId: "hub-feature-translator",
+  },
+  {
+    href: "/tools/voice",
+    titleKey: "hub.home.voice.title",
+    descriptionKey: "hub.home.voice.desc",
+    icon: Mic,
+    iconSurface: "alice-surface-light",
+    testId: "hub-feature-voice",
+  },
+] as const;
+
+const creativeTools = [
+  {
+    href: "/tools/analyzer",
+    titleKey: "hub.home.analyzer.title",
+    descriptionKey: "hub.home.analyzer.desc",
+    icon: Search,
+    tone: "primary" as const,
+    iconChip: "alice-surface-accent",
+    testId: "hub-creative-analyzer",
+  },
+  {
+    href: "/tools/thumbnail",
+    titleKey: "hub.home.thumbnail.title",
+    descriptionKey: "hub.home.thumbnail.desc",
+    icon: ImageIcon,
+    tone: "accent" as const,
+    iconChip: "alice-surface-light",
+    testId: "hub-creative-thumbnail",
+  },
+  {
+    href: "/tools/story",
+    titleKey: "hub.home.story.title",
+    descriptionKey: "hub.home.story.desc",
+    icon: Sparkles,
+    tone: "inverted" as const,
+    iconChip: "alice-surface-primary",
+    testId: "hub-creative-story",
+  },
+  {
+    href: "/tools/content",
+    titleKey: "hub.home.content.title",
+    descriptionKey: "hub.home.content.desc",
+    icon: Film,
+    tone: "default" as const,
+    iconChip: "alice-surface-primary",
+    testId: "hub-creative-content",
+  },
+] as const;
 
 export function MobileHomeHub({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
@@ -55,8 +105,8 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
   const status = account ? t["hub.home.accountReady"] : t["hub.home.freeReady"];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8 pb-6" data-testid="mobile-home-hub">
-      {/* Hero Card */}
+    <div className="mx-auto max-w-5xl space-y-6 pb-6" data-testid="mobile-home-hub">
+      {/* Hero Card: Primary Surface (#0248C1 + White/Gold in Dark | #EC6426 + Cream/Amber in Light) */}
       <SurfaceCard
         tone="primary"
         density="normal"
@@ -97,51 +147,116 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
         </div>
       </SurfaceCard>
 
-      <section className="space-y-3" aria-labelledby="all-tools-heading">
+      {/* Featured Core Workflows: Compact High-Contrast Rows */}
+      <section className="space-y-3" aria-labelledby="featured-tools-heading">
+        <div className="flex items-end justify-between gap-3 px-1">
+          <div>
+            <p className="text-brand-muted text-xs font-semibold uppercase tracking-[0.14em]">
+              {t["hub.home.toolsEyebrow"]}
+            </p>
+            <h2 id="featured-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
+              {t["hub.home.featured"]}
+            </h2>
+          </div>
+          <a
+            href="/help"
+            className="text-xs font-bold text-[var(--alice-link)] hover:underline"
+          >
+            {t["nav.help"]} →
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {featuredTools.map((tool, index) => {
+            const Icon = tool.icon;
+            return (
+              <a
+                key={tool.testId}
+                href={tool.href}
+                data-testid={tool.testId}
+                className="hub-feature-card group flex items-center gap-3.5 rounded-2xl p-4"
+              >
+                <span
+                  className={cn(
+                    "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border",
+                    tool.iconSurface,
+                  )}
+                >
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
+                    {t[tool.titleKey]}
+                  </span>
+                  <span className="text-brand-muted mt-0.5 line-clamp-2 block text-xs leading-relaxed">
+                    {t[tool.descriptionKey]}
+                  </span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
+                {index === 0 ? <span className="sr-only">{t["hub.home.recommended"]}</span> : null}
+              </a>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Creative Suite: Compact 4-Color & Color-Theory Paired Cards (No empty square boxes) */}
+      <section className="space-y-3" aria-labelledby="more-tools-heading">
         <div className="px-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-muted">
+          <p className="text-brand-muted text-xs font-semibold uppercase tracking-[0.14em]">
             {t["hub.home.toolsEyebrow"]}
           </p>
-          <h2 id="all-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
-            {t["nav.allTools"]}
+          <h2 id="more-tools-heading" className="mt-0.5 text-lg font-bold text-brand-foreground">
+            {t["hub.home.more"]}
           </h2>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {CREATOR_TOOLS.map((tool) => {
-            const Icon = toolIcons[tool.id];
+          {creativeTools.map((tool) => {
+            const Icon = tool.icon;
+            const isDefaultTone = tool.tone === "default";
             return (
               <a
-                key={tool.id}
+                key={tool.testId}
                 href={tool.href}
-                data-testid={`hub-tool-card-${tool.id}`}
-                className="hub-creative-card group flex h-full min-w-0 items-center justify-between gap-4 rounded-2xl p-4 hover:border-[var(--alice-primary)] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--alice-primary)]"
+                data-testid={tool.testId}
+                className="group block rounded-2xl focus-visible:outline-none"
               >
-                <div className="flex min-w-0 items-center gap-3.5">
-                  <span
-                    data-tool-category={tool.category}
-                    className="hub-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-                  >
-                    <Icon className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
-                      {translate(locale, tool.i18nTitleKey)}
+                <SurfaceCard
+                  tone={tool.tone}
+                  density="normal"
+                  className="flex h-full items-center justify-between gap-4 transition-transform duration-150 group-hover:-translate-y-0.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <span
+                      className={cn(
+                        "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border",
+                        tool.iconChip,
+                      )}
+                    >
+                      <Icon className="h-5 w-5" />
                     </span>
-                    <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-brand-muted">
-                      {translate(locale, tool.i18nDescKey)}
-                    </span>
-                    <span className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="studio-subcard rounded-full px-2 py-0.5 text-[10px] font-medium">
-                        {translate(locale, `hub.category.${tool.category}`)}
+                    <div className="min-w-0">
+                      <span className="block text-[15px] font-bold leading-snug">
+                        {t[tool.titleKey]}
                       </span>
-                      <span className="alice-status-pill rounded-full px-2 py-0.5 text-[10px] font-semibold">
-                        {tool.badge}
+                      <span
+                        className={cn(
+                          "mt-0.5 line-clamp-2 block text-xs leading-relaxed",
+                          isDefaultTone ? "text-brand-muted" : "opacity-85",
+                        )}
+                      >
+                        {t[tool.descriptionKey]}
                       </span>
-                    </span>
+                    </div>
                   </div>
-                </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
+                  <ChevronRight
+                    className={cn(
+                      "h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1",
+                      isDefaultTone ? "text-[var(--alice-link)]" : "opacity-90",
+                    )}
+                  />
+                </SurfaceCard>
               </a>
             );
           })}

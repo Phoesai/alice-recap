@@ -1,5 +1,5 @@
 /**
- * ALICE Recap — Single Source of Truth for Creator Studio Tools & Workflows.
+ * ALICE Recap — Single Source of Truth for all 9 Creator Studio Tools & Workflows.
  * Pure client/SSR-safe registry + recent-tool tracker in localStorage (`alice_recent_tools_v1`).
  */
 
@@ -17,7 +17,6 @@ export const CREATOR_TOOL_IDS = [
   "thumbnail",
   "images",
   "creator",
-  "story",
   "library",
 ] as const;
 
@@ -137,18 +136,6 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
       { toolId: "images", href: "/images", i18nTitleKey: "hub.tool.images.title" },
       { toolId: "thumbnail", href: "/thumbnail", i18nTitleKey: "hub.tool.thumbnail.title" },
       { toolId: "voices", href: "/tools/voice", i18nTitleKey: "hub.tool.voices.title" },
-    ],
-  },
-  {
-    id: "story",
-    href: "/tools/story",
-    category: "visual",
-    i18nTitleKey: "hub.tool.story.title",
-    i18nDescKey: "hub.tool.story.desc",
-    badge: "$0",
-    nextSteps: [
-      { toolId: "images", href: "/images", i18nTitleKey: "hub.tool.images.title" },
-      { toolId: "library", href: "/library", i18nTitleKey: "hub.tool.library.title" },
     ],
   },
   {

@@ -100,7 +100,6 @@ const activePrepKeys = new Map<string, string>();
 const inflightStartByTarget = new Map<string, Promise<SourcePrepManifest>>();
 const lastPrepSwitchBySource = new Map<string, { at: number; targetKey: string }>();
 const userQuotaLockTail = new Map<string, Promise<unknown>>();
-const SOURCE_PREP_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 
 function withUserQuotaLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
   const prev = userQuotaLockTail.get(userId) ?? Promise.resolve();
@@ -239,7 +238,7 @@ export async function readSourcePrep(
   if (
     manifest?.status === "RUNNING" &&
     !activePrepControllers.has(sourceId) &&
-    Date.now() - Date.parse(manifest.updatedAt) > SOURCE_PREP_STALE_AFTER_MS
+    Date.now() - Date.parse(manifest.updatedAt) > 90_000
   ) {
     const failed: SourcePrepManifest = {
       ...manifest,

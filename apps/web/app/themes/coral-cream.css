@@ -13,7 +13,7 @@ html[data-brand-theme="coral-cream"] {
   --alice-link: #B83B35;
   --alice-border: color-mix(in srgb, #231F1E 24%, #A4D9D6);
   --alice-shadow: color-mix(in srgb, #E25A53 14%, transparent);
-  --alice-primary-contrast: #231F1E;
+  --alice-primary-contrast: #FBF5E8;
   --alice-accent-contrast: #231F1E;
   --alice-light-surface: #A4D9D6;
   --alice-light-surface-fg: #162B2A;

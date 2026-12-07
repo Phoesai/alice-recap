@@ -45,7 +45,7 @@ function createMemoryStorage(initial: Record<string, string>) {
   };
 }
 
-describe("Studio stale 404 draft recovery & five-step workflow", () => {
+describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First UI", () => {
   it("detects HTTP 404 and NOT_FOUND API errors cleanly", () => {
     expect(isMissingSourceNotFound({ ok: true })).toBe(false);
     expect(isMissingSourceNotFound({ ok: false, status: 404, error: { code: "NOT_FOUND" } })).toBe(
@@ -78,18 +78,19 @@ describe("Studio stale 404 draft recovery & five-step workflow", () => {
     expect(snap.alice_locale).toBe("my");
   });
 
-  it("defaults advanced Studio drawers to collapsed, migrates legacy steps, and sanitizes Burmese lexicon rules", () => {
+  it("defaults all advanced Studio drawers to collapsed, migrates legacy 5-step drafts, and sanitizes Burmese lexicon rules", () => {
     expect(DEFAULT_STUDIO_UI_STATE).toEqual({
       advancedSourceOpen: false,
+      customizeVoiceLookOpen: false,
       advancedExportOpen: false,
       reviewLexiconOpen: false,
     });
 
     expect(migrateLegacyStudioStep(1)).toBe(1);
     expect(migrateLegacyStudioStep(2)).toBe(2);
-    expect(migrateLegacyStudioStep(3)).toBe(4);
-    expect(migrateLegacyStudioStep(4)).toBe(3);
-    expect(migrateLegacyStudioStep(5)).toBe(4);
+    expect(migrateLegacyStudioStep(3)).toBe(2);
+    expect(migrateLegacyStudioStep(4)).toBe(2);
+    expect(migrateLegacyStudioStep(5)).toBe(3);
     expect(migrateLegacyStudioStep(99)).toBe(1);
     expect(migrateLegacyStudioStep(undefined)).toBe(1);
 
@@ -113,7 +114,7 @@ describe("Studio stale 404 draft recovery & five-step workflow", () => {
     ]);
   });
 
-  it("renders Look controls without a duplicate preview and exposes source-blur coordinate sliders", () => {
+  it("renders the mobile-first live preview before controls and exposes source-blur coordinate sliders", () => {
     const html = renderToStaticMarkup(
       React.createElement(LookEditor, {
         locale: "en",
@@ -126,23 +127,31 @@ describe("Studio stale 404 draft recovery & five-step workflow", () => {
     expect(html).toContain('data-testid="blur-band-controls"');
     expect(html).toContain("Blur band start (Y)");
     expect(html).toContain("Blur band height");
-    expect(html).not.toContain("Live Look preview");
-    expect(html).not.toContain("Preview BGM");
+    expect(html).toContain("order-1");
+    expect(html).toContain("lg:order-2");
     expect(html).toContain('type="range" min="0" max="98"');
     expect(html).toContain('type="range" min="2" max="22"');
   });
 
-  it("renders the five-step workflow with source controls and Advanced / Link & Cookies collapsed by default", () => {
+  it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {
     const htmlEn = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en" }));
-    expect(htmlEn).toContain("studio-workbench-root");
-    expect(htmlEn).not.toContain("studio-workbench-actionbar");
-    expect(htmlEn).toContain("studio-wizard-steps");
-    expect(htmlEn).toContain("မြန်မာစာတန်း");
-    expect(htmlEn).toContain("1. Source &amp; Mode");
-    expect(htmlEn).toContain("2. Language &amp; Voice");
-    expect(htmlEn).toContain("3. Look &amp; Captions");
-    expect(htmlEn).toContain("4. Export &amp; Render");
-    expect(htmlEn).toContain("5. Progress &amp; Output");
+    expect(htmlEn).toContain("studio-workbench-actionbar");
+    expect(htmlEn).toContain("Cloud Audio Fast-Path");
+    expect(htmlEn).toContain('data-testid="studio-preview-stage"');
+    expect(htmlEn).toContain("မြန်မာစာတန်း နမူနာ");
+    expect(htmlEn).toContain("Recap");
+    expect(htmlEn).toContain("Dubbing");
+    expect(htmlEn).toContain("Subtitle Only");
+
+    // Streamlined 3-step stepper visible
+    expect(htmlEn).toContain("1. Upload");
+    expect(htmlEn).toContain("2. Mode");
+    expect(htmlEn).toContain("3. Export");
+
+    // Legacy 5-step clutter tabs must NOT appear in stepper
+    expect(htmlEn).not.toContain("3. Voice &amp; Language");
+    expect(htmlEn).not.toContain("4. Look &amp; Preview");
+    expect(htmlEn).not.toContain("5. Export");
 
     // Step 1 renders visible Upload file | Video link switcher AND primary dropzone
     expect(htmlEn).toContain('data-testid="source-tab-file"');
@@ -151,9 +160,6 @@ describe("Studio stale 404 draft recovery & five-step workflow", () => {
     expect(htmlEn).toContain("Video link");
     expect(htmlEn).toContain("Select video");
     expect(htmlEn).toContain("MP4 · MOV · MKV · WebM");
-    expect(htmlEn).toContain('data-testid="studio-mode-manual"');
-    expect(htmlEn).toContain('data-testid="studio-mode-subtitle"');
-    expect(htmlEn).toContain('data-testid="step2-ai-engine-picker"');
 
     // Advanced: Platform Cookies & Movie Vibe drawer renders collapsed by default (aria-expanded="false")
     expect(htmlEn).toContain('data-testid="advanced-source-toggle"');
@@ -166,93 +172,42 @@ describe("Studio stale 404 draft recovery & five-step workflow", () => {
     expect(htmlEn).not.toContain("Movie / Series Title (optional)");
     expect(htmlEn).not.toContain("Upload audio only");
 
-    // Burmese locale renders all five stepper labels cleanly
+    // Burmese locale renders all 3 concise Burmese stepper labels cleanly
     const htmlMy = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "my" }));
-    expect(htmlMy).toContain("၁. ရင်းမြစ်နှင့် ပုံစံ");
-    expect(htmlMy).toContain("၂. ဘာသာစကားနှင့် အသံ");
-    expect(htmlMy).toContain("၃. ရုပ်ပုံနှင့် စာတန်း");
-    expect(htmlMy).toContain("၄. ထုတ်ယူနှင့် Render");
-    expect(htmlMy).toContain("၅. လုပ်ဆောင်မှုနှင့် ရလဒ်");
+    expect(htmlMy).toContain("၁. ဖိုင်တင်");
+    expect(htmlMy).toContain("၂. ပုံစံရွေး");
+    expect(htmlMy).toContain("၃. ထုတ်ယူ");
     expect(htmlMy).toContain('data-testid="advanced-source-toggle"');
     expect(htmlMy).toContain('aria-expanded="false"');
 
-    // Step 2: Manual workspace is direct; voice and BGM controls do not appear in MANUAL mode.
+    // Step 2: 5-mode picker visible, Voice/BGM/Look drawer collapsed by default
     const htmlStep2 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
     );
+    expect(htmlStep2).toContain("MANUAL");
+    expect(htmlStep2).toContain("SUBTITLE");
+    expect(htmlStep2).toContain("PRO");
+    expect(htmlStep2).toContain("DUBBING");
+    expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');
+    expect(htmlStep2).toContain('<option value="groq">Groq</option>');
     expect(htmlStep2).toContain('data-testid="customize-voice-look-toggle"');
-    expect(htmlStep2).toContain("Local API Key Setup (BYOK)");
-    expect(htmlStep2).toContain('data-testid="step2-glossary-toggle"');
+    expect(htmlStep2).toContain("Voice, BGM &amp; Look (Optional)");
+    expect(htmlStep2).toContain('aria-expanded="false"');
     expect(htmlStep2).not.toContain("Narrator voice");
-    expect(htmlStep2).not.toContain("Background music");
+    expect(htmlStep2).not.toContain("Save as my defaults");
 
-    const en = dictionary("en");
-    const subtitleStep2 = renderToStaticMarkup(
-      React.createElement(StudioWizard, {
-        locale: "en",
-        initialStep: 2,
-        initialMode: "SUBTITLE",
-        initialGlossaryOpen: true,
-      }),
-    );
-    const subtitleSettings =
-      subtitleStep2.match(
-        /data-testid="customize-voice-look-toggle"[\s\S]*?data-testid="step2-glossary-toggle"/,
-      )?.[0] ?? "";
-    expect(subtitleSettings).toContain(en["studio.langLabel"]);
-    expect(subtitleSettings).toContain(en["studio.subLangLabel"]);
-    expect(subtitleSettings).toContain(en["studio.subLangDual"]);
-    expect(subtitleStep2).toContain("Translation Glossary");
-    expect(subtitleSettings).not.toContain(en["studio.voiceLabel"]);
-    expect(subtitleSettings).not.toContain(en["studio.speechRateLabel"]);
-    expect(subtitleSettings).not.toContain(en["studio.targetLengthLabel"]);
-    expect(subtitleSettings).not.toContain(en["studio.bgmFreeLabel"]);
-    expect(subtitleStep2).toContain('data-testid="studio-keep-names-input"');
-
-    const aiStep2 = renderToStaticMarkup(
-      React.createElement(StudioWizard, {
-        locale: "en",
-        initialStep: 2,
-        initialMode: "AI",
-      }),
-    );
-    const aiSettings =
-      aiStep2.match(
-        /data-testid="customize-voice-look-toggle"[\s\S]*?data-testid="step2-glossary-toggle"/,
-      )?.[0] ?? "";
-    expect(aiSettings).toContain(en["studio.langLabel"]);
-    expect(aiSettings).toContain(en["studio.voiceLabel"]);
-    expect(aiSettings).toContain(en["studio.speechRateLabel"]);
-    expect(aiSettings).toContain(en["studio.targetLengthLabel"]);
-    expect(aiSettings).toContain(en["studio.bgmFreeLabel"]);
-    expect(aiSettings).not.toContain(en["studio.subLangLabel"]);
-
-    // Step 3: LookEditor is the only preview/control surface.
+    // Step 3: Start processing primary CTA visible, Render & Burmese Lexicon drawer collapsed by default
     const htmlStep3 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 3 }),
     );
-    expect(htmlStep3).toContain('data-testid="look-editor"');
-    expect(htmlStep3).not.toContain("Live Look preview");
-    expect(htmlStep3).not.toContain("Start processing");
-
-    // Step 4: Export controls and primary CTA are visible.
-    const htmlStep4 = renderToStaticMarkup(
-      React.createElement(StudioWizard, { locale: "en", initialStep: 4 }),
-    );
-    expect(htmlStep4).toContain("Start processing");
-    expect(htmlStep4).toContain('data-testid="split-mode-none"');
-    expect(htmlStep4).toContain('data-testid="split-mode-3min"');
-    expect(htmlStep4).toContain('data-testid="advanced-export-toggle"');
-    expect(htmlStep4).toContain("Advanced / Render &amp; Burmese Lexicon");
-    expect(htmlStep4).toContain('aria-expanded="false"');
-    expect(htmlStep4).not.toContain("Force server FFmpeg render");
-    expect(htmlStep4).not.toContain("Burmese Lexicon / Custom Names");
-
-    const htmlStep5 = renderToStaticMarkup(
-      React.createElement(StudioWizard, { locale: "en", initialStep: 5 }),
-    );
-    expect(htmlStep5).toContain('data-testid="studio-step5-outputs"');
-    expect(htmlStep5).toContain("Recent jobs");
+    expect(htmlStep3).toContain("Start processing");
+    expect(htmlStep3).toContain('data-testid="split-mode-none"');
+    expect(htmlStep3).toContain('data-testid="split-mode-3min"');
+    expect(htmlStep3).toContain('data-testid="advanced-export-toggle"');
+    expect(htmlStep3).toContain("Advanced / Render &amp; Burmese Lexicon");
+    expect(htmlStep3).toContain('aria-expanded="false"');
+    expect(htmlStep3).not.toContain("Force server FFmpeg render");
+    expect(htmlStep3).not.toContain("Burmese Lexicon / Custom Names");
 
     // Dedicated RenderEnginePicker renders all 4 engine options cleanly
     const htmlPicker = renderToStaticMarkup(

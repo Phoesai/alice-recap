@@ -45,8 +45,6 @@ function ToolIcon({ id, className }: { id: CreatorToolId; className?: string }) 
       return <IconSparkles className={className} />;
     case "creator":
       return <IconSparkles className={className} />;
-    case "story":
-      return <IconSparkles className={className} />;
     case "library":
       return <IconLayers className={className} />;
   }

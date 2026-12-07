@@ -905,7 +905,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             ? err.details.httpStatus
             : undefined;
         breaker.recordFailure(adapter.id);
-        if (httpStatus === 400 || httpStatus === 401 || httpStatus === 403) {
+        if (httpStatus === 400 || httpStatus === 401 || httpStatus === 402 || httpStatus === 403) {
           for (let b = 0; b < 4; b += 1) breaker.recordFailure(adapter.id);
         }
         if (!firstFailure) firstFailure = { id: adapter.id, err };

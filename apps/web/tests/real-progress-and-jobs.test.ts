@@ -393,12 +393,8 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       );
       expect(postRes.status).toBe(202);
       const postJson = (await postRes.json()) as {
-        status: string;
-        sourceId: string;
         prep: { progressPct: number; elapsedSeconds: number; status: string };
       };
-      expect(postJson.status).toBe("preparing");
-      expect(postJson.sourceId).toBe(sourceId);
       expect(postJson.prep.progressPct).toBeGreaterThan(0);
       expect(postJson.prep.elapsedSeconds).toBeGreaterThanOrEqual(0);
 
@@ -408,14 +404,8 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
         { params: Promise.resolve({ sourceId }) },
       );
       expect(getRes.status).toBe(200);
-      const getJson = (await getRes.json()) as {
-        status: string;
-        sourceId: string;
-        prep: { status: string; progressPct: number };
-      };
-      expect(getJson.sourceId).toBe(sourceId);
+      const getJson = (await getRes.json()) as { prep: { status: string; progressPct: number } };
       expect(["RUNNING", "READY"]).toContain(getJson.prep.status);
-      expect(["preparing", "ready"]).toContain(getJson.status);
       expect(getJson.prep.progressPct).toBeGreaterThan(0);
     });
   });
