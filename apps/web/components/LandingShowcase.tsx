@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
 import { dictionary } from "@/lib/i18n";
 import { IconFilm, IconMic, IconPlay, IconSparkles } from "./Icons";
+import { HeroParallaxLayer } from "./ui/MotionPrimitives";
 
 type DemoVoice = {
   id: string;
@@ -228,7 +229,8 @@ export function LandingShowcase({ locale }: { locale: Locale }) {
   const progressPct = Math.min(100, Math.max(0, (currentTime / Math.max(1, duration)) * 100));
 
   return (
-    <div className="studio-card relative overflow-hidden p-5">
+    <div className="landing-showcase studio-card relative overflow-hidden p-5">
+      <HeroParallaxLayer speed={0.08} className="pointer-events-none absolute -right-6 top-10 z-0 h-28 w-28 rounded-full bg-[var(--alice-primary)]/10 blur-2xl" />
       {/* Header chrome */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--alice-border)] pb-3 text-xs">
         <div className="flex items-center gap-1.5">

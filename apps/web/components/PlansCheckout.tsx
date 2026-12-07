@@ -290,7 +290,7 @@ export function PlansCheckout({ locale }: { locale: Locale }) {
           const priceText = currency === "MMK" ? `${p.price.MMK.toLocaleString()} Ks` : `$${p.price.USD}`;
           const isCurrent = data.user?.tier === p.id;
           return (
-            <article key={p.id} className={`studio-card flex min-w-0 flex-col gap-3 p-4 ${p.popular ? "ring-1 ring-[var(--alice-primary)]" : ""}`}>
+            <article key={p.id} className={`studio-card alice-card-hover flex min-w-0 flex-col gap-3 p-4 ${p.popular ? "ring-1 ring-[var(--alice-primary)]" : ""}`}>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--alice-muted)]">{p.name}</p>

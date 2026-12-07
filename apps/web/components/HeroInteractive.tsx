@@ -5,6 +5,7 @@ import type { Locale } from "@alice/core/i18n";
 import { useThemePreferences } from "./ThemeProvider";
 import { BRAND_THEME_META } from "@alice/core/theme";
 import { translate } from "@/lib/i18n";
+import { MagneticButton } from "./ui/MotionPrimitives";
 import { HERO_AUDIO_SYNC_SECONDS, HERO_STATIC_ART_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "@/lib/hero-video";
 
 export function HeroInteractive({ locale }: { locale: Locale }) {
@@ -131,9 +132,11 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
               : "Meet Alice in her cozy cottage window. Listen to her welcome, then turn videos into Burmese recaps, dubs, and subtitles."}
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <a href="/studio" className="studio-btn-primary text-xs sm:text-sm">
-              {locale === "my" ? "Studio ဖွင့်မည် →" : "Open Studio →"}
-            </a>
+            <MagneticButton>
+              <a href="/studio" className="studio-btn-primary text-xs sm:text-sm">
+                {locale === "my" ? "Studio ဖွင့်မည် →" : "Open Studio →"}
+              </a>
+            </MagneticButton>
             <a href="/hub" className="studio-btn-secondary text-xs sm:text-sm">
               {locale === "my" ? "Tool များကြည့်မည်" : "Explore All Tools"}
             </a>

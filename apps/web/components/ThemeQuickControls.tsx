@@ -64,13 +64,15 @@ export function ThemeQuickControls({ className = "" }: { className?: string }) {
         />
       </button>
 
-      {open ? (
-        <div
-          role="listbox"
-          data-testid="theme-popover-menu"
-          aria-label={isMy ? "Color Sets (၄ မျိုး)" : "Color Themes"}
-          className="alice-menu-surface absolute right-0 z-50 mt-2 w-72 origin-top-right rounded-2xl border p-2.5 shadow-2xl"
-        >
+      <div
+        role="listbox"
+        data-testid="theme-popover-menu"
+        data-open={open}
+        aria-hidden={!open}
+        inert={!open}
+        aria-label={isMy ? "Color Sets (၄ မျိုး)" : "Color Themes"}
+        className="alice-menu-surface alice-popover-panel absolute right-0 z-50 mt-2 w-72 origin-top-right rounded-2xl border p-2.5 shadow-2xl"
+      >
           <div className="mb-2 flex items-center justify-between px-1.5 pt-0.5">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--alice-muted)]">
               <Palette className="h-3.5 w-3.5" />
@@ -132,8 +134,7 @@ export function ThemeQuickControls({ className = "" }: { className?: string }) {
               );
             })}
           </div>
-        </div>
-      ) : null}
+      </div>
     </div>
   );
 }

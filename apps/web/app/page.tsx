@@ -13,6 +13,7 @@ import {
   IconSparkles,
 } from "@/components/Icons";
 import { LandingShowcase } from "@/components/LandingShowcase";
+import { BackToTopButton, MagneticButton, ScrollReveal, SpotlightCard } from "@/components/ui/MotionPrimitives";
 import { env } from "@/lib/env";
 import { dictionary } from "@/lib/i18n";
 
@@ -69,10 +70,12 @@ export default async function HomePage() {
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <a href="/studio" className="studio-btn-primary !px-5 !py-2.5">
-              <IconSparkles className="h-4 w-4" />
-              <span>{t["landing.ctaStart"]}</span>
-            </a>
+            <MagneticButton>
+              <a href="/studio" className="studio-btn-primary !px-5 !py-2.5">
+                <IconSparkles className="h-4 w-4" />
+                <span>{t["landing.ctaStart"]}</span>
+              </a>
+            </MagneticButton>
             {googleEnabled ? (
               <a
                 href="/api/auth/google/start?redirect=/studio"
@@ -90,10 +93,13 @@ export default async function HomePage() {
           </div>
         </div>
 
-        <LandingShowcase locale={locale} />
+        <ScrollReveal className="min-w-0">
+          <LandingShowcase locale={locale} />
+        </ScrollReveal>
       </section>
 
       {/* Creator Pain-Point -> Solution Bento */}
+      <ScrollReveal>
       <section className="space-y-4">
         <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--alice-muted)]">
           {t["landing.painSectionTitle"]}
@@ -102,19 +108,23 @@ export default async function HomePage() {
           {painPoints.map((item) => {
             const Icon = item.icon;
             return (
-              <div key={item.title} className="studio-card space-y-3 p-5">
+              <SpotlightCard key={item.title} className="h-full rounded-2xl">
+              <div className="studio-card alice-card-hover h-full space-y-3 p-5">
                 <span className="hub-icon-tile inline-flex h-9 w-9 items-center justify-center rounded-xl">
                   <Icon className="h-4 w-4" />
                 </span>
                 <h3 className="text-sm font-semibold leading-snug text-[var(--alice-fg)]">{item.title}</h3>
                 <p className="text-xs leading-relaxed text-[var(--alice-muted)]">{item.desc}</p>
               </div>
+              </SpotlightCard>
             );
           })}
         </div>
       </section>
+      </ScrollReveal>
 
       {/* 5 Modes Bento */}
+      <ScrollReveal>
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--alice-muted)]">
@@ -128,10 +138,10 @@ export default async function HomePage() {
           {modeCards.map((m) => {
             const Icon = m.icon;
             return (
+              <SpotlightCard key={m.id} tilt className="h-full rounded-2xl">
               <a
-                key={m.id}
                 href="/studio"
-                className="studio-card group rounded-2xl p-5 transition hover:-translate-y-0.5 hover:border-[var(--alice-primary)]"
+                className="studio-card alice-card-hover group block h-full rounded-2xl p-5"
               >
                 <div className="flex items-center justify-between">
                   <span className="hub-icon-tile inline-flex h-9 w-9 items-center justify-center rounded-xl">
@@ -144,12 +154,15 @@ export default async function HomePage() {
                 <h3 className="mt-4 text-base font-semibold text-[var(--alice-fg)]">{m.id}</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--alice-muted)]">{m.desc}</p>
               </a>
+              </SpotlightCard>
             );
           })}
         </div>
       </section>
+      </ScrollReveal>
 
       {/* 5-step studio workflow strip */}
+      <ScrollReveal>
       <section className="studio-card p-6">
         <div className="grid gap-3 sm:grid-cols-5">
           {steps.map((s, idx) => {
@@ -171,6 +184,8 @@ export default async function HomePage() {
           })}
         </div>
       </section>
+      </ScrollReveal>
+      <BackToTopButton />
     </div>
   );
 }
