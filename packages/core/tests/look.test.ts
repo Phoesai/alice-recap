@@ -13,6 +13,10 @@ describe("lookSchema", () => {
     expect(DEFAULT_LOOK.frameBorder.enabled).toBe(false);
     expect(DEFAULT_LOOK.captionStyle.boxOpacity).toBe(0.6);
     expect(DEFAULT_LOOK.captionStyle.position).toBe("bottom");
+    expect(DEFAULT_LOOK.doNotDisturbAutoRetry).toBe(false);
+    expect(DEFAULT_LOOK.skipSilentOrBgmSegments).toBe(false);
+    expect(DEFAULT_LOOK.maxAutoRetries).toBe(3);
+    expect(lookSchema.parse({}).maxAutoRetries).toBe(3);
     expect(lookSchema.parse({ blurSourceSubs: true }).blurSourceSubs).toBe(true);
   });
   it("accepts fb_poster_bg composite fields", () => {

@@ -107,6 +107,8 @@ import {
   IconUpload,
 } from "./Icons";
 import { LookEditor } from "./LookEditor";
+import { PartReviewCard } from "./PartReviewCard";
+import { AliceMascotGuideCard } from "./AliceMascotGuideCard";
 import { PipelineProgressPanel } from "./PipelineProgressPanel";
 import { RenderEnginePicker } from "./RenderEnginePicker";
 import {
@@ -479,6 +481,7 @@ export function StudioWizard({
   const [reviewBusy, setReviewBusy] = useState(false);
   const [cuePreviewId, setCuePreviewId] = useState<string | null>(null);
   const [cuePreviewLoadingId, setCuePreviewLoadingId] = useState<string | null>(null);
+  const [reviewAudioDurations, setReviewAudioDurations] = useState<Record<string, number>>({});
   const cuePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const cuePreviewAudioUrlRef = useRef<string | null>(null);
 
@@ -614,6 +617,7 @@ export function StudioWizard({
 
   const openReviewModal = useCallback(async (job: JobItem) => {
     setReviewLoading(true);
+    setReviewAudioDurations({});
     setReviewJob(job);
     setCharFrom("");
     setCharTo("");
@@ -2667,6 +2671,16 @@ export function StudioWizard({
     });
   }
 
+  function clearReviewAudioDuration(cueId: string) {
+    const durationKey = cueId.replace(/:regen$/, "");
+    setReviewAudioDurations((prev) => {
+      if (!(durationKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[durationKey];
+      return next;
+    });
+  }
+
   async function handlePlayCueAudio(cueId: string, rawText: string, overrideVoiceId?: string) {
     if (cuePreviewId === cueId) {
       stopCueAudioPreview();
@@ -2707,6 +2721,12 @@ export function StudioWizard({
       const url = URL.createObjectURL(result.blob);
       cuePreviewAudioUrlRef.current = url;
       const audio = new Audio(url);
+      const durationKey = cueId.replace(/:regen$/, "");
+      audio.onloadedmetadata = () => {
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          setReviewAudioDurations((prev) => ({ ...prev, [durationKey]: audio.duration }));
+        }
+      };
       audio.onended = () => setCuePreviewId(null);
       audio.onerror = () => {
         setCuePreviewId(null);
@@ -3955,6 +3975,7 @@ export function StudioWizard({
         {/* STEP 1: Upload file | Video link switcher + collapsed Advanced Cookies & Movie Vibe */}
         {step === 1 ? (
           <div className="space-y-4">
+            <AliceMascotGuideCard step={1} mode={mode} locale={locale} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex rounded-xl border border-white/15 bg-black/45 p-1">
                 <button
@@ -5131,6 +5152,7 @@ export function StudioWizard({
         {/* STEP 2: Mode */}
         {step === 2 ? (
           <div className="space-y-4">
+            <AliceMascotGuideCard step={2} mode={mode} locale={locale} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {STUDIO_MODE_METADATA.map(({ mode: m }) => {
                 const locked = false;
@@ -5955,6 +5977,21 @@ export function StudioWizard({
         {/* STEP 3: Export */}
         {step === 3 ? (
           <div className="space-y-4">
+            <AliceMascotGuideCard step={3} mode={mode} locale={locale} />
+            <section className="studio-subcard space-y-2.5 p-3.5" aria-label={t["studio.doNotDisturbTitle"]}>
+              <div>
+                <h3 className="text-xs font-semibold text-brand-foreground">{t["studio.doNotDisturbTitle"]}</h3>
+                <p className="mt-0.5 text-[11px] text-brand-muted">{t["studio.doNotDisturbDesc"]}</p>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-brand-foreground">
+                <input type="checkbox" checked={look.doNotDisturbAutoRetry} onChange={(e) => setLook((prev) => ({ ...prev, doNotDisturbAutoRetry: e.target.checked }))} />
+                {t["studio.doNotDisturbEnabled"]}
+              </label>
+              <label className="flex items-center gap-2 text-xs text-brand-foreground">
+                <input type="checkbox" checked={look.skipSilentOrBgmSegments} onChange={(e) => setLook((prev) => ({ ...prev, skipSilentOrBgmSegments: e.target.checked }))} />
+                {t["studio.skipBgmSegments"]}
+              </label>
+            </section>
             {prepStatusBanner}
 
             {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
@@ -6461,6 +6498,7 @@ export function StudioWizard({
       {/* Script Review Panel (AWAITING_REVIEW before TTS) */}
       {reviewJob ? (
         <section className="studio-workbench-wide studio-card space-y-5 border-[var(--alice-accent)]/55 p-6">
+          <AliceMascotGuideCard step={4} mode={reviewJob.mode} locale={locale} />
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-brand-foreground">{t["studio.reviewTitle"]}</h2>
@@ -6662,180 +6700,81 @@ export function StudioWizard({
                 ) : null}
               </div>
 
-              {/* Editable Scenes / Lines */}
-              <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
+              {/* Editable part cards are the single voice/script review grid for this workflow. */}
+              <h3 className="text-sm font-semibold text-brand-foreground" data-testid="part-review-grid-title">{t["studio.partReviewGridTitle"]}</h3>
+              <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1" data-testid="part-review-grid">
                 {reviewBeats.length > 0
                   ? reviewBeats.map((beat, idx) => {
                       const cueId = `beat-${beat.index}`;
-                      const isPlaying = cuePreviewId === cueId;
-                      const isLoading = cuePreviewLoadingId === cueId;
-                      return (
-                        <div key={beat.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
-                            <span className="font-medium text-[var(--alice-link)]">
-                              {t["studio.reviewSceneLabel"]} {idx + 1}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono tabular-nums">
-                                {Math.floor(beat.start)}s → {Math.floor(beat.end)}s
-                              </span>
-                              <button
-                                type="button"
-                                data-testid="cue-play-audio-btn"
-                                disabled={!beat.narration.trim() || Boolean(cuePreviewLoadingId)}
-                                onClick={() => void handlePlayCueAudio(cueId, beat.narration)}
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
-                                  isPlaying
-                                    ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
-                                    : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-white"
-                                }`}
-                              >
-                                <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
-                                {isLoading
-                                  ? t["studio.cueAudioLoading"]
-                                  : isPlaying
-                                    ? t["studio.playingCueAudio"]
-                                    : t["studio.playCueAudio"]}
-                              </button>
-                            </div>
-                          </div>
-                          <textarea
-                            rows={2}
-                            value={beat.narration}
-                            onChange={(e) =>
-                              setReviewBeats((prev) =>
-                                prev.map((item, i) =>
-                                  i === idx ? { ...item, narration: e.target.value } : item,
-                                ),
-                              )
-                            }
-                            className="studio-input !py-1.5 text-xs leading-relaxed"
-                          />
-                        </div>
-                      );
+                      const playing = cuePreviewId === cueId || cuePreviewId === `${cueId}:regen`;
+                      const loading = cuePreviewLoadingId === cueId || cuePreviewLoadingId === `${cueId}:regen`;
+                      return <PartReviewCard
+                        key={beat.index}
+                        locale={locale}
+                        index={idx + 1}
+                        start={beat.start}
+                        end={beat.end}
+                        text={beat.narration}
+                        lang={reviewJob?.lang ?? lang}
+                        speechRate={reviewSpeechRate || look.speechRate || 1}
+                        audioDuration={reviewAudioDurations[cueId]}
+                        playing={playing}
+                        loading={loading}
+                        onTextChange={(text) => { clearReviewAudioDuration(cueId); setReviewBeats((prev) => prev.map((item, i) => i === idx ? { ...item, narration: text } : item)); }}
+                        onListen={() => void handlePlayCueAudio(cueId, beat.narration)}
+                        onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, beat.narration)}
+                      />;
                     })
                   : reviewDubbingCues.length > 0
                     ? reviewDubbingCues.map((cue, idx) => {
                         const cueId = `dub-${cue.index}`;
-                        const isPlaying = cuePreviewId === cueId;
-                        const isLoading = cuePreviewLoadingId === cueId;
-                        const speakerVoice =
-                          cue.speaker === "FEMALE"
-                            ? look.dubbingVoices.femaleVoiceId
+                        const playing = cuePreviewId === cueId || cuePreviewId === `${cueId}:regen`;
+                        const loading = cuePreviewLoadingId === cueId || cuePreviewLoadingId === `${cueId}:regen`;
+                        const speakerVoice = cue.speaker === "FEMALE"
+                          ? look.dubbingVoices.femaleVoiceId
+                          : cue.speaker === "NARRATOR"
+                            ? look.dubbingVoices.narratorVoiceId || look.dubbingVoices.femaleVoiceId
                             : look.dubbingVoices.maleVoiceId;
-                        const nextSpeaker = (): DubbingSpeaker =>
-                          cue.speaker === "MALE"
-                            ? "FEMALE"
-                            : cue.speaker === "FEMALE"
-                              ? "NARRATOR"
-                              : "MALE";
-                        return (
-                          <div key={cue.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReviewDubbingCues((prev) =>
-                                      prev.map((item, i) =>
-                                        i === idx ? { ...item, speaker: nextSpeaker() } : item,
-                                      ),
-                                    )
-                                  }
-                                  className="rounded border border-violet-400/45 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200"
-                                >
-                                  {cue.speaker}
-                                </button>
-                                <span>#{idx + 1}</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono tabular-nums">
-                                  {cue.start.toFixed(1)}s → {cue.end.toFixed(1)}s
-                                </span>
-                                <button
-                                  type="button"
-                                  data-testid="cue-play-audio-btn"
-                                  disabled={!cue.translatedText.trim() || Boolean(cuePreviewLoadingId)}
-                                  onClick={() =>
-                                    void handlePlayCueAudio(cueId, cue.translatedText, speakerVoice)
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
-                                    isPlaying
-                                      ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
-                                      : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-white"
-                                  }`}
-                                >
-                                  <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
-                                  {isLoading
-                                    ? t["studio.cueAudioLoading"]
-                                    : isPlaying
-                                      ? t["studio.playingCueAudio"]
-                                      : t["studio.playCueAudio"]}
-                                </button>
-                              </div>
-                            </div>
-                            <textarea
-                              rows={2}
-                              value={cue.translatedText}
-                              onChange={(e) =>
-                                setReviewDubbingCues((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, translatedText: e.target.value } : item,
-                                  ),
-                                )
-                              }
-                              className="studio-input !py-1.5 text-xs leading-relaxed"
-                            />
-                          </div>
-                        );
+                        const nextSpeaker = (): DubbingSpeaker => cue.speaker === "MALE" ? "FEMALE" : cue.speaker === "FEMALE" ? "NARRATOR" : "MALE";
+                        return <PartReviewCard
+                          key={cue.index}
+                          locale={locale}
+                          index={idx + 1}
+                          start={cue.start}
+                          end={cue.end}
+                          text={cue.translatedText}
+                          lang={reviewJob?.lang ?? lang}
+                          speechRate={reviewSpeechRate || look.speechRate || 1}
+                          audioDuration={reviewAudioDurations[cueId]}
+                          playing={playing}
+                          loading={loading}
+                          leading={<button type="button" onClick={() => { clearReviewAudioDuration(cueId); setReviewDubbingCues((prev) => prev.map((item, i) => i === idx ? { ...item, speaker: nextSpeaker() } : item)); }} className="rounded border border-violet-400/45 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200">{cue.speaker}</button>}
+                          onTextChange={(text) => { clearReviewAudioDuration(cueId); setReviewDubbingCues((prev) => prev.map((item, i) => i === idx ? { ...item, translatedText: text } : item)); }}
+                          onListen={() => void handlePlayCueAudio(cueId, cue.translatedText, speakerVoice)}
+                          onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, cue.translatedText, speakerVoice)}
+                        />;
                       })
                     : reviewSegments.map((seg, idx) => {
-                      const cueId = `seg-${seg.index}`;
-                      const isPlaying = cuePreviewId === cueId;
-                      const isLoading = cuePreviewLoadingId === cueId;
-                      return (
-                      <div key={seg.index} className="studio-subcard space-y-1.5 p-3 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-brand-muted">
-                          <span>#{idx + 1}</span>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono tabular-nums">
-                              {seg.start.toFixed(1)}s → {seg.end.toFixed(1)}s
-                            </span>
-                            <button
-                              type="button"
-                              data-testid="cue-play-audio-btn"
-                              disabled={!seg.text.trim() || Boolean(cuePreviewLoadingId)}
-                              onClick={() => void handlePlayCueAudio(cueId, seg.text)}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-45 ${
-                                isPlaying
-                                  ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
-                                  : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-white"
-                              }`}
-                            >
-                              <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
-                              {isLoading
-                                ? t["studio.cueAudioLoading"]
-                                : isPlaying
-                                  ? t["studio.playingCueAudio"]
-                                  : t["studio.playCueAudio"]}
-                            </button>
-                          </div>
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={seg.text}
-                          onChange={(e) =>
-                            setReviewSegments((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, text: e.target.value } : item,
-                              ),
-                            )
-                          }
-                          className="studio-input !py-1.5 text-xs leading-relaxed"
-                        />
-                      </div>
-                      );
-                    })}
+                        const cueId = `seg-${seg.index}`;
+                        const playing = cuePreviewId === cueId || cuePreviewId === `${cueId}:regen`;
+                        const loading = cuePreviewLoadingId === cueId || cuePreviewLoadingId === `${cueId}:regen`;
+                        return <PartReviewCard
+                          key={seg.index}
+                          locale={locale}
+                          index={idx + 1}
+                          start={seg.start}
+                          end={seg.end}
+                          text={seg.text}
+                          lang={reviewJob?.lang ?? lang}
+                          speechRate={reviewSpeechRate || look.speechRate || 1}
+                          audioDuration={reviewAudioDurations[cueId]}
+                          playing={playing}
+                          loading={loading}
+                          onTextChange={(text) => { clearReviewAudioDuration(cueId); setReviewSegments((prev) => prev.map((item, i) => i === idx ? { ...item, text } : item)); }}
+                          onListen={() => void handlePlayCueAudio(cueId, seg.text)}
+                          onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, seg.text)}
+                        />;
+                      })}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">

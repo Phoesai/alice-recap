@@ -15,6 +15,9 @@ import {
   hasTargetLanguageScript,
   remapSegmentsToRecapTimeline,
   sanitizeMovieTitle,
+  isNoSpeechOrBgmText,
+  skipNoSpeechOrBgmSegments,
+  withAutoRetry,
   segmentsToSrt,
   type DubbingCue,
   type JobStatus,
@@ -748,7 +751,7 @@ export async function synthesizeJobNarration(params: {
     voiceId: voice.id,
   });
   const narrationRel = `jobs/${jobId}/narration.wav`;
-  const segments = script.segments ?? [];
+  const segments = skipNoSpeechOrBgmSegments(script.segments ?? [], look.skipSilentOrBgmSegments);
 
   if (mode === "DUBBING") {
     const dubbingVoices = look.dubbingVoices ?? {
@@ -758,7 +761,7 @@ export async function synthesizeJobNarration(params: {
     };
     const rawCues: DubbingCue[] =
       script.dubbingCues && script.dubbingCues.length > 0
-        ? script.dubbingCues
+        ? (look.skipSilentOrBgmSegments ? script.dubbingCues.filter((cue) => !isNoSpeechOrBgmText(cue.translatedText)) : script.dubbingCues)
         : segments.map((seg, idx) => ({
             index: idx,
             start: seg.start,
@@ -868,7 +871,8 @@ export async function synthesizeJobNarration(params: {
         : script.recap.keep.map((_, idx) => idx);
     const orderedEntries = order
       .map((keepIdx) => ({ keepIdx, clip: script.recap!.keep[keepIdx] }))
-      .filter((x): x is { keepIdx: number; clip: NonNullable<typeof x.clip> } => Boolean(x.clip));
+      .filter((x): x is { keepIdx: number; clip: NonNullable<typeof x.clip> } => Boolean(x.clip))
+      .filter(({ clip }) => !look.skipSilentOrBgmSegments || !isNoSpeechOrBgmText(clip.narration ?? ""));
 
     const hasBeatNarrations =
       orderedEntries.length > 0 &&
@@ -1504,12 +1508,23 @@ async function executeStageBody(
           .catch(() => {});
       },
     });
+  let autoRetry = { enabled: false, maxRetries: 0 };
   const ai = new Proxy(aiBase, {
     get(target, property, receiver) {
       const method = Reflect.get(target, property, receiver);
       if (typeof method !== "function") return method;
-      return (...args: unknown[]) =>
-        withPipelineTimeout(Promise.resolve(method.apply(target, args)), 60_000, `AI ${String(property)} request`);
+      return (...args: unknown[]) => {
+        const invoke = () => withPipelineTimeout(Promise.resolve(method.apply(target, args)), 60_000, `AI ${String(property)} request`);
+        return autoRetry.enabled
+          ? withAutoRetry(invoke, {
+              maxRetries: autoRetry.maxRetries,
+              signal: opts?.signal,
+              onRetry: async (attempt) => {
+                await db.jobEvent.create({ data: { jobId, stage, status: "RUNNING", level: "info", message: `Do Not Disturb — retrying a temporary service issue (attempt ${attempt}/${autoRetry.maxRetries}).` } }).catch(() => {});
+              },
+            })
+          : invoke();
+      };
     },
   }) as typeof aiBase;
   const mediaBase = opts?.deps?.media ?? defaultMediaTools;
@@ -1543,6 +1558,8 @@ async function executeStageBody(
 
   const job = await db.job.findUnique({ where: { id: jobId } });
   if (!job) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+  const resilienceLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+  autoRetry = { enabled: resilienceLook.doNotDisturbAutoRetry, maxRetries: resilienceLook.maxAutoRetries };
   if (job.status === "CANCELLED") {
     return { nextStage: null, status: "CANCELLED" };
   }
