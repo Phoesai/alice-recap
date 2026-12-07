@@ -139,6 +139,7 @@ export function computeFreezeSyncPlan(opts: {
 }
 
 export const lookSchema = z.object({
+  narrativePov: z.enum(["third_person", "first_person", "multi_character"]).default("third_person"),
   exportMode: z.enum(EXPORT_MODES).default("full_mp4"),
   syncMode: z.enum(SYNC_MODES).default("freeze"),
   maxFreezeSec: z.number().min(0.5).max(6.0).default(2.5),

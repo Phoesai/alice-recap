@@ -158,6 +158,11 @@ export function hasLocalFailoverKey(keys: LocalByokKeys): boolean {
   );
 }
 
+/** The free Studio gate accepts only primary text-generation providers, not STT-only credentials. */
+export function hasPrimaryAiByokKey(keys: LocalByokKeys): boolean {
+  return Boolean(keys.geminiApiKey.trim() || keys.openrouterKey?.trim() || keys.groqKey?.trim());
+}
+
 export function hasAnyLocalByokKey(keys: LocalByokKeys): boolean {
   return hasLocalGeminiKey(keys) || hasLocalSttKey(keys) || hasLocalFailoverKey(keys);
 }

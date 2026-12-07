@@ -139,9 +139,9 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlEn).toContain("Cloud Audio Fast-Path");
     expect(htmlEn).toContain('data-testid="studio-preview-stage"');
     expect(htmlEn).toContain("မြန်မာစာတန်း နမူနာ");
-    expect(htmlEn).toContain("Recap");
-    expect(htmlEn).toContain("Dubbing");
-    expect(htmlEn).toContain("Subtitle Only");
+    expect(htmlEn).toContain("Studio Access / Plan");
+    expect(htmlEn).toContain("Free Mode · Bring Your Own Keys");
+    expect(htmlEn).toContain("Keys Required");
 
     // Streamlined 3-step stepper visible
     expect(htmlEn).toContain("1. Upload");
@@ -180,14 +180,17 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlMy).toContain('data-testid="advanced-source-toggle"');
     expect(htmlMy).toContain('aria-expanded="false"');
 
-    // Step 2: 5-mode picker visible, Voice/BGM/Look drawer collapsed by default
+    // Step 2: four workflow modes; legacy MANUAL remains a separate BYOK workspace.
     const htmlStep2 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
     );
-    expect(htmlStep2).toContain("MANUAL");
-    expect(htmlStep2).toContain("SUBTITLE");
-    expect(htmlStep2).toContain("PRO");
-    expect(htmlStep2).toContain("DUBBING");
+    expect(htmlStep2).toContain('data-testid="studio-mode-subtitle"');
+    expect(htmlStep2).toContain('data-testid="studio-mode-ai"');
+    expect(htmlStep2).toContain('data-testid="studio-mode-pro"');
+    expect(htmlStep2).toContain('data-testid="studio-mode-dubbing"');
+    expect(htmlStep2).toContain("lg:grid-cols-4");
+    expect(htmlStep2).not.toContain('data-testid="studio-mode-manual"');
+    expect(htmlStep2).toContain("/manual");
     expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');
     expect(htmlStep2).toContain('<option value="groq">Groq</option>');
     expect(htmlStep2).toContain('data-testid="customize-voice-look-toggle"');

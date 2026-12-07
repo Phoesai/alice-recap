@@ -3,6 +3,7 @@ import {
   resolveAiProviderOrder,
   sanitizeEnvValue,
 } from "@alice/core/ai-gateway";
+import { narrativePovPromptInstruction, type NarrativePov } from "@alice/core/studio";
 import {
   dubbingCueSchema,
   type DubbingCue,
@@ -57,7 +58,7 @@ function inferSpeakerHeuristic(
   return { speaker, speakerLabel: label };
 }
 
-function buildDubbingSystemPrompt(targetLang: string, movieContext?: MovieContext): string {
+export function buildDubbingSystemPrompt(targetLang: string, movieContext?: MovieContext, narrativePov: NarrativePov = "multi_character"): string {
   const ctxLines: string[] = [];
   if (movieContext?.title) ctxLines.push(`Title: ${movieContext.title}`);
   if (movieContext?.genre) ctxLines.push(`Genre: ${movieContext.genre}`);
@@ -77,6 +78,7 @@ function buildDubbingSystemPrompt(targetLang: string, movieContext?: MovieContex
     "You are an expert ADR / movie dubbing script adapter and speaker diarizer.",
     "For every input cue index `i`, classify who is speaking (`MALE`, `FEMALE`, or `NARRATOR` for off-screen title cards/narration) based on conversational turns, pronouns, names, and dramatic context.",
     "Optionally provide a short `speakerLabel` (character name or Speaker 1/2).",
+    narrativePovPromptInstruction(narrativePov, targetLang),
     paceRule,
     ...(ctxLines.length > 0 ? ["MOVIE CONTEXT:", ...ctxLines] : []),
     "Return strict JSON ONLY matching:",
@@ -210,6 +212,7 @@ export async function generateDubbingScript(
     deepseekKey?: string;
     openrouterKey?: string;
     providerPreference?: string | null;
+    narrativePov?: NarrativePov;
     providerOrder?: readonly string[] | string | null;
     onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
     fetchImpl?: typeof fetch;
@@ -265,7 +268,7 @@ export async function generateDubbingScript(
   }
 
   const fetchFn = opts?.fetchImpl ?? fetch;
-  const system = buildDubbingSystemPrompt(targetLang, movieContext);
+  const system = buildDubbingSystemPrompt(targetLang, movieContext, opts?.narrativePov);
   const userPayload = JSON.stringify({
     targetLang,
     cues: segments.map((s, index) => ({

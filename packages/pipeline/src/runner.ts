@@ -2184,6 +2184,7 @@ async function executeStageBody(
           style: job.mode === "SUBTITLE" ? "literal" : "recap",
           movieContext: resolvedMovieContext ?? undefined,
           keepNames: currentScript.keepNames,
+          narrativePov: lookSchema.parse(job.look ?? DEFAULT_LOOK).narrativePov,
         },
         { mode: job.mode, userKeys, providerPreference: currentScript.aiProvider, signal },
       );
@@ -2348,6 +2349,7 @@ async function executeStageBody(
             segments: sourceSegments,
             targetLang: job.lang,
             movieContext: resolvedMovieContext ?? undefined,
+            narrativePov: lookSchema.parse(job.look ?? DEFAULT_LOOK).narrativePov,
           },
           { providerPreference: currentScript.aiProvider, signal },
         );
@@ -2485,6 +2487,7 @@ async function executeStageBody(
           titleHint: cleanTitle,
           movieContext: resolvedMovieContext ?? undefined,
           targetLength: look.targetLength,
+          narrativePov: look.narrativePov,
         },
         { providerPreference: currentScript.aiProvider, signal },
       );
@@ -2498,7 +2501,7 @@ async function executeStageBody(
             titleHint: cleanTitle,
             movieContext: resolvedMovieContext ?? undefined,
             translateFn: (trInput) =>
-              ai.translate(trInput, {
+              ai.translate({ ...trInput, narrativePov: look.narrativePov }, {
                 mode: job.mode,
                 providerPreference: currentScript.aiProvider,
                 signal,

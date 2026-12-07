@@ -35,6 +35,7 @@ export function createOpenAiTranslateAdapter(opts: {
         input.style ?? "literal",
         input.movieContext,
         input.keepNames,
+        input.narrativePov,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {

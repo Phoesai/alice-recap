@@ -336,6 +336,7 @@ export async function startSourcePrep(opts: {
   mode: SourcePrepMode;
   lang: "my" | "en";
   aiProvider?: AiEnginePreference;
+  narrativePov?: import("@alice/core/studio").NarrativePov;
   movieTitle?: string;
   forceRetry?: boolean;
   ephemeralKeys?: UserApiKeys;
@@ -368,6 +369,7 @@ async function startSourcePrepInner(opts: {
   mode: SourcePrepMode;
   lang: "my" | "en";
   aiProvider: AiEnginePreference;
+  narrativePov?: import("@alice/core/studio").NarrativePov;
   movieTitle?: string;
   forceRetry?: boolean;
   ephemeralKeys?: UserApiKeys;
@@ -763,6 +765,7 @@ async function startSourcePrepInner(opts: {
             to: opts.lang,
             style: opts.mode === "SUBTITLE" ? "literal" : "recap",
             movieContext: resolvedMovieContext ?? undefined,
+            narrativePov: opts.narrativePov,
           },
           { mode: opts.mode, userKeys, providerPreference: opts.aiProvider, signal },
         );
@@ -791,6 +794,7 @@ async function startSourcePrepInner(opts: {
             segments: stt.segments,
             targetLang: opts.lang,
             movieContext: resolvedMovieContext ?? undefined,
+            narrativePov: opts.narrativePov,
           },
           { providerPreference: opts.aiProvider, signal },
         );
@@ -849,6 +853,7 @@ async function startSourcePrepInner(opts: {
             keyframes,
             titleHint: cleanTitle ?? source.title ?? undefined,
             movieContext: resolvedMovieContext ?? undefined,
+            narrativePov: opts.narrativePov,
           },
           { providerPreference: opts.aiProvider, signal },
         );
@@ -863,7 +868,7 @@ async function startSourcePrepInner(opts: {
               titleHint: cleanTitle,
               movieContext: resolvedMovieContext ?? undefined,
               translateFn: (trInput) =>
-                ai.translate(trInput, {
+                ai.translate({ ...trInput, narrativePov: opts.narrativePov }, {
                   mode: opts.mode,
                   providerPreference: opts.aiProvider,
                   signal,

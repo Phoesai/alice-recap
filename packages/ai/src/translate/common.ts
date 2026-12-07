@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { buildKeepNamesPromptInstruction } from "@alice/core/glossary";
 import { maxCharsPerLine, type MovieContext } from "@alice/core/pipeline";
+import { narrativePovPromptInstruction, type NarrativePov } from "@alice/core/studio";
 import { ApiError } from "@alice/core/errors";
 import type { Segment } from "../types";
 
@@ -20,6 +21,7 @@ export function buildTranslationSystemPrompt(
   style: "recap" | "literal",
   movieContext?: MovieContext,
   keepNames?: readonly string[],
+  narrativePov?: NarrativePov,
 ): string {
   const limit = maxCharsPerLine(to);
   const styleHint =
@@ -51,6 +53,7 @@ export function buildTranslationSystemPrompt(
   return [
     `You are a professional subtitle translator. Translate into ${to}.`,
     styleHint,
+    ...(style === "recap" ? [narrativePovPromptInstruction(narrativePov, to)] : []),
     burmeseRules,
     ...contextParts,
     "Keep segment count and timings identical. Do not merge or split segments.",

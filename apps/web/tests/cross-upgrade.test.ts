@@ -124,6 +124,7 @@ import {
   BYOK_LOCAL_STORAGE_KEY,
   clearLocalByokKeys,
   hasAnyLocalByokKey,
+  hasPrimaryAiByokKey,
   readLocalByokKeys,
   toAiGatewayKeys,
   toEphemeralUserKeys,
@@ -230,6 +231,9 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
       expect(saved.openaiCompatKey).toBe("sk-compat-abc");
       expect(saved.openaiCompatBaseUrl).toBe("https://api.example.com/v1");
       expect(hasAnyLocalByokKey(saved)).toBe(true);
+      expect(hasPrimaryAiByokKey(saved)).toBe(true);
+      expect(hasPrimaryAiByokKey({ geminiApiKey: "", sttProvider: "groq", sttApiKey: "groq-stt-only" })).toBe(false);
+      expect(hasPrimaryAiByokKey({ geminiApiKey: "", sttProvider: "none", sttApiKey: "", groqKey: "groq-text" })).toBe(true);
 
       const loaded = readLocalByokKeys(storage);
       expect(loaded).toEqual(saved);

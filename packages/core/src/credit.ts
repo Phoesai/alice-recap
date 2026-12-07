@@ -67,6 +67,8 @@ export type AffordabilityInput = {
   concurrentJobs: number;
   maxConcurrentJobs: number;
   mode: JobMode;
+  /** A validated client-provided primary AI key authorizes zero-credit BYOK processing. */
+  byok?: boolean;
 };
 
 export type AffordabilityResult =
@@ -86,7 +88,7 @@ export function checkJobAdmission(input: AffordabilityInput): AffordabilityResul
     return { ok: false, code: "TOO_MANY_JOBS", details: { limit: input.maxConcurrentJobs } };
   }
   if (input.planId === "free") {
-    if (input.mode !== "MANUAL") return { ok: false, code: "PLAN_MANUAL_ONLY" };
+    if (input.mode !== "MANUAL" && !input.byok) return { ok: false, code: "PLAN_MANUAL_ONLY" };
     if (input.dailyJobsCount >= input.freeJobsPerDay) {
       return { ok: false, code: "DAILY_LIMIT_REACHED", details: { limit: input.freeJobsPerDay } };
     }

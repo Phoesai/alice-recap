@@ -5,6 +5,13 @@ import { creditsForJob } from "@alice/core/credit";
 import { parseKeepNamesGlossary } from "@alice/core/glossary";
 import { type Locale } from "@alice/core/i18n";
 import {
+  getStudioAccessStatus,
+  STUDIO_MODE_METADATA,
+  STUDIO_WORKFLOW_MODES,
+  type NarrativePov,
+  type StudioAccountMode,
+} from "@alice/core/studio";
+import {
   DEFAULT_LOOK,
   defaultBlurSourceSubsForMode,
   GENRE_BGM_PRESETS,
@@ -33,6 +40,7 @@ import {
 } from "@/lib/audio-extract";
 import {
   hasAnyLocalByokKey,
+  hasPrimaryAiByokKey,
   readLocalByokKeys,
 } from "@/lib/byok-local";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
@@ -249,7 +257,7 @@ type SourcePrepState = {
 };
 
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
-const MODES = ["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"] as const;
+const MODES = STUDIO_WORKFLOW_MODES;
 
 export function StudioWizard({
   locale,
@@ -368,12 +376,29 @@ export function StudioWizard({
   const [sourcePrep, setSourcePrep] = useState<SourcePrepState | null>(null);
   const lastPrepKeyRef = useRef<string | null>(null);
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
-  const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING">("MANUAL");
+  const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING">("SUBTITLE");
+  const [accountMode, setAccountMode] = useState<StudioAccountMode>("byok");
+  const [hasPrimaryByokKey, setHasPrimaryByokKey] = useState(false);
+  const [accountModeHydrated, setAccountModeHydrated] = useState(false);
+  useEffect(() => {
+    const savedMode = window.localStorage.getItem("alice_studio_access_mode_v1");
+    if (savedMode === "byok" || savedMode === "credits") setAccountMode(savedMode);
+    setAccountModeHydrated(true);
+    setHasPrimaryByokKey(hasPrimaryAiByokKey(readLocalByokKeys()));
+    const refreshKeys = () => setHasPrimaryByokKey(hasPrimaryAiByokKey(readLocalByokKeys()));
+    window.addEventListener("storage", refreshKeys);
+    return () => window.removeEventListener("storage", refreshKeys);
+  }, []);
+  useEffect(() => {
+    if (accountModeHydrated) window.localStorage.setItem("alice_studio_access_mode_v1", accountMode);
+  }, [accountMode, accountModeHydrated]);
   const [lang, setLang] = useState<"my" | "en">("my");
   const [aiProvider, setAiProvider] = useState<AiEngineChoice>("auto");
+  const [narrativePov, setNarrativePov] = useState<NarrativePov>("third_person");
   const [preferAudio, setPreferAudio] = useState(true);
   const [voiceId, setVoiceId] = useState("my-nilar");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
+  useEffect(() => setNarrativePov(look.narrativePov ?? "third_person"), [look.narrativePov]);
   const [dubbingCues, setDubbingCues] = useState<DubbingCue[]>([]);
   const dubbingCuesSourceRef = useRef<string | null>(null);
   const [movieTitle, setMovieTitle] = useState("");
@@ -385,6 +410,13 @@ export function StudioWizard({
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voiceProfiles, setVoiceProfiles] = useState<VoiceProfileOption[]>([]);
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
+  const studioAccess = getStudioAccessStatus({
+    mode: accountMode,
+    hasPrimaryByokKey,
+    credits: wallet?.credits ?? null,
+    minimumVideoCost: 1,
+    unlimited: wallet?.unlimited,
+  });
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
 
   const [extracting, setExtracting] = useState(false);
@@ -989,10 +1021,10 @@ export function StudioWizard({
       prepEngine?: AiEngineChoice,
     ) => {
       const effectiveEngine = prepEngine ?? aiProvider;
-      const key = `${srcId}:${prepMode}:${prepLang}:${effectiveEngine}`;
+      const key = `${srcId}:${prepMode}:${prepLang}:${effectiveEngine}:${narrativePov}`;
       if (!retry && lastPrepKeyRef.current === key) return;
       lastPrepKeyRef.current = key;
-      const currentLocalByok = prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
+      const currentLocalByok = accountMode === "byok" || prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
       appendClientProgressLog("prepare", `POST /api/sources/${srcId}/prepare started: mode=${prepMode}, lang=${prepLang}, retry=${retry}.`);
       const res = await apiFetch<{ prep: SourcePrepState | null }>(
         `/api/sources/${encodeURIComponent(srcId)}/prepare`,
@@ -1002,6 +1034,7 @@ export function StudioWizard({
             mode: prepMode,
             lang: prepLang,
             aiProvider: effectiveEngine,
+            narrativePov,
             retry,
             ...(titleHint?.trim() ? { movieTitle: titleHint.trim() } : {}),
             ...(currentLocalByok ? { localByokKeys: currentLocalByok } : {}),
@@ -1046,7 +1079,7 @@ export function StudioWizard({
         }
       }
     },
-    [aiProvider, appendClientProgressLog, recoverFromStaleDraftSource],
+    [accountMode, aiProvider, appendClientProgressLog, narrativePov, recoverFromStaleDraftSource],
   );
 
   // Step 2/3 automatic background preparation once Step 1 source is READY
@@ -1756,7 +1789,7 @@ export function StudioWizard({
     }
   }
 
-  function handleSelectMode(nextMode: (typeof MODES)[number]) {
+  function handleSelectMode(nextMode: "MANUAL" | (typeof MODES)[number]) {
     setMode(nextMode);
     if (nextMode === "MANUAL") {
       const currentKeys = readLocalByokKeys();
@@ -2767,7 +2800,29 @@ export function StudioWizard({
     setInfoText(t["studio.defaultsSaved"]);
   }
 
+  async function ensureStudioSubmitAccess(): Promise<boolean> {
+    if (accountMode === "byok") {
+      const configured = hasPrimaryAiByokKey(readLocalByokKeys());
+      setHasPrimaryByokKey(configured);
+      if (!configured) {
+        setByokDrawerOpen(true);
+        setErrorText(t["studio.access.keysRequired"]);
+      }
+      return configured;
+    }
+    const latest = await apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me");
+    if (latest.ok && latest.data.wallet) setWallet(latest.data.wallet);
+    const currentWallet = latest.ok ? latest.data.wallet : wallet;
+    const allowed = Boolean(currentWallet?.unlimited || (currentWallet && currentWallet.credits >= 1));
+    if (!allowed) {
+      setErrorText(t["studio.access.creditsRequired"]);
+      setAccountMode("credits");
+    }
+    return allowed;
+  }
+
   async function submitPreparedJob(src: PreparedSource) {
+    if (!(await ensureStudioSubmitAccess())) return;
     setErrorText(null);
     setInfoText(null);
     setPipelinePanelError(null);
@@ -2805,12 +2860,13 @@ export function StudioWizard({
     const hasLocalBrowserFile = Boolean(retainedLocalFile);
 
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
-    const localKeys = mode === "MANUAL" ? readLocalByokKeys() : undefined;
+    const localKeys = accountMode === "byok" || mode === "MANUAL" ? readLocalByokKeys() : undefined;
     appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO", preparedSourceId: src.sourceId, sourceBytes: src.bytes, hasLocalBrowserFile, preferServer: renderOverride === "server", lang, aiProvider, sourceSeconds: src.durationSeconds ?? probedDuration })}`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
         mode,
+        accountMode,
         sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
         preparedSourceId: src.sourceId,
         hasLocalBrowserFile,
@@ -2822,10 +2878,11 @@ export function StudioWizard({
         sourceName: cleanName,
         sourceSeconds: src.durationSeconds ?? probedDuration,
         lang,
+        narrativePov,
         aiProvider,
         voiceId: resolvedVoice,
         fontId: look.fontId,
-        look,
+        look: { ...look, narrativePov },
         ...(mode === "DUBBING" ? { dubbingVoices: look.dubbingVoices } : {}),
         ...(mode === "DUBBING" && dubbingCues.length > 0 ? { dubbingCues } : {}),
         ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
@@ -2951,6 +3008,7 @@ export function StudioWizard({
   }
 
   async function handleSubmitLink() {
+    if (!(await ensureStudioSubmitAccess())) return;
     if (preparedSource?.status === "READY") {
       await submitPreparedJob(preparedSource);
       return;
@@ -2981,12 +3039,13 @@ export function StudioWizard({
             ? voiceId
             : undefined;
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
-    const localKeys = mode === "MANUAL" ? readLocalByokKeys() : undefined;
+    const localKeys = accountMode === "byok" || mode === "MANUAL" ? readLocalByokKeys() : undefined;
     appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: "LINK", sourceUrl: cleanUrl, sourceName: cleanUrl, lang, aiProvider, preferServer: renderOverride === "server" })}`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
         mode,
+        accountMode,
         sourceKind: "LINK",
         sourceUrl: cleanUrl,
         sourceName: cleanUrl,
@@ -2995,10 +3054,11 @@ export function StudioWizard({
         ...(parsedKeepNames.length > 0 ? { keepNames: parsedKeepNames } : {}),
         ...(localKeys ? { localByokKeys: localKeys } : {}),
         lang,
+        narrativePov,
         aiProvider,
         voiceId: resolvedVoice,
         fontId: look.fontId,
-        look,
+        look: { ...look, narrativePov },
         ...(mode === "DUBBING" ? { dubbingVoices: look.dubbingVoices } : {}),
         ...(mode === "DUBBING" && dubbingCues.length > 0 ? { dubbingCues } : {}),
         ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
@@ -3611,8 +3671,61 @@ export function StudioWizard({
       </div>
     ) : null;
 
+  const accountPlanPanel = (
+    <section className="studio-card space-y-3 border-[var(--alice-primary)]/40 p-4" aria-label={t["studio.access.title"]}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-brand-foreground">{t["studio.access.title"]}</h2>
+          <p className="mt-1 text-xs text-brand-muted">
+            {accountMode === "byok" ? t["studio.access.freeDesc"] : t["studio.access.paidDesc"]}
+          </p>
+        </div>
+        {accountMode === "credits" ? (
+          <span className="rounded-full border border-white/15 bg-black/25 px-2.5 py-1 text-[11px] text-brand-muted">
+            {t["studio.access.balance"]}: {wallet?.unlimited ? "∞" : wallet?.credits ?? "—"}
+          </span>
+        ) : (
+          <span className={`rounded-full border px-2.5 py-1 text-[11px] ${hasPrimaryByokKey ? "border-emerald-500/40 bg-emerald-500/10 text-brand-foreground" : "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/15 text-brand-foreground"}`}>
+            {hasPrimaryByokKey ? t["studio.access.keysReady"] : t["studio.access.keysRequired"]}
+          </span>
+        )}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <button type="button" aria-pressed={accountMode === "byok"} onClick={() => { setAccountMode("byok"); if (!hasPrimaryByokKey) setByokDrawerOpen(true); }} className={`rounded-xl border p-3 text-left text-xs transition ${accountMode === "byok" ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/10" : "border-white/10 bg-black/15 hover:border-white/25"}`}>
+          <span className="block font-semibold text-brand-foreground">{t["studio.access.freeTitle"]}</span>
+          <span className="mt-1 block text-brand-muted">{t["studio.access.freeDesc"]}</span>
+        </button>
+        <button type="button" aria-pressed={accountMode === "credits"} onClick={() => setAccountMode("credits")} className={`rounded-xl border p-3 text-left text-xs transition ${accountMode === "credits" ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/10" : "border-white/10 bg-black/15 hover:border-white/25"}`}>
+          <span className="block font-semibold text-brand-foreground">{t["studio.access.paidTitle"]}</span>
+          <span className="mt-1 block text-brand-muted">{t["studio.access.paidDesc"]}</span>
+        </button>
+      </div>
+      {!studioAccess.allowed ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/15 p-3 text-xs text-brand-foreground">
+          <span>{studioAccess.reason === "keys_required" ? t["studio.access.keysRequired"] : t["studio.access.creditsRequired"]}</span>
+          {studioAccess.reason === "keys_required" ? (
+            <button type="button" onClick={() => setByokDrawerOpen(true)} className="studio-btn-primary !px-3 !py-1.5 !text-xs"><IconKey className="h-3.5 w-3.5" />{t["studio.access.keysSetup"]}</button>
+          ) : (
+            <a href="/plans" className="studio-btn-primary !px-3 !py-1.5 !text-xs">{t["studio.access.topUp"]}</a>
+          )}
+        </div>
+      ) : null}
+      {accountMode === "byok" ? <a href="/manual" className="inline-flex text-xs text-brand-muted underline decoration-white/30 underline-offset-4 hover:text-brand-foreground">{t["studio.access.manualLink"]}</a> : null}
+    </section>
+  );
+
   return (
     <div className="studio-workbench-root space-y-5 pt-4 sm:space-y-8 sm:pt-6">
+      {accountPlanPanel}
+      {!studioAccess.allowed && accountMode === "byok" ? (
+        <ByokLocalDrawer
+          locale={locale}
+          open={byokDrawerOpen || !hasPrimaryByokKey}
+          onToggle={() => setByokDrawerOpen((v) => !v)}
+          onKeysChange={(keys) => setHasPrimaryByokKey(hasPrimaryAiByokKey(keys))}
+        />
+      ) : null}
+      <div hidden={!studioAccess.allowed} inert={!studioAccess.allowed} aria-hidden={!studioAccess.allowed}>
       {isInAppBrowser ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-4 py-2.5 text-xs text-[var(--alice-link)]">
           <span className="flex items-center gap-2">
@@ -3637,11 +3750,9 @@ export function StudioWizard({
             {uploading || extracting ? <span>{extracting ? "Extracting 16 kHz audio…" : `${displayUploadPct}% uploaded`}</span> : null}
           </div>
         </div>
-        <div className="studio-workbench-modebar" aria-label="Processing mode">
-          {([{ label: "Recap", value: "AI" }, { label: "Dubbing", value: "DUBBING" }, { label: "Subtitle Only", value: "SUBTITLE" }] as const).map((item) => (
-            <button key={item.value} type="button" aria-pressed={mode === item.value} onClick={() => setMode(item.value)}>{item.label}</button>
-          ))}
-        </div>
+        <span className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] text-brand-muted">
+          {mode === "MANUAL" ? t["studio.modeManualNotice"] : t[`studio.modeTitle.${mode}`]}
+        </span>
         <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" disabled={submitting || uploading || extracting || (!file && !linkUrl.trim() && preparedSource?.status !== "READY" && activeJob?.status !== "DONE")} onClick={() => {
           if (activeJob?.status === "DONE") {
             if (activeJob.hasVideo) void handleDownloadArtifact(activeJob.id, "video");
@@ -5020,14 +5131,9 @@ export function StudioWizard({
         {/* STEP 2: Mode */}
         {step === 2 ? (
           <div className="space-y-4">
-            {wallet?.manualOnly && !wallet?.unlimited ? (
-              <p className="rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-3.5 py-2 text-xs text-[var(--alice-link)]">
-                {t["free.manualOnly"]}
-              </p>
-            ) : null}
-            <div className="grid gap-3 sm:grid-cols-2">
-              {MODES.map((m) => {
-                const locked = Boolean(!wallet?.unlimited && wallet?.manualOnly && m !== "MANUAL");
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {STUDIO_MODE_METADATA.map(({ mode: m }) => {
+                const locked = false;
                 const Icon = modeIcons[m];
                 return (
                   <button
@@ -5043,7 +5149,7 @@ export function StudioWizard({
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 font-semibold text-[var(--alice-fg)]">
                         <Icon className={`h-4 w-4 ${mode === m ? "text-[var(--alice-primary)]" : "text-[var(--alice-muted)]"}`} />
-                        {m}
+                        {t[`studio.modeTitle.${m}`]}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className="alice-status-pill rounded-full px-2 py-0.5 text-[10px] font-medium">
@@ -5081,13 +5187,14 @@ export function StudioWizard({
                 );
               })}
             </div>
-            {mode === "MANUAL" ? (
+            {studioAccess.allowed && accountMode === "byok" ? (
               <ByokLocalDrawer
                 locale={locale}
                 open={byokDrawerOpen}
                 onToggle={() => setByokDrawerOpen((v) => !v)}
                 onKeysChange={(next) => {
-                  if (preparedSource?.status === "READY" && hasAnyLocalByokKey(next)) {
+                  setHasPrimaryByokKey(hasPrimaryAiByokKey(next));
+                  if (preparedSource?.status === "READY" && hasPrimaryAiByokKey(next)) {
                     lastPrepKeyRef.current = null;
                     void triggerSourcePrep(
                       preparedSource.sourceId,
@@ -5196,6 +5303,25 @@ export function StudioWizard({
                   <option value="en">English (en)</option>
                 </select>
               </label>
+
+              {mode !== "SUBTITLE" ? (
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-medium text-brand-muted">{t["studio.povLabel"]}</span>
+                  <select
+                    value={narrativePov}
+                    onChange={(e) => {
+                      const next = e.target.value as NarrativePov;
+                      setNarrativePov(next);
+                      setLook((prev) => ({ ...prev, narrativePov: next }));
+                    }}
+                    className="studio-input"
+                  >
+                    <option value="third_person">{t["studio.pov.third_person"]}</option>
+                    <option value="first_person">{t["studio.pov.first_person"]}</option>
+                    <option value="multi_character">{t["studio.pov.multi_character"]}</option>
+                  </select>
+                </label>
+              ) : null}
 
               <label className="block space-y-1.5 text-xs">
                 <span className="font-medium text-brand-muted">{t["studio.subLangLabel"]}</span>
@@ -7195,6 +7321,7 @@ export function StudioWizard({
           </div>
         </div>
       ) : null}
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import type { TargetLength } from "@alice/core/look";
+import { narrativePovPromptInstruction, type NarrativePov } from "@alice/core/studio";
 import {
   buildFallbackRecapPlan,
   computeTargetRecapDuration,
@@ -78,13 +79,14 @@ function condenseTranscriptForPrompt(segments: readonly Segment[], maxEntries = 
   return grouped;
 }
 
-function buildSystemInstruction(input: {
+export function buildRecapSystemInstruction(input: {
   mode: "AI" | "PRO";
   lang: string;
   durationSeconds: number;
   hasVisualFrames: boolean;
   movieContext?: MovieContext;
   targetLength?: TargetLength;
+  narrativePov?: NarrativePov;
 }): string {
   const ctxLines: string[] = [];
   if (input.movieContext) {
@@ -105,6 +107,7 @@ function buildSystemInstruction(input: {
     return [
       "Select the most engaging intervals for a short video recap.",
       `Target language for title and hook: ${languageDisplayName(input.lang)}.`,
+      narrativePovPromptInstruction(input.narrativePov, input.lang),
       ...ctxLines,
       'Return strict JSON: { "keep": [{"start":0,"end":10}], "order":[0], "title":"...", "hook":"..." }.',
       "Rules: total kept duration <= 60% of source, each segment >= 2s, no duplicates. Never output raw filenames or .mp4 extensions in title or hook.",
@@ -128,7 +131,8 @@ function buildSystemInstruction(input: {
     input.hasVisualFrames
       ? "You are given timestamped video keyframes AND the spoken dialogue transcript. Look closely at the visual scenes (characters, actions, emotions, locations, twists) together with the dialogue."
       : "Use the timestamped dialogue transcript to reconstruct the complete story arc (setup, conflict, climax, resolution).",
-    "Do NOT literally translate dialogue line-by-line. Instead, narrate what happens in the story in engaging third-person storytelling prose (like a movie recap narrator).",
+    "Do NOT literally translate dialogue line-by-line. Instead, tell the story in an engaging recap format.",
+    narrativePovPromptInstruction(input.narrativePov, input.lang),
     `Recap length preset (${guide.label}): keep total selected clip duration concise between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; ~${guide.wordRange}; never exceed 58% of source duration, even for 20+ minute source films, so output stays punchy in 3-5 parts).`,
     "Choose 4 to 14 key visual scenes (`keep`), each >= 3s (or >= 2s for short clips), chronological, non-overlapping, within [0, duration].",
     "For each kept clip, write `narration` in the target language describing what unfolds visually and dramatically during that clip.",
@@ -255,13 +259,14 @@ export function createGeminiRecapAdapter(opts: {
       const hasVisualFrames = isPro && Boolean(input.keyframes && input.keyframes.length > 0);
       const model =
         opts.model ?? (isPro || hasVisualFrames ? DEFAULT_PRO_MODEL : DEFAULT_AI_MODEL);
-      const system = buildSystemInstruction({
+      const system = buildRecapSystemInstruction({
         mode: input.mode,
         lang: input.lang,
         durationSeconds: input.durationSeconds,
         hasVisualFrames,
         movieContext: input.movieContext,
         targetLength,
+        narrativePov: input.narrativePov,
       });
       const userParts = buildUserParts(input, isPro);
       const maxAttempts = isPro ? 2 : 1;
@@ -399,13 +404,14 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
       const isPro = input.mode === "PRO";
       const keyframes = isPro && opts.supportsVision ? (input.keyframes ?? []).slice(0, 6) : [];
       const hasVisualFrames = keyframes.length > 0;
-      const system = buildSystemInstruction({
+      const system = buildRecapSystemInstruction({
         mode: input.mode,
         lang: input.lang,
         durationSeconds: input.durationSeconds,
         hasVisualFrames,
         movieContext: input.movieContext,
         targetLength,
+        narrativePov: input.narrativePov,
       });
       const jsonText = buildJsonPayloadText(input, isPro);
 

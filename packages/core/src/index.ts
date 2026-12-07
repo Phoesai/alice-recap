@@ -14,6 +14,7 @@ export * from "./ai-gateway";
 export * from "./theme";
 export * from "./voiceover";
 export * from "./glossary";
+export * from "./studio";
 export {
   DEFAULT_MIN_CUE_DURATION_MS,
   __setMyanmarSegmenterForTesting,

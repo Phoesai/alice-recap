@@ -1,4 +1,4 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,7 +60,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       seenHrefs.add(tool.href);
 
       expect(TOOL_CATEGORIES).toContain(tool.category);
-      expect(["["$0", "BYOK", "Core"]", "BYOK", "Core", "Free"]).toContain(tool.badge);
+      expect(["$0", "BYOK", "Core", "Free"]).toContain(tool.badge);
       expect(tool.nextSteps.length).toBeGreaterThanOrEqual(1);
 
       for (const next of tool.nextSteps) {
