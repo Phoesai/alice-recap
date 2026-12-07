@@ -24,6 +24,31 @@ import {
 } from "@alice/core/render";
 
 describe("@alice/core/render", () => {
+  it("builds 3-stack collage, frame border, custom font, and subtitle-over-blur graph features", () => {
+    const look = {
+      ...DEFAULT_LOOK,
+      layout: "collage_3stack" as const,
+      customFontFamily: "AliceCustom_Myanmar",
+      blurSourceSubs: true,
+      captionStyle: { ...DEFAULT_LOOK.captionStyle, subOverBlur: true },
+      fbPoster: { ...DEFAULT_LOOK.fbPoster, hookLine1: "A surprise ending", hookLine2: "Wait for it", accentColor: "#22D3EE", collageClipStyle: "warm_film" as const, seriesTitle: "Episode One" },
+      frameBorder: { enabled: true, color: "#FACC15", width: 6, inset: 12 },
+    };
+    const dims = resolveEffectiveRenderDimensions(look);
+    const graph = buildServerFfmpegFilter({ look, dims, assPathEscaped: "/tmp/captions.ass", hasNarration: false, hasSourceAudio: false });
+    expect(dims).toEqual({ width: 720, height: 1280 });
+    expect(graph.videoFilter).toContain("[stack_mid]");
+    expect(graph.videoFilter).toContain("colorbalance=rs=.08");
+    expect(graph.videoFilter).toContain("drawbox=x=12:y=12");
+    const ass = segmentsToAss([], look, "en", dims, 4);
+    expect(ass).toContain("AliceCustom_Myanmar");
+    expect(ass).toContain("Episode One");
+    expect(ass).toContain("\\pos(360,");
+    const wasmArgs = buildBrowserFfmpegWasmArgs({ inputName: "src.mp4", assName: "captions.ass", fontsDirName: ".", outputName: "out.mp4", look, dims, durationSeconds: 4, includeSubtitles: true });
+    expect(wasmArgs.join(" ")).toContain("wasm_mid");
+    expect(wasmArgs.join(" ")).toContain("fontsdir=.");
+    expect(wasmArgs.join(" ")).toContain("drawbox=x=12:y=12");
+  });
   it("resolves 720p/1080p dimensions across 9:16, 16:9, 1:1, 4:5 ratios", () => {
     expect(resolveRenderDimensions("9:16", "720p")).toEqual({ width: 720, height: 1280 });
     expect(resolveRenderDimensions("9:16", "1080p")).toEqual({ width: 1080, height: 1920 });
@@ -74,6 +99,7 @@ describe("@alice/core/render", () => {
       quality: "1080p" as const,
       ratio: "16:9" as const,
       fbPoster: {
+        ...DEFAULT_LOOK.fbPoster,
         hookLine1: "ဆုမဲပေါက်လို့ ပျော်ရွှင်နေတဲ့",
         hookLine2: "ကောင်မလေး",
         titleTag: "Lucky Strike (2026)",
@@ -236,7 +262,11 @@ describe("@alice/core/render", () => {
       {
         ...DEFAULT_LOOK,
         logo: {
+          ...DEFAULT_LOOK.logo,
           enabled: true,
+          mask: "circle",
+          xPct: 50,
+          yPct: 50,
           text: "@ALICE_CHANNEL",
           corner: "tr",
           opacity: 0.7,
@@ -251,6 +281,8 @@ describe("@alice/core/render", () => {
     expect(ass).toContain("Style: Logo,");
     expect(ass).toContain(",9,28,28,28,1");
     expect(ass).toContain("@ALICE_CHANNEL");
+    expect(ass).toContain("\\clip(m");
+    expect(ass).toContain("{\\an5\\pos(");
     expect(ass).toContain("0:00:26.50,0:00:30.00,Default");
     expect(ass).toContain("Follow for Part 2");
 
@@ -315,7 +347,7 @@ describe("@alice/core/render", () => {
       10,
     );
     expect(ass).toContain("Style: Default,Padauk Book,");
-    expect(ass).toContain(",&H78000000,0,0,0,0,100,100,0,0,3,");
+    expect(ass).toContain(",&H66000000,0,0,0,0,100,100,0,0,3,");
     expect(ass).toContain("{\\an5\\pos(360,947)}");
 
     const blurFilter = buildServerFfmpegFilter({

@@ -7,6 +7,11 @@ describe("lookSchema", () => {
     expect(DEFAULT_LOOK.layout).toBe("standard");
     expect(DEFAULT_LOOK.blurSourceSubs).toBe(false);
     expect(DEFAULT_LOOK.fbPoster.bgMode).toBe("auto_blur");
+    expect(DEFAULT_LOOK.logo.mask).toBe("original");
+    expect(DEFAULT_LOOK.logo.sizePct).toBe(12);
+    expect(DEFAULT_LOOK.logo.xPct).toBe(82);
+    expect(DEFAULT_LOOK.frameBorder.enabled).toBe(false);
+    expect(DEFAULT_LOOK.captionStyle.boxOpacity).toBe(0.6);
     expect(DEFAULT_LOOK.captionStyle.position).toBe("bottom");
     expect(lookSchema.parse({ blurSourceSubs: true }).blurSourceSubs).toBe(true);
   });
@@ -77,6 +82,8 @@ describe("lookSchema", () => {
     expect(look.captionStyle.bold).toBe(false);
     expect(look.captionStyle.boxBg).toBe(true);
     expect(look.logo.corner).toBe("br");
+    expect(look.logo.mask).toBe("original");
+    expect(look.frameBorder.color).toBe("#FACC15");
   });
   it("rejects out-of-range values", () => {
     expect(() => lookSchema.parse({ zoom: 3 })).toThrow();
