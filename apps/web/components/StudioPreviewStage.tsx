@@ -31,6 +31,7 @@ type DragMode =
   | { type: "blur-top"; startY: number; origY: number; origH: number }
   | { type: "blur-bottom"; startY: number; origY: number; origH: number }
   | { type: "sub-move"; startY: number; origY: number }
+  | { type: "logo"; startX: number; startY: number; origX: number; origY: number }
   | null;
 
 export function StudioPreviewStage({
@@ -91,10 +92,12 @@ export function StudioPreviewStage({
 
   const aspectClass =
     look.ratio === "9:16"
-      ? "aspect-[9/16] max-h-[380px] lg:max-h-[460px]"
-      : look.ratio === "1:1"
-        ? "aspect-square max-h-[360px] lg:max-h-[420px]"
-        : "aspect-video w-full";
+      ? "aspect-[9/16] w-full max-w-[270px] max-h-[380px] lg:max-h-[460px]"
+      : look.ratio === "4:5"
+        ? "aspect-[4/5] w-full max-w-[320px] max-h-[400px]"
+        : look.ratio === "1:1"
+          ? "aspect-square w-full max-w-[360px] max-h-[360px] lg:max-h-[420px]"
+          : "aspect-video w-full";
 
   const blurY = Math.max(0, Math.min(98, look.blurBandY ?? 78));
   const blurH = Math.max(2, Math.min(100 - blurY, look.blurBandHeight ?? 18));
@@ -116,6 +119,21 @@ export function StudioPreviewStage({
     if (!dragMode || !frameRef.current) return;
     const rect = frameRef.current.getBoundingClientRect();
     if (rect.height <= 0) return;
+    if (dragMode.type === "logo") {
+      const deltaXPct = ((e.clientX - dragMode.startX) / rect.width) * 100;
+      const deltaYPct = ((e.clientY - dragMode.startY) / rect.height) * 100;
+      const logoHalfWidthPct = look.logo.sizePct / 2;
+      const logoHalfHeightPct = (look.logo.sizePct * rect.width) / (2 * rect.height);
+      onChangeLook((prev) => ({
+        ...prev,
+        logo: {
+          ...prev.logo,
+          xPct: Math.max(logoHalfWidthPct, Math.min(100 - logoHalfWidthPct, Math.round(dragMode.origX + deltaXPct))),
+          yPct: Math.max(logoHalfHeightPct, Math.min(100 - logoHalfHeightPct, Math.round(dragMode.origY + deltaYPct))),
+        },
+      }));
+      return;
+    }
     const deltaPct = ((e.clientY - dragMode.startY) / rect.height) * 100;
 
     if (dragMode.type === "blur-move") {
@@ -259,7 +277,25 @@ export function StudioPreviewStage({
           onPointerCancel={handlePointerUp}
           className={`relative mx-auto overflow-hidden rounded-xl border border-white/15 bg-zinc-950 select-none ${aspectClass}`}
         >
-          {previewClipUrl ? (
+          {!previewClipUrl && look.layout === "collage_3stack" ? (
+            <div className="absolute inset-0 flex h-full w-full min-w-0 flex-col overflow-hidden bg-black">
+              <div className="flex h-[28%] min-h-0 flex-col items-center justify-center gap-1 overflow-hidden px-3 text-center">
+                <p className="max-w-full break-words text-[13px] font-black leading-relaxed" style={{ color: look.fbPoster.accentColor }}>
+                  {look.fbPoster.hookLine1.trim() || (locale === "my" ? "မထင်မှတ်ထားတဲ့ ဇာတ်လမ်းအလှည့်" : "A surprising story turn")}
+                </p>
+                {look.fbPoster.hookLine2.trim() ? <p className="max-w-full break-words text-[11px] font-bold leading-relaxed text-white">{look.fbPoster.hookLine2}</p> : null}
+              </div>
+              <div className="relative h-[38%] min-h-0 overflow-hidden border-y border-white/20">
+                {filePreviewUrl ? (
+                  <video src={filePreviewUrl} muted loop autoPlay playsInline className="h-full w-full object-cover" style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }} />
+                ) : previewThumbUrl ? <img src={previewThumbUrl} alt="Collage middle scene" className="h-full w-full object-cover" style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }} /> : null}
+              </div>
+              <div className="relative h-[34%] min-h-0 overflow-hidden">
+                {filePreviewUrl ? <video src={filePreviewUrl} muted loop autoPlay playsInline className="h-full w-full object-cover" style={{ transform: `scaleX(${look.mirror ? -1 : 1})` }} /> : previewThumbUrl ? <img src={previewThumbUrl} alt="Collage bottom scene" className="h-full w-full object-cover" style={{ transform: `scaleX(${look.mirror ? -1 : 1})` }} /> : null}
+                {look.fbPoster.seriesTitle.trim() ? <span className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">{look.fbPoster.seriesTitle}</span> : null}
+              </div>
+            </div>
+          ) : previewClipUrl ? (
             <video
               src={previewClipUrl}
               controls
@@ -293,6 +329,30 @@ export function StudioPreviewStage({
               </p>
             </div>
           )}
+
+          {!previewClipUrl && look.logo.enabled ? (
+            <div
+              data-testid="preview-logo-overlay"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                frameRef.current?.setPointerCapture(e.pointerId);
+                setDragMode({ type: "logo", startX: e.clientX, startY: e.clientY, origX: look.logo.xPct, origY: look.logo.yPct });
+              }}
+              className="absolute z-30 flex aspect-square min-w-0 cursor-move items-center justify-center overflow-hidden bg-black/65 px-1 text-center font-semibold leading-tight text-white backdrop-blur"
+              style={{
+                left: `${look.logo.xPct}%`,
+                top: `${look.logo.yPct}%`,
+                width: `${look.logo.sizePct}%`,
+                transform: "translate(-50%, -50%)",
+                opacity: look.logo.opacity,
+                borderRadius: look.logo.mask === "circle" ? "50%" : look.logo.mask === "square" ? "0.2rem" : "0.5rem",
+                touchAction: "none",
+                fontSize: "clamp(8px, 2vw, 12px)",
+              }}
+            >
+              {look.logo.text.trim() || "ALICE Recap"}
+            </div>
+          ) : null}
 
           {/* Safe-Zone Guide */}
           {showSafeZone ? (
@@ -370,6 +430,13 @@ export function StudioPreviewStage({
               မြန်မာစာတန်း နမူနာ — နေရာကို ဆွဲရွှေ့နိုင်ပါသည်
             </div>
           </div>
+          {!previewClipUrl && look.frameBorder.enabled ? (
+            <div
+              data-testid="preview-frame-border"
+              className="pointer-events-none absolute z-40"
+              style={{ inset: `${look.frameBorder.inset}px`, border: `${look.frameBorder.width}px solid ${look.frameBorder.color}` }}
+            />
+          ) : null}
         </div>
       </div>
 

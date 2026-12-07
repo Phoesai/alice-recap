@@ -15,6 +15,7 @@ import { ByokLocalDrawer } from "@/components/ByokLocalDrawer";
 import { RenderEnginePicker } from "@/components/RenderEnginePicker";
 import { StudioWizard } from "@/components/StudioWizard";
 import { LookEditor } from "@/components/LookEditor";
+import { StudioPreviewStage } from "@/components/StudioPreviewStage";
 import { DEFAULT_LOOK } from "@alice/core/look";
 import { dictionary } from "@/lib/i18n";
 
@@ -114,7 +115,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     ]);
   });
 
-  it("renders the mobile-first live preview before controls and exposes source-blur coordinate sliders", () => {
+  it("keeps Look controls full-width and uses the shared Interactive Preview for live overlays", () => {
     const html = renderToStaticMarkup(
       React.createElement(LookEditor, {
         locale: "en",
@@ -127,8 +128,11 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(html).toContain('data-testid="blur-band-controls"');
     expect(html).toContain("Blur band start (Y)");
     expect(html).toContain("Blur band height");
-    expect(html).toContain("order-1");
-    expect(html).toContain("lg:order-2");
+    expect(html).toContain('class="w-full min-w-0"');
+    expect(html).toContain("grid-cols-1 gap-2.5 overflow-hidden rounded-xl");
+    expect(html).toContain("sm:grid-cols-3");
+    expect(html).not.toContain("data-logo-drag");
+    expect(html).not.toContain("studio.livePreview");
     expect(html).toContain('type="range" min="0" max="98"');
     expect(html).toContain('type="range" min="2" max="22"');
     expect(html).toContain("3-Stack Viral Collage");
@@ -141,6 +145,53 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(collageHtml).toContain("Hook accent color");
     expect(collageHtml).toContain("Middle clip style");
     expect(collageHtml).toContain("Series title badge");
+  });
+
+  it("renders collage, draggable logo, frame border, and sub-over-blur on the shared preview stage", () => {
+    const look = {
+      ...DEFAULT_LOOK,
+      layout: "collage_3stack" as const,
+      ratio: "9:16" as const,
+      blurSourceSubs: true,
+      captionStyle: { ...DEFAULT_LOOK.captionStyle, subOverBlur: true },
+      fbPoster: { ...DEFAULT_LOOK.fbPoster, hookLine1: "Hook line", hookLine2: "Punch line", seriesTitle: "Series" },
+      logo: { ...DEFAULT_LOOK.logo, enabled: true, mask: "circle" as const, xPct: 72, yPct: 18 },
+      frameBorder: { enabled: true, color: "#22AAEE", width: 6, inset: 10 },
+    };
+    const html = renderToStaticMarkup(React.createElement(StudioPreviewStage, {
+      locale: "en",
+      filePreviewUrl: null,
+      previewThumbUrl: null,
+      sourceTab: "file",
+      linkUrl: "",
+      movieTitle: "",
+      look,
+      onChangeLook: () => {},
+      activeJob: null,
+      progressPercent: null,
+      clientProgressLogs: [],
+      activeElapsedSec: 0,
+    }));
+    expect(html).toContain('data-testid="preview-logo-overlay"');
+    expect(html).toContain('data-testid="preview-frame-border"');
+    expect(html).toContain('data-testid="preview-blur-band"');
+    expect(html).toContain("Hook line");
+    expect(html).toContain("Punch line");
+    expect(html).toContain("Series");
+    expect(html).toContain("left:72%;top:18%");
+    expect(html).toContain("border:6px solid #22AAEE");
+  });
+
+  it("renders workflow mode cards as a wrapping 2-column grid with contained labels and badges", () => {
+    const html = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en", initialStep: 2 }));
+    expect(html).toContain("grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2");
+    expect(html).not.toContain("lg:grid-cols-4");
+    expect(html).toContain("studio-mode-subtitle");
+    expect(html).toContain("studio-mode-ai");
+    expect(html).toContain("studio-mode-pro");
+    expect(html).toContain("studio-mode-dubbing");
+    expect(html).toContain("whitespace-normal break-words rounded-full");
+    expect(html).toContain("leading-relaxed");
   });
 
   it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {
@@ -198,7 +249,8 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlStep2).toContain('data-testid="studio-mode-ai"');
     expect(htmlStep2).toContain('data-testid="studio-mode-pro"');
     expect(htmlStep2).toContain('data-testid="studio-mode-dubbing"');
-    expect(htmlStep2).toContain("lg:grid-cols-4");
+    expect(htmlStep2).toContain("grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2");
+    expect(htmlStep2).not.toContain("lg:grid-cols-4");
     expect(htmlStep2).not.toContain('data-testid="studio-mode-manual"');
     expect(htmlStep2).toContain("/manual");
     expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');
