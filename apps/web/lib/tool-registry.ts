@@ -139,6 +139,18 @@ export const CREATOR_TOOLS: readonly CreatorTool[] = [
     ],
   },
   {
+    id: "web",
+    href: "/web",
+    category: "workspace",
+    i18nTitleKey: "hub.tool.web.title",
+    i18nDescKey: "hub.tool.web.desc",
+    badge: "Free",
+    nextSteps: [
+      { toolId: "studio", href: "/studio", i18nTitleKey: "hub.tool.studio.title" },
+      { toolId: "voices", href: "/tools/voice", i18nTitleKey: "hub.tool.voices.title" },
+    ],
+  },
+  {
     id: "library",
     href: "/library",
     category: "workspace",

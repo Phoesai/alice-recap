@@ -368,6 +368,51 @@ export function ManualWorkspace({
         localVideoJobs[selectedJob.id]),
   );
 
+  const [promptCopied, setPromptCopied] = useState(false);
+  const [ttsVoice, setTtsVoice] = useState("my-nilar");
+  const [ttsSpeed, setTtsSpeed] = useState(1.0);
+  const [ttsShortPauses, setTtsShortPauses] = useState(true);
+  const [ttsAudioUrl, setTtsAudioUrl] = useState<string | null>(null);
+  const [ttsBusy, setTtsBusy] = useState(false);
+  const [smartSyncEnabled, setSmartSyncEnabled] = useState(true);
+  const [autoFreezeEnabled, setAutoFreezeEnabled] = useState(true);
+
+  async function handleCopyBurmesePrompt() {
+    const prompt =
+      "Rewrite this movie transcript into a natural, engaging Burmese movie recap narration with short punchy sentences and emotional pacing:\n\n" +
+      (translationText.trim() || "[Paste your transcript or SRT here]");
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setPromptCopied(true);
+      setTimeout(() => setPromptCopied(false), 2500);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleGenerateStandaloneTts() {
+    setTtsBusy(true);
+    try {
+      const res = await fetch("/api/voices/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          voiceId: ttsVoice,
+          text: translationText.trim() || "မြန်မာစာတန်းနှင့် အသံသွင်းခြင်း နမူနာဖြစ်ပါသည်။",
+          rate: ttsSpeed,
+          trimSilence: ttsShortPauses,
+        }),
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (ttsAudioUrl) URL.revokeObjectURL(ttsAudioUrl);
+        setTtsAudioUrl(URL.createObjectURL(blob));
+      }
+    } finally {
+      setTtsBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -388,6 +433,164 @@ export function ManualWorkspace({
             {t["nav.settings"]} →
           </a>
         </div>
+      </div>
+
+      {/* Web AI Bridge Bar */}
+      <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+        <div className="space-y-1">
+          <div className="font-semibold text-brand-foreground">
+            {locale === "my" ? "Web AI Bridge (Gemini / ChatGPT)" : "Web AI Bridge"}
+          </div>
+          <p className="text-brand-muted">
+            {locale === "my"
+              ? "မြန်မာ Recap Prompt နှင့် Transcript ကို Copy ကူးပြီး Gemini သို့မဟုတ် ChatGPT တွင် အခမဲ့ သုံးနိုင်ပါသည်။"
+              : "Copy the Burmese recap prompt + transcript and open Gemini Web or ChatGPT Web."}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCopyBurmesePrompt()}
+            className="studio-btn-primary !px-3 !py-1.5 !text-xs"
+          >
+            {promptCopied ? "Copied!" : "Copy Burmese Recap Prompt + Transcript"}
+          </button>
+          <a
+            href="https://gemini.google.com/app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+          >
+            Open Gemini Web ↗
+          </a>
+          <a
+            href="https://chatgpt.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
+          >
+            Open ChatGPT Web ↗
+          </a>
+        </div>
+      </div>
+
+      {/* Standalone Edge TTS Audio Generator */}
+      <div className="studio-subcard space-y-3 p-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-brand-foreground">
+            {locale === "my" ? "Standalone Voiceover (TTS Audio သီးသန့် ထုတ်မည်)" : "Standalone Voiceover (TTS Audio)"}
+          </div>
+          <button
+            type="button"
+            disabled={ttsBusy}
+            onClick={() => void handleGenerateStandaloneTts()}
+            className="studio-btn-primary !px-3 !py-1.5 !text-xs"
+          >
+            {ttsBusy
+              ? "Generating…"
+              : locale === "my"
+                ? "TTS Audio သီးသန့် ထုတ်မည် (.mp3)"
+                : "Generate TTS Audio (.mp3)"}
+          </button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="space-y-1">
+            <span className="text-brand-muted">Narrator Voice</span>
+            <select
+              value={ttsVoice}
+              onChange={(e) => setTtsVoice(e.target.value)}
+              className="studio-input w-full !py-1.5 text-xs"
+            >
+              <option value="my-nilar">Nilar (Female · my-MM)</option>
+              <option value="my-thiha">Thiha (Male · my-MM)</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-brand-muted">Speech Speed ({ttsSpeed.toFixed(2)}x)</span>
+            <input
+              type="range"
+              min={0.8}
+              max={1.4}
+              step={0.05}
+              value={ttsSpeed}
+              onChange={(e) => setTtsSpeed(Number(e.target.value))}
+              className="w-full accent-rose-500"
+            />
+          </label>
+          <label className="flex items-center gap-2 pt-4">
+            <input
+              type="checkbox"
+              checked={ttsShortPauses}
+              onChange={(e) => setTtsShortPauses(e.target.checked)}
+              className="h-4 w-4 accent-rose-500"
+            />
+            <span className="text-brand-foreground">Short pauses (-0.25s silence trim)</span>
+          </label>
+        </div>
+        {ttsAudioUrl ? (
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <audio controls src={ttsAudioUrl} className="h-8 flex-1" />
+            <a
+              href={ttsAudioUrl}
+              download="alice-tts-voiceover.mp3"
+              className="studio-btn-secondary !px-3 !py-1 !text-xs"
+            >
+              Download .mp3
+            </a>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Visual Smart Sync & Anti-Copyright Toggles */}
+      <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-3">
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={smartSyncEnabled}
+            onChange={(e) => setSmartSyncEnabled(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-rose-500"
+          />
+          <span>
+            <strong className="block text-brand-foreground">
+              {locale === "my" ? "Smart Sync (1.25x max)" : "Smart Sync (1.25x max / Frame lock)"}
+            </strong>
+            <span className="text-[11px] text-brand-muted">
+              {locale === "my" ? "အသံနှင့် ရုပ်ပုံကို 1.25x အတွင်း ညှိပေးသည်" : "Keeps action natural within 1.25x"}
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={autoFreezeEnabled}
+            onChange={(e) => setAutoFreezeEnabled(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-rose-500"
+          />
+          <span>
+            <strong className="block text-brand-foreground">
+              {locale === "my" ? "Auto Freeze" : "Auto Freeze"}
+            </strong>
+            <span className="text-[11px] text-brand-muted">
+              {locale === "my" ? "စကားပိုချိန်တွင် နောက်ဆုံး Frame ရပ်ထားမည်" : "Holds last frame on TTS overflow"}
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={ttsShortPauses}
+            onChange={(e) => setTtsShortPauses(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-rose-500"
+          />
+          <span>
+            <strong className="block text-brand-foreground">
+              {locale === "my" ? "Short pauses (-0.25s)" : "Short pauses (-0.25s)"}
+            </strong>
+            <span className="text-[11px] text-brand-muted">
+              {locale === "my" ? "အသံကြား Silence များကို 0.25s လျှော့ပေးသည်" : "Trims dead air between lines"}
+            </span>
+          </span>
+        </label>
       </div>
 
       {/* Local BYOK Key Drawer */}
