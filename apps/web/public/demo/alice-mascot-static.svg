@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+  <title id="title">Alice mascot</title>
+  <desc id="desc">A cheerful cat mascot in a coral scarf, surrounded by soft stars.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#172554"/><stop offset="1" stop-color="#35122e"/></linearGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#fff8ef"/><stop offset="1" stop-color="#f2d9d2"/></linearGradient>
+    <linearGradient id="scarf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff637c"/><stop offset="1" stop-color="#ffad75"/></linearGradient>
+    <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.7"><feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#050816" flood-opacity=".42"/></filter>
+  </defs>
+  <rect width="960" height="540" rx="34" fill="url(#bg)"/>
+  <circle cx="158" cy="124" r="84" fill="#fb7185" opacity=".13"/><circle cx="806" cy="392" r="128" fill="#a78bfa" opacity=".12"/>
+  <g fill="#ffe9a8" opacity=".82"><path d="m190 214 8 21 22 8-22 8-8 22-8-22-22-8 22-8z"/><path d="m764 130 6 16 17 6-17 6-6 17-6-17-17-6 17-6z"/><circle cx="756" cy="252" r="5"/><circle cx="222" cy="365" r="5"/></g>
+  <g filter="url(#shadow)">
+    <path d="M292 418c-22-60 7-126 64-143 47-14 95 6 119 44 25-38 72-58 119-44 57 17 86 83 64 143-27 75-105 105-183 105s-156-30-183-105z" fill="url(#fur)"/>
+    <path d="m333 174 16-98c3-18 25-25 38-12l76 73m148 37-16-98c-3-18-25-25-38-12l-76 73" fill="#fff3eb" stroke="#fff8ef" stroke-width="16" stroke-linejoin="round"/>
+    <path d="m350 151 18-44 46 42m196 2-18-44-46 42" fill="#ff9eaa"/>
+    <ellipse cx="480" cy="235" rx="164" ry="145" fill="url(#fur)"/>
+    <ellipse cx="425" cy="236" rx="14" ry="20" fill="#25304d"/><ellipse cx="535" cy="236" rx="14" ry="20" fill="#25304d"/>
+    <path d="M469 266q11-10 22 0l-11 12z" fill="#eb687d"/><path d="M480 278q-15 18-30 4m30-4q15 18 30 4" fill="none" stroke="#8d5262" stroke-width="5" stroke-linecap="round"/>
+    <path d="M340 290q-37-18-55-5m55 19q-35-3-54 12m384-26q37-18 55-5m-55 19q35-3 54 12" fill="none" stroke="#a57878" stroke-width="5" stroke-linecap="round"/>
+    <ellipse cx="378" cy="270" rx="22" ry="11" fill="#ff9aa7" opacity=".5"/><ellipse cx="582" cy="270" rx="22" ry="11" fill="#ff9aa7" opacity=".5"/>
+    <path d="M364 354q116 57 232 0l-23 66q-93 50-186 0z" fill="url(#scarf)"/><path d="m432 390 41 30-24 50-38-42m115-38-40 31 23 49 39-42" fill="#fb7185"/>
+    <circle cx="480" cy="390" r="11" fill="#ffe9a8"/>
+  </g>
+  <text x="480" y="506" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="700" letter-spacing="5" fill="#fff1e9">ALICE · RECAP STUDIO</text>
+</svg>

@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { autoAssignDubbingCuesToCast, CAST_VOICE_SLOT_IDS, castVoiceModelForLanguage, DEFAULT_CAST_VOICE_SLOTS, DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds } from "../src/look.js";
+import { autoAssignDubbingCuesToCast, CAST_VOICE_SLOT_IDS, castVoiceModelForLanguage, DEFAULT_CAST_VOICE_SLOTS, DEFAULT_LOOK, applyStudioLookPreset, lookSchema, resolveLookSplitSeconds } from "../src/look.js";
 
 describe("lookSchema", () => {
+  it("applies the collage viral preset without mutating the source Look", () => {
+    const source = lookSchema.parse({});
+    const preset = applyStudioLookPreset(source, "collage_3stack");
+    expect(preset.layout).toBe("collage_3stack");
+    expect(preset.ratio).toBe("9:16");
+    expect(preset.fbPoster.collageClipStyle).toBe("bw_contrast");
+    expect(source.layout).toBe("standard");
+    expect(applyStudioLookPreset(source, "unknown")).toBe(source);
+  });
   it("fills defaults", () => {
     expect(lookSchema.parse({}).ratio).toBe("original");
     expect(DEFAULT_LOOK.layout).toBe("standard");

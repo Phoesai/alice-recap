@@ -32,6 +32,7 @@ import {
   IconWallet,
 } from "./Icons";
 import { ThemeQuickControls } from "./ThemeQuickControls";
+import { QuickModesDrawer } from "./QuickModesDrawer";
 import { useThemePreferences } from "./ThemeProvider";
 
 type MeResponse = {
@@ -88,6 +89,7 @@ export function UnifiedNav({
   const [restoring, setRestoring] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(initialToolsOpen);
   const [drawerOpen, setDrawerOpen] = useState(initialDrawerOpen);
+  const [quickModesOpen, setQuickModesOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
@@ -119,6 +121,7 @@ export function UnifiedNav({
       if (event.key === "Escape") {
         setToolsOpen(false);
         setDrawerOpen(false);
+        setQuickModesOpen(false);
         setMobileMoreOpen(false);
       }
     };
@@ -265,6 +268,15 @@ export function UnifiedNav({
                   role="menu"
                   className="alice-menu-surface absolute left-0 top-full z-50 mt-2 w-[540px] max-w-[90vw] rounded-2xl border p-4 backdrop-blur-xl"
                 >
+                  <button
+                    type="button"
+                    onClick={() => { setToolsOpen(false); setQuickModesOpen(true); }}
+                    className="mb-3 flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--alice-primary)]/35 bg-[var(--alice-primary)]/10 px-3 py-2.5 text-left text-xs transition hover:bg-[var(--alice-primary)]/15"
+                    data-testid="nav-quick-modes-trigger"
+                  >
+                    <span className="flex items-center gap-2 font-semibold text-brand-foreground"><IconSparkles className="h-4 w-4 text-[var(--alice-link)]" />{t["quickModes.navLabel"]}</span>
+                    <span className="text-[var(--alice-link)]">{t["quickModes.launch"]} →</span>
+                  </button>
                   <div className="grid grid-cols-2 gap-4">
                     {TOOL_CATEGORIES.map((category) => (
                       <div key={category} className="space-y-1.5">
@@ -502,6 +514,15 @@ export function UnifiedNav({
                 <IconSparkles className="h-3.5 w-3.5" />
                 {t["nav.allTools"]}
               </button>
+              <button
+                type="button"
+                onClick={() => { setMobileMoreOpen(false); setQuickModesOpen(true); }}
+                className={`${navLinkClass("/studio")} min-h-[44px] justify-start`}
+                data-testid="mobile-quick-modes-trigger"
+              >
+                <IconSparkles className="h-3.5 w-3.5" />
+                {t["quickModes.navLabel"]}
+              </button>
               {me?.user ? (
                 <>
                   <a
@@ -576,6 +597,8 @@ export function UnifiedNav({
           </div>
         ) : null}
       </header>
+
+      <QuickModesDrawer open={quickModesOpen} onClose={() => setQuickModesOpen(false)} locale={locale} />
 
       {/* Mobile Slide-Up Quick-Tool Drawer */}
       {drawerOpen ? (

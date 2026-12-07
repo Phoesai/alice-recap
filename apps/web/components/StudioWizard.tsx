@@ -16,6 +16,7 @@ import {
   castVoiceModelForLanguage,
   DEFAULT_CAST_VOICE_SLOTS,
   DEFAULT_LOOK,
+  applyStudioLookPreset,
   defaultBlurSourceSubsForMode,
   lookSchema,
   type CastVoiceSlot,
@@ -114,6 +115,7 @@ import {
 import { LookEditor } from "./LookEditor";
 import { PartReviewCard } from "./PartReviewCard";
 import { AliceMascotGuideCard } from "./AliceMascotGuideCard";
+import { QuickModesDrawer } from "./QuickModesDrawer";
 import { CastVoiceManager } from "./CastVoiceManager";
 import { SmartDubbingEditor } from "./SmartDubbingEditor";
 import { PipelineProgressPanel } from "./PipelineProgressPanel";
@@ -281,6 +283,7 @@ export function StudioWizard({
 }) {
   const t = dictionary(locale);
   const [step, setStep] = useState<StudioStep>(initialStep);
+  const [quickModesOpen, setQuickModesOpen] = useState(false);
   const [isLocalHost, setIsLocalHost] = useState(false);
   useEffect(() => {
     setIsLocalHost(["localhost", "127.0.0.1"].includes(window.location.hostname));
@@ -725,6 +728,7 @@ export function StudioWizard({
         typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
       const urlJob = searchParams?.get("job") ?? null;
       const urlSource = searchParams?.get("source") ?? null;
+      const urlPreset = searchParams?.get("preset") ?? null;
       const saved = window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY);
       let draftSourceId: string | null = urlSource;
       if (saved) {
@@ -773,7 +777,7 @@ export function StudioWizard({
         if (typeof parsed.movieTitle === "string") setMovieTitle(parsed.movieTitle);
         if (parsed.movieContext) setMovieContext(parsed.movieContext);
         if (parsed.look) {
-          setLook({
+          const restoredLook = {
             ...DEFAULT_LOOK,
             ...parsed.look,
             fbPoster: { ...DEFAULT_LOOK.fbPoster, ...(parsed.look.fbPoster ?? {}) },
@@ -781,7 +785,8 @@ export function StudioWizard({
               ...DEFAULT_LOOK.dubbingVoices,
               ...(parsed.look.dubbingVoices ?? {}),
             },
-          });
+          };
+          setLook(applyStudioLookPreset(restoredLook, urlPreset));
         }
         if (parsed.activeJobId && !urlJob) {
           setActiveJobId(parsed.activeJobId);
@@ -2347,6 +2352,10 @@ export function StudioWizard({
     if (qMode && (MODES as readonly string[]).includes(qMode)) {
       setMode(qMode as (typeof MODES)[number]);
     }
+    const qPreset = params.get("preset");
+    if (qPreset === "collage_3stack") {
+      setLook((current) => applyStudioLookPreset(current, qPreset));
+    }
     const qTab = params.get("sourceTab");
     if (qTab === "link" || qTab === "file") {
       setSourceTab(qTab);
@@ -3814,6 +3823,7 @@ export function StudioWizard({
         <span className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] text-brand-muted">
           {mode === "MANUAL" ? t["studio.modeManualNotice"] : t[`studio.modeTitle.${mode}`]}
         </span>
+        <button type="button" data-testid="studio-quick-modes-trigger" onClick={() => setQuickModesOpen(true)} className="studio-btn-secondary !px-3 !py-2 !text-xs"><IconSparkles className="h-3.5 w-3.5" />{t["quickModes.navLabel"]}</button>
         <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" disabled={submitting || uploading || extracting || (!file && !linkUrl.trim() && preparedSource?.status !== "READY" && activeJob?.status !== "DONE")} onClick={() => {
           if (activeJob?.status === "DONE") {
             if (activeJob.hasVideo) void handleDownloadArtifact(activeJob.id, "video");
@@ -7298,6 +7308,7 @@ export function StudioWizard({
         </div>
       ) : null}
       </div>
+      <QuickModesDrawer open={quickModesOpen} onClose={() => setQuickModesOpen(false)} locale={locale} />
     </div>
   );
 }
