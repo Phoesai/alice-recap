@@ -28,6 +28,7 @@ const prismaClientEntry = requireFromDb.resolve("@prisma/client");
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  webpack: (config) => { config.resolve.extensionAlias = { '.js': ['.ts', '.tsx', '.js', '.jsx'] }; return config; },
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   reactStrictMode: true,
   // Workspace packages ship TypeScript sources; Next compiles them.
