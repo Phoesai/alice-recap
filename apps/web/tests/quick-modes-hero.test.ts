@@ -52,8 +52,12 @@ describe("Quick Modes drawer and Alice hero playback", () => {
     for (const href of ["/splitter", "/web", "/tools/voice", "/thumbnail", "/creator"]) expect(source).toContain(`href: "${href}"`);
   });
 
-  it("renders a poster and static underlay before hero video data is ready", () => {
+  it("renders Alice in the portrait cottage window with only the listen toggle and autoplay retry", () => {
     const markup = renderToStaticMarkup(React.createElement(HeroInteractive, { locale: "en" }));
+    expect(markup).toContain('data-testid="hero-cottage-window"');
+    expect(markup).toContain("aspect-[4/5]");
+    expect(markup).toContain("border-[10px]");
+    expect(markup).toContain('data-testid="hero-window-mullions"');
     expect(markup).toContain('poster="/demo/alice-mascot-static.svg"');
     expect(markup).toContain('data-testid="hero-static-alice"');
     expect(markup).toContain('src="/demo/alice-welcome-night.mp4"');
@@ -61,6 +65,15 @@ describe("Quick Modes drawer and Alice hero playback", () => {
     expect(markup).toContain('playsInline=""');
     expect(markup).toContain("muted");
     expect(markup).toContain('preload="auto"');
+    expect(markup).toContain("object-cover object-top");
+    expect(markup).toContain('data-testid="hero-audio-toggle"');
+    expect(markup).toContain("Listen to Alice");
+    expect(markup).not.toContain('data-testid="hero-video-step"');
+    expect(markup).not.toContain("2. Burmese Script");
+    expect(markup).not.toContain("AI / BYOK");
+    expect(markup).not.toContain("Natural Burmese recap &amp; subtitle translation");
+    expect(markup).not.toContain("Auto-play: On");
+    expect(markup.match(/data-testid="hero-audio-toggle"/g)).toHaveLength(1);
   });
 
   it("keeps dragged logo positions valid and fully visible at preview-frame edges", () => {

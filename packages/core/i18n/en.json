@@ -1424,8 +1424,8 @@
   "quickModes.utility.creator": "Creator Hub",
   "quickModes.utility.creatorDesc": "Explore creator-focused AI tools and workflows.",
   "quickModes.utility.ai": "CREATOR AI",
-  "hero.audioOn": "Welcome audio: On",
-  "hero.audioOff": "Welcome audio: Off",
+  "hero.audioOn": "🔇 Mute Alice",
+  "hero.audioOff": "🔊 Listen to Alice",
   "hero.audioBlocked": "Tap to enable audio",
   "hero.playVideo": "Tap to play Alice"
 }

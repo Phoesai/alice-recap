@@ -3,59 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
 import { useThemePreferences } from "./ThemeProvider";
+import { BRAND_THEME_META } from "@alice/core/theme";
 import { translate } from "@/lib/i18n";
-import { HERO_AUDIO_SYNC_SECONDS, HERO_STATIC_ART_SRC, HERO_VIDEO_FALLBACK_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "@/lib/hero-video";
-
-type HeroScene = {
-  id: string;
-  labelEn: string;
-  labelMy: string;
-  captionEn: string;
-  captionMy: string;
-  badge: string;
-};
-
-const HERO_SCENES: readonly HeroScene[] = [
-  {
-    id: "ingest",
-    labelEn: "1. Upload or Link",
-    labelMy: "၁။ ဗီဒီယိုထည့်သွင်း",
-    captionEn: "16kHz Browser Audio Fast-Path · Zero cloud OOM",
-    captionMy: "Browser မှ Audio ခွဲထုတ်ပြီး အမြန်ပို့ဆောင်ပေးသည်",
-    badge: "Fast-Path",
-  },
-  {
-    id: "script",
-    labelEn: "2. Burmese Script",
-    labelMy: "၂။ မြန်မာစာတန်း",
-    captionEn: "Natural Burmese recap & subtitle translation",
-    captionMy: "သဘာဝကျသော မြန်မာစာတန်းနှင့် ဇာတ်လမ်းအကျဉ်း",
-    badge: "AI / BYOK",
-  },
-  {
-    id: "voice",
-    labelEn: "3. TTS Voiceover",
-    labelMy: "၃။ အသံသွင်းခြင်း",
-    captionEn: "Freeze-Only Smart Sync · 1.0x natural action speed",
-    captionMy: "Freeze-Only Smart Sync ဖြင့် 1.0x ပုံမှန်အမြန်နှုန်း",
-    badge: "1.0x Sync",
-  },
-  {
-    id: "export",
-    labelEn: "4. 9:16 Export",
-    labelMy: "၄။ MP4 / .srt ထုတ်ယူ",
-    captionEn: "Full MP4, .mp3 + .srt, or instant script bundle",
-    captionMy: "MP4 ဗီဒီယို သို့မဟုတ် .mp3 + .srt အမြန်ထုတ်ယူ",
-    badge: "WebCodecs",
-  },
-];
+import { HERO_AUDIO_SYNC_SECONDS, HERO_STATIC_ART_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "@/lib/hero-video";
 
 export function HeroInteractive({ locale }: { locale: Locale }) {
   const t = (key: string) => translate(locale, key);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [autoPlay, setAutoPlay] = useState(true);
   const { preferences } = useThemePreferences();
   const preferredVideoSrc = heroVideoSourceForTheme(preferences.brandTheme);
+  const isLightTheme = BRAND_THEME_META[preferences.brandTheme].mode === "light";
   const [activeVideoSrc, setActiveVideoSrc] = useState(preferredVideoSrc);
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoHasData, setVideoHasData] = useState(false);
@@ -65,21 +21,14 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioStartedRef = useRef(false);
-  const rafRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!autoPlay) return;
-    const timer = setInterval(() => {
-      setActiveIdx((prev) => (prev + 1) % HERO_SCENES.length);
-    }, 3200);
-    return () => clearInterval(timer);
-  }, [autoPlay]);
 
   useEffect(() => {
     setActiveVideoSrc(preferredVideoSrc);
     setVideoFailed(false);
     setVideoHasData(false);
     setVideoPlaybackBlocked(false);
+    setAudioEnabled(false);
+    setAudioBlocked(false);
     audioRef.current?.pause();
     if (audioRef.current) audioRef.current.currentTime = 0;
     audioStartedRef.current = false;
@@ -87,7 +36,6 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       audioRef.current?.pause();
     };
   }, []);
@@ -154,25 +102,12 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
     }
     setAudioBlocked(false);
     setAudioEnabled(true);
-    if ((videoRef.current?.currentTime ?? 0) >= HERO_AUDIO_SYNC_SECONDS) {
+    if (videoFailed || (videoRef.current?.currentTime ?? 0) >= HERO_AUDIO_SYNC_SECONDS) {
       startSyncedAudio();
     }
   }
 
-  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.pointerType === "touch") return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
-    const nextIdx = Math.floor(ratio * HERO_SCENES.length);
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => {
-      setAutoPlay(false);
-      setActiveIdx(nextIdx);
-    });
-  }
 
-  const scene = HERO_SCENES[activeIdx] ?? HERO_SCENES[0]!;
 
   return (
     <section
@@ -192,8 +127,8 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
           </h1>
           <p className="text-sm text-brand-muted leading-relaxed">
             {locale === "my"
-              ? "Browser မှ Audio ခွဲထုတ်ခြင်း၊ Freeze-Only Smart Sync နှင့် .mp3 + .srt အမြန်ထုတ်ယူခြင်းတို့ကို တစ်နေရာတည်းတွင် အသုံးပြုနိုင်ပါသည်။"
-              : "Move your cursor across the preview stage to scrub through the pipeline — from 16kHz browser audio extraction to WebCodecs 9:16 export."}
+              ? "အဲလစ်ရဲ့ နွေးထွေးတဲ့ ကြိုဆိုသံကို နားထောင်ပြီး ဗီဒီယိုများကို မြန်မာ Recap၊ အသံပြန်သွင်းမှုနှင့် စာတန်းများအဖြစ် ဖန်တီးလိုက်ပါ။"
+              : "Meet Alice in her cozy cottage window. Listen to her welcome, then turn videos into Burmese recaps, dubs, and subtitles."}
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <a href="/studio" className="studio-btn-primary text-xs sm:text-sm">
@@ -205,11 +140,19 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
           </div>
         </div>
 
-        {/* Right Interactive Scrubbing Stage */}
-        <div className="space-y-3 lg:col-span-6 min-w-0">
+        {/* Cottage window mascot */}
+        <div className="min-w-0 lg:col-span-6">
           <div
-            onPointerMove={handlePointerMove}
-            className="alice-media-stage relative aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-zinc-950 select-none"
+            data-testid="hero-cottage-window"
+            aria-label={locale === "my" ? "အဲလစ်၏ ပြတင်းပေါက်" : "Alice at her cottage window"}
+            className="alice-media-stage relative mx-auto aspect-[4/5] w-full max-w-[360px] overflow-hidden rounded-2xl border-[10px] shadow-[0_18px_42px_rgba(31,18,12,0.35)]"
+            style={{
+              borderColor: isLightTheme ? "#9A6845" : "#694833",
+              backgroundColor: isLightTheme ? "#C79A67" : "#3B2924",
+              boxShadow: isLightTheme
+                ? "0 18px 42px rgba(81,47,26,.28), inset 0 0 0 2px rgba(255,235,198,.42)"
+                : "0 18px 42px rgba(0,0,0,.5), inset 0 0 0 2px rgba(242,199,148,.18)",
+            }}
           >
             {videoFailed ? null : (
               <video
@@ -236,7 +179,7 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
                     setVideoHasData(false);
                   });
                 }}
-                className="absolute inset-0 h-full w-full object-contain"
+                className="absolute inset-0 z-0 h-full w-full object-cover object-top"
               />
             )}
             {!videoHasData || videoFailed ? (
@@ -245,76 +188,47 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
                 src={HERO_STATIC_ART_SRC}
                 alt={videoFailed ? (locale === "my" ? "အဲလစ် မတ်စ်ကော့" : "Alice mascot") : ""}
                 aria-hidden={!videoFailed}
-                className="absolute inset-0 z-[1] h-full w-full object-cover"
+                className="absolute inset-0 z-[1] h-full w-full object-cover object-top"
               />
             ) : null}
+
+            {/* Soft cottage mullions: low contrast so Alice's face remains clear. */}
+            <div data-testid="hero-window-mullions" aria-hidden="true" className="pointer-events-none absolute inset-0 z-10">
+              <div
+                className="absolute inset-y-0 left-1/2 w-[3px] -translate-x-1/2"
+                style={{ background: "linear-gradient(90deg, rgba(45,27,18,.32), rgba(255,235,203,.3), rgba(45,27,18,.32))", opacity: isLightTheme ? 0.22 : 0.28 }}
+              />
+              <div
+                className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2"
+                style={{ background: "linear-gradient(180deg, rgba(45,27,18,.32), rgba(255,235,203,.3), rgba(45,27,18,.32))", opacity: isLightTheme ? 0.22 : 0.28 }}
+              />
+              <div className="absolute inset-0 rounded-md shadow-[inset_0_8px_18px_rgba(0,0,0,.16),inset_0_-12px_20px_rgba(0,0,0,.22)]" />
+              <div className="absolute inset-x-0 bottom-0 h-[4%] bg-gradient-to-b from-white/10 to-black/20 shadow-[0_-3px_8px_rgba(0,0,0,.18)]" />
+            </div>
+
             {videoPlaybackBlocked && !videoFailed ? (
               <button
                 type="button"
                 onClick={retryHeroVideo}
-                className="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/35 bg-black/75 px-4 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:bg-black/90"
+                className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/35 bg-black/75 px-4 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:bg-black/90"
                 data-testid="hero-video-retry"
               >
                 {t("hero.playVideo")}
               </button>
             ) : null}
+
             <audio ref={audioRef} src="/demo/alice-welcome.mp3" preload="auto" data-testid="hero-welcome-audio" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/10" />
-            <div className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center">
-              <span className="rounded-full border border-[var(--alice-primary)]/40 bg-black/45 px-3 py-1 text-[11px] font-semibold text-white">
-                {scene.badge}
-              </span>
-              <p className="text-base font-semibold text-white drop-shadow-lg">
-                {locale === "my" ? scene.labelMy : scene.labelEn}
-              </p>
-            </div>
-
-            <div className="alice-media-scrim pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-4 pt-10">
-              <p className="alice-media-caption text-center text-xs font-medium text-white leading-[1.6]">
-                {locale === "my" ? scene.captionMy : scene.captionEn}
-              </p>
-            </div>
-          </div>
-
-          {/* Mobile/Touch Scene Pills + Auto-Play Toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {HERO_SCENES.map((s, idx) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => {
-                    setAutoPlay(false);
-                    setActiveIdx(idx);
-                  }}
-                  className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
-                    activeIdx === idx
-                      ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/20 text-brand-foreground"
-                      : "border-white/10 bg-white/5 text-brand-muted hover:text-brand-foreground"
-                  }`}
-                >
-                  {idx + 1}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleAudioToggle}
-                aria-pressed={audioEnabled}
-                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
-                data-testid="hero-audio-toggle"
-              >
-                {audioEnabled ? t("hero.audioOn") : audioBlocked ? t("hero.audioBlocked") : t("hero.audioOff")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setAutoPlay((v) => !v)}
-                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-brand-muted hover:text-brand-foreground"
-              >
-                {autoPlay ? "Auto-play: On" : "Auto-play: Off"}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleAudioToggle}
+              aria-pressed={audioEnabled}
+              aria-label={audioEnabled ? t("hero.audioOn") : t("hero.audioOff")}
+              title={audioBlocked ? t("hero.audioBlocked") : undefined}
+              className="absolute bottom-3 right-3 z-20 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-white/25 bg-black/75 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:bg-black/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--alice-link)]"
+              data-testid="hero-audio-toggle"
+            >
+              {audioEnabled ? t("hero.audioOn") : t("hero.audioOff")}
+            </button>
           </div>
         </div>
       </div>
