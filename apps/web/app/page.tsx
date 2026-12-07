@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
 import { FunnelPing } from "@/components/FunnelPing";
+import { HeroInteractive } from "@/components/HeroInteractive";
 import {
   IconCheck,
   IconFilm,
