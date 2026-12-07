@@ -7,6 +7,10 @@ import {
   computeTargetRecapDuration,
   estimateSpeechDurationSeconds,
   formatSrtTimestamp,
+  isNoSpeechOrBgmText,
+  resolvePartSpeedBadge,
+  skipNoSpeechOrBgmSegments,
+  withAutoRetry,
   getOrderedRecapClips,
   normalizeRecapPlan,
   remapSegmentsToRecapTimeline,
@@ -16,6 +20,29 @@ import {
 } from "@alice/core/pipeline";
 
 describe("@alice/core/pipeline", () => {
+  it("resolves review speed badges and filters only known non-speech placeholders", () => {
+    expect(resolvePartSpeedBadge(10, 8)).toEqual({ kind: "synced", rate: 1 });
+    expect(resolvePartSpeedBadge(10, 11)).toEqual({ kind: "fast", rate: 1.1 });
+    expect(resolvePartSpeedBadge(10, 15)).toEqual({ kind: "freeze", extraSeconds: 5 });
+    expect(isNoSpeechOrBgmText("[background music]" )).toBe(true);
+    expect(isNoSpeechOrBgmText("Hello there!" )).toBe(false);
+    expect(skipNoSpeechOrBgmSegments([{ text: "Music" }, { text: "Hello" }], true)).toEqual([{ text: "Hello" }]);
+    expect(skipNoSpeechOrBgmSegments([{ text: "Music" }, { text: "Hello" }], false)).toHaveLength(2);
+  });
+
+  it("retries transient failures with bounded exponential backoff", async () => {
+    let attempts = 0;
+    const waits: number[] = [];
+    const result = await withAutoRetry(async () => {
+      attempts += 1;
+      if (attempts < 3) throw new Error("temporary network timeout");
+      return "ok";
+    }, { maxRetries: 2, baseDelayMs: 10, sleep: async (ms) => { waits.push(ms); } });
+    expect(result).toBe("ok");
+    expect(attempts).toBe(3);
+    expect(waits).toEqual([10, 20]);
+  });
+
   it("enforces state-machine transitions (plan §9.1 / I5)", () => {
     expect(canTransition("QUEUED", "RUNNING")).toBe(true);
     expect(canTransition("RUNNING", "AWAITING_REVIEW")).toBe(true);

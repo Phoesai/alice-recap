@@ -203,6 +203,10 @@ export const lookSchema = z.object({
   customFontAssFamily: z.string().trim().min(1).max(100).optional(),
   customFontFileName: z.string().trim().max(160).optional(),
   customFontAssetPath: z.string().trim().max(240).optional(),
+  /** Pipeline resilience options are stored with the Look so old jobs remain valid. */
+  doNotDisturbAutoRetry: z.boolean().default(false),
+  skipSilentOrBgmSegments: z.boolean().default(false),
+  maxAutoRetries: z.number().int().min(0).max(3).default(3),
   introText: z.string().max(120).default(""),
   outroText: z.string().max(120).default(""),
   originalAudio: z.enum(ORIGINAL_AUDIO).default("duck"),

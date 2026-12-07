@@ -59,6 +59,61 @@ export type TranscriptSegment = {
   subtitleText?: string;
 };
 
+export type PartSpeedBadge =
+  | { kind: "synced"; rate: 1 }
+  | { kind: "fast"; rate: number }
+  | { kind: "freeze"; extraSeconds: number };
+
+/** Turns clip/TTS durations into the review-grid speed hint. */
+export function resolvePartSpeedBadge(clipDurationSec: number, audioDurationSec: number): PartSpeedBadge {
+  const clip = Math.max(0.1, Number.isFinite(clipDurationSec) ? clipDurationSec : 0.1);
+  const audio = Math.max(0, Number.isFinite(audioDurationSec) ? audioDurationSec : 0);
+  const ratio = audio / clip;
+  if (ratio <= 0.9) return { kind: "synced", rate: 1 };
+  if (ratio <= 1.25) return { kind: "fast", rate: Number(Math.max(1.1, ratio).toFixed(2)) };
+  return { kind: "freeze", extraSeconds: Number(Math.max(0, audio - clip).toFixed(1)) };
+}
+
+const NO_SPEECH_OR_BGM_MARKER = /^\s*(?:\[?(?:music|instrumental(?: music)?|background music|silence|silent|no speech|inaudible|sound effects?|applause|laughter|unintelligible)\]?)[\s.!…-]*$/i;
+
+export function isNoSpeechOrBgmText(text: string): boolean {
+  const clean = text.trim();
+  return !clean || NO_SPEECH_OR_BGM_MARKER.test(clean) || /^[\p{P}\p{S}\s]+$/u.test(clean);
+}
+
+/** Drops known no-speech/instrumental placeholders without touching normal dialogue. */
+export function skipNoSpeechOrBgmSegments<T extends { text: string }>(segments: readonly T[], enabled = false): T[] {
+  return enabled ? segments.filter((segment) => !isNoSpeechOrBgmText(segment.text)) : [...segments];
+}
+
+export function isTransientAutoRetryError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === "AbortError") return false;
+  if (err instanceof ApiError) {
+    return ["RATE_LIMITED", "RATE_LIMITED_PROVIDER", "STT_FAILED", "TRANSLATE_UNREACHABLE", "TTS_FAILED", "INTERNAL"].includes(err.code);
+  }
+  const message = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+  return /network|fetch|timeout|timed out|socket|ECONN|ETIMEDOUT|temporar|rate.?limit|too many requests|HTTP 429|HTTP 503/i.test(message);
+}
+
+export async function withAutoRetry<T>(
+  operation: () => Promise<T>,
+  opts: { maxRetries?: number; baseDelayMs?: number; signal?: AbortSignal; shouldRetry?: (err: unknown) => boolean; onRetry?: (retry: number, err: unknown) => void | Promise<void>; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<T> {
+  const maxRetries = Math.max(0, Math.min(3, Math.floor(opts.maxRetries ?? 3)));
+  const baseDelay = Math.max(0, Math.min(30_000, Math.floor(opts.baseDelayMs ?? 1_000)));
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; ; attempt += 1) {
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    try {
+      return await operation();
+    } catch (err) {
+      if (attempt >= maxRetries || !(opts.shouldRetry ?? isTransientAutoRetryError)(err)) throw err;
+      await opts.onRetry?.(attempt + 1, err);
+      await sleep(Math.min(30_000, baseDelay * 2 ** attempt));
+    }
+  }
+}
+
 export const DUBBING_SPEAKERS = ["MALE", "FEMALE", "NARRATOR"] as const;
 export type DubbingSpeaker = (typeof DUBBING_SPEAKERS)[number];
 

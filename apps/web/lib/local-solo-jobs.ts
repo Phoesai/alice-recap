@@ -23,6 +23,8 @@ import {
   dubbingCuesToSegments,
   getOrderedRecapClips,
   remapSegmentsToRecapTimeline,
+  isTransientAutoRetryError,
+  withAutoRetry,
   sanitizeMovieTitle,
   segmentsToSrt,
   type DubbingCue,
@@ -871,7 +873,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
       const ephKeys = getEphemeralJobKeys(jobId);
       const userKeys =
         dbUserKeys || ephKeys ? { ...(dbUserKeys ?? {}), ...(ephKeys ?? {}) } : undefined;
-      const ai = createAiRegistry({
+      const aiBase = createAiRegistry({
         aiMock: false,
         onProviderEvent: (ev) => {
           const stageName =
@@ -897,6 +899,32 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
           ).catch(() => {});
         },
       });
+      const ai = new Proxy(aiBase, {
+        get(target, property, receiver) {
+          const method = Reflect.get(target, property, receiver);
+          if (typeof method !== "function") return method;
+          return (...args: unknown[]) => {
+            const invoke = () => Promise.resolve(method.apply(target, args));
+            return look.doNotDisturbAutoRetry
+              ? withAutoRetry(invoke, {
+                  maxRetries: look.maxAutoRetries,
+                  signal: controller.signal,
+                  shouldRetry: isTransientAutoRetryError,
+                  onRetry: async (attempt) => {
+                    const latest = await readLocalSoloJob(userId, jobId);
+                    if (!latest) return;
+                    await patchLocalJob(userId, jobId, (rec) => appendLogToRecord(rec, {
+                      stage: rec.stage,
+                      status: "RUNNING",
+                      level: "info",
+                      message: `Do Not Disturb — retrying a temporary service issue (attempt ${attempt}/${look.maxAutoRetries}).`,
+                    }));
+                  },
+                })
+              : invoke();
+          };
+        },
+      }) as typeof aiBase;
 
       // Stage 2: Real audio extraction
       job = await checkActive();
