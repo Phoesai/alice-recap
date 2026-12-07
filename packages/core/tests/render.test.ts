@@ -621,4 +621,65 @@ describe("@alice/core/render", () => {
     expect(dubFc).toContain("volume=0.063");
     expect(dubFc).toContain("[asrc][anar]amix=inputs=2");
   });
+
+  it("keeps WASM collage overlays, logo masks, border styling, and subtitle fonts in the final stack", () => {
+    const look = {
+      ...DEFAULT_LOOK,
+      layout: "collage_3stack" as const,
+      blurSourceSubs: true,
+      captionStyle: { ...DEFAULT_LOOK.captionStyle, subOverBlur: true },
+      fbPoster: {
+        ...DEFAULT_LOOK.fbPoster,
+        hookLine1: "A hook",
+        hookLine2: "A punchline",
+        seriesTitle: "Series",
+        collageClipStyle: "bw_contrast" as const,
+      },
+      logo: {
+        ...DEFAULT_LOOK.logo,
+        enabled: true,
+        mask: "circle" as const,
+        sizePct: 18,
+        xPct: 75,
+        yPct: 12,
+      },
+      frameBorder: { enabled: true, color: "#11AAEE", width: 8, inset: 12 },
+    };
+    const ass = segmentsToAss([], look, "en", { width: 720, height: 1280 }, 8);
+    const args = buildBrowserFfmpegWasmArgs({
+      inputName: "src.mp4", assName: "captions.ass", fontsDirName: "fonts",
+      outputName: "out.mp4", look, dims: { width: 720, height: 1280 }, durationSeconds: 8,
+    });
+    const fc = args[args.indexOf("-filter_complex") + 1] ?? "";
+    expect(ass).toContain("\\clip(m ");
+    expect(ass).toContain("\\pos(540,154)");
+    expect(ass).toContain("\\pos(360,");
+    expect(ass).toContain("HookTop");
+    expect(ass).toContain("HookPunch");
+    expect(ass).toContain("Series");
+    expect(fc).toContain("hue=s=0,eq=contrast=1.2");
+    expect(fc).toContain("[wasm_bottom_src]scale=");
+    expect(fc).toContain("ass=captions.ass:fontsdir=fonts");
+    expect(fc).toContain("drawbox=x=12:y=12");
+  });
+
+  it("tempo-matches PRO source audio and adds preset BGM with narration sidechain ducking in WASM", () => {
+    const look = {
+      ...DEFAULT_LOOK,
+      originalAudio: "duck" as const,
+      bgm: { ...DEFAULT_LOOK.bgm, preset: "calm" as const, volume: 0.2, autoDuck: true },
+    };
+    const args = buildBrowserFfmpegWasmArgs({
+      inputName: "input.mp4", narrationName: "dub-cast.wav", outputName: "out.mp4",
+      mode: "PRO", look, dims: { width: 720, height: 1280 }, durationSeconds: 5,
+      sourceVideoSeconds: 8,
+      recapClips: [{ start: 2, end: 8, targetSeconds: 5 }],
+    });
+    const fc = args[args.indexOf("-filter_complex") + 1] ?? "";
+    expect(args).toContain("-f");
+    expect(args.some((arg) => arg.startsWith("aevalsrc="))).toBe(true);
+    expect(fc).toContain("atempo=1.2000");
+    expect(fc).toContain("sidechaincompress=threshold=0.03:ratio=8");
+    expect(fc).toContain("[wasm_mix]");
+  });
 });

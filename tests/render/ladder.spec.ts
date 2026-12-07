@@ -350,7 +350,7 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     expect(tryBrowserWasm).not.toHaveBeenCalled();
   });
 
-  it("walks ladder Path 1 -> Path 2 -> verifies muxed MP4 and settles DONE when experimental flag is enabled", async () => {
+  it("routes FFmpeg-specific sidechain audio jobs to WASM and settles DONE when enabled", async () => {
     process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = "true";
     expect(isExperimentalBrowserRenderEnabled()).toBe(true);
     const { user, headers, jobId } = await createAiJobReadyForRender("ladder@example.com");
@@ -425,7 +425,6 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     expect(outcome.path).toBe("browser-wasm");
     expect(outcome.status).toBe("DONE");
     expect(outcome.attempts.map((a) => `${a.path}:${a.ok}`)).toEqual([
-      "browser-hw:false",
       "browser-wasm:true",
     ]);
 
@@ -519,6 +518,12 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER = "true";
     const { headers, jobId } = await createAiJobReadyForRender("hw@example.com");
     jobIds.push(jobId);
+    // Keep this case on a Look that does not require FFmpeg-only audio features;
+    // the WebCodecs success path remains available for compatible Looks.
+    await mockPrisma.job.update({
+      where: { id: jobId },
+      data: { look: { ...DEFAULT_LOOK, originalAudio: "mute" } },
+    });
 
     const muxedBytes = muxMp4({
       width: 1080,

@@ -252,12 +252,16 @@ export async function renderWithFfmpegWasmCore(
     const files: Record<string, Uint8Array> = { "input.mp4": videoBytes };
     let fontsDirName: string | null = null;
     if (input.look.customFontAssetPath) {
-      const fontRes = await fetch(`/api/look/font?path=${encodeURIComponent(input.look.customFontAssetPath)}`, { credentials: "same-origin", signal: input.signal }).catch(() => null);
-      if (fontRes?.ok) {
-        const ext = input.look.customFontAssetPath.toLowerCase().endsWith(".otf") ? "otf" : "ttf";
-        files[`alice-custom-font.${ext}`] = new Uint8Array(await fontRes.arrayBuffer());
-        fontsDirName = ".";
+      const fontRes = await fetch(`/api/look/font?path=${encodeURIComponent(input.look.customFontAssetPath)}`, {
+        credentials: "same-origin",
+        signal: input.signal,
+      });
+      if (!fontRes.ok) {
+        throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Could not load the selected custom font for browser rendering");
       }
+      const ext = input.look.customFontAssetPath.toLowerCase().endsWith(".otf") ? "otf" : "ttf";
+      files[`alice-custom-font.${ext}`] = new Uint8Array(await fontRes.arrayBuffer());
+      fontsDirName = ".";
     }
     let narrationName: string | null = null;
     if (input.audioUrl) {
