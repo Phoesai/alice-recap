@@ -57,9 +57,9 @@ describe("checkJobAdmission", () => {
     const r = checkJobAdmission({ ...base, concurrentJobs: 2 });
     expect(r).toMatchObject({ ok: false, code: "TOO_MANY_JOBS" });
   });
-  it("free plan is manual-only", () => {
-    const r = checkJobAdmission({ ...base, planId: "free" });
-    expect(r).toMatchObject({ ok: false, code: "PLAN_MANUAL_ONLY" });
+  it("free plan keeps managed cloud jobs locked without BYOK, but allows validated BYOK workflow modes", () => {
+    expect(checkJobAdmission({ ...base, planId: "free" })).toMatchObject({ ok: false, code: "PLAN_MANUAL_ONLY" });
+    expect(checkJobAdmission({ ...base, planId: "free", byok: true, cost: 0 })).toEqual({ ok: true });
   });
   it("free plan respects the daily job cap", () => {
     const r = checkJobAdmission({ ...base, planId: "free", mode: "MANUAL", dailyJobsCount: 3 });

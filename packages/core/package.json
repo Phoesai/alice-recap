@@ -24,6 +24,7 @@
     "./ai-gateway": "./src/ai-gateway.ts",
     "./theme": "./src/theme.ts",
     "./glossary": "./src/glossary.ts",
+    "./studio": "./src/studio.ts",
     "./i18n/my.json": "./i18n/my.json",
     "./i18n/en.json": "./i18n/en.json",
     "./i18n/th.json": "./i18n/th.json"

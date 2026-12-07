@@ -46,6 +46,7 @@ export interface TranslateAdapter {
       style?: "recap" | "literal";
       movieContext?: MovieContext;
       keepNames?: readonly string[];
+      narrativePov?: import("@alice/core/studio").NarrativePov;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<{ segments: Segment[] }>;
@@ -84,6 +85,7 @@ export interface RecapScriptAdapter {
       titleHint?: string;
       movieContext?: MovieContext;
       targetLength?: TargetLength;
+      narrativePov?: import("@alice/core/studio").NarrativePov;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<RecapPlan>;

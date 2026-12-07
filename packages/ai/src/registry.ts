@@ -738,6 +738,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       style?: "recap" | "literal";
       movieContext?: MovieContext;
       keepNames?: readonly string[];
+      narrativePov?: import("@alice/core/studio").NarrativePov;
     },
     opts?: {
       mode?: string;
@@ -1193,6 +1194,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       segments: readonly Segment[];
       targetLang: string;
       movieContext?: MovieContext;
+      narrativePov?: import("@alice/core/studio").NarrativePov;
     },
     opts?: {
       providerPreference?: string | null;
@@ -1209,6 +1211,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       deepseekKey,
       openrouterKey,
       providerPreference: opts?.providerPreference,
+      narrativePov: input.narrativePov,
       providerOrder: config?.providerOrder,
       onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
       fetchImpl: registryFetch,

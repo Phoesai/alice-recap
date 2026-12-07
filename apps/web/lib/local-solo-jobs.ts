@@ -1057,6 +1057,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             segments: sourceSegs as Segment[],
             targetLang: job.lang,
             movieContext: resolvedMovieContext ?? undefined,
+            narrativePov: look.narrativePov,
           },
           { providerPreference: currentScript.aiProvider, signal: controller.signal },
         );
@@ -1082,6 +1083,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               style: job.mode === "SUBTITLE" ? "literal" : "recap",
               movieContext: resolvedMovieContext ?? undefined,
               keepNames,
+              narrativePov: look.narrativePov,
             },
             {
               mode: job.mode,
@@ -1123,6 +1125,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               titleHint: cleanTitle,
               movieContext: resolvedMovieContext ?? undefined,
               targetLength: look.targetLength,
+              narrativePov: look.narrativePov,
             },
             { providerPreference: currentScript.aiProvider, signal: controller.signal },
           );
@@ -1136,7 +1139,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
                   titleHint: cleanTitle,
                   movieContext: resolvedMovieContext ?? undefined,
                   translateFn: (trInput) =>
-                    ai.translate(trInput, {
+                    ai.translate({ ...trInput, narrativePov: look.narrativePov }, {
                       mode: job!.mode,
                       userKeys,
                       providerPreference: currentScript.aiProvider,

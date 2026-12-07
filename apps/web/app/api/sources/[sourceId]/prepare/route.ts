@@ -19,6 +19,7 @@ const prepareSchema = z.object({
   mode: z.enum(["MANUAL", "SUBTITLE", "AI", "PRO", "DUBBING"]),
   lang: z.enum(["my", "en"]).default("my"),
   aiProvider: z.enum(AI_ENGINE_PREFERENCES).optional(),
+  narrativePov: z.enum(["third_person", "first_person", "multi_character"]).optional(),
   movieTitle: z.string().trim().max(255).optional(),
   retry: z.boolean().optional(),
   localByokKeys: localByokKeysSchema.optional(),
@@ -79,12 +80,10 @@ export async function POST(
       mode: parsed.data.mode,
       lang: parsed.data.lang,
       aiProvider: parsed.data.aiProvider,
+      narrativePov: parsed.data.narrativePov,
       movieTitle: parsed.data.movieTitle,
       forceRetry: parsed.data.retry,
-      ephemeralKeys:
-        parsed.data.mode === "MANUAL"
-          ? toEphemeralUserKeys(parsed.data.localByokKeys)
-          : undefined,
+      ephemeralKeys: toEphemeralUserKeys(parsed.data.localByokKeys),
     });
 
     return NextResponse.json(

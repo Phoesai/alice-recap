@@ -61,6 +61,7 @@ const burmeseLexiconRuleSchema = z.object({
 
 const createJobSchema = z.object({
   mode: z.enum(["AI", "PRO", "SUBTITLE", "MANUAL", "DUBBING"]),
+  accountMode: z.enum(["byok", "credits"]).optional(),
   sourceKind: z.enum(["VIDEO", "AUDIO", "LINK"]),
   sourceName: z.string().trim().min(1).max(255).optional(),
   sourceSize: z.number().int().positive().optional(),
@@ -72,6 +73,7 @@ const createJobSchema = z.object({
   burmeseLexicon: z.array(burmeseLexiconRuleSchema).max(100).optional(),
   keepNames: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
   lang: z.enum(["my", "en"]).default("my"),
+  narrativePov: z.enum(["third_person", "first_person", "multi_character"]).optional(),
   sourceLang: z.string().trim().min(2).max(16).optional(),
   voiceId: z.string().trim().max(120).optional(),
   fontId: z.string().trim().max(64).optional(),
@@ -319,6 +321,12 @@ export async function POST(request: NextRequest) {
 
     const body = await parseJson(request, createJobSchema);
     const cfg = env();
+    const hasPrimaryByokKey = Boolean(
+      body.localByokKeys &&
+        [body.localByokKeys.geminiApiKey, body.localByokKeys.geminiKey, body.localByokKeys.openrouterKey, body.localByokKeys.groqKey]
+          .some((key) => typeof key === "string" && key.trim().length > 0),
+    );
+    const byokAccess = body.accountMode === "byok" && hasPrimaryByokKey;
 
     let prepared: LinkSourceRecord | null = null;
     let preparedMediaRel: string | null = null;
@@ -411,7 +419,7 @@ export async function POST(request: NextRequest) {
         });
 
         const cost =
-          isUnlimitedAdmin(freshUser) || body.mode === "MANUAL"
+          isUnlimitedAdmin(freshUser) || body.mode === "MANUAL" || byokAccess
             ? 0
             : creditsForJob(effectiveSeconds ?? 60, body.mode);
 
@@ -425,6 +433,7 @@ export async function POST(request: NextRequest) {
           concurrentJobs,
           maxConcurrentJobs: cfg.CONCURRENT_JOBS_PER_USER,
           mode: body.mode,
+          byok: byokAccess,
         });
 
         if (!admission.ok) {
@@ -598,7 +607,7 @@ export async function POST(request: NextRequest) {
       throw err;
     }
 
-    if (job.mode === "MANUAL" && body.localByokKeys) {
+    if (body.localByokKeys) {
       const ephemeral = toEphemeralUserKeys(body.localByokKeys);
       if (ephemeral) {
         registerEphemeralJobKeys(job.id, ephemeral);
