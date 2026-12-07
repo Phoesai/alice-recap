@@ -52,6 +52,7 @@ import {
   type BgmInputSpec,
 } from "@alice/core/render";
 import { detectMediaFormat } from "@alice/core/upload";
+import { storage } from "./storage.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -416,6 +417,7 @@ export async function renderServerVideo(opts: {
   sourceAbsPath: string;
   narrationAbsPath: string | null;
   assAbsPath: string;
+  userId: string;
   assSegments?: readonly TranscriptSegment[];
   lang?: string;
   outVideoAbsPath: string;
@@ -489,6 +491,20 @@ export async function renderServerVideo(opts: {
     )
       ? preset
       : "ultrafast";
+    let uploadedFontDir: string | null = null;
+    const fontRef = opts.look.customFontAssetPath;
+    const fontMatch = fontRef ? /^fonts\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+\.(?:ttf|otf))$/i.exec(fontRef) : null;
+    if (fontMatch && fontMatch[1] === opts.userId) {
+      try {
+        const fontBytes = await storage.readFile(fontRef!);
+        if (fontBytes.length > 0 && fontBytes.length <= 8 * 1024 * 1024) {
+          uploadedFontDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-custom-font-"));
+          await fs.writeFile(path.join(uploadedFontDir, fontMatch[2]!), fontBytes);
+        }
+      } catch {
+        uploadedFontDir = null;
+      }
+    }
 
     const hasNarration = Boolean(opts.narrationAbsPath);
     const { hasVideo, hasAudio } = await inspectStreams(opts.sourceAbsPath, execFn, opts.signal);
@@ -537,7 +553,7 @@ export async function renderServerVideo(opts: {
     }> => {
       await fs.rm(opts.outVideoAbsPath, { force: true }).catch(() => {});
 
-      const fontsDir = resolveBundledFontsDir();
+      const fontsDir = uploadedFontDir ?? resolveBundledFontsDir();
       const fontsDirEscaped = fontsDir ? escapeFilterPath(fontsDir) : null;
       let clipCutFallback = false;
 
@@ -763,6 +779,8 @@ export async function renderServerVideo(opts: {
         "RENDER_FAILED",
         err instanceof Error ? `Server FFmpeg render failed: ${err.message}` : "Render failed",
       );
+    } finally {
+      if (uploadedFontDir) await fs.rm(uploadedFontDir, { recursive: true, force: true }).catch(() => {});
     }
   });
 }

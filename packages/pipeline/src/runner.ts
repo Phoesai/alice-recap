@@ -3075,6 +3075,7 @@ async function executeStageBody(
           : resolveSafeStoragePath(thumbRel);
 
         rendered = await renderServerVideo({
+          userId: job.userId,
           sourceAbsPath,
           narrationAbsPath,
           assAbsPath,
@@ -3649,6 +3650,7 @@ export async function rerenderJobWithLook(
         : resolveSafeStoragePath(thumbRel);
 
       rendered = await renderServerVideo({
+        userId: job.userId,
         sourceAbsPath,
         narrationAbsPath,
         assAbsPath,

@@ -131,6 +131,16 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(html).toContain("lg:order-2");
     expect(html).toContain('type="range" min="0" max="98"');
     expect(html).toContain('type="range" min="2" max="22"');
+    expect(html).toContain("3-Stack Viral Collage");
+    expect(html).toContain("Logo mask");
+    expect(html).toContain("Frame border");
+
+    const collageHtml = renderToStaticMarkup(React.createElement(LookEditor, {
+      locale: "en", lang: "en", look: { ...DEFAULT_LOOK, layout: "collage_3stack", ratio: "9:16" }, onChange: () => {},
+    }));
+    expect(collageHtml).toContain("Hook accent color");
+    expect(collageHtml).toContain("Middle clip style");
+    expect(collageHtml).toContain("Series title badge");
   });
 
   it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {

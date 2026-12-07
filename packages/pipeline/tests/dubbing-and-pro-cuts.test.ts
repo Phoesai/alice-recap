@@ -10,11 +10,8 @@ import {
   resolveVoiceProfileTarget,
   type TtsSynthesisProvider,
 } from "@alice/ai";
-import {
-  computeDubbingCueAlignment,
-  renderServerVideo,
-  type ExecFfmpegFn,
-} from "@alice/pipeline";
+import { computeDubbingCueAlignment } from "../src/media.js";
+import { renderServerVideo, type ExecFfmpegFn } from "../src/render-server.js";
 
 function makeWavBytes(tag = "stub"): Buffer {
   const payload = Buffer.from(tag, "utf8");
@@ -146,6 +143,7 @@ describe("DUBBING alignment, diarized script, TTS providers, and PRO clip-cuttin
     };
 
     const okRes = await renderServerVideo({
+      userId: "test-user",
       sourceAbsPath: srcPath,
       narrationAbsPath: narPath,
       assAbsPath: assPath,
@@ -180,6 +178,7 @@ describe("DUBBING alignment, diarized script, TTS providers, and PRO clip-cuttin
     };
 
     const fallbackRes = await renderServerVideo({
+      userId: "test-user",
       sourceAbsPath: srcPath,
       narrationAbsPath: narPath,
       assAbsPath: assPath,

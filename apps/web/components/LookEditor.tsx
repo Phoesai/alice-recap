@@ -5,7 +5,10 @@ import { type Locale } from "@alice/core/i18n";
 import {
   CAPTION_POSITIONS,
   CLIP_GRADES,
+  COLLAGE_CLIP_STYLES,
   FRAME_BGS,
+  FRAME_BORDER_COLORS,
+  LOGO_MASKS,
   GENRE_BGM_PRESETS,
   LOGO_CORNERS,
   normalizeBgmPreset,
@@ -89,6 +92,7 @@ export function LookEditor({
   const [previewVideoSize, setPreviewVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bgmPreviewPlaying, setBgmPreviewPlaying] = useState(false);
   const previewFrameRef = useRef<HTMLDivElement | null>(null);
+  const logoDraggingRef = useRef(false);
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -100,13 +104,14 @@ export function LookEditor({
     fonts && fonts.length > 0
       ? fonts
       : FONTS_CATALOG.map((f) => ({ id: f.id, label: f.label, family: f.family }));
-  const fontFamily = resolveFontFamily(look.fontId);
+  const fontFamily = look.customFontFamily || resolveFontFamily(look.fontId);
 
   const isPosterBg = look.layout === "fb_poster_bg";
+  const isCollage3Stack = look.layout === "collage_3stack";
   const frameBg = look.frameBg ?? "crop";
   const blurStrength = look.blurStrength ?? 14;
   const frameDim = look.frameDim ?? 0.38;
-  const isBlurFill = !isPosterBg && frameBg === "blur_fill";
+  const isBlurFill = !isPosterBg && !isCollage3Stack && frameBg === "blur_fill";
 
   const fb = look.fbPoster ?? {
     hookLine1: "",
@@ -146,6 +151,26 @@ export function LookEditor({
       bgmAudioRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const assetPath = look.customFontAssetPath;
+    const family = look.customFontFamily;
+    if (!assetPath || !family || typeof FontFace === "undefined") return;
+    let disposed = false;
+    void (async () => {
+      let url: string | null = null;
+      try {
+        const response = await fetch(`/api/look/font?path=${encodeURIComponent(assetPath)}`, { credentials: "same-origin" });
+        if (!response.ok) return;
+        url = URL.createObjectURL(await response.blob());
+        const face = new FontFace(family, `url(${url})`);
+        await face.load();
+        if (!disposed) document.fonts.add(face);
+      } catch { /* leave the selected system font as fallback */ }
+      finally { if (url) URL.revokeObjectURL(url); }
+    })();
+    return () => { disposed = true; };
+  }, [look.customFontAssetPath, look.customFontFamily]);
 
   useEffect(() => {
     if (bgmPreviewPlaying && bgmAudioRef.current) {
@@ -273,15 +298,6 @@ export function LookEditor({
   const captionBold = look.captionStyle.bold !== false;
   const captionBoxBg = Boolean(look.captionStyle.boxBg);
 
-  const logoPosClass =
-    look.logo.corner === "tl"
-      ? "top-2.5 left-2.5"
-      : look.logo.corner === "tr"
-        ? "top-2.5 right-2.5"
-        : look.logo.corner === "bl"
-          ? "bottom-2.5 left-2.5"
-          : "bottom-2.5 right-2.5";
-
   function patchFbPoster(patch: Partial<Look["fbPoster"]>) {
     onChange({
       ...look,
@@ -301,6 +317,13 @@ export function LookEditor({
         verticalPct: clamped,
       },
     });
+  }
+
+  function updateLogoPosition(clientX: number, clientY: number) {
+    const frame = previewFrameRef.current;
+    if (!frame) return;
+    const rect = frame.getBoundingClientRect();
+    onChange({ ...look, logo: { ...look.logo, xPct: Math.round(((clientX - rect.left) / rect.width) * 100), yPct: Math.round(((clientY - rect.top) / rect.height) * 100) } });
   }
 
   function updatePctFromClientY(clientY: number) {
@@ -517,10 +540,19 @@ export function LookEditor({
                 type="button"
                 onClick={() => onChange({ ...look, layout: "standard" })}
                 className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                  !isPosterBg ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
+                  look.layout === "standard" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted hover:text-brand-foreground"
                 }`}
               >
                 {t["look.layoutStandard"]}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...look, layout: "collage_3stack", ratio: "9:16" })}
+                className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                  isCollage3Stack ? "bg-gradient-to-r from-amber-500 to-rose-600 text-brand-foreground shadow-sm" : "text-brand-muted hover:text-brand-foreground"
+                }`}
+              >
+                {t["look.layoutCollage3Stack"]}
               </button>
               <button
                 type="button"
@@ -562,7 +594,16 @@ export function LookEditor({
             </div>
           </div>
 
-          {!isPosterBg ? (
+          {isCollage3Stack ? (
+            <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine1"]}</span><input className="studio-input !py-1.5" value={fb.hookLine1} onChange={(e) => patchFbPoster({ hookLine1: e.target.value })} maxLength={80} /></label>
+              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine2"]}</span><input className="studio-input !py-1.5" value={fb.hookLine2} onChange={(e) => patchFbPoster({ hookLine2: e.target.value })} maxLength={80} /></label>
+              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageAccent"]}</span><input type="color" className="h-9 w-full rounded border border-white/15 bg-black" value={fb.accentColor} onChange={(e) => patchFbPoster({ accentColor: e.target.value.toUpperCase() })} /></label>
+              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageClipStyle"]}</span><select className="studio-input !py-1.5" value={fb.collageClipStyle} onChange={(e) => patchFbPoster({ collageClipStyle: e.target.value as Look["fbPoster"]["collageClipStyle"] })}>{COLLAGE_CLIP_STYLES.map((style) => <option key={style} value={style}>{t[style === "bw_contrast" ? "look.collageStyleBw" : style === "warm_film" ? "look.collageStyleWarm" : "look.collageStyleZoom"]}</option>)}</select></label>
+              <label className="space-y-1 text-xs sm:col-span-2"><span className="text-brand-muted">{t["look.collageSeriesTitle"]}</span><input className="studio-input !py-1.5" value={fb.seriesTitle} onChange={(e) => patchFbPoster({ seriesTitle: e.target.value })} maxLength={60} /></label>
+            </div>
+          ) : null}
+          {!isPosterBg && !isCollage3Stack ? (
             <div className="space-y-3 border-t border-white/10 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-brand-muted">{t["look.frameBgLabel"]}</span>
@@ -868,8 +909,8 @@ export function LookEditor({
           <label className="block space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
             <select
-              disabled={isPosterBg}
-              value={isPosterBg ? "9:16" : look.ratio}
+              disabled={isPosterBg || isCollage3Stack}
+              value={isPosterBg || isCollage3Stack ? "9:16" : look.ratio}
               onChange={(e) => onChange({ ...look, ratio: e.target.value as Look["ratio"] })}
               className="studio-input !py-1.5 disabled:opacity-60"
             >
@@ -909,6 +950,31 @@ export function LookEditor({
                 </option>
               ))}
             </select>
+          </label>
+
+          <label className="block space-y-1 text-xs sm:col-span-2">
+            <span className="text-brand-muted">{t["look.customFontUpload"]}</span>
+            <input type="file" accept=".ttf,.otf,font/ttf,font/otf" className="studio-input !py-1.5" onChange={async (e) => {
+              const file = e.currentTarget.files?.[0];
+              if (!file) return;
+              if (!/\.(ttf|otf)$/i.test(file.name)) return;
+              const family = `AliceCustom_${file.name.replace(/[^a-z0-9]/gi, "_").slice(0, 48)}`;
+              try {
+                const fontUrl = URL.createObjectURL(file);
+                const face = new FontFace(family, `url(${fontUrl})`);
+                await face.load();
+                URL.revokeObjectURL(fontUrl);
+                document.fonts.add(face);
+                const csrf = await ensureCsrfToken();
+                const form = new FormData(); form.append("file", file);
+                const response = await fetch("/api/look/font", { method: "POST", headers: csrf ? { [CSRF_HEADER]: csrf } : {}, body: form });
+                const result = await response.json().catch(() => ({})) as { fontAssetPath?: string };
+                if (!response.ok || !result.fontAssetPath) { setPosterError(t["look.fontUploadFailed"]); return; }
+                onChange({ ...look, customFontFamily: family, customFontAssFamily: file.name.replace(/\.(ttf|otf)$/i, "").slice(0, 100), customFontFileName: file.name, customFontAssetPath: result.fontAssetPath });
+              } catch { setPosterError(t["look.fontUploadFailed"]); }
+            }} />
+            {look.customFontFileName ? <span className="text-[10px] text-brand-muted">{look.customFontFileName}</span> : null}
+            {look.customFontFileName ? <input type="text" aria-label={t["look.customFontFamily"]} placeholder={t["look.customFontFamily"]} value={look.customFontAssFamily ?? ""} onChange={(e) => onChange({ ...look, customFontAssFamily: e.target.value })} className="studio-input !py-1.5" /> : null}
           </label>
 
           <label className="block space-y-1 text-xs">
@@ -1046,6 +1112,11 @@ export function LookEditor({
 
         {/* Fine Caption Position (Y%) + Bold + Box Background */}
         <div className="studio-subcard space-y-3 p-3.5">
+          <label className="flex items-center gap-2 text-xs text-brand-muted"><input type="checkbox" checked={look.captionStyle.subOverBlur} onChange={(e) => onChange({ ...look, blurSourceSubs: true, captionStyle: { ...look.captionStyle, subOverBlur: e.target.checked } })} className="h-4 w-4 accent-rose-500" /><span>{t["look.subOverBlur"]}</span></label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.boxOpacity"]} ({Math.round(look.captionStyle.boxOpacity * 100)}%)</span><input type="range" min="0" max="1" step="0.05" value={look.captionStyle.boxOpacity} onChange={(e) => onChange({ ...look, captionStyle: { ...look.captionStyle, boxOpacity: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
+            <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.strokeStrength"]} ({look.captionStyle.strokeStrength})</span><input type="range" min="0" max="10" value={look.captionStyle.strokeStrength} onChange={(e) => onChange({ ...look, captionStyle: { ...look.captionStyle, strokeStrength: Number(e.target.value), strokeWidth: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-brand-muted">
               {t["look.captionYLabel"]} ({activeVerticalPct}%)
@@ -1381,7 +1452,12 @@ export function LookEditor({
                   onChange={(e) =>
                     onChange({
                       ...look,
-                      logo: { ...look.logo, corner: e.target.value as Look["logo"]["corner"] },
+                      logo: {
+                        ...look.logo,
+                        corner: e.target.value as Look["logo"]["corner"],
+                        xPct: e.target.value.endsWith("l") ? 12 : 88,
+                        yPct: e.target.value.startsWith("t") ? 10 : 90,
+                      },
                     })
                   }
                   className="studio-input !py-1.5"
@@ -1393,6 +1469,20 @@ export function LookEditor({
                   ))}
                 </select>
               </label>
+              <label className="block space-y-1 text-xs">
+                <span className="text-brand-muted">{t["look.logoMask"]}</span>
+                <select className="studio-input !py-1.5" value={look.logo.mask} onChange={(e) => onChange({ ...look, logo: { ...look.logo, mask: e.target.value as Look["logo"]["mask"] } })}>{LOGO_MASKS.map((mask) => <option key={mask} value={mask}>{t[mask === "original" ? "look.logoMaskOriginal" : mask === "circle" ? "look.logoMaskCircle" : "look.logoMaskSquare"]}</option>)}</select>
+              </label>
+              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.logoSize"]} ({look.logo.sizePct}%)</span><input type="range" min="4" max="40" value={look.logo.sizePct} onChange={(e) => onChange({ ...look, logo: { ...look.logo, sizePct: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
+              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.logoX"]} ({look.logo.xPct}%)</span><input type="range" min="0" max="100" value={look.logo.xPct} onChange={(e) => onChange({ ...look, logo: { ...look.logo, xPct: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
+              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.logoY"]} ({look.logo.yPct}%)</span><input type="range" min="0" max="100" value={look.logo.yPct} onChange={(e) => onChange({ ...look, logo: { ...look.logo, yPct: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
+            </div>
+
+            <div className="studio-subcard grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+              <label className="flex items-center gap-2 text-xs text-brand-muted"><input type="checkbox" checked={look.frameBorder.enabled} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, enabled: e.target.checked } })} className="h-4 w-4 accent-rose-500" /><span>{t["look.frameBorder"]}</span></label>
+              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderColor"]}</span><div className="flex items-center gap-2"><input type="color" value={look.frameBorder.color} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, color: e.target.value.toUpperCase() } })} className="h-9 min-w-0 flex-1 rounded border border-white/15 bg-black" />{FRAME_BORDER_COLORS.map((color) => <button key={color} type="button" title={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} aria-label={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} onClick={() => onChange({ ...look, frameBorder: { ...look.frameBorder, color } })} className="h-6 w-6 rounded-full border border-white/30" style={{ backgroundColor: color }} />)}</div></label>
+              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderWidth"]} ({look.frameBorder.width}px)</span><input type="range" min="2" max="16" value={look.frameBorder.width} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, width: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
+              <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderInset"]} ({look.frameBorder.inset}px)</span><input type="range" min="0" max="24" value={look.frameBorder.inset} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, inset: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
@@ -1441,27 +1531,55 @@ export function LookEditor({
         <div
           ref={previewFrameRef}
           onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest("[data-logo-drag]")) {
+              logoDraggingRef.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              updateLogoPosition(e.clientX, e.clientY);
+              return;
+            }
             setDraggingCaption(true);
             e.currentTarget.setPointerCapture(e.pointerId);
             updatePctFromClientY(e.clientY);
           }}
           onPointerMove={(e) => {
+            if (logoDraggingRef.current) {
+              updateLogoPosition(e.clientX, e.clientY);
+              return;
+            }
             if (!draggingCaption) return;
             updatePctFromClientY(e.clientY);
           }}
           onPointerUp={(e) => {
-            if (!draggingCaption) return;
+            logoDraggingRef.current = false;
+            if (!draggingCaption) {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+              return;
+            }
             setDraggingCaption(false);
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
             }
           }}
-          onPointerCancel={() => setDraggingCaption(false)}
+          onPointerCancel={() => { logoDraggingRef.current = false; setDraggingCaption(false); }}
           className={`relative w-full touch-none select-none overflow-hidden rounded-2xl border bg-black shadow-2xl transition-colors ${
             draggingCaption ? "border-[var(--alice-primary)]/40 cursor-ns-resize" : "border-white/15 cursor-ns-resize"
-          } ${isPosterBg ? ASPECT_CLASS_BY_RATIO["9:16"] : ASPECT_CLASS_BY_RATIO[look.ratio]}`}
+          } ${isPosterBg || isCollage3Stack ? ASPECT_CLASS_BY_RATIO["9:16"] : ASPECT_CLASS_BY_RATIO[look.ratio]}`}
         >
-          {isPosterBg ? (
+          {isCollage3Stack ? (
+            <>
+              <div className="absolute inset-x-0 top-0 z-10 flex h-[28%] flex-col items-center justify-center gap-1 bg-black/90 px-3 text-center">
+                <p className="text-[13px] font-black leading-tight" style={{ color: fb.accentColor, fontFamily }}>{fb.hookLine1 || t["look.collageHeadlineSample"]}</p>
+                {fb.hookLine2 ? <p className="text-[11px] font-bold text-white" style={{ fontFamily }}>{fb.hookLine2}</p> : null}
+              </div>
+              <div className="absolute inset-x-0 top-[28%] h-[38%] overflow-hidden border-y border-white/20 bg-black">
+                {previewVideoUrl ? <video src={previewVideoUrl} muted loop playsInline className="h-full w-full object-cover" style={{ filter: fb.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : fb.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : "saturate(1.15)", transform: fb.collageClipStyle === "zoom_crop" ? "scale(1.25)" : undefined }} /> : <img src={sampleImgSrc} alt="Collage middle clip" className="h-full w-full object-cover" style={{ filter: fb.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : fb.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined }} />}
+              </div>
+              <div className="absolute inset-x-0 bottom-0 h-[34%] overflow-hidden bg-black">
+                {previewVideoUrl ? <video src={previewVideoUrl} muted loop playsInline className="h-full w-full object-cover" /> : <img src={sampleImgSrc} alt="Primary scene" className="h-full w-full object-cover" />}
+                {fb.seriesTitle ? <span className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-[10px] font-semibold text-white">{fb.seriesTitle}</span> : null}
+              </div>
+            </>
+          ) : isPosterBg ? (
             <>
               <div
                 className="pointer-events-none absolute inset-0 bg-slate-900"
@@ -1680,12 +1798,15 @@ export function LookEditor({
 
           {!isPosterBg && (look.logo.enabled || look.watermark) ? (
             <div
-              className={`pointer-events-none absolute z-20 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur ${logoPosClass}`}
-              style={{ opacity: look.logo.opacity }}
+              data-logo-drag
+              className="absolute z-40 flex aspect-square cursor-move items-center justify-center overflow-hidden bg-black/65 px-1 text-center text-[10px] font-semibold text-white backdrop-blur"
+              style={{ left: `${look.logo.xPct}%`, top: `${look.logo.yPct}%`, width: `${look.logo.sizePct}%`, transform: "translate(-50%, -50%)", opacity: look.logo.opacity, borderRadius: look.logo.mask === "circle" ? "50%" : look.logo.mask === "square" ? "0.2rem" : "0.5rem", touchAction: "none" }}
             >
               {look.logo.text.trim() || "ALICE Recap"}
             </div>
           ) : null}
+
+          {look.frameBorder.enabled ? <div className="pointer-events-none absolute z-50" style={{ inset: `${look.frameBorder.inset}px`, border: `${look.frameBorder.width}px solid ${look.frameBorder.color}` }} /> : null}
 
           {draggingCaption ? (
             <div
@@ -1709,11 +1830,12 @@ export function LookEditor({
               <span
                 className={`inline-block rounded-lg px-3 py-1 transition ${
                   captionBoxBg
-                    ? "bg-black/60 backdrop-blur-md shadow-lg ring-1 ring-white/15 box-decoration-clone"
+                    ? "backdrop-blur-md shadow-lg ring-1 ring-white/15 box-decoration-clone"
                     : draggingCaption
                       ? "ring-1 ring-rose-400/80 bg-black/35"
                       : "hover:ring-1 hover:ring-white/40"
                 }`}
+                style={{ backgroundColor: captionBoxBg ? `rgba(0,0,0,${look.captionStyle.boxOpacity})` : undefined }}
               >
                 {sampleText}
               </span>

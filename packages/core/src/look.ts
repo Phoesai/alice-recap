@@ -23,7 +23,10 @@ export const DURATION_FIT_MODES = ["auto", "speed_up", "condense", "extend_video
 export const ORIGINAL_AUDIO = ["keep", "duck", "mute"] as const;
 export const LOGO_CORNERS = ["tl", "tr", "bl", "br"] as const;
 export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
-export const RECAP_LAYOUTS = ["standard", "fb_poster_bg"] as const;
+export const RECAP_LAYOUTS = ["standard", "fb_poster_bg", "collage_3stack"] as const;
+export const COLLAGE_CLIP_STYLES = ["bw_contrast", "warm_film", "zoom_crop"] as const;
+export const LOGO_MASKS = ["original", "circle", "square"] as const;
+export const FRAME_BORDER_COLORS = ["#FACC15", "#FFFFFF", "#E11D48", "#22D3EE"] as const;
 export const FRAME_BGS = ["crop", "blur_fill"] as const;
 export const FB_BG_MODES = ["auto_blur", "poster_image", "ai_cover"] as const;
 export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
@@ -68,6 +71,9 @@ export const captionStyleSchema = z.object({
   uppercase: z.boolean().default(false),
   bold: z.boolean().default(true),
   boxBg: z.boolean().default(false),
+  boxOpacity: z.number().min(0).max(1).default(0.6),
+  strokeStrength: z.number().min(0).max(10).default(4),
+  subOverBlur: z.boolean().default(false),
 });
 
 export const fbPosterSchema = z.object({
@@ -79,6 +85,9 @@ export const fbPosterSchema = z.object({
   bgBlur: z.number().min(0).max(40).default(12),
   bgDim: z.number().min(0).max(0.85).default(0.38),
   clipGrade: z.enum(CLIP_GRADES).default("natural"),
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),
+  collageClipStyle: z.enum(COLLAGE_CLIP_STYLES).default("bw_contrast"),
+  seriesTitle: z.string().max(60).default(""),
 });
 
 export const dubbingVoicesSchema = z.object({
@@ -178,8 +187,22 @@ export const lookSchema = z.object({
       opacity: z.number().min(0.1).max(1).default(0.8),
       text: z.string().max(40).default(""),
       imageKey: z.string().nullable().default(null),
+      mask: z.enum(LOGO_MASKS).default("original"),
+      sizePct: z.number().min(4).max(40).default(12),
+      xPct: z.number().min(0).max(100).default(82),
+      yPct: z.number().min(0).max(100).default(10),
     })
     .default({}),
+  frameBorder: z.object({
+    enabled: z.boolean().default(false),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),
+    width: z.number().int().min(2).max(16).default(4),
+    inset: z.number().int().min(0).max(24).default(8),
+  }).default({}),
+  customFontFamily: z.string().trim().min(1).max(100).optional(),
+  customFontAssFamily: z.string().trim().min(1).max(100).optional(),
+  customFontFileName: z.string().trim().max(160).optional(),
+  customFontAssetPath: z.string().trim().max(240).optional(),
   introText: z.string().max(120).default(""),
   outroText: z.string().max(120).default(""),
   originalAudio: z.enum(ORIGINAL_AUDIO).default("duck"),

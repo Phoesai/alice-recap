@@ -1321,6 +1321,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             : resolveSafeStoragePath(tRel);
 
           const rendered = await renderServerVideo({
+            userId: job.userId,
             sourceAbsPath,
             narrationAbsPath: narAbsPath,
             assAbsPath,

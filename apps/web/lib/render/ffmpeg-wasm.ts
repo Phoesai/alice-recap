@@ -250,6 +250,15 @@ export async function renderWithFfmpegWasmCore(
     const videoBytes = new Uint8Array(await videoRes.arrayBuffer());
 
     const files: Record<string, Uint8Array> = { "input.mp4": videoBytes };
+    let fontsDirName: string | null = null;
+    if (input.look.customFontAssetPath) {
+      const fontRes = await fetch(`/api/look/font?path=${encodeURIComponent(input.look.customFontAssetPath)}`, { credentials: "same-origin", signal: input.signal }).catch(() => null);
+      if (fontRes?.ok) {
+        const ext = input.look.customFontAssetPath.toLowerCase().endsWith(".otf") ? "otf" : "ttf";
+        files[`alice-custom-font.${ext}`] = new Uint8Array(await fontRes.arrayBuffer());
+        fontsDirName = ".";
+      }
+    }
     let narrationName: string | null = null;
     if (input.audioUrl) {
       input.onProgress?.(28, "Loading aligned narration/dubbing track...");
@@ -302,6 +311,7 @@ export async function renderWithFfmpegWasmCore(
         inputName: "input.mp4",
         narrationName,
         assName,
+        fontsDirName,
         outputName: "output.mp4",
         mode: input.mode,
         look: input.look,
