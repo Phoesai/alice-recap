@@ -9,6 +9,8 @@ export type VoicePreviewRequestParams = {
   speechRate?: number;
   voiceGenre?: VoiceGenre;
   movieTone?: "horror" | "romance" | "action" | "mystery";
+  pitchOffset?: number;
+  rateOffset?: number;
 };
 
 export function clampCuePreviewText(raw: string, maxChars = VOICE_CUE_MAX_CHARS): string {
@@ -22,18 +24,22 @@ export function buildVoicePreviewPayload(params: VoicePreviewRequestParams): {
   lang: "my" | "en";
   text: string;
   speechRate: number;
+  pitchOffset?: number;
   voiceGenre: VoiceGenre;
   movieTone?: "horror" | "romance" | "action" | "mystery";
 } {
   const text = clampCuePreviewText(params.text, VOICE_CUE_MAX_CHARS);
   const rawRate = typeof params.speechRate === "number" ? params.speechRate : 1;
-  const speechRate = Number(Math.max(0.75, Math.min(1.75, rawRate)).toFixed(2));
+  const rateOffset = typeof params.rateOffset === "number" ? params.rateOffset : 0;
+  const speechRate = Number(Math.max(0.75, Math.min(1.75, rawRate + rateOffset)).toFixed(2));
+  const pitchOffset = Number(Math.max(-8, Math.min(8, params.pitchOffset ?? 0)).toFixed(1));
   return {
     voiceId: params.voiceId.trim() || "my-nilar",
     lang: params.lang,
     text,
     speechRate,
     voiceGenre: params.voiceGenre ?? "auto",
+    ...(pitchOffset ? { pitchOffset } : {}),
     ...(params.movieTone ? { movieTone: params.movieTone } : {}),
   };
 }

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
-import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
+import { autoAssignDubbingCuesToCast, castVoiceSlotsSchema, DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import {
   analyzeDurationMismatch,
   applyCharacterReplacements,
@@ -59,6 +59,7 @@ const reviewSchema = z.object({
     .max(5000)
     .optional(),
   dubbingCues: z.array(dubbingCueSchema).max(5000).optional(),
+  castVoices: castVoiceSlotsSchema.optional(),
   action: z.enum(["save", "approve"]).default("approve"),
 });
 
@@ -173,11 +174,18 @@ export async function POST(
       : job.voiceId;
 
     const currentLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
-    const nextLook = lookSchema.parse({
+    let nextLook = lookSchema.parse({
       ...currentLook,
       ...(body.speechRate !== undefined ? { speechRate: body.speechRate } : {}),
       ...(body.durationFitMode !== undefined ? { durationFitMode: body.durationFitMode } : {}),
+      ...(body.castVoices !== undefined ? { castVoices: body.castVoices } : {}),
     });
+    if (nextDubbingCues && body.castVoices !== undefined) {
+      const assignment = autoAssignDubbingCuesToCast(nextDubbingCues, nextLook.castVoices);
+      nextDubbingCues = assignment.cues;
+      nextLook = lookSchema.parse({ ...nextLook, castVoices: assignment.slots });
+      nextSegments = dubbingCuesToSegments(nextDubbingCues);
+    }
     const prosody = resolveVoiceProsody({
       voiceGenre: nextLook.voiceGenre,
       speechRate: nextLook.speechRate,

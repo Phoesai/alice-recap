@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_LOOK } from "@alice/core/look";
+
+import { DEFAULT_LOOK, type Look } from "@alice/core/look";
 import { buildServerFfmpegFilter } from "@alice/core/render";
 import {
   createAiRegistry,
@@ -10,8 +11,12 @@ import {
   resolveVoiceProfileTarget,
   type TtsSynthesisProvider,
 } from "@alice/ai";
-import { computeDubbingCueAlignment } from "../src/media.js";
+import { computeDubbingCueAlignment, type MediaTools } from "../src/media.js";
+import { synthesizeJobNarration } from "../src/runner.js";
+import type { AiRegistry } from "@alice/ai";
 import { renderServerVideo, type ExecFfmpegFn } from "../src/render-server.js";
+
+vi.mock("@alice/db", () => ({ prisma: {} }));
 
 function makeWavBytes(tag = "stub"): Buffer {
   const payload = Buffer.from(tag, "utf8");
@@ -66,8 +71,41 @@ describe("DUBBING alignment, diarized script, TTS providers, and PRO clip-cuttin
     expect(cues.map((c) => c.index)).toEqual([0, 1, 2]);
     for (const c of cues) {
       expect(["MALE", "FEMALE", "NARRATOR"]).toContain(c.speaker);
+      expect(c.speakerId).toMatch(/^speaker_\d+$/);
       expect(c.translatedText.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  it("synthesizes each dubbing line with its selected cast voice and prosody offsets", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const ai = {
+      synthesizeTts: vi.fn(async (input: Record<string, unknown>) => {
+        calls.push(input);
+        return { audio: makeWavBytes("cast"), seconds: 2.25, provider: "edge" };
+      }),
+    } as unknown as AiRegistry;
+    const store = { driver: "local", writeFile: vi.fn(async () => undefined) } as never;
+    const look: Look = {
+      ...DEFAULT_LOOK,
+      castVoices: DEFAULT_LOOK.castVoices.map((slot) => slot.id === "cast_02"
+        ? { ...slot, enabled: true, voiceIdEn: "en-US-JennyNeural", pitchOffset: 3, rateOffset: 0.08 }
+        : slot),
+    };
+    await synthesizeJobNarration({
+      jobId: "job_cast_test",
+      mode: "DUBBING",
+      lang: "en",
+      voiceId: null,
+      look,
+      script: { dubbingCues: [{ index: 0, start: 0, end: 3, speaker: "FEMALE", speakerId: "speaker_2", castVoiceId: "cast_02", originalText: "Hello", translatedText: "Hello there." }], segments: [] },
+      ai,
+      media: {} as MediaTools,
+      store,
+      aiMock: true,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ voiceId: "en-US-JennyNeural", lang: "en", pitch: 3 });
+    expect(calls[0]?.rate).toBeGreaterThan(1);
   });
 
   it("routes custom UserVoiceProfile targets through TtsProviderRegistry and resolveVoiceProfileTarget", async () => {

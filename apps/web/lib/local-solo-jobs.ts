@@ -13,6 +13,7 @@ import {
 import { ApiError } from "@alice/core/errors";
 import {
   applyModeLookDefaults,
+  autoAssignDubbingCuesToCast,
   DEFAULT_LOOK,
   lookSchema,
   resolveLookSplitSeconds,
@@ -868,7 +869,8 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
       }
 
       // Real Local Solo Pipeline: Extract -> Transcribe -> Translate/Recap -> TTS -> FFmpeg Render -> Split Parts
-      const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      let look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      const hasCastConfig = Boolean(job.look && typeof job.look === "object" && Object.prototype.hasOwnProperty.call(job.look, "castVoices"));
       const dbUserKeys = await getDecryptedUserKeys(userId).catch(() => undefined);
       const ephKeys = getEphemeralJobKeys(jobId);
       const userKeys =
@@ -1202,6 +1204,12 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
 
       if (cleanTitle) currentScript.movieTitle = cleanTitle;
       if (resolvedMovieContext) currentScript.movieContext = resolvedMovieContext;
+      if (job.mode === "DUBBING" && hasCastConfig && currentScript.dubbingCues?.length) {
+        const assignment = autoAssignDubbingCuesToCast(currentScript.dubbingCues, look.castVoices);
+        currentScript = { ...currentScript, dubbingCues: assignment.cues, segments: dubbingCuesToSegments(assignment.cues) };
+        look = { ...look, castVoices: assignment.slots };
+        await patchLocalJob(userId, jobId, (rec) => ({ ...rec, look, script: currentScript, updatedAt: new Date().toISOString() }));
+      }
 
       // Stage 5: Real TTS Narration + Voice Mastering
       job = await checkActive();

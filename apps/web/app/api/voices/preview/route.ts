@@ -22,6 +22,7 @@ const previewSchema = z.object({
   text: z.string().trim().min(1).max(300).optional(),
   rate: z.number().min(0.5).max(2).optional(),
   speechRate: z.number().min(0.75).max(1.75).optional(),
+  pitchOffset: z.number().min(-8).max(8).optional(),
   voiceGenre: z.enum(["auto", "horror", "romance", "action", "mystery"]).optional(),
   movieTone: z.enum(["horror", "romance", "action", "mystery"]).optional(),
 });
@@ -61,13 +62,14 @@ export async function POST(request: NextRequest) {
     const sampleText = body.text || genreScript || voice.previewText;
     const ai = createAiRegistry({ aiMock: env().AI_MOCK });
 
+    const effectivePitch = (body.lang ?? voice.lang) === "my" ? 0 : Math.max(-12, Math.min(12, prosody.pitchHz + (body.pitchOffset ?? 0)));
     const tts = await ai.synthesizeTts({
       text: shapeTtsTextForProsody(sampleText, body.lang ?? voice.lang) || sampleText,
       voiceId: matchedProfile ? matchedProfile.id : voice.id,
       userVoiceProfiles,
       lang: body.lang ?? voice.lang,
       rate: prosody.effectiveRate,
-      pitch: prosody.pitchHz,
+      pitch: effectivePitch,
       genre: prosody.resolvedGenre,
     });
 
@@ -82,7 +84,7 @@ export async function POST(request: NextRequest) {
         "Content-Type": isWav ? "audio/wav" : "audio/mpeg",
         "Cache-Control": "private, max-age=300",
         "X-Voice-Genre": prosody.resolvedGenre,
-        "X-Voice-Pitch": String(prosody.pitchHz),
+        "X-Voice-Pitch": String(effectivePitch),
         "X-Voice-Rate": String(prosody.effectiveRate),
       },
     });
