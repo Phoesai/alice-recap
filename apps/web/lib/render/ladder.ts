@@ -1,4 +1,4 @@
-import type { Look } from "@alice/core/look";
+import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
 import type { DubbingCue, RecapKeepRange, RecapPlan, TranscriptSegment } from "@alice/core/pipeline";
 import {
   shouldUseBrowserRender,
@@ -229,6 +229,10 @@ export async function runRenderLadder(opts: {
   const tryWasm = transport.tryBrowserWasm ?? renderWithBrowserWasm;
 
   const bundle = await transport.fetchSourceBundle(opts.jobId, opts.signal);
+  // Source bundles cross an HTTP/JSON boundary and older stored Looks may omit
+  // newer nested settings. Re-apply schema defaults before feature detection or
+  // handing the Look to either browser renderer.
+  const renderLook = lookSchema.parse(bundle.look ?? DEFAULT_LOOK);
 
   const postRouting = shouldUseBrowserRender({
     mode: bundle.mode ?? opts.mode,
@@ -291,7 +295,7 @@ export async function runRenderLadder(opts: {
         recap: recapPlan,
         recapClips,
         dubbingCues,
-        look: bundle.look,
+        look: renderLook,
         width: bundle.dimensions.width,
         height: bundle.dimensions.height,
         durationSeconds: effectiveOutputDuration,
@@ -304,13 +308,13 @@ export async function runRenderLadder(opts: {
       // preset-BGM/source sidechain mix. Route those jobs to wasm so browser output
       // preserves the selected Look; server FFmpeg remains the normal final fallback.
       const requiresFfmpegFeatures = Boolean(
-        bundle.look.customFontAssetPath ||
-        bundle.look.layout === "collage_3stack" ||
-        bundle.look.frameBorder.enabled ||
-        bundle.look.logo.enabled ||
-        (bundle.look.blurSourceSubs && bundle.look.captionStyle.subOverBlur) ||
-        (bundle.look.bgm.preset !== "none" && bundle.look.bgm.volume > 0) ||
-        (bundle.audioUrl && bundle.look.originalAudio === "duck"),
+        renderLook.customFontAssetPath ||
+        renderLook.layout === "collage_3stack" ||
+        renderLook.frameBorder.enabled ||
+        renderLook.logo.enabled ||
+        (renderLook.blurSourceSubs && renderLook.captionStyle.subOverBlur) ||
+        (renderLook.bgm.preset !== "none" && renderLook.bgm.volume > 0) ||
+        (bundle.audioUrl && renderLook.originalAudio === "duck"),
       );
       if (opts.preferredEngine !== "wasm" && !requiresFfmpegFeatures) {
         try {

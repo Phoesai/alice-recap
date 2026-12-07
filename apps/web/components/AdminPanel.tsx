@@ -1578,6 +1578,21 @@ export function AdminPanel({ locale }: { locale: Locale }) {
 
       {tab === "system" && systemData ? (
         <section className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="max-w-2xl text-xs text-brand-muted">
+              {locale === "my"
+                ? "စနစ်နှင့် feature audit အစီရင်ခံစာကို Markdown ဖိုင်အဖြစ် ဒေါင်းလုဒ်လုပ်ပါ။"
+                : "Download the full critical system and feature audit as a Markdown file."}
+            </p>
+            <a
+              href="/api/admin/audit-report"
+              download="ALICE_Recap_Critical_Audit_Report.md"
+              className="studio-btn-secondary inline-flex min-h-10 items-center justify-center text-xs"
+            >
+              Download Critical Audit Report (.md)
+            </a>
+          </div>
+
           <div className="studio-card space-y-3 border-[var(--alice-primary)]/40 p-5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">{t["auth.googleSetupTitle"]}</h2>
