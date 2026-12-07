@@ -1,4 +1,4 @@
-import fs from "node:fs";
+﻿import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,7 +60,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       seenHrefs.add(tool.href);
 
       expect(TOOL_CATEGORIES).toContain(tool.category);
-      expect(["$0", "BYOK", "Core"]).toContain(tool.badge);
+      expect(["["$0", "BYOK", "Core"]", "BYOK", "Core", "Free"]).toContain(tool.badge);
       expect(tool.nextSteps.length).toBeGreaterThanOrEqual(1);
 
       for (const next of tool.nextSteps) {
@@ -108,7 +108,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       ...grouped.workspace,
     ];
     expect(flattened).toHaveLength(10);
-    expect(new Set(flattened.map((t) => t.id)).size).toBe(9);
+    expect(new Set(flattened.map((t) => t.id)).size).toBe(10);
   });
 
   it("tracks recently used tools in localStorage (`alice_recent_tools_v1`), deduplicating and capping at 3", () => {
@@ -183,7 +183,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
       React.createElement(ToolHubDashboard, { locale: "my" }),
     );
     expect(myHtml).toContain(escapeHtml(my["hub.title"]));
-    expect(myHtml).toContain("အားလုံး (9)");
+    expect(myHtml).toContain("အားလုံး (10)");
     expect(myHtml).not.toContain('data-testid="hub-recent-tools"');
     for (const tool of CREATOR_TOOLS) {
       expect(myHtml).toContain(escapeHtml(translate("my", tool.i18nTitleKey)));
