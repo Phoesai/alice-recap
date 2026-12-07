@@ -36,6 +36,7 @@ import { AuthForm } from "@/components/AuthForm";
 import { Footer } from "@/components/Footer";
 import { MusicVideoStudio } from "@/components/MusicVideoStudio";
 import { StudioWizard } from "@/components/StudioWizard";
+import { HeroInteractive } from "@/components/HeroInteractive";
 import {
   quantizeImageDataToPixelArt,
   quantizeRgbPixel,
@@ -425,6 +426,25 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
       expect(htmlEn).toContain("Generate Cover Artwork");
       expect(htmlMy).toContain("Idea → AI Prompt ပြောင်းမည်");
       expect(htmlMy).toContain("Cover ပုံ တိုက်ရိုက်ထုတ်မည်");
+    });
+  });
+
+  describe("7. Cottage Window Alice hero", () => {
+    it("uses the portrait wood window, themed video crop, and one audio pill without pipeline overlays", () => {
+      const html = renderToStaticMarkup(React.createElement(HeroInteractive, { locale: "en" }));
+      expect(html).toContain('data-testid="hero-cottage-window"');
+      expect(html).toContain("aspect-[4/5]");
+      expect(html).toContain("border-[10px]");
+      expect(html).toContain("object-cover object-top");
+      expect(html).toContain('data-testid="hero-window-mullions"');
+      expect(html).toContain('data-testid="hero-audio-toggle"');
+      expect(html).toContain("Listen to Alice");
+      expect(html).not.toContain("2. Burmese Script");
+      expect(html).not.toContain("AI / BYOK");
+      expect(html).not.toContain("1. Upload or Link");
+      expect(html).not.toContain("Natural Burmese recap &amp; subtitle translation");
+      expect(html).not.toContain("Auto-play: On");
+      expect(html.match(/data-testid="hero-audio-toggle"/g)).toHaveLength(1);
     });
   });
 });

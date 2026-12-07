@@ -1424,8 +1424,8 @@
   "quickModes.utility.creator": "Creator Hub",
   "quickModes.utility.creatorDesc": "Creator အတွက် AI tools နှင့် workflow များကို ရှာဖွေပါ။",
   "quickModes.utility.ai": "CREATOR AI",
-  "hero.audioOn": "Welcome အသံ: ဖွင့်ထားသည်",
-  "hero.audioOff": "Welcome အသံ: ပိတ်ထားသည်",
+  "hero.audioOn": "🔇 အဲလစ်အသံပိတ်မည်",
+  "hero.audioOff": "🔊 အဲလစ်ကို နားထောင်မည်",
   "hero.audioBlocked": "အသံဖွင့်ရန် နှိပ်ပါ",
   "hero.playVideo": "Alice ဗီဒီယိုဖွင့်ရန် နှိပ်ပါ"
 }
