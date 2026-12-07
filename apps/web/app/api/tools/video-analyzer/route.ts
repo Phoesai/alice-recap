@@ -200,6 +200,8 @@ export async function POST(request: NextRequest) {
       let transcriptSegments: Array<{ start: number; end: number; text: string }> = [];
       let transcriptLanguage = "unknown";
       let transcriptProvider = "unavailable";
+      let transcriptStatus: "success" | "failed" = "failed";
+      let transcriptError: string | undefined;
       try {
         const transcription = await ai.transcribe(
           {
@@ -215,11 +217,13 @@ export async function POST(request: NextRequest) {
         }));
         transcriptLanguage = transcription.language;
         transcriptProvider = transcription.provider;
+        transcriptStatus = "success";
       } catch (err) {
         if (request.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
           throw new DOMException("Aborted", "AbortError");
         }
         transcriptSegments = [];
+        transcriptError = "Transcription failed. Analysis completed without a transcript.";
       }
 
       const transcript = transcriptSegments.map((segment) => segment.text).join(" ").slice(0, 40_000);
@@ -250,6 +254,8 @@ export async function POST(request: NextRequest) {
         createdAt,
         updatedAt: createdAt,
         transcriptionProvider: transcriptProvider,
+        transcriptStatus,
+        ...(transcriptError ? { transcriptError } : {}),
       };
       await writeVideoAnalyzerProject(project);
       return NextResponse.json({ project: toPublicVideoAnalyzerProject(project) }, { status: 201, headers: { "Cache-Control": "no-store" } });

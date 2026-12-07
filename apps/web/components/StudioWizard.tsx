@@ -51,6 +51,7 @@ import {
 } from "@/lib/byok-local";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
+import { availableArtifactLabels, rendererLabel } from "@/lib/job-artifacts";
 import {
   bindLocalVideoToJob,
   getLocalVideoFileForJob,
@@ -188,11 +189,13 @@ type JobItem = {
   sourceReceived: number;
   sourceSize: number | null;
   renderPath: string | null;
+  engine?: string | null;
   lang: string;
   voiceId: string | null;
   look: unknown;
   hasSrt: boolean;
   hasVideo: boolean;
+  hasAudio: boolean;
   hasThumb: boolean;
   hasPostKit: boolean;
   isStalled?: boolean;
@@ -495,6 +498,7 @@ export function StudioWizard({
   const [cuePreviewId, setCuePreviewId] = useState<string | null>(null);
   const [cuePreviewLoadingId, setCuePreviewLoadingId] = useState<string | null>(null);
   const [reviewAudioDurations, setReviewAudioDurations] = useState<Record<string, number>>({});
+  const [reviewPartSpeechRates, setReviewPartSpeechRates] = useState<Record<string, number>>({});
   const cuePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const cuePreviewAudioUrlRef = useRef<string | null>(null);
 
@@ -631,6 +635,7 @@ export function StudioWizard({
   const openReviewModal = useCallback(async (job: JobItem) => {
     setReviewLoading(true);
     setReviewAudioDurations({});
+    setReviewPartSpeechRates({});
     setReviewJob(job);
     setCharFrom("");
     setCharTo("");
@@ -646,6 +651,7 @@ export function StudioWizard({
         } | null;
         dubbingCues?: DubbingCue[];
         movieContext?: MovieContext | null;
+        partSpeechRates?: Record<string, number>;
       }>(`/api/jobs/${encodeURIComponent(job.id)}`),
       apiFetch<{ voices: VoiceOption[]; voiceProfiles?: VoiceProfileOption[] }>(
         `/api/voices?lang=${encodeURIComponent(job.lang)}`,
@@ -669,6 +675,7 @@ export function StudioWizard({
       movieContext: jobCtx,
     } = detailRes.data;
     setReviewJob(fresh);
+    setReviewPartSpeechRates(detailRes.data.partSpeechRates ?? {});
     setReviewMovieContext(jobCtx ?? null);
     const jobLookObj =
       fresh.look && typeof fresh.look === "object" ? (fresh.look as Partial<Look>) : undefined;
@@ -1534,6 +1541,7 @@ export function StudioWizard({
       speechRate: nextRate,
       durationFitMode: nextFit,
       action,
+      partSpeechRates: Object.entries(reviewPartSpeechRates).map(([index, speechRate]) => ({ index: Number(index), speechRate })),
       ...(reviewCastEnabled ? { castVoices: reviewCastVoices } : {}),
     };
 
@@ -2710,7 +2718,13 @@ export function StudioWizard({
     });
   }
 
-  async function handlePlayCueAudio(cueId: string, rawText: string, overrideVoiceId?: string, voiceOffsets?: { pitchOffset?: number; rateOffset?: number }) {
+  async function handlePlayCueAudio(
+    cueId: string,
+    rawText: string,
+    overrideVoiceId?: string,
+    voiceOffsets?: { pitchOffset?: number; rateOffset?: number },
+    partSpeechRate?: number,
+  ) {
     if (cuePreviewId === cueId) {
       stopCueAudioPreview();
       return;
@@ -2739,7 +2753,7 @@ export function StudioWizard({
           lang: reviewJob?.lang === "en" || reviewJob?.lang === "my" ? reviewJob.lang : lang,
           text: lineText,
           voiceGenre: look.voiceGenre ?? "auto",
-          speechRate: reviewSpeechRate || look.speechRate || 1,
+          speechRate: partSpeechRate ?? (reviewSpeechRate || look.speechRate || 1),
           rateOffset: voiceOffsets?.rateOffset,
           pitchOffset: voiceOffsets?.pitchOffset,
           movieTone: reviewMovieContext?.suggestedTone ?? movieContext?.suggestedTone,
@@ -2792,7 +2806,7 @@ export function StudioWizard({
     void handlePlayCueAudio(`dub-line-${cue.index}`, cue.translatedText, castVoiceModelForLanguage(slot, previewLang), {
       pitchOffset: slot.pitchOffset,
       rateOffset: slot.rateOffset,
-    });
+    }, reviewPartSpeechRates[String(cue.index)] ?? (reviewSpeechRate || look.speechRate || 1));
   }
 
   async function handlePreviewVoice(overrideVoiceId?: string) {
@@ -3413,7 +3427,7 @@ export function StudioWizard({
 
   async function handleDownloadArtifact(
     id: string,
-    kind: "srt" | "video" | "thumb" | "postkit" | "part",
+    kind: "srt" | "video" | "thumb" | "postkit" | "part" | "narration",
     part?: number,
   ) {
     const query =
@@ -6764,6 +6778,7 @@ export function StudioWizard({
                       const cueId = `beat-${beat.index}`;
                       const playing = cuePreviewId === cueId || cuePreviewId === `${cueId}:regen`;
                       const loading = cuePreviewLoadingId === cueId || cuePreviewLoadingId === `${cueId}:regen`;
+                      const partRate = reviewPartSpeechRates[String(beat.index)] ?? (reviewSpeechRate || look.speechRate || 1);
                       return <PartReviewCard
                         key={beat.index}
                         locale={locale}
@@ -6772,13 +6787,14 @@ export function StudioWizard({
                         end={beat.end}
                         text={beat.narration}
                         lang={reviewJob?.lang ?? lang}
-                        speechRate={reviewSpeechRate || look.speechRate || 1}
+                        speechRate={partRate}
                         audioDuration={reviewAudioDurations[cueId]}
                         playing={playing}
                         loading={loading}
                         onTextChange={(text) => { clearReviewAudioDuration(cueId); setReviewBeats((prev) => prev.map((item, i) => i === idx ? { ...item, narration: text } : item)); }}
-                        onListen={() => void handlePlayCueAudio(cueId, beat.narration)}
-                        onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, beat.narration)}
+                        onListen={() => void handlePlayCueAudio(cueId, beat.narration, undefined, undefined, partRate)}
+                        onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, beat.narration, undefined, undefined, partRate)}
+                        onSpeechRateChange={(rate) => setReviewPartSpeechRates((prev) => ({ ...prev, [beat.index]: rate }))}
                       />;
                     })
                   : reviewDubbingCues.length > 0
@@ -6788,6 +6804,8 @@ export function StudioWizard({
                         cues={reviewDubbingCues}
                         slots={reviewCastVoices}
                         speechRate={reviewSpeechRate || look.speechRate || 1}
+                        partSpeechRates={reviewPartSpeechRates}
+                        onSpeechRateChange={(index, rate) => setReviewPartSpeechRates((prev) => ({ ...prev, [index]: rate }))}
                         onCuesChange={setReviewDubbingCues}
                         onSlotsChange={(next) => { setReviewCastVoices(next); setReviewCastEnabled(true); }}
                         onPreview={handlePreviewDubbingLine}
@@ -6798,6 +6816,7 @@ export function StudioWizard({
                         const cueId = `seg-${seg.index}`;
                         const playing = cuePreviewId === cueId || cuePreviewId === `${cueId}:regen`;
                         const loading = cuePreviewLoadingId === cueId || cuePreviewLoadingId === `${cueId}:regen`;
+                        const partRate = reviewPartSpeechRates[String(seg.index)] ?? (reviewSpeechRate || look.speechRate || 1);
                         return <PartReviewCard
                           key={seg.index}
                           locale={locale}
@@ -6806,13 +6825,14 @@ export function StudioWizard({
                           end={seg.end}
                           text={seg.text}
                           lang={reviewJob?.lang ?? lang}
-                          speechRate={reviewSpeechRate || look.speechRate || 1}
+                          speechRate={partRate}
                           audioDuration={reviewAudioDurations[cueId]}
                           playing={playing}
                           loading={loading}
                           onTextChange={(text) => { clearReviewAudioDuration(cueId); setReviewSegments((prev) => prev.map((item, i) => i === idx ? { ...item, text } : item)); }}
-                          onListen={() => void handlePlayCueAudio(cueId, seg.text)}
-                          onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, seg.text)}
+                          onListen={() => void handlePlayCueAudio(cueId, seg.text, undefined, undefined, partRate)}
+                          onRegenerate={() => void handlePlayCueAudio(`${cueId}:regen`, seg.text, undefined, undefined, partRate)}
+                          onSpeechRateChange={(rate) => setReviewPartSpeechRates((prev) => ({ ...prev, [seg.index]: rate }))}
                         />;
                       })}
               </div>
@@ -6958,9 +6978,14 @@ export function StudioWizard({
                         {translate(locale, "studio.proClipCount", { count: job.clipCount })}
                       </span>
                     ) : null}
-                    {job.renderPath ? (
-                      <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
-                        {job.renderPath}
+                    {rendererLabel(job.engine, job.renderPath) ? (
+                      <span data-testid="job-renderer-badge" className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-brand-muted">
+                        {rendererLabel(job.engine, job.renderPath)}
+                      </span>
+                    ) : null}
+                    {job.status === "DONE" ? (
+                      <span data-testid="job-artifact-summary" className="w-full text-[11px] text-brand-muted">
+                        Available: {availableArtifactLabels({ ...job, splitPartCount: job.splitParts?.length }).join(" · ") || "No downloadable artifacts"}
                       </span>
                     ) : null}
                     {job.expiresAt && job.status === "DONE" ? (
@@ -6999,6 +7024,10 @@ export function StudioWizard({
                         >
                           {t["nav.manual"]} →
                         </a>
+                      ) : null}
+
+                      {job.hasAudio ? (
+                        <button type="button" onClick={() => void handleDownloadArtifact(job.id, "narration")} className="studio-btn-secondary !px-2.5 !py-1 !text-xs">Download Narration WAV</button>
                       ) : null}
 
                       {job.hasVideo ? (

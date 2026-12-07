@@ -5,6 +5,7 @@ import { type Locale } from "@alice/core/i18n";
 import { readLocalByokKeys } from "@/lib/byok-local";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
+import { FallbackAttributionPill } from "./FallbackAttributionPill";
 import { compressAudioForGemini } from "@/lib/mv-audio-compress";
 import {
   analyzePcmAudio,
@@ -144,6 +145,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
   const [generatingCover, setGeneratingCover] = useState(false);
   const [coverGenError, setCoverGenError] = useState<string | null>(null);
   const [coverGeneratedNotice, setCoverGeneratedNotice] = useState(false);
+  const [coverProvider, setCoverProvider] = useState<string | null>(null);
 
   // Pixel Lab (Custom Scene Prompt + Photo->Pixel + Pixel->GIF/WebM) state
   const [pixelLabTab, setPixelLabTab] = useState<"presets" | "photo" | "gif">("presets");
@@ -492,7 +494,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
     setCoverGeneratedNotice(false);
     const localKey = readLocalByokKeys().geminiApiKey?.trim() || "";
     try {
-      const res = await apiFetch<{ imageDataUrl: string }>("/api/images/generate", {
+      const res = await apiFetch<{ imageDataUrl: string; provider?: string }>("/api/images/generate", {
         method: "POST",
         headers: localKey ? { "x-gemini-api-key": localKey } : undefined,
         body: JSON.stringify({
@@ -507,6 +509,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
         return;
       }
       const nextDataUrl = res.data.imageDataUrl;
+      setCoverProvider(res.data.provider ?? "unknown");
       revokeBlobUrlSafe(config.coverImageUrl);
       setConfig((prev) => ({
         ...prev,
@@ -1743,6 +1746,7 @@ export function MusicVideoStudio({ locale }: { locale: Locale }) {
                     <span>{t["mv.coverGeneratedBadge"]}</span>
                   </p>
                 ) : null}
+                {coverProvider ? <FallbackAttributionPill provider={coverProvider} /> : null}
                 <button
                   type="button"
                   onClick={handleClearCover}

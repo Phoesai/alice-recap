@@ -10,6 +10,8 @@ export type VideoAnalyzerProject = VideoAnalyzerResult & {
   createdAt: string;
   updatedAt: string;
   transcriptionProvider: string;
+  transcriptStatus: "success" | "failed";
+  transcriptError?: string;
 };
 
 export type PublicVideoAnalyzerProject = Omit<VideoAnalyzerProject, "userId">;
@@ -29,6 +31,8 @@ export function toPublicVideoAnalyzerProject(project: VideoAnalyzerProject): Pub
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     transcriptionProvider: project.transcriptionProvider,
+    transcriptStatus: project.transcriptStatus ?? (project.transcript ? "success" : "failed"),
+    ...(project.transcriptError ? { transcriptError: project.transcriptError } : {}),
   };
 }
 

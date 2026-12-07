@@ -14,6 +14,8 @@ type VideoAnalyzerProject = VideoAnalyzerResult & {
   createdAt: string;
   updatedAt: string;
   transcriptionProvider: string;
+  transcriptStatus: "success" | "failed";
+  transcriptError?: string;
 };
 
 type RecentProject = {
@@ -88,6 +90,8 @@ function exportableProject(project: VideoAnalyzerProject) {
     transcriptLanguage: project.transcriptLanguage,
     provider: project.provider,
     transcriptionProvider: project.transcriptionProvider,
+    transcriptStatus: project.transcriptStatus,
+    transcriptError: project.transcriptError,
     sourceName: project.sourceName,
     sourceUrl: project.sourceUrl,
     createdAt: project.createdAt,
@@ -174,6 +178,15 @@ export function VideoAnalyzerStudio({ locale }: { locale: Locale }) {
 
   function openProject(next: VideoAnalyzerProject) {
     setProject(next);
+    setFile(null);
+    if (next.sourceUrl) {
+      setSourceMode("link");
+      setVideoUrl(next.sourceUrl);
+    } else {
+      setSourceMode("upload");
+      setVideoUrl("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
     setOpenSceneIds(new Set(next.scenes[0] ? [next.scenes[0].id] : []));
     setErrorText(null);
     setNoticeText(null);
@@ -363,7 +376,7 @@ export function VideoAnalyzerStudio({ locale }: { locale: Locale }) {
 
       {!project ? (
         <>
-          <form onSubmit={(event) => void analyzeVideo(event)} className="studio-card space-y-4 p-4">
+          <form id="analyzer-form" onSubmit={(event) => void analyzeVideo(event)} className="studio-card space-y-4 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold leading-relaxed text-[var(--alice-fg)]">{t["analyzer.sourceTitle"]}</h2>
@@ -507,6 +520,15 @@ export function VideoAnalyzerStudio({ locale }: { locale: Locale }) {
             </div>
           </section>
 
+          {project.transcriptStatus === "failed" ? (
+            <div role="alert" className="studio-card space-y-2 border-amber-400/40 p-4">
+              <p className="text-xs font-semibold text-brand-foreground">{project.transcriptError ?? "Transcript unavailable; analysis completed without a transcript."}</p>
+              <p className="text-xs text-brand-muted">Retry using the selected upload or link above. If the source is no longer selected, choose it again first.</p>
+              <button type="button" disabled={busy} onClick={() => (document.getElementById("analyzer-form") as HTMLFormElement | null)?.requestSubmit()} className="studio-btn-secondary !text-xs">
+                {busy ? "Retrying transcription…" : "Retry analysis and transcription"}
+              </button>
+            </div>
+          ) : null}
           {project.transcript.trim() ? (
             <details className="studio-card p-4">
               <summary className="cursor-pointer list-none whitespace-nowrap text-xs font-semibold leading-relaxed text-[var(--alice-fg)]">

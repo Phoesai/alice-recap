@@ -38,6 +38,7 @@ export type PublicJob = {
   splitParts: PublicSplitPart[];
   hasSrt: boolean;
   hasVideo: boolean;
+  hasAudio: boolean;
   hasThumb: boolean;
   hasPostKit: boolean;
   isStalled?: boolean;
@@ -154,6 +155,7 @@ export function toPublicJob(job: {
     splitParts: extractPublicSplitParts(job.script),
     hasSrt: Boolean(job.srtPath),
     hasVideo: Boolean(job.outputPath),
+    hasAudio: false,
     hasThumb: Boolean(job.thumbPath),
     hasPostKit: Boolean(job.postKitPath),
     isStalled,

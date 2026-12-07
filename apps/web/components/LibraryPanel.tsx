@@ -7,6 +7,7 @@ import { formatRetentionCountdown } from "@alice/core/manual";
 import { readLocalByokKeys } from "@/lib/byok-local";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
+import { availableArtifactLabels, rendererLabel } from "@/lib/job-artifacts";
 import { IconDownload, IconFilm, IconPlay, IconSliders } from "./Icons";
 import { LookEditor } from "./LookEditor";
 
@@ -80,7 +81,9 @@ type JobItem = {
   lang: string;
   look: unknown;
   renderPath: string | null;
+  engine?: string | null;
   hasVideo: boolean;
+  hasAudio: boolean;
   hasSrt: boolean;
   hasThumb: boolean;
   hasPostKit: boolean;
@@ -222,7 +225,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
 
   async function handleDownload(
     jobId: string,
-    kind: "video" | "srt" | "thumb" | "postkit" | "part",
+    kind: "video" | "srt" | "thumb" | "postkit" | "part" | "narration",
     part?: number,
   ) {
     const query =
@@ -682,6 +685,12 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                         {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
                       </span>
                     ) : null}
+                    {rendererLabel(job.engine, job.renderPath) ? <span data-testid="library-renderer-badge" className="text-[10px] text-brand-muted">{rendererLabel(job.engine, job.renderPath)}</span> : null}
+                    {job.status === "DONE" ? (
+                      <span data-testid="library-artifact-summary" className="w-full text-[11px] text-brand-muted">
+                        Available: {availableArtifactLabels({ ...job, splitPartCount: job.splitParts?.length }).join(" · ") || "No downloadable artifacts"}
+                      </span>
+                    ) : null}
                     {job.expiresAt && job.status === "DONE" ? (
                       <span className="rounded-full bg-[var(--alice-accent)]/20 px-2.5 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {retention.expired
@@ -721,6 +730,9 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     >
                       {t["nav.manual"]} →
                     </a>
+                  ) : null}
+                  {job.hasAudio ? (
+                    <button type="button" onClick={() => void handleDownload(job.id, "narration")} className="studio-btn-secondary !px-2.5 !py-1.5 !text-xs">Download Narration WAV</button>
                   ) : null}
                   {job.hasVideo ? (
                     <button

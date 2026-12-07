@@ -11,7 +11,7 @@ import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_KINDS = new Set<string>(["srt", "video", "thumb", "postkit", "part"]);
+const ALLOWED_KINDS = new Set<string>(["srt", "video", "thumb", "postkit", "part", "narration"]);
 
 export async function GET(
   request: NextRequest,
@@ -110,12 +110,16 @@ export async function GET(
       artifactSuffix = `.part${parsedPart}`;
     } else {
       const pathByKind: Partial<Record<DownloadKind, string | null>> = {
+        narration: `jobs/${job.id}/narration.wav`,
         srt: job.srtPath,
         video: job.outputPath,
         thumb: job.thumbPath,
         postkit: job.postKitPath,
       };
       artifactRel = pathByKind[kindRaw] ?? null;
+      if (kindRaw === "narration" && artifactRel && !(await storage.stat(artifactRel).catch(() => null))) {
+        artifactRel = null;
+      }
       if (!artifactRel) {
         throw new ApiError("JOB_NOT_READY", "Requested artifact is not ready yet.");
       }
@@ -140,6 +144,7 @@ export async function GET(
       thumb: "jpg",
       postkit: "txt",
       part: "mp4",
+      narration: "wav",
     };
     const baseName = (job.sourceName ?? job.id).replace(/[^a-zA-Z0-9._-]/g, "_");
     const signedUrl = artifactRel

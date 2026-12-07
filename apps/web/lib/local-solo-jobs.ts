@@ -213,6 +213,7 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
     splitParts,
     hasSrt: Boolean(rec.srtPath),
     hasVideo: Boolean(rec.videoPath),
+    hasAudio: false,
     hasThumb: Boolean(rec.thumbPath),
     hasPostKit: Boolean(rec.postKitPath),
     isStalled: false,

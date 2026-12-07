@@ -13,6 +13,8 @@ export function SmartDubbingEditor({
   cues,
   slots,
   speechRate,
+  partSpeechRates = {},
+  onSpeechRateChange,
   onCuesChange,
   onSlotsChange,
   onPreview,
@@ -24,6 +26,8 @@ export function SmartDubbingEditor({
   cues: DubbingCue[];
   slots: CastVoiceSlot[];
   speechRate: number;
+  partSpeechRates?: Record<string, number>;
+  onSpeechRateChange?: (cueIndex: number, rate: number) => void;
   onCuesChange: (next: DubbingCue[]) => void;
   onSlotsChange: (next: CastVoiceSlot[]) => void;
   onPreview: (cue: DubbingCue, slot: CastVoiceSlot) => void;
@@ -34,7 +38,7 @@ export function SmartDubbingEditor({
   const selectedSlot = (cue: DubbingCue) => findCastVoiceSlot(slots, cue.castVoiceId, cue.speaker === "FEMALE" ? "female" : cue.speaker === "NARRATOR" ? "narrator" : "male") ?? slots[0]!;
   const lines = cues.map((cue) => {
     const slot = selectedSlot(cue);
-    const rate = Math.max(0.75, Math.min(1.75, speechRate + slot.rateOffset));
+    const rate = Math.max(0.75, Math.min(1.75, (partSpeechRates[String(cue.index)] ?? speechRate) + slot.rateOffset));
     const speechSeconds = estimateSpeechDurationSeconds(cue.translatedText, lang, rate);
     const badge = resolveDubbingTimingBadge(Math.max(0.1, cue.end - cue.start), speechSeconds);
     return { cue, slot, badge };
@@ -98,6 +102,7 @@ export function SmartDubbingEditor({
                   }} className="studio-input !min-h-8 !w-auto !py-1 text-[11px]" data-testid="dubbing-cast-select">
                     {slots.map((entry) => <option key={entry.id} value={entry.id}>{entry.id.toUpperCase().replace("_", " ")} · {entry.label}</option>)}
                   </select>
+                  <select aria-label={`Part speech speed ${lineIndex + 1}`} data-testid="part-speech-rate" value={partSpeechRates[String(cue.index)] ?? speechRate} disabled={voiceBusy} onChange={(event) => onSpeechRateChange?.(cue.index, Number(event.target.value))} className="studio-input !min-h-8 !w-[5.5rem] !px-2 !py-1 text-[11px]">{[0.85, 0.95, 1, 1.1, 1.2, 1.3].map((rate) => <option key={rate} value={rate}>{rate.toFixed(2)}×</option>)}</select>
                   <button type="button" onClick={() => onPreview(cue, slot)} disabled={!cue.translatedText.trim() || voiceBusy} className="min-h-8 rounded-lg border border-white/15 px-2.5 text-[11px] font-medium text-brand-foreground hover:border-[var(--alice-primary)]/50 disabled:opacity-45" data-testid="dubbing-line-preview">{voiceBusy ? t("studio.cast.loading") : playing ? t("studio.cast.playing") : `▶ ${t("studio.cast.previewShort")}`}</button>
                 </div>
               </div>

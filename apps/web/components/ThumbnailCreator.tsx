@@ -30,6 +30,7 @@ import {
   type ThumbnailPresetId,
   type ThumbnailState,
 } from "@/lib/thumbnail-canvas";
+import { FallbackAttributionPill } from "./FallbackAttributionPill";
 import { IconCheck, IconDownload, IconImage, IconSparkles, IconTrash } from "./Icons";
 
 export type ThumbnailControlTab = "background" | "text" | "badges" | "export";
@@ -79,6 +80,7 @@ export function ThumbnailCreator({
   const [bgPrompt, setBgPrompt] = useState("");
   const [bgGenerating, setBgGenerating] = useState(false);
   const [bgError, setBgError] = useState<string | null>(null);
+  const [bgProvider, setBgProvider] = useState<string | null>(null);
   const [bgObjectUrl, setBgObjectUrl] = useState<string | null>(null);
   const [overlayObjectUrl, setOverlayObjectUrl] = useState<string | null>(null);
 
@@ -228,6 +230,7 @@ export function ThumbnailCreator({
       setBgError(result.ok ? t.errors.INTERNAL : result.error.error || t.errors.INTERNAL);
       return;
     }
+    setBgProvider(result.data.provider ?? "unknown");
     if (bgObjectUrl) URL.revokeObjectURL(bgObjectUrl);
     setBgObjectUrl(null);
     const img = new Image();
@@ -799,6 +802,7 @@ export function ThumbnailCreator({
                       {bgGenerating ? t["thumbnail.aiBackgroundGenerating"] : t["thumbnail.aiBackgroundGenerate"]}
                     </button>
                     {bgError ? <p role="alert" className="leading-relaxed text-[var(--alice-muted)]">{bgError}</p> : null}
+                    {bgProvider ? <FallbackAttributionPill provider={bgProvider} /> : null}
                   </div>
 
                   <div className="studio-subcard flex flex-wrap items-center gap-2 p-3.5">
