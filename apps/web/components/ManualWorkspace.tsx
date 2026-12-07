@@ -380,7 +380,7 @@ export function ManualWorkspace({
   async function handleCopyBurmesePrompt() {
     const prompt =
       "Rewrite this movie transcript into a natural, engaging Burmese movie recap narration with short punchy sentences and emotional pacing:\n\n" +
-      (translationText.trim() || "[Paste your transcript or SRT here]");
+      (rawJson.trim() || "[Paste your transcript or SRT here]");
     try {
       await navigator.clipboard.writeText(prompt);
       setPromptCopied(true);
@@ -398,7 +398,7 @@ export function ManualWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           voiceId: ttsVoice,
-          text: translationText.trim() || "မြန်မာစာတန်းနှင့် အသံသွင်းခြင်း နမူနာဖြစ်ပါသည်။",
+          text: rawJson.trim() || "မြန်မာစာတန်းနှင့် အသံသွင်းခြင်း နမူနာဖြစ်ပါသည်။",
           rate: ttsSpeed,
           trimSilence: ttsShortPauses,
         }),
