@@ -1833,6 +1833,12 @@ export function buildBrowserFfmpegWasmArgs(params: {
   if (params.narrationName) {
     args.push("-i", params.narrationName);
   }
+  const useBgm = params.look.bgm.preset !== "none" && params.look.bgm.volume > 0;
+  const bgmInputIndex = useBgm ? (params.narrationName ? 2 : 1) : null;
+  if (useBgm) {
+    const bgmSpec = buildBgmLavfiSpec(params.look.bgm.preset, params.durationSeconds);
+    if (bgmSpec) args.push("-f", "lavfi", "-i", bgmSpec);
+  }
 
   const w = params.dims.width;
   const h = params.dims.height;
@@ -1871,8 +1877,10 @@ export function buildBrowserFfmpegWasmArgs(params: {
 
       if (keepSourceAudio) {
         const ap = `[ac${i}]`;
+        // Match the video segment's output tempo (including shortened/extended PRO
+        // clips); otherwise audio concatenation drifts from the video cuts.
         filters.push(
-          `[0:a]atrim=start=${clip.srcStart.toFixed(3)}:end=${clip.srcEnd.toFixed(3)},asetpts=PTS-STARTPTS,aresample=44100${ap}`,
+          `[0:a]atrim=start=${clip.srcStart.toFixed(3)}:end=${clip.srcEnd.toFixed(3)},asetpts=PTS-STARTPTS,atempo=${clip.speed.toFixed(4)},aresample=44100${ap}`,
         );
         aPads.push(ap);
       }
@@ -1982,6 +1990,22 @@ export function buildBrowserFfmpegWasmArgs(params: {
         `[wasm_stage][wasm_bottom]overlay=0:${topH + midH}:shortest=1${collageAss}${borderStep},fps=24,format=yuv420p[vstack_out]`,
       );
       videoLabel = "[vstack_out]";
+    }
+  }
+
+  if (useBgm && bgmInputIndex !== null) {
+    const bgmVol = Math.max(0.02, Math.min(1, params.look.bgm.volume)).toFixed(2);
+    filters.push(`[${bgmInputIndex}:a]volume=${bgmVol},lowpass=f=2400,aresample=44100,aformat=channel_layouts=stereo[wasm_bgm_raw]`);
+    if (hasNarration && params.look.bgm.autoDuck !== false) {
+      filters.push(`[wasm_bgm_raw][1:a]sidechaincompress=threshold=0.03:ratio=8:attack=25:release=350[wasm_bgm]`);
+    } else {
+      filters.push(`[wasm_bgm_raw]anull[wasm_bgm]`);
+    }
+    if (audioLabel) {
+      filters.push(`${audioLabel}[wasm_bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.96[wasm_mix]`);
+      audioLabel = "[wasm_mix]";
+    } else {
+      audioLabel = "[wasm_bgm]";
     }
   }
 

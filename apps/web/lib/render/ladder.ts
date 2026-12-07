@@ -300,8 +300,19 @@ export async function runRenderLadder(opts: {
         signal: opts.signal,
       };
 
-      // Path 1: browser-hw (WebCodecs H.264 + AAC AudioEncoder) — skipped if user pinned wasm
-      if (opts.preferredEngine !== "wasm") {
+      // Canvas/WebCodecs cannot load custom TTF/OTF assets or reproduce FFmpeg's
+      // preset-BGM/source sidechain mix. Route those jobs to wasm so browser output
+      // preserves the selected Look; server FFmpeg remains the normal final fallback.
+      const requiresFfmpegFeatures = Boolean(
+        bundle.look.customFontAssetPath ||
+        bundle.look.layout === "collage_3stack" ||
+        bundle.look.frameBorder.enabled ||
+        bundle.look.logo.enabled ||
+        (bundle.look.blurSourceSubs && bundle.look.captionStyle.subOverBlur) ||
+        (bundle.look.bgm.preset !== "none" && bundle.look.bgm.volume > 0) ||
+        (bundle.audioUrl && bundle.look.originalAudio === "duck"),
+      );
+      if (opts.preferredEngine !== "wasm" && !requiresFfmpegFeatures) {
         try {
           opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
           clientResult = await tryHw(renderInput);
