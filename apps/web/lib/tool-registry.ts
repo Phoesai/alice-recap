@@ -6,7 +6,7 @@
 export const TOOL_CATEGORIES = ["video", "audio", "visual", "workspace"] as const;
 export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
 
-export type ToolBadge = "$0" | "BYOK" | "Core";
+export type ToolBadge = "$0" | "BYOK" | "Core" | "Free";
 
 export const CREATOR_TOOL_IDS = [
   "studio",
@@ -18,6 +18,7 @@ export const CREATOR_TOOL_IDS = [
   "images",
   "creator",
   "library",
+  "web",
 ] as const;
 
 export type CreatorToolId = (typeof CREATOR_TOOL_IDS)[number];

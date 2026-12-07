@@ -12,6 +12,7 @@ import {
   IconSparkles,
 } from "@/components/Icons";
 import { LandingShowcase } from "@/components/LandingShowcase";
+import { HeroInteractive } from "@/components/HeroInteractive";
 import { env } from "@/lib/env";
 import { dictionary } from "@/lib/i18n";
 
