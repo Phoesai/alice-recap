@@ -10,6 +10,7 @@ import {
   dubbingCueSchema,
   dubbingCuesToSegments,
   estimateSpeechDurationSeconds,
+  partSpeechRateSchema,
   remapSegmentsToRecapTimeline,
   type DubbingCue,
   type RecapPlan,
@@ -48,6 +49,10 @@ const reviewSchema = z.object({
       }),
     )
     .max(500)
+    .optional(),
+  partSpeechRates: z
+    .array(z.object({ index: z.number().int().min(0).max(5000), speechRate: partSpeechRateSchema }))
+    .max(5000)
     .optional(),
   segments: z
     .array(
@@ -224,6 +229,9 @@ export async function POST(
 
     const nextScript: JobScriptData = {
       ...currentScript,
+      ...(body.partSpeechRates !== undefined
+        ? { partSpeechRates: Object.fromEntries(body.partSpeechRates.map(({ index, speechRate }) => [String(index), speechRate as import("@alice/core/pipeline").PartSpeechRate])) }
+        : {}),
       segments: nextSegments,
       ...(nextDubbingCues ? { dubbingCues: nextDubbingCues } : {}),
       ...(nextPlan ? { recap: nextPlan } : {}),

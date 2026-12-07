@@ -36,10 +36,15 @@ describe("Studio part review and contextual guide", () => {
       onTextChange: () => {},
       onListen: () => {},
       onRegenerate: () => {},
+      onSpeechRateChange: () => {},
     }));
     expect(card).toContain("part-review-card");
     expect(card).toContain("part-listen-btn");
     expect(card).toContain("part-regenerate-btn");
+    expect(card).toContain("part-speech-rate");
+    for (const rate of ["0.85×", "0.95×", "1.00×", "1.10×", "1.20×", "1.30×"]) {
+      expect(card).toContain(rate);
+    }
   });
 
   it.each(["en", "my"] as const)("renders all cast slots and line timing controls in %s", (locale) => {

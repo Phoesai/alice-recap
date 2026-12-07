@@ -65,6 +65,8 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
   const [statusText, setStatusText] = useState("");
   const [progressPct, setProgressPct] = useState(0);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [audioWarning, setAudioWarning] = useState<string | null>(null);
+  const [outputFormat, setOutputFormat] = useState("WebM");
   const [parts, setParts] = useState<SplitPart[]>([]);
 
   const cancelRef = useRef(false);
@@ -173,6 +175,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
     cancelRef.current = false;
     setRunning(true);
     setErrorText(null);
+    setAudioWarning(null);
     setProgressPct(0);
     setParts((prev) => {
       prev.forEach((p) => URL.revokeObjectURL(p.url));
@@ -180,6 +183,11 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
     });
 
     const { mime, ext } = pickSupportedMime();
+    setOutputFormat(ext.toUpperCase());
+    const omittedParts = durationSec > 0 && plannedParts.length === 60 && plannedParts[59]!.endSec < durationSec - 0.25;
+    if (omittedParts) {
+      setAudioWarning("This video exceeds the 60-part cap. The remaining duration will not be included in the split output.");
+    }
     const baseName = file.name.replace(/\.[^.]+$/, "") || "video";
 
     const workVideo = document.createElement("video");
@@ -220,7 +228,10 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
         dest = audioCtx.createMediaStreamDestination();
         source.connect(dest);
       } catch {
-        // Fallback: video-only stream if browser blocks audio routing
+        setAudioWarning("Audio capture could not be initialized. These parts will contain video only.");
+        try { await audioCtx?.close(); } catch { /* best effort */ }
+        audioCtx = null;
+        dest = null;
       }
 
       const totalParts = plannedParts.length;
@@ -584,7 +595,8 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
               </div>
             ) : null}
 
-            {errorText ? <p className="text-xs text-[var(--alice-link)]">{errorText}</p> : null}
+            {errorText ? <p role="alert" className="text-xs text-[var(--alice-link)]">{errorText}</p> : null}
+            {audioWarning ? <p role="status" className="text-xs text-amber-200">{audioWarning}</p> : null}
           </div>
 
           {/* Interactive Editor Mockup + Visual Cut Timeline Column */}
@@ -710,8 +722,10 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
       {parts.length > 0 ? (
         <section className="studio-card space-y-3 p-6">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-brand-muted">
-            Generated Parts ({parts.length})
+            Generated Parts ({parts.length}) · {outputFormat}
           </h2>
+          {audioWarning ? <p role="status" className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-brand-foreground">{audioWarning}</p> : null}
+          <p className="text-xs text-brand-muted">Container format: {outputFormat}</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {parts.map((part) => (
               <div key={part.index} className="studio-subcard space-y-2.5 p-3.5 text-xs">

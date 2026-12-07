@@ -145,9 +145,13 @@ export async function GET(request: NextRequest) {
             .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
             .slice(0, limit)
         : dbPublic;
+    const artifactAware = await Promise.all(merged.map(async (job) => ({
+      ...job,
+      hasAudio: Boolean(await storage.stat(`jobs/${job.id}/narration.wav`).catch(() => null)),
+    })));
 
     return NextResponse.json(
-      { items: merged, total: total + localSoloRes.total },
+      { items: artifactAware, total: total + localSoloRes.total },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
@@ -157,8 +161,12 @@ export async function GET(request: NextRequest) {
       isPrismaConnectivityError(err)
     ) {
       const localRes = await listLocalSoloJobs(ctx.user.id, { status, mode, page, limit });
+      const artifactAware = await Promise.all(localRes.items.map(async (job) => ({
+        ...job,
+        hasAudio: Boolean(await storage.stat(`jobs/${job.id}/narration.wav`).catch(() => null)),
+      })));
       return NextResponse.json(
-        { items: localRes.items, total: localRes.total, offlineDbFallback: true },
+        { items: artifactAware, total: localRes.total, offlineDbFallback: true },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
     }

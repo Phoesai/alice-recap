@@ -30,7 +30,7 @@ import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-function buildLocalSoloJobDetail(local: LocalSoloJobRecord) {
+async function buildLocalSoloJobDetail(local: LocalSoloJobRecord) {
   const script = local.script ?? null;
   const segments: TranscriptSegment[] = Array.isArray(script?.segments) ? script.segments : [];
   const parsedLook = lookSchema.parse(local.look ?? DEFAULT_LOOK);
@@ -70,9 +70,13 @@ function buildLocalSoloJobDetail(local: LocalSoloJobRecord) {
 
   return NextResponse.json(
     {
-      job: toPublicLocalSoloJob(local),
+      job: {
+        ...toPublicLocalSoloJob(local),
+        hasAudio: Boolean(await storage.stat(`jobs/${local.id}/narration.wav`).catch(() => null)),
+      },
       segments,
       recap: script?.recap ?? null,
+      partSpeechRates: script?.partSpeechRates ?? {},
       dubbingCues: Array.isArray(script?.dubbingCues) ? script.dubbingCues : [],
       movieContext: script?.movieContext ?? null,
       reviewSummary: {
@@ -100,7 +104,7 @@ export async function GET(
     if (isLocalSoloJobId(id)) {
       const local = await readLocalSoloJob(ctx.user.id, id);
       if (!local) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
-      return buildLocalSoloJobDetail(local);
+      return await buildLocalSoloJobDetail(local);
     }
 
     let job;
@@ -113,14 +117,14 @@ export async function GET(
       ) {
         const local = await readLocalSoloJob(ctx.user.id, id);
         if (!local) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
-        return buildLocalSoloJobDetail(local);
+        return await buildLocalSoloJobDetail(local);
       }
       throw err;
     }
 
     if (!job || job.userId !== ctx.user.id) {
       const local = await readLocalSoloJob(ctx.user.id, id);
-      if (local) return buildLocalSoloJobDetail(local);
+      if (local) return await buildLocalSoloJobDetail(local);
       throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
 
@@ -172,9 +176,13 @@ export async function GET(
 
     return NextResponse.json(
       {
-        job: toPublicJob(job),
+        job: {
+          ...toPublicJob(job),
+          hasAudio: Boolean(await storage.stat(`jobs/${job.id}/narration.wav`).catch(() => null)),
+        },
         segments,
         recap: script?.recap ?? null,
+        partSpeechRates: script?.partSpeechRates ?? {},
         dubbingCues: Array.isArray(script?.dubbingCues) ? script.dubbingCues : [],
         movieContext: script?.movieContext ?? null,
         reviewSummary: {

@@ -27,6 +27,7 @@ import {
   type StoryDurationPreset,
 } from "@/lib/creator-prompts";
 import { dictionary } from "@/lib/i18n";
+import { FallbackAttributionPill } from "./FallbackAttributionPill";
 import {
   IconAlert,
   IconCheck,
@@ -95,6 +96,8 @@ export function CreatorStudio({
     mode: CreatorMode;
     result: StoryCreatorOutput | SocialCreatorOutput;
     keySource?: "byok" | "server" | "mock";
+    provider?: string;
+    failoverUsed?: boolean;
   } | null;
 }) {
   const t = dictionary(locale);
@@ -122,12 +125,16 @@ export function CreatorStudio({
     mode: CreatorMode;
     result: StoryCreatorOutput | SocialCreatorOutput;
     keySource: "byok" | "server" | "mock";
+    provider?: string;
+    failoverUsed?: boolean;
   } | null>(
     initialResult
       ? {
           mode: initialResult.mode,
           result: initialResult.result,
           keySource: initialResult.keySource ?? "mock",
+          provider: initialResult.provider,
+          failoverUsed: initialResult.failoverUsed,
         }
       : null,
   );
@@ -212,6 +219,8 @@ export function CreatorStudio({
       mode: res.data.mode,
       result: res.data.result,
       keySource: res.data.keySource,
+      provider: res.data.provider,
+      failoverUsed: res.data.failoverUsed,
     });
   }
 
@@ -541,6 +550,7 @@ export function CreatorStudio({
       {/* Generated Output Cards */}
       {outputState ? (
         <div className="space-y-4">
+          <FallbackAttributionPill keySource={outputState.keySource} provider={outputState.provider} fallbackUsed={outputState.failoverUsed} />
           {/* Cross-Tool Handoff & Export Strip */}
           <div className="studio-card flex flex-wrap items-center justify-between gap-2.5 p-4 text-xs">
             <div className="flex flex-wrap items-center gap-2">

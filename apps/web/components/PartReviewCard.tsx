@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { Locale } from "@alice/core/i18n";
-import { estimateSpeechDurationSeconds } from "@alice/core/pipeline";
+import { estimateSpeechDurationSeconds, PART_SPEECH_RATE_OPTIONS } from "@alice/core/pipeline";
 import { dictionary, translate } from "@/lib/i18n";
 import { formatPartTimecode, getPartSpeedBadge } from "@/lib/part-review";
 import { IconPlay } from "./Icons";
@@ -21,6 +21,7 @@ export function PartReviewCard({
   onTextChange,
   onListen,
   onRegenerate,
+  onSpeechRateChange,
   leading,
 }: {
   locale: Locale;
@@ -36,6 +37,7 @@ export function PartReviewCard({
   onTextChange: (text: string) => void;
   onListen: () => void;
   onRegenerate: () => void;
+  onSpeechRateChange: (rate: number) => void;
   leading?: ReactNode;
 }) {
   const t = dictionary(locale);
@@ -69,6 +71,21 @@ export function PartReviewCard({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <label className="flex min-h-8 items-center gap-1.5 text-[11px] text-brand-muted">
+            <span>{locale === "my" ? "အသံနှုန်း" : "Speech speed"}</span>
+            <select
+              aria-label={`${locale === "my" ? "အပိုင်းအသံနှုန်း" : "Part speech speed"} ${index}`}
+              data-testid="part-speech-rate"
+              value={speechRate}
+              disabled={loading}
+              onChange={(event) => onSpeechRateChange(Number(event.target.value))}
+              className="studio-input !min-h-8 !w-[5.5rem] !px-2 !py-1 text-[11px]"
+            >
+              {PART_SPEECH_RATE_OPTIONS.map((rate) => (
+                <option key={rate} value={rate}>{rate.toFixed(2)}×</option>
+              ))}
+            </select>
+          </label>
           <button type="button" data-testid="part-listen-btn" disabled={!text.trim() || loading} onClick={onListen} className={`inline-flex min-h-8 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-45 ${playing ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]" : "border-white/15 bg-black/40 text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"}`}>
             <IconPlay className="h-3 w-3 text-[var(--alice-link)]" />
             {loading ? t["studio.cueAudioLoading"] : playing ? t["studio.playingCueAudio"] : t["studio.partListen"]}

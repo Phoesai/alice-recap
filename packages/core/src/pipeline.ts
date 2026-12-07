@@ -59,6 +59,13 @@ export type TranscriptSegment = {
   subtitleText?: string;
 };
 
+export const PART_SPEECH_RATE_OPTIONS = [0.85, 0.95, 1, 1.1, 1.2, 1.3] as const;
+export type PartSpeechRate = (typeof PART_SPEECH_RATE_OPTIONS)[number];
+export const partSpeechRateSchema = z.number().refine(
+  (rate): rate is PartSpeechRate => PART_SPEECH_RATE_OPTIONS.some((option) => option === rate),
+  "Unsupported per-part speech rate.",
+);
+
 export type PartSpeedBadge =
   | { kind: "synced"; rate: 1 }
   | { kind: "fast"; rate: number }

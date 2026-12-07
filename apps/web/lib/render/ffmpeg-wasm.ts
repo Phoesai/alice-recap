@@ -309,43 +309,34 @@ export async function renderWithFfmpegWasmCore(
     });
 
     input.onProgress?.(45, "Encoding MP4 in browser (ffmpeg.wasm)...");
+    const args = buildBrowserFfmpegWasmArgs({
+      inputName: "input.mp4",
+      narrationName,
+      assName,
+      fontsDirName,
+      outputName: "output.mp4",
+      mode: input.mode,
+      look: input.look,
+      dims: { width: input.width, height: input.height },
+      durationSeconds: timeline.totalDurationSec,
+      sourceVideoSeconds: input.sourceVideoSeconds,
+      recap: input.recap,
+      recapClips: input.recapClips,
+      hasSourceAudio: true,
+      includeSubtitles: Boolean(assName),
+    });
+
     let outBytes: Uint8Array;
     try {
-      const args = buildBrowserFfmpegWasmArgs({
-        inputName: "input.mp4",
-        narrationName,
-        assName,
-        fontsDirName,
-        outputName: "output.mp4",
-        mode: input.mode,
-        look: input.look,
-        dims: { width: input.width, height: input.height },
-        durationSeconds: timeline.totalDurationSec,
-        sourceVideoSeconds: input.sourceVideoSeconds,
-        recap: input.recap,
-        recapClips: input.recapClips,
-        hasSourceAudio: true,
-        includeSubtitles: Boolean(assName),
-      });
       outBytes = await runner.exec(args, files, "output.mp4");
-    } catch {
-      // Retry without source audio stream or libass burn if source lacks audio or WASM lacks libass
-      const fallbackArgs = buildBrowserFfmpegWasmArgs({
-        inputName: "input.mp4",
-        narrationName,
-        assName: null,
-        outputName: "output.mp4",
-        mode: input.mode,
-        look: input.look,
-        dims: { width: input.width, height: input.height },
-        durationSeconds: timeline.totalDurationSec,
-        sourceVideoSeconds: input.sourceVideoSeconds,
-        recap: input.recap,
-        recapClips: input.recapClips,
-        hasSourceAudio: false,
-        includeSubtitles: false,
-      });
-      outBytes = await runner.exec(fallbackArgs, files, "output.mp4");
+    } catch (renderError) {
+      if (renderError instanceof DOMException && renderError.name === "AbortError") throw renderError;
+      const detail = renderError instanceof Error ? renderError.message : "Unknown FFmpeg graph error";
+      const requested = [assName ? "captions" : null, "source audio"].filter(Boolean).join(" and ");
+      throw new ApiError(
+        "RENDER_UNSUPPORTED_BROWSER",
+        `Browser WASM render failed while preserving requested ${requested}; Server FFmpeg fallback is required. ${detail}`,
+      );
     }
 
     input.onProgress?.(90, "Finalizing browser WASM MP4...");

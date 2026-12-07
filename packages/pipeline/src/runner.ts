@@ -21,6 +21,7 @@ import {
   segmentsToSrt,
   type DubbingCue,
   type JobStatus,
+  type PartSpeechRate,
   type MovieContext,
   type RecapPlan,
   type RecapSplitPart,
@@ -570,6 +571,7 @@ export type JobScriptData = {
   recap?: RecapPlan;
   dubbingCues?: DubbingCue[];
   narrationSeconds?: number;
+  partSpeechRates?: Record<string, PartSpeechRate>;
   reviewed?: boolean;
   manualAutoRender?: boolean;
   clientLocalVideo?: boolean;
@@ -795,7 +797,7 @@ export async function synthesizeJobNarration(params: {
 
       const cueProsody = resolveVoiceProsody({
         voiceGenre: look.voiceGenre,
-        speechRate: look.speechRate + (castSlot?.rateOffset ?? 0),
+        speechRate: (script.partSpeechRates?.[String(cue.index)] ?? look.speechRate) + (castSlot?.rateOffset ?? 0),
         movieTone: script.movieContext?.suggestedTone,
         preserveExactRate: false,
         lang,
@@ -888,6 +890,15 @@ export async function synthesizeJobNarration(params: {
       let fallbackNotice: { from: string; to: string; reason: string } | undefined;
 
       for (const entry of orderedEntries) {
+        const beatRate = script.partSpeechRates?.[String(entry.keepIdx)] ?? look.speechRate;
+        const beatProsody = resolveVoiceProsody({
+          voiceGenre: look.voiceGenre,
+          speechRate: beatRate,
+          movieTone: script.movieContext?.suggestedTone,
+          preserveExactRate: false,
+          lang,
+          voiceId: voice.id,
+        });
         const res = await ai.synthesizeTts(
           {
             text:
@@ -896,9 +907,9 @@ export async function synthesizeJobNarration(params: {
             voiceId: voice.id,
             lang,
             userVoiceProfiles,
-            rate: prosody.effectiveRate,
-            pitch: prosody.pitchHz,
-            genre: prosody.resolvedGenre,
+            rate: beatProsody.effectiveRate,
+            pitch: beatProsody.pitchHz,
+            genre: beatProsody.resolvedGenre,
           },
           { signal },
         );
@@ -967,6 +978,7 @@ export async function synthesizeJobNarration(params: {
       start: number;
       end: number;
       text: string;
+      speechRate: number;
       segIndices: number[];
     };
     const grouped: GroupedNarrationCue[] = [];
@@ -977,7 +989,8 @@ export async function synthesizeJobNarration(params: {
       const prev = grouped[grouped.length - 1];
       const gapFromPrev = prev ? seg.start - prev.end : 999;
       const combinedLen = prev ? `${prev.text} ${line}`.length : line.length;
-      if (prev && gapFromPrev <= 1.2 && combinedLen <= 220 && prev.segIndices.length < 3) {
+      const segmentSpeechRate = script.partSpeechRates?.[String(idx)] ?? look.speechRate;
+      if (prev && prev.speechRate === segmentSpeechRate && gapFromPrev <= 1.2 && combinedLen <= 220 && prev.segIndices.length < 3) {
         prev.text = `${prev.text} ${line}`.trim();
         prev.end = Math.max(prev.end, seg.end);
         prev.segIndices.push(idx);
@@ -987,6 +1000,7 @@ export async function synthesizeJobNarration(params: {
           start: Math.max(0, seg.start),
           end: Math.max(Math.max(0, seg.start) + 0.6, seg.end),
           text: line,
+          speechRate: segmentSpeechRate,
           segIndices: [idx],
         });
       }
@@ -1005,15 +1019,23 @@ export async function synthesizeJobNarration(params: {
 
       for (const cue of grouped) {
         const shaped = shapeTtsTextForProsody(cue.text, lang) || cue.text;
+        const cueProsody = resolveVoiceProsody({
+          voiceGenre: look.voiceGenre,
+          speechRate: cue.speechRate,
+          movieTone: script.movieContext?.suggestedTone,
+          preserveExactRate: false,
+          lang,
+          voiceId: voice.id,
+        });
         const res = await ai.synthesizeTts(
           {
             text: shaped,
             voiceId: voice.id,
             lang,
             userVoiceProfiles,
-            rate: prosody.effectiveRate,
-            pitch: prosody.pitchHz,
-            genre: prosody.resolvedGenre,
+            rate: cueProsody.effectiveRate,
+            pitch: cueProsody.pitchHz,
+            genre: cueProsody.resolvedGenre,
           },
           { signal },
         );
