@@ -21,6 +21,7 @@ import {
 import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
 import { FONTS_CATALOG, resolveFontFamily } from "@alice/core/render";
 import { ensureCsrfToken } from "@/lib/client-api";
+import { clampLogoPositionPct } from "@/lib/look-preview";
 import { dictionary, translate } from "@/lib/i18n";
 import { CSRF_HEADER } from "@/lib/session";
 
@@ -265,10 +266,6 @@ export function LookEditor({
     return `${m}:${String(s).padStart(2, "0")}`;
   }
 
-  const activeVerticalPct =
-    typeof look.captionStyle.verticalPct === "number"
-      ? Math.max(8, Math.min(92, look.captionStyle.verticalPct))
-      : defaultVerticalPct(look.captionStyle.position, isPosterBg);
   const previewAspectByRatio: Record<Look["ratio"], number> = {
     "9:16": 9 / 16,
     "4:5": 4 / 5,
@@ -290,10 +287,17 @@ export function LookEditor({
   const blurRegionTop = (1 - blurRegionHeight) / 2;
   const blurBandY = Math.max(0, Math.min(98, look.blurBandY ?? 78));
   const blurBandHeight = Math.max(2, Math.min(100 - blurBandY, look.blurBandHeight ?? 18));
+  const blurBandPreviewTopPct = (blurRegionTop + (blurRegionHeight * blurBandY) / 100) * 100;
+  const blurBandPreviewHeightPct = blurRegionHeight * blurBandHeight;
   const blurBandPreviewStyle = {
-    top: `${(blurRegionTop + (blurRegionHeight * blurBandY) / 100) * 100}%`,
-    height: `${blurRegionHeight * blurBandHeight}%`,
+    top: `${blurBandPreviewTopPct}%`,
+    height: `${blurBandPreviewHeightPct}%`,
   };
+  const activeVerticalPct = look.blurSourceSubs && look.captionStyle.subOverBlur
+    ? Math.round(blurBandPreviewTopPct + blurBandPreviewHeightPct / 2)
+    : typeof look.captionStyle.verticalPct === "number"
+      ? Math.max(8, Math.min(92, look.captionStyle.verticalPct))
+      : defaultVerticalPct(look.captionStyle.position, isPosterBg);
 
   const captionBold = look.captionStyle.bold !== false;
   const captionBoxBg = Boolean(look.captionStyle.boxBg);
@@ -323,7 +327,9 @@ export function LookEditor({
     const frame = previewFrameRef.current;
     if (!frame) return;
     const rect = frame.getBoundingClientRect();
-    onChange({ ...look, logo: { ...look.logo, xPct: Math.round(((clientX - rect.left) / rect.width) * 100), yPct: Math.round(((clientY - rect.top) / rect.height) * 100) } });
+    const position = clampLogoPositionPct(clientX, clientY, rect, look.logo.sizePct);
+    if (!position) return;
+    onChange({ ...look, logo: { ...look.logo, ...position } });
   }
 
   function updatePctFromClientY(clientY: number) {
@@ -1112,7 +1118,19 @@ export function LookEditor({
 
         {/* Fine Caption Position (Y%) + Bold + Box Background */}
         <div className="studio-subcard space-y-3 p-3.5">
-          <label className="flex items-center gap-2 text-xs text-brand-muted"><input type="checkbox" checked={look.captionStyle.subOverBlur} onChange={(e) => onChange({ ...look, blurSourceSubs: true, captionStyle: { ...look.captionStyle, subOverBlur: e.target.checked } })} className="h-4 w-4 accent-rose-500" /><span>{t["look.subOverBlur"]}</span></label>
+          <label className="flex items-center gap-2 text-xs text-brand-muted">
+            <input
+              type="checkbox"
+              checked={Boolean(look.blurSourceSubs && look.captionStyle.subOverBlur)}
+              onChange={(event) => onChange({
+                ...look,
+                blurSourceSubs: event.target.checked ? true : look.blurSourceSubs,
+                captionStyle: { ...look.captionStyle, subOverBlur: event.target.checked },
+              })}
+              className="h-4 w-4 accent-rose-500"
+            />
+            <span>{t["look.subOverBlur"]}</span>
+          </label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.boxOpacity"]} ({Math.round(look.captionStyle.boxOpacity * 100)}%)</span><input type="range" min="0" max="1" step="0.05" value={look.captionStyle.boxOpacity} onChange={(e) => onChange({ ...look, captionStyle: { ...look.captionStyle, boxOpacity: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
             <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.strokeStrength"]} ({look.captionStyle.strokeStrength})</span><input type="range" min="0" max="10" value={look.captionStyle.strokeStrength} onChange={(e) => onChange({ ...look, captionStyle: { ...look.captionStyle, strokeStrength: Number(e.target.value), strokeWidth: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
@@ -1131,8 +1149,9 @@ export function LookEditor({
                 <button
                   key={preset.pct}
                   type="button"
+                  disabled={look.blurSourceSubs && look.captionStyle.subOverBlur}
                   onClick={() => setCaptionVerticalPct(preset.pct)}
-                  className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] transition ${
+                  className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     Math.abs(activeVerticalPct - preset.pct) <= 3
                       ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-brand-foreground"
                       : "border-white/10 bg-black/40 text-brand-muted hover:text-white"
@@ -1150,8 +1169,9 @@ export function LookEditor({
             max={92}
             step={1}
             value={activeVerticalPct}
+            disabled={look.blurSourceSubs && look.captionStyle.subOverBlur}
             onChange={(e) => setCaptionVerticalPct(Number(e.target.value))}
-            className="w-full touch-pan-x accent-rose-500"
+            className="w-full touch-pan-x accent-rose-500 disabled:opacity-45"
           />
 
           <div className="flex flex-wrap items-center gap-5 pt-0.5 text-xs text-brand-muted">
@@ -1189,7 +1209,17 @@ export function LookEditor({
               <input
                 type="checkbox"
                 checked={Boolean(look.blurSourceSubs)}
-                onChange={(e) => onChange({ ...look, blurSourceSubs: e.target.checked })}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  onChange({
+                    ...look,
+                    blurSourceSubs: enabled,
+                    captionStyle: {
+                      ...look.captionStyle,
+                      ...(enabled ? {} : { subOverBlur: false }),
+                    },
+                  });
+                }}
                 className="h-4 w-4 accent-rose-500"
               />
               <span>{t["studio.blurSourceSubsLabel"]}</span>

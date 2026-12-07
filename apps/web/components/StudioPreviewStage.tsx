@@ -96,17 +96,21 @@ export function StudioPreviewStage({
         ? "aspect-square max-h-[360px] lg:max-h-[420px]"
         : "aspect-video w-full";
 
-  const subY =
-    typeof look.captionStyle?.subtitleYPercent === "number"
-      ? look.captionStyle.subtitleYPercent
-      : look.captionStyle?.position === "top"
-        ? 14
-        : look.captionStyle?.position === "middle"
-          ? 50
-          : 82;
-
   const blurY = Math.max(0, Math.min(98, look.blurBandY ?? 78));
   const blurH = Math.max(2, Math.min(100 - blurY, look.blurBandHeight ?? 18));
+  const configuredSubY =
+    typeof look.captionStyle?.verticalPct === "number"
+      ? look.captionStyle.verticalPct
+      : typeof look.captionStyle?.subtitleYPercent === "number"
+        ? look.captionStyle.subtitleYPercent
+        : look.captionStyle?.position === "top"
+          ? 14
+          : look.captionStyle?.position === "middle"
+            ? 50
+            : 82;
+  const subY = look.blurSourceSubs && look.captionStyle?.subOverBlur
+    ? Math.max(4, Math.min(96, blurY + blurH / 2))
+    : configuredSubY;
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (!dragMode || !frameRef.current) return;
@@ -129,10 +133,21 @@ export function StudioPreviewStage({
       onChangeLook((prev) => ({ ...prev, blurBandHeight: nextH }));
     } else if (dragMode.type === "sub-move") {
       const nextSubY = Math.round(Math.max(8, Math.min(92, dragMode.origY + deltaPct)));
-      const nextPos = nextSubY < 33 ? "top" : nextSubY > 66 ? "bottom" : "middle";
-      onChangeLook((prev) => ({ ...prev, captionStyle: { ...prev.captionStyle, subtitleYPercent: nextSubY,
-        position: nextPos,
-       } }));
+      if (look.blurSourceSubs && look.captionStyle.subOverBlur) {
+        const nextBandY = Math.round(Math.max(0, Math.min(100 - blurH, nextSubY - blurH / 2)));
+        onChangeLook((prev) => ({ ...prev, blurBandY: nextBandY }));
+      } else {
+        const nextPos = nextSubY < 33 ? "top" : nextSubY > 66 ? "bottom" : "middle";
+        onChangeLook((prev) => ({
+          ...prev,
+          captionStyle: {
+            ...prev.captionStyle,
+            subtitleYPercent: nextSubY,
+            verticalPct: nextSubY,
+            position: nextPos,
+          },
+        }));
+      }
     }
   }
 

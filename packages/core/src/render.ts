@@ -436,7 +436,7 @@ export function segmentsToAss(
   const vPct = look.captionStyle.verticalPct;
   let subtitlePositionOverride = "";
 
-  if (look.captionStyle.subOverBlur) {
+  if (look.blurSourceSubs && look.captionStyle.subOverBlur) {
     const bandCenter = Math.max(4, Math.min(96, look.blurBandY + look.blurBandHeight / 2));
     subtitlePositionOverride = `{\\an5\\pos(${Math.round(dims.width / 2)},${Math.round(dims.height * (bandCenter / 100))})}`;
     alignment = 5;

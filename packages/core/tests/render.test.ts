@@ -24,6 +24,31 @@ import {
 } from "@alice/core/render";
 
 describe("@alice/core/render", () => {
+  it("only pins subtitle-over-blur captions to the blur band when source subtitle blur is enabled", () => {
+    const base = {
+      ...DEFAULT_LOOK,
+      blurBandY: 60,
+      blurBandHeight: 20,
+      captionStyle: { ...DEFAULT_LOOK.captionStyle, subOverBlur: true, verticalPct: 20 },
+    };
+    const segment = [{ start: 0, end: 1, text: "A line" }];
+    const dims = { width: 720, height: 1280 };
+    const on = segmentsToAss(segment, { ...base, blurSourceSubs: true }, "en", dims, 4);
+    const off = segmentsToAss(segment, { ...base, blurSourceSubs: false }, "en", dims, 4);
+    expect(on).toContain("\\pos(360,896)");
+    expect(off).toContain("\\pos(360,256)");
+  });
+
+  it("renders original, circular, and square logo masks in ASS output", () => {
+    const dims = { width: 720, height: 1280 };
+    for (const mask of ["original", "circle", "square"] as const) {
+      const look = { ...DEFAULT_LOOK, logo: { ...DEFAULT_LOOK.logo, enabled: true, text: "ALICE", mask } };
+      const ass = segmentsToAss([], look, "en", dims, 4);
+      expect(ass).toContain("ALICE");
+      expect(ass.includes("\\clip")).toBe(mask !== "original");
+    }
+  });
+
   it("builds 3-stack collage, frame border, custom font, and subtitle-over-blur graph features", () => {
     const look = {
       ...DEFAULT_LOOK,

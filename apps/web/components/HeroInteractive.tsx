@@ -58,6 +58,8 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   const preferredVideoSrc = heroVideoSourceForTheme(preferences.brandTheme);
   const [activeVideoSrc, setActiveVideoSrc] = useState(preferredVideoSrc);
   const [videoFailed, setVideoFailed] = useState(false);
+  const [videoHasData, setVideoHasData] = useState(false);
+  const [videoPlaybackBlocked, setVideoPlaybackBlocked] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -76,6 +78,8 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   useEffect(() => {
     setActiveVideoSrc(preferredVideoSrc);
     setVideoFailed(false);
+    setVideoHasData(false);
+    setVideoPlaybackBlocked(false);
     audioRef.current?.pause();
     if (audioRef.current) audioRef.current.currentTime = 0;
     audioStartedRef.current = false;
@@ -89,12 +93,30 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   }, []);
 
   function handleVideoError() {
+    setVideoHasData(false);
+    setVideoPlaybackBlocked(false);
+    audioRef.current?.pause();
+    if (audioRef.current) audioRef.current.currentTime = 0;
+    audioStartedRef.current = false;
     const next = nextHeroVideoFallback(activeVideoSrc);
     if (next) {
       setActiveVideoSrc(next);
       return;
     }
     setVideoFailed(true);
+    setAudioEnabled(false);
+  }
+
+  function retryHeroVideo() {
+    const video = videoRef.current;
+    if (!video) return;
+    void video.play().then(() => {
+      setVideoPlaybackBlocked(false);
+      setVideoHasData(true);
+    }).catch(() => {
+      setVideoPlaybackBlocked(true);
+      setVideoHasData(false);
+    });
   }
 
   function startSyncedAudio() {
@@ -189,31 +211,53 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
             onPointerMove={handlePointerMove}
             className="alice-media-stage relative aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-zinc-950 select-none"
           >
-            {videoFailed ? (
-              <img
-                data-testid="hero-static-alice"
-                src={HERO_STATIC_ART_SRC}
-                alt={locale === "my" ? "အဲလစ် မတ်စ်ကော့" : "Alice mascot"}
-                className="absolute inset-0 h-full w-full object-cover"
-              />
-            ) : (
+            {videoFailed ? null : (
               <video
                 key={activeVideoSrc}
                 ref={videoRef}
                 data-testid="hero-mascot-video"
                 data-video-src={activeVideoSrc}
                 src={activeVideoSrc}
+                poster={HERO_STATIC_ART_SRC}
                 autoPlay
                 loop
                 muted
                 playsInline
                 preload="auto"
                 onError={handleVideoError}
+                onLoadedData={() => setVideoHasData(true)}
+                onPlaying={() => { setVideoHasData(true); setVideoPlaybackBlocked(false); }}
                 onTimeUpdate={handleVideoTimeUpdate}
-                onCanPlay={(event) => { void event.currentTarget.play().catch(() => {}); }}
-                className="absolute inset-0 h-full w-full object-cover"
+                onCanPlay={(event) => {
+                  void event.currentTarget.play().then(() => {
+                    setVideoPlaybackBlocked(false);
+                  }).catch(() => {
+                    setVideoPlaybackBlocked(true);
+                    setVideoHasData(false);
+                  });
+                }}
+                className="absolute inset-0 h-full w-full object-contain"
               />
             )}
+            {!videoHasData || videoFailed ? (
+              <img
+                data-testid="hero-static-alice"
+                src={HERO_STATIC_ART_SRC}
+                alt={videoFailed ? (locale === "my" ? "အဲလစ် မတ်စ်ကော့" : "Alice mascot") : ""}
+                aria-hidden={!videoFailed}
+                className="absolute inset-0 z-[1] h-full w-full object-cover"
+              />
+            ) : null}
+            {videoPlaybackBlocked && !videoFailed ? (
+              <button
+                type="button"
+                onClick={retryHeroVideo}
+                className="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/35 bg-black/75 px-4 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:bg-black/90"
+                data-testid="hero-video-retry"
+              >
+                {t("hero.playVideo")}
+              </button>
+            ) : null}
             <audio ref={audioRef} src="/demo/alice-welcome.mp3" preload="auto" data-testid="hero-welcome-audio" />
             <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/10" />
             <div className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center">
