@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+﻿import { execFile, spawn } from "node:child_process";
 import { computeFreezeSyncPlan, type SyncMode } from "@alice/core/look";
 
 export function buildFreezeSyncFilter(opts: {
@@ -52,7 +52,7 @@ import {
   type BgmInputSpec,
 } from "@alice/core/render";
 import { detectMediaFormat } from "@alice/core/upload";
-import { storage } from "./storage.js";
+import { storage } from "./storage";
 
 const execFileAsync = promisify(execFile);
 
