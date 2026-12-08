@@ -45,6 +45,7 @@ export interface TranslateAdapter {
       from: string;
       to: string;
       style?: "recap" | "literal";
+      narrativePov?: NarrativePov;
       movieContext?: MovieContext;
       keepNames?: readonly string[];
       narrativePov?: NarrativePov;
