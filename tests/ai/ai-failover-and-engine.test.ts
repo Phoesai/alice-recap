@@ -191,10 +191,17 @@ describe("AI Failover, AQ/Quoted Key Support & Pipeline Telemetry (Parts 1–2)"
   });
 
   describe("Part 2: Multi-provider failover order, redaction, registry diagnostics & runner JobEvent", () => {
-    it("defaults failover order to gemini,groq,openrouter,openai-compat and prioritizes providerPreference", () => {
-      expect(AI_FAILOVER_PROVIDERS).toEqual(["gemini", "groq", "openrouter", "openai-compat"]);
+    it("defaults failover order to gemini,deepseek,groq,openrouter,openai-compat and prioritizes providerPreference", () => {
+      expect(AI_FAILOVER_PROVIDERS).toEqual([
+        "gemini",
+        "deepseek",
+        "groq",
+        "openrouter",
+        "openai-compat",
+      ]);
       expect(resolveAiProviderOrder({ envMap: {} })).toEqual([
         "gemini",
+        "deepseek",
         "groq",
         "openrouter",
         "openai-compat",
@@ -204,7 +211,7 @@ describe("AI Failover, AQ/Quoted Key Support & Pipeline Telemetry (Parts 1–2)"
           providerPreference: "openrouter",
           envMap: { AI_PROVIDER_ORDER: "gemini,groq,openrouter,openai" },
         }),
-      ).toEqual(["openrouter", "gemini", "groq", "openai-compat"]);
+      ).toEqual(["openrouter", "gemini", "groq", "openai-compat", "deepseek"]);
     });
 
     it("fails over on HTTP 400 & invalid JSON and redacts AQ./AIza/sk-/gsk_ keys", async () => {

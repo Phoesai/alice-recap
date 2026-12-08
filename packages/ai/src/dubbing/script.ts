@@ -1,4 +1,4 @@
-﻿import {
+import {
   normalizeOpenAiCompatBaseUrl,
   resolveAiProviderOrder,
   sanitizeEnvValue,
@@ -97,7 +97,6 @@ function normalizeDubbingCues(params: {
   rawCues: unknown;
   segments: readonly Segment[];
   movieContext?: MovieContext;
-  narrativePov?: NarrativePov;
 }): DubbingCue[] {
   const byIdx = new Map<
     number,
