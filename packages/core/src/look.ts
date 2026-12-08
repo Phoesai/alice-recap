@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 
-export const RATIOS = ["16:9", "9:16", "1:1", "4:5", "original"] as const;
+export const RATIOS = ["16:9", "9:16", "1:1", "3:4", "4:5", "original"] as const;
 export const QUALITIES = ["720p", "1080p"] as const;
 export const TARGET_LENGTHS = ["short", "standard", "extended"] as const;
 export const VOICE_GENRES = ["auto", "horror", "romance", "action", "mystery"] as const;
@@ -22,16 +22,21 @@ export const BGM_PRESETS = [...GENRE_BGM_PRESETS, ...LEGACY_BGM_PRESETS] as cons
 export const DURATION_FIT_MODES = ["auto", "speed_up", "condense", "extend_video"] as const;
 export const ORIGINAL_AUDIO = ["keep", "duck", "mute"] as const;
 export const LOGO_CORNERS = ["tl", "tr", "bl", "br"] as const;
-export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
-export const RECAP_LAYOUTS = ["standard", "fb_poster_bg", "collage_3stack"] as const;
-export const COLLAGE_CLIP_STYLES = ["bw_contrast", "warm_film", "zoom_crop"] as const;
 export const LOGO_MASKS = ["original", "circle", "square"] as const;
-export const FRAME_BORDER_COLORS = ["#FACC15", "#FFFFFF", "#E11D48", "#22D3EE"] as const;
+export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
+export const RECAP_LAYOUTS = ["standard", "collage_3stack", "fb_poster_bg"] as const;
+export const COLLAGE_CLIP_STYLES = ["natural", "bw_contrast", "warm_film", "zoom_crop"] as const;
 export const FRAME_BGS = ["crop", "blur_fill"] as const;
 export const FB_BG_MODES = ["auto_blur", "poster_image", "ai_cover"] as const;
 export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
 export const SPLIT_MODES = ["none", "3min"] as const;
 export const DEFAULT_SPLIT_SECONDS_3MIN = 180;
+/** Fast Export: ship a full MP4, or bail out early with just the script / audio + SRT. */
+export const EXPORT_MODES = ["full_mp4", "script_srt", "audio_srt"] as const;
+/** How leftover audio/video duration mismatch is absorbed. */
+export const SYNC_MODES = ["freeze", "slowmo"] as const;
+export const DEFAULT_MAX_FREEZE_SEC = 2.5;
+export const MAX_ATEMPO = 1.25;
 
 export type TargetLength = (typeof TARGET_LENGTHS)[number];
 export type VoiceGenre = (typeof VOICE_GENRES)[number];
@@ -65,15 +70,15 @@ export const captionStyleSchema = z.object({
   strokeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#000000"),
   strokeWidth: z.number().min(0).max(10).default(4),
   position: z.enum(CAPTION_POSITIONS).default("bottom"),
-  subtitleYPercent: z.number().min(5).max(95).optional(),
   verticalPct: z.number().min(5).max(94).nullable().default(null),
+  /** Explicit Y% used by the NLE preview monitor (kept in sync with `verticalPct`). */
+  subtitleYPercent: z.number().min(0).max(100).nullable().default(null),
+  /** Pin the burned caption onto the source-subtitle blur band instead of `verticalPct`. */
+  subOverBlur: z.boolean().default(false),
   maxLines: z.number().int().min(1).max(3).default(2),
   uppercase: z.boolean().default(false),
   bold: z.boolean().default(true),
   boxBg: z.boolean().default(false),
-  boxOpacity: z.number().min(0).max(1).default(0.6),
-  strokeStrength: z.number().min(0).max(10).default(4),
-  subOverBlur: z.boolean().default(false),
 });
 
 export const fbPosterSchema = z.object({
@@ -85,8 +90,9 @@ export const fbPosterSchema = z.object({
   bgBlur: z.number().min(0).max(40).default(12),
   bgDim: z.number().min(0).max(0.85).default(0.38),
   clipGrade: z.enum(CLIP_GRADES).default("natural"),
-  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),
-  collageClipStyle: z.enum(COLLAGE_CLIP_STYLES).default("bw_contrast"),
+  /** 3-stack viral collage: hook accent colour, clip grade and series badge. */
+  accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#F8D613"),
+  collageClipStyle: z.enum(COLLAGE_CLIP_STYLES).default("natural"),
   seriesTitle: z.string().max(60).default(""),
 });
 
@@ -195,59 +201,7 @@ export const dubbingVoicesSchema = z.object({
 
 export type DubbingVoicesConfig = z.infer<typeof dubbingVoicesSchema>;
 
-export const EXPORT_MODES = ["full_mp4", "audio_srt", "script_srt"] as const;
-export type ExportMode = (typeof EXPORT_MODES)[number];
-
-export const SYNC_MODES = ["freeze", "slowmo"] as const;
-export type SyncMode = (typeof SYNC_MODES)[number];
-
-export function computeFreezeSyncPlan(opts: {
-  clipDuration: number;
-  ttsDuration: number;
-  syncMode?: SyncMode;
-  maxFreezeSec?: number;
-}): {
-  videoSpeed: number;
-  freezeSec: number;
-  atempo: number;
-} {
-  const clip = Math.max(0.1, opts.clipDuration);
-  const tts = Math.max(0, opts.ttsDuration);
-  const mode = opts.syncMode ?? "freeze";
-  const maxFreeze = Math.min(6.0, Math.max(0.5, opts.maxFreezeSec ?? 2.5));
-
-  if (tts <= clip) {
-    return { videoSpeed: 1.0, freezeSec: 0, atempo: 1.0 };
-  }
-
-  const overflow = tts - clip;
-  if (mode === "slowmo") {
-    return {
-      videoSpeed: Math.max(0.25, clip / tts),
-      freezeSec: 0,
-      atempo: 1.0,
-    };
-  }
-
-  const freezeSec = Math.min(overflow, maxFreeze);
-  const remainingOverflow = Math.max(0, overflow - freezeSec);
-  const atempo =
-    remainingOverflow > 0
-      ? Math.min(1.25, Math.max(1.0, tts / (clip + freezeSec)))
-      : 1.0;
-
-  return {
-    videoSpeed: 1.0,
-    freezeSec,
-    atempo,
-  };
-}
-
 export const lookSchema = z.object({
-  narrativePov: z.enum(["third_person", "first_person", "multi_character"]).default("third_person"),
-  exportMode: z.enum(EXPORT_MODES).default("full_mp4"),
-  syncMode: z.enum(SYNC_MODES).default("freeze"),
-  maxFreezeSec: z.number().min(0.5).max(6.0).default(2.5),
   layout: z.enum(RECAP_LAYOUTS).default("standard"),
   frameBg: z.enum(FRAME_BGS).default("crop"),
   blurStrength: z.number().min(0).max(35).default(14),
@@ -283,34 +237,35 @@ export const lookSchema = z.object({
       opacity: z.number().min(0.1).max(1).default(0.8),
       text: z.string().max(40).default(""),
       imageKey: z.string().nullable().default(null),
+      /** NLE overlay geometry: mask shape, width (% of frame) and drag position (%). */
       mask: z.enum(LOGO_MASKS).default("original"),
-      sizePct: z.number().min(4).max(40).default(12),
-      xPct: z.number().min(0).max(100).default(82),
-      yPct: z.number().min(0).max(100).default(10),
+      sizePct: z.number().min(4).max(60).default(14),
+      xPct: z.number().min(0).max(100).default(88),
+      yPct: z.number().min(0).max(100).default(12),
     })
     .default({}),
-  frameBorder: z.object({
-    enabled: z.boolean().default(false),
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),
-    width: z.number().int().min(2).max(16).default(4),
-    inset: z.number().int().min(0).max(24).default(8),
-  }).default({}),
-  customFontFamily: z.string().trim().min(1).max(100).optional(),
-  customFontAssFamily: z.string().trim().min(1).max(100).optional(),
-  customFontFileName: z.string().trim().max(160).optional(),
-  customFontAssetPath: z.string().trim().max(240).optional(),
-  /** Pipeline resilience options are stored with the Look so old jobs remain valid. */
-  doNotDisturbAutoRetry: z.boolean().default(false),
-  skipSilentOrBgmSegments: z.boolean().default(false),
-  maxAutoRetries: z.number().int().min(0).max(3).default(3),
+  /** Rendered border frame around the output canvas. */
+  frameBorder: z
+    .object({
+      enabled: z.boolean().default(false),
+      width: z.number().min(0).max(24).default(6),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#F8D613"),
+      inset: z.number().min(0).max(80).default(0),
+    })
+    .default({}),
   introText: z.string().max(120).default(""),
   outroText: z.string().max(120).default(""),
   originalAudio: z.enum(ORIGINAL_AUDIO).default("duck"),
   dubbingVoices: dubbingVoicesSchema.default({}),
-  castVoices: castVoiceSlotsSchema,
   splitMode: z.enum(SPLIT_MODES).default("none"),
   chunkSeconds: z.number().int().min(0).max(3600).default(0),
   quality: z.enum(QUALITIES).default("720p"),
+  /** Fast Export mode — `full_mp4` renders video, the `*_srt` modes stop after text/audio. */
+  exportMode: z.enum(EXPORT_MODES).default("full_mp4"),
+  /** Freeze the last frame (never slow-mo) unless the user explicitly asks for stretching. */
+  syncMode: z.enum(SYNC_MODES).default("freeze"),
+  /** Hard ceiling for the held freeze frame, in seconds. */
+  maxFreezeSec: z.number().min(0).max(30).default(DEFAULT_MAX_FREEZE_SEC),
   watermark: z.boolean().default(true),
 });
 
@@ -319,6 +274,7 @@ export type FbPosterConfig = z.infer<typeof fbPosterSchema>;
 
 export const DEFAULT_LOOK: Look = lookSchema.parse({});
 
+/** Apply a Studio quick-mode deep-link preset to an existing look. */
 export function applyStudioLookPreset(look: Look, preset?: string | null): Look {
   if (preset !== "collage_3stack") return look;
   return lookSchema.parse({
@@ -331,6 +287,53 @@ export function applyStudioLookPreset(look: Look, preset?: string | null): Look 
       collageClipStyle: "bw_contrast",
     },
   });
+}
+
+export type FreezeSyncPlan = {
+  /** Playback rate applied to the source video (1.0 = untouched). */
+  videoSpeed: number;
+  /** Seconds of held last frame appended to the video track. */
+  freezeSec: number;
+  /** ffmpeg `atempo` factor applied to the voiceover (1.0 = untouched). */
+  atempo: number;
+};
+
+/**
+ * Resolve how to absorb a voiceover that is longer than the source clip.
+ *
+ * `freeze` (default): hold the last frame for up to `maxFreezeSec`, then speed the
+ * remaining gap up with `atempo` (capped at 1.25 so the voice stays natural).
+ * `slowmo`: never freeze — stretch the video instead, leaving audio untouched.
+ */
+export function computeFreezeSyncPlan(input: {
+  clipDuration: number;
+  ttsDuration: number;
+  syncMode?: (typeof SYNC_MODES)[number];
+  maxFreezeSec?: number;
+}): FreezeSyncPlan {
+  const clip = Number.isFinite(input.clipDuration) ? Math.max(0, input.clipDuration) : 0;
+  const tts = Number.isFinite(input.ttsDuration) ? Math.max(0, input.ttsDuration) : 0;
+  const syncMode = input.syncMode ?? "freeze";
+  const maxFreezeSec =
+    typeof input.maxFreezeSec === "number" && Number.isFinite(input.maxFreezeSec)
+      ? Math.max(0, input.maxFreezeSec)
+      : DEFAULT_MAX_FREEZE_SEC;
+
+  if (syncMode === "slowmo") {
+    const videoSpeed = tts > 0 && clip > 0 && clip < tts ? clip / tts : 1;
+    return { videoSpeed, freezeSec: 0, atempo: 1 };
+  }
+
+  const deficit = Math.max(0, tts - clip);
+  const freezeSec = Math.min(deficit, maxFreezeSec);
+  const timeline = clip + freezeSec;
+  const remaining = Math.max(0, tts - timeline);
+  const atempo =
+    timeline > 0 && remaining > 0
+      ? Math.min(MAX_ATEMPO, Math.max(1, tts / timeline))
+      : 1;
+
+  return { videoSpeed: 1, freezeSec, atempo };
 }
 
 export function resolveLookSplitSeconds(
