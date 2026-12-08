@@ -47,6 +47,7 @@ export interface TranslateAdapter {
       style?: "recap" | "literal";
       movieContext?: MovieContext;
       keepNames?: readonly string[];
+      narrativePov?: NarrativePov;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<{ segments: Segment[] }>;
