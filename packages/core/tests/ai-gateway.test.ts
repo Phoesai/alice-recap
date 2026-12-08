@@ -14,6 +14,7 @@ describe("shared AI gateway preference and payload sanitation", () => {
     expect(resolveAiProviderOrder({ providerPreference: "groq", envMap: {} })).toEqual([
       "groq",
       "gemini",
+      "deepseek",
       "openrouter",
       "openai-compat",
     ]);
