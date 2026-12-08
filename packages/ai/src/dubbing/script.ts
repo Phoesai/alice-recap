@@ -1,12 +1,9 @@
-import {
+﻿import {
   normalizeOpenAiCompatBaseUrl,
   resolveAiProviderOrder,
   sanitizeEnvValue,
 } from "@alice/core/ai-gateway";
-import {
-  narrativePovPromptInstruction,
-  type NarrativePov,
-} from "@alice/core/studio";
+import { narrativePovPromptInstruction, type NarrativePov } from "@alice/core/studio";
 import {
   dubbingCueSchema,
   type DubbingCue,
@@ -61,11 +58,7 @@ function inferSpeakerHeuristic(
   return { speaker, speakerLabel: label };
 }
 
-export function buildDubbingSystemPrompt(
-  targetLang: string,
-  movieContext?: MovieContext,
-  narrativePov?: NarrativePov,
-): string {
+export function buildDubbingSystemPrompt(targetLang: string, movieContext?: MovieContext, narrativePov: NarrativePov = "multi_character"): string {
   const ctxLines: string[] = [];
   if (movieContext?.title) ctxLines.push(`Title: ${movieContext.title}`);
   if (movieContext?.genre) ctxLines.push(`Genre: ${movieContext.genre}`);
@@ -85,8 +78,8 @@ export function buildDubbingSystemPrompt(
     "You are an expert ADR / movie dubbing script adapter and speaker diarizer.",
     "For every input cue index `i`, classify who is speaking (`MALE`, `FEMALE`, or `NARRATOR` for off-screen title cards/narration) based on conversational turns, pronouns, names, and dramatic context.",
     "Optionally provide a short `speakerLabel` (character name or Speaker 1/2).",
+    narrativePovPromptInstruction(narrativePov, targetLang),
     paceRule,
-    ...(narrativePov ? [narrativePovPromptInstruction(narrativePov, targetLang)] : []),
     ...(ctxLines.length > 0 ? ["MOVIE CONTEXT:", ...ctxLines] : []),
     "Return strict JSON ONLY matching:",
     '{"cues":[{"index":0,"speaker":"MALE","speakerLabel":"Alex","translatedText":"..."}]}',
@@ -97,6 +90,7 @@ function normalizeDubbingCues(params: {
   rawCues: unknown;
   segments: readonly Segment[];
   movieContext?: MovieContext;
+  narrativePov?: NarrativePov;
 }): DubbingCue[] {
   const byIdx = new Map<
     number,
@@ -144,6 +138,8 @@ function normalizeDubbingCues(params: {
   }
 
   let prevSpeaker: DubbingSpeaker | null = null;
+  const diarizedIds = new Map<string, string>();
+  let nextSpeakerId = 1;
   return params.segments.map((seg, index) => {
     const start = Number(Math.max(0, seg.start).toFixed(3));
     const end = Number(Math.max(start + 0.35, seg.end).toFixed(3));
@@ -154,13 +150,21 @@ function normalizeDubbingCues(params: {
 
     const fallbackText = (seg.translated ?? seg.text).trim();
     const translatedText = matched?.translatedText || fallbackText || seg.text;
+    const speakerLabel = matched?.speakerLabel ?? heuristic.speakerLabel;
+    const identityKey = (speakerLabel || `speaker-${speaker}`).trim().toLocaleLowerCase();
+    let speakerId = diarizedIds.get(identityKey);
+    if (!speakerId) {
+      speakerId = `speaker_${nextSpeakerId++}`;
+      diarizedIds.set(identityKey, speakerId);
+    }
 
     return dubbingCueSchema.parse({
       index,
       start,
       end,
       speaker,
-      speakerLabel: matched?.speakerLabel ?? heuristic.speakerLabel,
+      speakerLabel,
+      speakerId,
       originalText: seg.text,
       translatedText,
     });
@@ -212,7 +216,6 @@ export async function generateDubbingScript(
   movieContext?: MovieContext,
   opts?: {
     aiMock?: boolean;
-    narrativePov?: NarrativePov;
     geminiPool?: KeyPool;
     groqPool?: KeyPool;
     openaiKey?: string;
@@ -220,6 +223,7 @@ export async function generateDubbingScript(
     deepseekKey?: string;
     openrouterKey?: string;
     providerPreference?: string | null;
+    narrativePov?: NarrativePov;
     providerOrder?: readonly string[] | string | null;
     onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
     fetchImpl?: typeof fetch;
@@ -243,6 +247,8 @@ export async function generateDubbingScript(
           : null;
 
     if (palette) {
+      const mockSpeakerIds = new Map<string, string>();
+      let nextMockSpeakerId = 1;
       return segments.map((seg, index) => {
         const start = Number(Math.max(0, seg.start).toFixed(3));
         const end = Number(Math.max(start + 0.35, seg.end).toFixed(3));
@@ -251,12 +257,19 @@ export async function generateDubbingScript(
           sample.speaker === "MALE"
             ? movieContext?.characters?.[0] || sample.label
             : movieContext?.characters?.[1] || sample.label;
+        const identity = label.toLocaleLowerCase();
+        let speakerId = mockSpeakerIds.get(identity);
+        if (!speakerId) {
+          speakerId = `speaker_${nextMockSpeakerId++}`;
+          mockSpeakerIds.set(identity, speakerId);
+        }
         return dubbingCueSchema.parse({
           index,
           start,
           end,
           speaker: sample.speaker,
           speakerLabel: label,
+          speakerId,
           originalText: seg.text,
           translatedText: sample.text,
         });
