@@ -1286,6 +1286,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       segments: readonly Segment[];
       targetLang: string;
       movieContext?: MovieContext;
+      narrativePov?: NarrativePov;
     },
     opts?: {
       providerPreference?: string | null;
