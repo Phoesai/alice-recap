@@ -1,3 +1,4 @@
+﻿import type { NarrativePov } from "@alice/core/studio";
 import { createHash } from "node:crypto";
 import {
   normalizeOpenAiCompatBaseUrl,
@@ -755,6 +756,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       style?: "recap" | "literal";
       movieContext?: MovieContext;
       keepNames?: readonly string[];
+      narrativePov?: NarrativePov;
     },
     opts?: {
       mode?: string;
