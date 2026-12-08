@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./provider-fetch";
 export * from "./circuit-breaker";
+export * from "./provider-failure";
 export * from "./gemini-models";
 export * from "./translate-cache";
 export * from "./mock";

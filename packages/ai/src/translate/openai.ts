@@ -1,6 +1,7 @@
 import { normalizeOpenAiCompatBaseUrl, sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { redactSecrets } from "../key-pool";
+import { classifyTerminalProviderFailure, describeProviderFailure } from "../provider-failure";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
 
@@ -35,7 +36,6 @@ export function createOpenAiTranslateAdapter(opts: {
         input.style ?? "literal",
         input.movieContext,
         input.keepNames,
-        input.narrativePov,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
@@ -70,6 +70,23 @@ export function createOpenAiTranslateAdapter(opts: {
 
         if (!res.ok) {
           const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+          const terminalKind = classifyTerminalProviderFailure({
+            httpStatus: res.status,
+            detail,
+          });
+          if (terminalKind) {
+            throw new ApiError(
+              "TRANSLATE_UNREACHABLE",
+              `OpenAI ${describeProviderFailure(terminalKind, res.status)}`,
+              {
+                provider: "openai",
+                httpStatus: res.status,
+                detail,
+                nonRetryable: true,
+                failureKind: terminalKind,
+              },
+            );
+          }
           throw new ApiError("TRANSLATE_UNREACHABLE", `OpenAI translate HTTP ${res.status}`, {
             provider: "openai",
             httpStatus: res.status,

@@ -1,6 +1,7 @@
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { redactSecrets } from "../key-pool";
+import { classifyTerminalProviderFailure, describeProviderFailure } from "../provider-failure";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
 
@@ -27,7 +28,6 @@ export function createDeepSeekTranslateAdapter(opts: {
         input.style ?? "literal",
         input.movieContext,
         input.keepNames,
-        input.narrativePov,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
@@ -62,18 +62,30 @@ export function createDeepSeekTranslateAdapter(opts: {
 
         if (!res.ok) {
           const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
-          const shortDetail = detail.replace(/\s+/g, " ").trim().slice(0, 140);
-          throw new ApiError(
-            "TRANSLATE_UNREACHABLE",
-            shortDetail
-              ? `DeepSeek translate HTTP ${res.status}: ${shortDetail}`
-              : `DeepSeek translate HTTP ${res.status}`,
-            {
-              provider: "deepseek",
-              httpStatus: res.status,
-              detail,
-            },
-          );
+          const terminalKind = classifyTerminalProviderFailure({
+            httpStatus: res.status,
+            detail,
+          });
+          if (terminalKind) {
+            // 402 insufficient_balance_error (and geo/key/model equivalents) can
+            // never succeed on retry — mark non-retryable for immediate failover.
+            throw new ApiError(
+              "TRANSLATE_UNREACHABLE",
+              `DeepSeek ${describeProviderFailure(terminalKind, res.status)}`,
+              {
+                provider: "deepseek",
+                httpStatus: res.status,
+                detail,
+                nonRetryable: true,
+                failureKind: terminalKind,
+              },
+            );
+          }
+          throw new ApiError("TRANSLATE_UNREACHABLE", `DeepSeek translate HTTP ${res.status}`, {
+            provider: "deepseek",
+            httpStatus: res.status,
+            detail,
+          });
         }
 
         const data = (await res.json()) as {

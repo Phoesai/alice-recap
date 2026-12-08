@@ -1,5 +1,6 @@
 export const AI_FAILOVER_PROVIDERS = [
   "gemini",
+  "deepseek",
   "groq",
   "openrouter",
   "openai-compat",
@@ -10,6 +11,7 @@ export type AiFailoverProviderId = (typeof AI_FAILOVER_PROVIDERS)[number];
 export const AI_ENGINE_PREFERENCES = [
   "auto",
   "gemini",
+  "deepseek",
   "groq",
   "openrouter",
   "openai",
@@ -318,6 +320,7 @@ export function normalizeAiFailoverProviderId(
   const clean = sanitizeEnvValue(raw)?.toLowerCase();
   if (!clean) return null;
   if (clean === "gemini" || clean === "google") return "gemini";
+  if (clean === "deepseek") return "deepseek";
   if (clean === "groq") return "groq";
   if (clean === "openrouter") return "openrouter";
   if (

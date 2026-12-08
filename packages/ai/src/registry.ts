@@ -19,6 +19,12 @@ import {
 } from "@alice/core/pipeline";
 import { CircuitBreaker, providerBreaker } from "./circuit-breaker";
 import { withProviderTimeout } from "./provider-fetch";
+import {
+  classifyTerminalProviderFailure,
+  describeProviderFailure,
+  summarizeProviderFailures,
+  type ProviderAttemptFailure,
+} from "./provider-failure";
 import { KeyPool, redactSecrets, resolveKeysFromEnv } from "./key-pool";
 import {
   mockRecapScriptAdapter,
@@ -621,9 +627,20 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             fetchImpl: registryFetch,
           }),
         );
+      } else if (p === "deepseek" && deepseekKey) {
+        // DeepSeek is a first-class link in the chain: it must honour
+        // `providerOrder` like every other provider. Previously it was appended
+        // after the loop, which meant it could never be the second provider in a
+        // failover (the production 400-geo -> 402-balance sequence never
+        // reached it) and it was used even when explicitly deprioritised.
+        chain.push(
+          createDeepSeekTranslateAdapter({ apiKey: deepseekKey, fetchImpl: registryFetch }),
+        );
       }
     }
-    if (deepseekKey) {
+    // Safety net: a configured DeepSeek key that `providerOrder` does not list
+    // would otherwise be silently dropped. Append it as the last resort.
+    if (deepseekKey && !chain.some((a) => a.id === "deepseek")) {
       chain.push(
         createDeepSeekTranslateAdapter({ apiKey: deepseekKey, fetchImpl: registryFetch }),
       );
@@ -738,7 +755,6 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       style?: "recap" | "literal";
       movieContext?: MovieContext;
       keepNames?: readonly string[];
-      narrativePov?: import("@alice/core/studio").NarrativePov;
     },
     opts?: {
       mode?: string;
@@ -818,6 +834,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     const chain = resolveTranslateChain(opts);
     let firstFailure: { id: string; err: unknown } | null = null;
     let skippedReason: { id: string; reason: string } | null = null;
+    const attempts: ProviderAttemptFailure[] = [];
 
     for (let adapterIdx = 0; adapterIdx < chain.length; adapterIdx += 1) {
       const adapter = chain[adapterIdx]!;
@@ -825,6 +842,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       const nextAdapter = chain[adapterIdx + 1];
       if (!breaker.canRequest(adapter.id)) {
         if (!skippedReason) skippedReason = { id: adapter.id, reason: "circuit_open" };
+        attempts.push({ provider: adapter.id, kind: "circuit_open" });
         if (nextAdapter) {
           emitDiagnostic(opts?.onProviderEvent, {
             operation: "translate",
@@ -901,17 +919,47 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         if (err instanceof ApiError && err.code === "GEMINI_KEY_NEEDED" && !hasRemainingBackup) {
           throw err;
         }
+
         const httpStatus =
           err instanceof ApiError && typeof err.details?.httpStatus === "number"
             ? err.details.httpStatus
             : undefined;
-        breaker.recordFailure(adapter.id);
-        if (httpStatus === 400 || httpStatus === 401 || httpStatus === 402 || httpStatus === 403) {
-          for (let b = 0; b < 4; b += 1) breaker.recordFailure(adapter.id);
+        const terminalKind = classifyTerminalProviderFailure({
+          httpStatus,
+          detail: err instanceof ApiError ? err.details?.detail : undefined,
+          message: err instanceof Error ? err.message : String(err),
+        });
+
+        if (terminalKind) {
+          // Deterministic failure (geo-block 400 / insufficient balance 402 /
+          // rejected key): retrying the same provider can never succeed, so open
+          // its breaker right now and fail over within this same request.
+          breaker.trip(adapter.id);
+          attempts.push({ provider: adapter.id, kind: terminalKind, httpStatus });
+          if (!firstFailure) firstFailure = { id: adapter.id, err };
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "translate",
+            provider: adapter.id,
+            ...(nextAdapter ? { nextProvider: nextAdapter.id } : {}),
+            status: nextAdapter ? "failover" : "failed",
+            httpStatus,
+            reason: describeProviderFailure(terminalKind, httpStatus),
+            message: `Translate provider ${adapter.id} is non-retryable (${describeProviderFailure(terminalKind, httpStatus)}) — ${
+              nextAdapter ? `switching to ${nextAdapter.id}` : "no backup provider left"
+            }`,
+          });
+          continue;
         }
+
+        breaker.recordFailure(adapter.id);
         if (!firstFailure) firstFailure = { id: adapter.id, err };
         const reason = err instanceof ApiError ? err.code : "provider_error";
-        const errBrief = err instanceof Error ? err.message : reason;
+        attempts.push({
+          provider: adapter.id,
+          kind: httpStatus === 429 ? "rate_limited" : "error",
+          httpStatus,
+          note: httpStatus === 429 ? undefined : reason,
+        });
         if (nextAdapter) {
           emitDiagnostic(opts?.onProviderEvent, {
             operation: "translate",
@@ -920,26 +968,31 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             status: "failover",
             httpStatus,
             reason,
-            message: `Translate provider ${adapter.id} failed (${errBrief}) — switching to ${nextAdapter.id}`,
-          });
-        } else {
-          emitDiagnostic(opts?.onProviderEvent, {
-            operation: "translate",
-            provider: adapter.id,
-            status: "failed",
-            httpStatus,
-            reason,
-            message: `Translate backup ${adapter.id} also failed (${errBrief})`,
+            message: `Translate provider ${adapter.id} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}) — switching to ${nextAdapter.id}`,
           });
         }
       }
     }
 
-    if (firstFailure?.err instanceof ApiError) throw firstFailure.err;
-    if (skippedReason) {
-      throw new ApiError("MAINTENANCE", "All translation providers are temporarily unavailable.");
+    // Every configured provider is exhausted. Throw one concise summary that
+    // names each provider's short reason instead of surfacing a bare timeout.
+    const summary = summarizeProviderFailures(attempts);
+    if (firstFailure?.err instanceof ApiError) {
+      throw new ApiError(firstFailure.err.code, `All translation providers failed: ${summary}`, {
+        ...(firstFailure.err.details ?? {}),
+        attempts: summary,
+      });
     }
-    throw new ApiError("TRANSLATE_UNREACHABLE", "Translation failed on all providers.");
+    if (skippedReason) {
+      throw new ApiError(
+        "MAINTENANCE",
+        `All translation providers are temporarily unavailable: ${summary}`,
+      );
+    }
+    throw new ApiError(
+      "TRANSLATE_UNREACHABLE",
+      `Translation failed on all providers: ${summary || "no provider configured"}`,
+    );
   }
 
   async function planRecap(
@@ -988,6 +1041,19 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     for (let i = 0; i < providers.length; i += 1) {
       const provider = providers[i]!;
       const nextProvider = providers[i + 1];
+      if (!breaker.canRequest(`recap:${provider}`)) {
+        emitDiagnostic(opts?.onProviderEvent, {
+          operation: "recap-script",
+          provider,
+          ...(nextProvider ? { nextProvider } : {}),
+          status: nextProvider ? "failover" : "failed",
+          reason: "circuit_open",
+          message: `Recap script provider ${provider} skipped (circuit open) — ${
+            nextProvider ? `switching to ${nextProvider}` : "falling back to timestamp summary"
+          }`,
+        });
+        continue;
+      }
       try {
         let planOut: RecapPlan | undefined;
         if (provider === "gemini") {
@@ -1055,6 +1121,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           }).plan(input, opts);
         }
         if (planOut) {
+          breaker.recordSuccess(`recap:${provider}`);
           emitDiagnostic(opts?.onProviderEvent, {
             operation: "recap-script",
             provider,
@@ -1069,6 +1136,29 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           err instanceof ApiError && typeof err.details?.httpStatus === "number"
             ? err.details.httpStatus
             : undefined;
+        const terminalKind = classifyTerminalProviderFailure({
+          httpStatus,
+          detail: err instanceof ApiError ? err.details?.detail : undefined,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        if (terminalKind) {
+          // Geo-block / billing / rejected key: never retry this provider again
+          // during this process window; fall over to the next configured one.
+          breaker.trip(`recap:${provider}`);
+          emitDiagnostic(opts?.onProviderEvent, {
+            operation: "recap-script",
+            provider,
+            ...(nextProvider ? { nextProvider } : {}),
+            status: nextProvider ? "failover" : "failed",
+            httpStatus,
+            reason: describeProviderFailure(terminalKind, httpStatus),
+            message: `Recap script provider ${provider} is non-retryable (${describeProviderFailure(terminalKind, httpStatus)}) — ${
+              nextProvider ? `switching to ${nextProvider}` : "falling back to timestamp summary"
+            }`,
+          });
+          continue;
+        }
+        breaker.recordFailure(`recap:${provider}`);
         const reason = err instanceof ApiError ? err.code : "provider_error";
         if (nextProvider) {
           emitDiagnostic(opts?.onProviderEvent, {
@@ -1194,7 +1284,6 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       segments: readonly Segment[];
       targetLang: string;
       movieContext?: MovieContext;
-      narrativePov?: import("@alice/core/studio").NarrativePov;
     },
     opts?: {
       providerPreference?: string | null;
@@ -1211,7 +1300,6 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       deepseekKey,
       openrouterKey,
       providerPreference: opts?.providerPreference,
-      narrativePov: input.narrativePov,
       providerOrder: config?.providerOrder,
       onProviderEvent: (ev) => emitDiagnostic(opts?.onProviderEvent, ev),
       fetchImpl: registryFetch,

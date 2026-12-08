@@ -90,6 +90,17 @@ export class CircuitBreaker {
     return { opened: false };
   }
 
+  /**
+   * Immediately open the breaker for `provider`, regardless of the failure count.
+   * Used for deterministic upstream failures (geo-block 400, insufficient
+   * balance 402, rejected key) where retrying can never succeed.
+   */
+  trip(provider: string, durationMs?: number): void {
+    const now = this.nowFn();
+    const state = this.getOrCreate(provider);
+    state.openedUntil = now + Math.max(0, durationMs ?? this.openDurationMs);
+  }
+
   snapshot(): BreakerSnapshot[] {
     const now = this.nowFn();
     const list: BreakerSnapshot[] = [];

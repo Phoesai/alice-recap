@@ -1,6 +1,7 @@
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { redactSecrets } from "../key-pool";
+import { classifyTerminalProviderFailure, describeProviderFailure } from "../provider-failure";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
 
@@ -31,7 +32,6 @@ export function createOpenRouterTranslateAdapter(opts: {
         input.style ?? "literal",
         input.movieContext,
         input.keepNames,
-        input.narrativePov,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
@@ -76,6 +76,23 @@ export function createOpenRouterTranslateAdapter(opts: {
 
         if (!res.ok) {
           const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+          const terminalKind = classifyTerminalProviderFailure({
+            httpStatus: res.status,
+            detail,
+          });
+          if (terminalKind) {
+            throw new ApiError(
+              "TRANSLATE_UNREACHABLE",
+              `OpenRouter ${describeProviderFailure(terminalKind, res.status)}`,
+              {
+                provider: "openrouter",
+                httpStatus: res.status,
+                detail,
+                nonRetryable: true,
+                failureKind: terminalKind,
+              },
+            );
+          }
           throw new ApiError("TRANSLATE_UNREACHABLE", `OpenRouter HTTP ${res.status}`, {
             provider: "openrouter",
             httpStatus: res.status,

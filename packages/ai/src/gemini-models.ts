@@ -4,6 +4,7 @@ import {
   sanitizeGeminiRequestBody,
 } from "@alice/core/ai-gateway";
 import { DEFAULT_AI_PROVIDER_TIMEOUT_MS, fetchWithProviderTimeout } from "./provider-fetch";
+import { isTerminalProviderFailure } from "./provider-failure";
 
 /**
  * Shared Gemini generateContent caller with:
@@ -211,6 +212,17 @@ export async function callGeminiGenerateContent(opts: {
 
     if (res.status === 400) {
       const errPreview = await res.clone().text().catch(() => "");
+
+      // A deterministic upstream failure (geo-block "User location is not
+      // supported", billing/quota exhaustion, rejected key) is identical for
+      // every model in the cascade. Retrying the next candidate — and then
+      // falling through to `/v1beta/models` discovery — just burns the request
+      // budget and hides the real reason. Surface it to the caller untouched so
+      // the adapter can classify it and the registry can fail over instantly.
+      if (isTerminalProviderFailure({ httpStatus: res.status, detail: errPreview })) {
+        return { res, modelUsed: model };
+      }
+
       if (
         cleanBodyObj &&
         typeof cleanBodyObj === "object" &&
@@ -248,6 +260,7 @@ export async function callGeminiGenerateContent(opts: {
         continue;
       }
 
+      // Any other 400 is a request-shape problem that no other model will fix.
       return { res, modelUsed: model };
     }
 

@@ -2,6 +2,7 @@ import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { callGeminiGenerateContent } from "../gemini-models";
 import { redactSecrets } from "../key-pool";
+import { classifyTerminalProviderFailure, describeProviderFailure } from "../provider-failure";
 import type { TranslateAdapter } from "../types";
 import { buildTranslationSystemPrompt, runBatchedTranslateWithRetry } from "./common";
 
@@ -31,7 +32,6 @@ export function createGeminiTranslateAdapter(opts: {
         input.style ?? "literal",
         input.movieContext,
         input.keepNames,
-        input.narrativePov,
       );
 
       const segments = await runBatchedTranslateWithRetry(input.segments, async (chunk) => {
@@ -76,16 +76,31 @@ export function createGeminiTranslateAdapter(opts: {
 
         if (!res.ok) {
           const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
-          const shortDetail = detail.replace(/\s+/g, " ").trim().slice(0, 140);
-          throw new ApiError(
-            "TRANSLATE_UNREACHABLE",
-            shortDetail ? `Gemini HTTP ${res.status}: ${shortDetail}` : `Gemini HTTP ${res.status}`,
-            {
-              provider: "gemini",
-              httpStatus: res.status,
-              detail,
-            },
-          );
+          const terminalKind = classifyTerminalProviderFailure({
+            httpStatus: res.status,
+            detail,
+          });
+          if (terminalKind) {
+            // Deterministic: geo-blocked 400 (FAILED_PRECONDITION / "User location
+            // is not supported"), 402 billing, or a retired model. Surface it as a
+            // non-retryable failure so the registry opens the breaker immediately.
+            throw new ApiError(
+              "TRANSLATE_UNREACHABLE",
+              `Gemini ${describeProviderFailure(terminalKind, res.status)}`,
+              {
+                provider: "gemini",
+                httpStatus: res.status,
+                detail,
+                nonRetryable: true,
+                failureKind: terminalKind,
+              },
+            );
+          }
+          throw new ApiError("TRANSLATE_UNREACHABLE", `Gemini HTTP ${res.status}`, {
+            provider: "gemini",
+            httpStatus: res.status,
+            detail,
+          });
         }
 
         const data = (await res.json()) as {
