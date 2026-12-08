@@ -11,9 +11,9 @@ import {
   type AiEnginePreference,
 } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
+import { sanitizeDiagnosticText } from "@alice/core/upload";
 import {
   applyModeLookDefaults,
-  autoAssignDubbingCuesToCast,
   DEFAULT_LOOK,
   lookSchema,
   resolveLookSplitSeconds,
@@ -24,8 +24,6 @@ import {
   dubbingCuesToSegments,
   getOrderedRecapClips,
   remapSegmentsToRecapTimeline,
-  isTransientAutoRetryError,
-  withAutoRetry,
   sanitizeMovieTitle,
   segmentsToSrt,
   type DubbingCue,
@@ -192,13 +190,13 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
     elapsedSeconds,
     etaSeconds: etaInfo.remainingSeconds,
     errorCode: rec.errorCode,
-    errorMessage: rec.errorMessage,
+    errorMessage: rec.errorMessage ? sanitizeDiagnosticText(rec.errorMessage, 500) : null,
     sourceKind: rec.sourceKind,
-    sourceName: rec.sourceName,
+    sourceName: rec.sourceName ? sanitizeDiagnosticText(rec.sourceName, 500) : null,
     sourceSize: rec.sourceSize,
     sourceReceived: rec.sourceReceived,
     sourceSeconds: rec.sourceSeconds,
-    sourceUrl: rec.sourceUrl,
+    sourceUrl: rec.sourceUrl ? sanitizeDiagnosticText(rec.sourceUrl, 2_000) : null,
     sourceLang: rec.sourceLang,
     lang: rec.lang,
     voiceId: rec.voiceId,
@@ -213,7 +211,6 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
     splitParts,
     hasSrt: Boolean(rec.srtPath),
     hasVideo: Boolean(rec.videoPath),
-    hasAudio: false,
     hasThumb: Boolean(rec.thumbPath),
     hasPostKit: Boolean(rec.postKitPath),
     isStalled: false,
@@ -227,38 +224,34 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
   };
 }
 
-const jobWriteQueues = new Map<string, Promise<void>>();
+/**
+ * Job metadata is rewritten as pipeline stages progress. Even with atomic
+ * publication, a reader can race an in-place fallback write on Windows, so
+ * retry a transient missing/unparseable document before reporting no job.
+ * Callers still validate ownership on the returned record.
+ */
+async function readJsonWithRetry<T>(rel: string): Promise<T | null> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const buf = await storage.readFile(rel).catch(() => null);
+    if (buf) {
+      try {
+        return JSON.parse(buf.toString("utf8")) as T;
+      } catch {
+        // Transient partial write; retry below.
+      }
+    }
+    if (attempt < 4) {
+      await new Promise((resolve) => setTimeout(resolve, 8));
+    }
+  }
+  return null;
+}
 
 async function writeJobRecord(rec: LocalSoloJobRecord): Promise<void> {
   const rel = localJobRelPath(rec.userId, rec.id);
-  const payload = JSON.stringify(rec, null, 2);
-  const prev = jobWriteQueues.get(rel) ?? Promise.resolve();
-
-  const next = prev
-    .catch(() => {})
-    .then(async () => {
-      const storageRoot = process.env.STORAGE_ROOT?.trim();
-      if (storageRoot && (!process.env.STORAGE_DRIVER || process.env.STORAGE_DRIVER === "local")) {
-        const fullPath = path.join(storageRoot, ...rel.split("/"));
-        await fs.mkdir(path.dirname(fullPath), { recursive: true });
-        const tmpPath = `${fullPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-        await fs.writeFile(tmpPath, payload, "utf8");
-        await fs.rename(tmpPath, fullPath);
-        return;
-      }
-      await storage.writeFile(rel, payload, {
-        contentType: "application/json; charset=utf-8",
-      });
-    });
-
-  jobWriteQueues.set(rel, next);
-  try {
-    await next;
-  } finally {
-    if (jobWriteQueues.get(rel) === next) {
-      jobWriteQueues.delete(rel);
-    }
-  }
+  await storage.writeFile(rel, JSON.stringify(rec, null, 2), {
+    contentType: "application/json; charset=utf-8",
+  });
 }
 
 export async function readLocalSoloJob(
@@ -270,25 +263,9 @@ export async function readLocalSoloJob(
     return null;
   }
   const rel = localJobRelPath(userId, jobId);
-  const pendingWrite = jobWriteQueues.get(rel);
-  if (pendingWrite) {
-    await pendingWrite.catch(() => {});
-  }
-
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const buf = await storage.readFile(rel).catch(() => null);
-    if (buf && buf.length > 0) {
-      try {
-        return JSON.parse(buf.toString("utf8")) as LocalSoloJobRecord;
-      } catch {
-        // Retry briefly if an external writer was mid-flush
-      }
-    }
-    if (attempt < 3) {
-      await new Promise((r) => setTimeout(r, 15));
-    }
-  }
-  return null;
+  const parsed = await readJsonWithRetry<LocalSoloJobRecord>(rel);
+  if (!parsed || parsed.id !== jobId || parsed.userId !== userId) return null;
+  return parsed;
 }
 
 export async function listLocalSoloJobs(
@@ -301,17 +278,11 @@ export async function listLocalSoloJobs(
   const records: LocalSoloJobRecord[] = [];
   for (const item of entries) {
     if (!item.key.endsWith(".json")) continue;
-    const buf = await storage.readFile(item.key).catch(() => null);
-    if (!buf) continue;
-    try {
-      const parsed = JSON.parse(buf.toString("utf8")) as LocalSoloJobRecord;
-      if (parsed && parsed.userId === userId) {
-        if (opts?.status && parsed.status !== opts.status) continue;
-        if (opts?.mode && parsed.mode !== opts.mode) continue;
-        records.push(parsed);
-      }
-    } catch {
-      // ignore corrupt file
+    const parsed = await readJsonWithRetry<LocalSoloJobRecord>(item.key);
+    if (parsed && parsed.userId === userId) {
+      if (opts?.status && parsed.status !== opts.status) continue;
+      if (opts?.mode && parsed.mode !== opts.mode) continue;
+      records.push(parsed);
     }
   }
   records.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -870,13 +841,12 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
       }
 
       // Real Local Solo Pipeline: Extract -> Transcribe -> Translate/Recap -> TTS -> FFmpeg Render -> Split Parts
-      let look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
-      const hasCastConfig = Boolean(job.look && typeof job.look === "object" && Object.prototype.hasOwnProperty.call(job.look, "castVoices"));
+      const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
       const dbUserKeys = await getDecryptedUserKeys(userId).catch(() => undefined);
       const ephKeys = getEphemeralJobKeys(jobId);
       const userKeys =
         dbUserKeys || ephKeys ? { ...(dbUserKeys ?? {}), ...(ephKeys ?? {}) } : undefined;
-      const aiBase = createAiRegistry({
+      const ai = createAiRegistry({
         aiMock: false,
         onProviderEvent: (ev) => {
           const stageName =
@@ -902,32 +872,6 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
           ).catch(() => {});
         },
       });
-      const ai = new Proxy(aiBase, {
-        get(target, property, receiver) {
-          const method = Reflect.get(target, property, receiver);
-          if (typeof method !== "function") return method;
-          return (...args: unknown[]) => {
-            const invoke = () => Promise.resolve(method.apply(target, args));
-            return look.doNotDisturbAutoRetry
-              ? withAutoRetry(invoke, {
-                  maxRetries: look.maxAutoRetries,
-                  signal: controller.signal,
-                  shouldRetry: isTransientAutoRetryError,
-                  onRetry: async (attempt) => {
-                    const latest = await readLocalSoloJob(userId, jobId);
-                    if (!latest) return;
-                    await patchLocalJob(userId, jobId, (rec) => appendLogToRecord(rec, {
-                      stage: rec.stage,
-                      status: "RUNNING",
-                      level: "info",
-                      message: `Do Not Disturb — retrying a temporary service issue (attempt ${attempt}/${look.maxAutoRetries}).`,
-                    }));
-                  },
-                })
-              : invoke();
-          };
-        },
-      }) as typeof aiBase;
 
       // Stage 2: Real audio extraction
       job = await checkActive();
@@ -1088,7 +1032,6 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             segments: sourceSegs as Segment[],
             targetLang: job.lang,
             movieContext: resolvedMovieContext ?? undefined,
-            narrativePov: look.narrativePov,
           },
           { providerPreference: currentScript.aiProvider, signal: controller.signal },
         );
@@ -1114,7 +1057,6 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               style: job.mode === "SUBTITLE" ? "literal" : "recap",
               movieContext: resolvedMovieContext ?? undefined,
               keepNames,
-              narrativePov: look.narrativePov,
             },
             {
               mode: job.mode,
@@ -1156,7 +1098,6 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               titleHint: cleanTitle,
               movieContext: resolvedMovieContext ?? undefined,
               targetLength: look.targetLength,
-              narrativePov: look.narrativePov,
             },
             { providerPreference: currentScript.aiProvider, signal: controller.signal },
           );
@@ -1170,7 +1111,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
                   titleHint: cleanTitle,
                   movieContext: resolvedMovieContext ?? undefined,
                   translateFn: (trInput) =>
-                    ai.translate({ ...trInput, narrativePov: look.narrativePov }, {
+                    ai.translate(trInput, {
                       mode: job!.mode,
                       userKeys,
                       providerPreference: currentScript.aiProvider,
@@ -1205,12 +1146,6 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
 
       if (cleanTitle) currentScript.movieTitle = cleanTitle;
       if (resolvedMovieContext) currentScript.movieContext = resolvedMovieContext;
-      if (job.mode === "DUBBING" && hasCastConfig && currentScript.dubbingCues?.length) {
-        const assignment = autoAssignDubbingCuesToCast(currentScript.dubbingCues, look.castVoices);
-        currentScript = { ...currentScript, dubbingCues: assignment.cues, segments: dubbingCuesToSegments(assignment.cues) };
-        look = { ...look, castVoices: assignment.slots };
-        await patchLocalJob(userId, jobId, (rec) => ({ ...rec, look, script: currentScript, updatedAt: new Date().toISOString() }));
-      }
 
       // Stage 5: Real TTS Narration + Voice Mastering
       job = await checkActive();
@@ -1358,7 +1293,6 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             : resolveSafeStoragePath(tRel);
 
           const rendered = await renderServerVideo({
-            userId: job.userId,
             sourceAbsPath,
             narrationAbsPath: narAbsPath,
             assAbsPath,
@@ -1451,22 +1385,24 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
       );
     } catch (err) {
       if (controller.signal.aborted) return;
+      const safeErrorMessage = sanitizeDiagnosticText(
+        err instanceof Error ? err.message : "Local Solo pipeline execution failed.",
+        500,
+      );
       await patchLocalJob(userId, jobId, (rec) =>
         appendLogToRecord(
           {
             ...rec,
             status: "FAILED",
             errorCode: err instanceof ApiError ? err.code : "PIPELINE_FAILED",
-            errorMessage:
-              err instanceof Error ? err.message : "Local Solo pipeline execution failed.",
+            errorMessage: safeErrorMessage,
             finishedAt: new Date().toISOString(),
           },
           {
             stage: rec.stage ?? "render",
             status: "FAILED",
             level: "error",
-            message:
-              err instanceof Error ? err.message : "Local Solo pipeline execution failed.",
+            message: safeErrorMessage,
           },
         ),
       ).catch(() => {});
