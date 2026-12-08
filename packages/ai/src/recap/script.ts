@@ -79,6 +79,10 @@ function condenseTranscriptForPrompt(segments: readonly Segment[], maxEntries = 
   return grouped;
 }
 
+/**
+ * Builds the system instruction for recap plan generation. Exported so tests and
+ * callers can assert on POV / length-preset wiring without running the adapter.
+ */
 export function buildRecapSystemInstruction(input: {
   mode: "AI" | "PRO";
   lang: string;
@@ -88,6 +92,9 @@ export function buildRecapSystemInstruction(input: {
   targetLength?: TargetLength;
   narrativePov?: NarrativePov;
 }): string {
+  const povLine = input.narrativePov
+    ? narrativePovPromptInstruction(input.narrativePov, input.lang)
+    : null;
   const ctxLines: string[] = [];
   if (input.movieContext) {
     ctxLines.push(
@@ -107,7 +114,7 @@ export function buildRecapSystemInstruction(input: {
     return [
       "Select the most engaging intervals for a short video recap.",
       `Target language for title and hook: ${languageDisplayName(input.lang)}.`,
-      narrativePovPromptInstruction(input.narrativePov, input.lang),
+      ...(povLine ? [povLine] : []),
       ...ctxLines,
       'Return strict JSON: { "keep": [{"start":0,"end":10}], "order":[0], "title":"...", "hook":"..." }.',
       "Rules: total kept duration <= 60% of source, each segment >= 2s, no duplicates. Never output raw filenames or .mp4 extensions in title or hook.",
@@ -131,8 +138,8 @@ export function buildRecapSystemInstruction(input: {
     input.hasVisualFrames
       ? "You are given timestamped video keyframes AND the spoken dialogue transcript. Look closely at the visual scenes (characters, actions, emotions, locations, twists) together with the dialogue."
       : "Use the timestamped dialogue transcript to reconstruct the complete story arc (setup, conflict, climax, resolution).",
-    "Do NOT literally translate dialogue line-by-line. Instead, tell the story in an engaging recap format.",
-    narrativePovPromptInstruction(input.narrativePov, input.lang),
+    "Do NOT literally translate dialogue line-by-line. Instead, narrate what happens in the story in engaging third-person storytelling prose (like a movie recap narrator).",
+    ...(povLine ? [povLine] : []),
     `Recap length preset (${guide.label}): keep total selected clip duration concise between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; ~${guide.wordRange}; never exceed 58% of source duration, even for 20+ minute source films, so output stays punchy in 3-5 parts).`,
     "Choose 4 to 14 key visual scenes (`keep`), each >= 3s (or >= 2s for short clips), chronological, non-overlapping, within [0, duration].",
     "For each kept clip, write `narration` in the target language describing what unfolds visually and dramatically during that clip.",

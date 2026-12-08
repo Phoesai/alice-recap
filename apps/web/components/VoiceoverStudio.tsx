@@ -2,7 +2,20 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
-import { MAX_VOICEOVER_CHARACTERS, VOICEOVER_VOICES, cleanBurmeseScript, countVoiceoverCharacters, getVoiceoverVoice, resolveVoiceoverEngineVoice, type VoiceoverLanguage, type VoiceoverStyle, type VoiceoverVoiceId } from "@alice/core/voiceover";
+// Import the voiceover module directly instead of the `@alice/core` barrel.
+// The barrel re-exports `passwords.ts` (node:crypto / node:util), which webpack
+// cannot bundle into this client component.
+import {
+  MAX_VOICEOVER_CHARACTERS,
+  VOICEOVER_VOICES,
+  cleanBurmeseScript,
+  countVoiceoverCharacters,
+  getVoiceoverVoice,
+  resolveVoiceoverEngineVoice,
+  type VoiceoverLanguage,
+  type VoiceoverStyle,
+  type VoiceoverVoiceId,
+} from "@alice/core/voiceover";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary } from "@/lib/i18n";
 import { requestVoicePreviewBlob } from "@/lib/voice-preview";

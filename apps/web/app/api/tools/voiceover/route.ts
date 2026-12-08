@@ -3,12 +3,22 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createAiRegistry, synthesizeVoiceoverChunks } from "@alice/ai";
 import { ApiError } from "@alice/core/errors";
-import { MAX_VOICEOVER_CHARACTERS, VOICEOVER_VOICES, cleanBurmeseScript, countVoiceoverCharacters, getVoiceoverVoice, resolveVoiceoverEngineVoice, type VoiceoverLanguage, type VoiceoverStyle, type VoiceoverVoiceId } from "@alice/core/voiceover";
+import {
+  MAX_VOICEOVER_CHARACTERS,
+  VOICEOVER_VOICES,
+  cleanBurmeseScript,
+  countVoiceoverCharacters,
+  getVoiceoverVoice,
+  resolveVoiceoverEngineVoice,
+  type VoiceoverLanguage,
+  type VoiceoverStyle,
+  type VoiceoverVoiceId,
+} from "@alice/core/voiceover";
 import { concatenateAndMasterVoiceover, storage } from "@alice/pipeline";
 import { requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
-import { jsonError } from "@/lib/http";
+import { jsonError, throwIfRequestAborted } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -187,10 +197,18 @@ export async function POST(request: NextRequest) {
       audioUrl,
       downloadUrl: `${audioUrl}&download=1`,
     };
-    await storage.writeFile(paths.audioRel, mastered.audio, { contentType: mastered.contentType });
-    await storage.writeFile(paths.metaRel, JSON.stringify(item), {
-      contentType: "application/json; charset=utf-8",
-    });
+    try {
+      throwIfRequestAborted(request);
+      await storage.writeFile(paths.audioRel, mastered.audio, { contentType: mastered.contentType });
+      throwIfRequestAborted(request);
+      await storage.writeFile(paths.metaRel, JSON.stringify(item), {
+        contentType: "application/json; charset=utf-8",
+      });
+      throwIfRequestAborted(request);
+    } catch (err) {
+      await Promise.allSettled([storage.remove(paths.audioRel), storage.remove(paths.metaRel)]);
+      throw err;
+    }
 
     return NextResponse.json(
       {
