@@ -1297,7 +1297,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             sourceAbsPath,
             narrationAbsPath: narAbsPath,
             assAbsPath,
-            userId: LOCAL_SOLO_USER_ID,
+            userId: "local-solo",
             assSegments: subSegments,
             lang: job.lang,
             outVideoAbsPath,
