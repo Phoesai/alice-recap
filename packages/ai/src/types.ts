@@ -1,4 +1,4 @@
-import type { Readable } from "node:stream";
+﻿import type { Readable } from "node:stream";
 import type { TargetLength, VoiceGenre } from "@alice/core/look";
 import type { MovieContext, RecapPlan } from "@alice/core/pipeline";
 import type { NarrativePov } from "@alice/core/studio";
@@ -47,6 +47,7 @@ export interface TranslateAdapter {
       style?: "recap" | "literal";
       movieContext?: MovieContext;
       keepNames?: readonly string[];
+      narrativePov?: NarrativePov;
     },
     opts?: { signal?: AbortSignal },
   ): Promise<{ segments: Segment[] }>;
