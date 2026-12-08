@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+﻿import fs from "node:fs/promises";
 import path from "node:path";
 import {
   createAiRegistry,
@@ -220,6 +220,7 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
     startedAt: rec.startedAt ? new Date(rec.startedAt) : null,
     finishedAt: rec.finishedAt ? new Date(rec.finishedAt) : null,
     logs: rec.logs ?? [],
+    hasAudio: Boolean((rec as { hasAudio?: boolean }).hasAudio ?? true),
     localSolo: true,
   };
 }
@@ -1296,6 +1297,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             sourceAbsPath,
             narrationAbsPath: narAbsPath,
             assAbsPath,
+            userId: LOCAL_SOLO_USER_ID,
             assSegments: subSegments,
             lang: job.lang,
             outVideoAbsPath,
