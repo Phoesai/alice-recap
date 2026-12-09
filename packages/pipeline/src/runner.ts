@@ -123,7 +123,7 @@ const NON_RETRYABLE_CODES = new Set([
 ]);
 
 export const STAGE_TIMEOUT_MS = {
-  probe: 20_000,
+  probe: 90_000,
   storage: 30_000,
   stt: 60_000,
   translate: 60_000,
@@ -145,11 +145,18 @@ export async function withStageTimeout<T>(
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const clearTimeoutTimer = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
   let onCallerAbort: (() => void) | undefined;
   const callerAbortPromise = new Promise<never>((_, reject) => {
     if (!callerSignal) return;
     onCallerAbort = () => {
       const reason = callerSignal.reason ?? new DOMException("Aborted", "AbortError");
+      clearTimeoutTimer();
       reject(reason);
       controller.abort(reason);
     };
@@ -165,12 +172,22 @@ export async function withStageTimeout<T>(
       controller.abort(timeoutError);
     }, ms);
   });
-  let operationPromise: Promise<T>;
+  let rawOperationPromise: Promise<T>;
   try {
-    operationPromise = Promise.resolve(operation(controller.signal));
+    rawOperationPromise = Promise.resolve(operation(controller.signal));
   } catch (err) {
-    operationPromise = Promise.reject(err);
+    rawOperationPromise = Promise.reject(err);
   }
+  const operationPromise = rawOperationPromise.then(
+    (value) => {
+      clearTimeoutTimer();
+      return value;
+    },
+    (err: unknown) => {
+      clearTimeoutTimer();
+      throw err;
+    },
+  );
 
   try {
     return await Promise.race([operationPromise, callerAbortPromise, timeoutPromise]);
@@ -182,7 +199,7 @@ export async function withStageTimeout<T>(
     }
     throw err;
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeoutTimer();
     if (callerSignal && onCallerAbort) {
       callerSignal.removeEventListener("abort", onCallerAbort);
     }
@@ -1706,7 +1723,13 @@ async function executeStageBody(
   }) as typeof storeBase;
   const aiMock = opts?.deps?.aiMock ?? process.env.AI_MOCK !== "false";
   const signal = opts?.signal;
+  const throwIfAborted = () => {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("Cancelled", "AbortError");
+    }
+  };
 
+  throwIfAborted();
   const job = await db.job.findUnique({ where: { id: jobId } });
   if (!job) throw new ApiError("JOB_NOT_FOUND", "Job not found.");
   const resilienceLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
@@ -1807,16 +1830,20 @@ async function executeStageBody(
       let probeResult;
       let resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;
       const writeProbeCheckpoint = async (progress: number, message: string) => {
+        throwIfAborted();
         const script = (job.script as JobScriptData | null) ?? {};
         const heartbeatScript = { ...script, heartbeatAt: new Date().toISOString() };
         await withPipelineTimeout(db.job.update({
           where: { id: job.id },
           data: { status: "RUNNING", stage: "probe", progress, script: heartbeatScript as object },
         }), 30_000, "Probe telemetry update");
+        throwIfAborted();
         job.script = heartbeatScript as unknown as typeof job.script;
+        throwIfAborted();
         await withPipelineTimeout(db.jobEvent.create({
           data: { jobId: job.id, stage: "probe", status: "RUNNING", level: "info", message: redactSecrets(message) },
         }), 30_000, "Probe activity log write");
+        throwIfAborted();
       };
 
       await writeProbeCheckpoint(5, "[probe] Resolving prepared source and storage path...");
@@ -1827,36 +1854,43 @@ async function executeStageBody(
       const maxLenMin = isUnlimitedAdmin(user)
         ? Math.max(baseMaxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
         : baseMaxLenMin;
-      await writeProbeCheckpoint(7, "[probe] Plan resolved; reading preparation metadata...");
-      const prep = await withPipelineTimeout(
-        readJobPrepCache(store, job.id),
-        30_000,
-        "Prepared source metadata read",
-      );
-      await writeProbeCheckpoint(7, "[probe] Prepared source metadata resolved.");
+      const preparedSourceId = (job.script as JobScriptData | null)?.preparedSourceId;
+      if (!preparedSourceId) {
+        await writeProbeCheckpoint(7, "[probe] Plan resolved; reading preparation metadata...");
+      }
       let sourceStat: Awaited<ReturnType<typeof store.stat>> = null;
       try {
         sourceStat = await withPipelineTimeout(store.stat(resolvedSourcePath), 30_000, "Source storage stat");
+        throwIfAborted();
       } catch (err) {
+        if (signal?.aborted) throw signal.reason ?? err;
         await writeProbeCheckpoint(9, `[probe] Source stat failed: ${err instanceof Error ? err.message : String(err)}`);
         throw err;
       }
-      await writeProbeCheckpoint(10, sourceStat
-        ? `[probe] Source exists (${sourceStat.size} bytes); checking prepared-source fast path...`
-        : "[probe] Source not on local storage; attempting restore from remote storage...");
+      if (!preparedSourceId) {
+        await writeProbeCheckpoint(10, sourceStat
+          ? `[probe] Source exists (${sourceStat.size} bytes); checking prepared-source fast path...`
+          : "[probe] Source not on local storage; attempting restore from remote storage...");
+      }
+
+      // Prepared-source jobs already carry verified byte-count and duration metadata.
+      // A successful object stat is sufficient: do not read the prep manifest or
+      // materialize/re-probe the media payload on this fast path.
       if (
         job.sourceKind !== "LINK" &&
+        preparedSourceId &&
+        job.sourceSize != null && Number(job.sourceSize) > 0 &&
         sourceStat && sourceStat.size > 0 &&
-        typeof job.sourceSeconds === "number" && job.sourceSeconds > 0 &&
-        (job.sourceKind === "AUDIO" || Boolean((job.script as JobScriptData | null)?.preparedSourceId) || prep?.completedStages?.includes("probe"))
+        typeof job.sourceSeconds === "number" && job.sourceSeconds > 0
       ) {
-        const cachedDur = prep?.durationSeconds ?? job.sourceSeconds;
+        const cachedDur = job.sourceSeconds;
         if (cachedDur > maxLenMin * 60) {
           throw new ApiError(
             "PLAN_LIMIT_VIDEO_LENGTH",
             `Video exceeds your plan limit of ${maxLenMin} minutes.`,
           );
         }
+        throwIfAborted();
         await db.job.update({
           where: { id: job.id },
           data: {
@@ -1865,6 +1899,7 @@ async function executeStageBody(
             progress: 15,
           },
         });
+        throwIfAborted();
         await db.jobEvent.create({
           data: {
             jobId: job.id,
@@ -1874,6 +1909,58 @@ async function executeStageBody(
             message: `[probe] Prepared source verified (${sourceStat.size} bytes, ${Math.round(cachedDur)}s) — advancing to STT`,
           },
         });
+        throwIfAborted();
+        return { nextStage: "extract", status: "RUNNING" };
+      }
+
+      await writeProbeCheckpoint(7, preparedSourceId
+        ? "[probe] Prepared source metadata incomplete; reading cached preparation metadata..."
+        : "[probe] Reading cached preparation metadata...");
+      const prep = await withPipelineTimeout(
+        readJobPrepCache(store, job.id),
+        30_000,
+        "Prepared source metadata read",
+      );
+      throwIfAborted();
+      await writeProbeCheckpoint(7, "[probe] Prepared source metadata resolved.");
+      if (preparedSourceId) {
+        await writeProbeCheckpoint(10, sourceStat
+          ? `[probe] Source exists (${sourceStat.size} bytes); checking prepared-source fast path...`
+          : "[probe] Source not on local storage; attempting restore from remote storage...");
+      }
+      if (
+        job.sourceKind !== "LINK" &&
+        sourceStat && sourceStat.size > 0 &&
+        typeof job.sourceSeconds === "number" && job.sourceSeconds > 0 &&
+        (job.sourceKind === "AUDIO" || prep?.completedStages?.includes("probe"))
+      ) {
+        const cachedDur = prep?.durationSeconds ?? job.sourceSeconds;
+        if (cachedDur > maxLenMin * 60) {
+          throw new ApiError(
+            "PLAN_LIMIT_VIDEO_LENGTH",
+            `Video exceeds your plan limit of ${maxLenMin} minutes.`,
+          );
+        }
+        throwIfAborted();
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            sourcePath: resolvedSourcePath,
+            sourceSeconds: cachedDur,
+            progress: 15,
+          },
+        });
+        throwIfAborted();
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "probe",
+            status: "RUNNING",
+            level: "info",
+            message: `[probe] Prepared source verified (${sourceStat.size} bytes, ${Math.round(cachedDur)}s) — advancing to STT`,
+          },
+        });
+        throwIfAborted();
         return { nextStage: "extract", status: "RUNNING" };
       }
 
@@ -2004,6 +2091,7 @@ async function executeStageBody(
         await writeProbeCheckpoint(15, `[probe] ffprobe complete (${Math.round(probeResult.durationSeconds)}s, ${probeResult.format}) — advancing to STT.`);
       }
 
+      throwIfAborted();
       await db.job.update({
         where: { id: job.id },
         data: {
@@ -2012,6 +2100,7 @@ async function executeStageBody(
           progress: cumulativeProgress("probe", 1),
         },
       });
+      throwIfAborted();
       await db.jobEvent.create({
         data: {
           jobId: job.id,
@@ -2021,6 +2110,7 @@ async function executeStageBody(
           message: `Media verified (${Math.round(probeResult.durationSeconds)}s, ${probeResult.format})`,
         },
       });
+      throwIfAborted();
       return { nextStage: "extract", status: "RUNNING" };
     }
 

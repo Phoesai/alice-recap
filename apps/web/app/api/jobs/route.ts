@@ -48,7 +48,7 @@ import {
 } from "@/lib/link-sources";
 import { readUserSourceCookies } from "@/lib/source-cookies";
 import { copySourcePrepToJob } from "@/lib/source-prep";
-import { assertByokQueueConfiguration, enqueuePipelineStart, recoverStalledJobIfInline } from "@/lib/queue";
+import { enqueuePipelineStart, recoverStalledJobIfInline } from "@/lib/queue";
 import { randomToken } from "@/lib/session";
 import { storage } from "@/lib/storage";
 
@@ -336,7 +336,6 @@ export async function POST(request: NextRequest) {
     );
     const byokAccess = body.accountMode === "byok" && hasPrimaryByokKey;
     const localEphemeralKeys = toEphemeralUserKeys(body.localByokKeys);
-    assertByokQueueConfiguration(localEphemeralKeys, { forceInline: process.env.RENDER === "true" });
 
     let prepared: LinkSourceRecord | null = null;
     let preparedMediaRel: string | null = null;
@@ -691,7 +690,9 @@ export async function POST(request: NextRequest) {
     if (process.env.NODE_ENV === "test") {
       await continueJob();
     } else {
-      setImmediate(() => { void continueJob(); });
+      // Start the background handoff now; continueJob yields at its first I/O so
+      // POST can return without waiting for the prepared-media copy/enqueue work.
+      void continueJob();
     }
 
     return NextResponse.json(
