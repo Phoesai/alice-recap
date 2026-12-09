@@ -298,6 +298,105 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       expect(srtBody).toContain("-->");
     });
 
+    it("fails a Local Solo video-link job when downloading the source fails", async () => {
+      process.env.LOCAL_SOLO_MODE = "true";
+      dbMock.throwConnectivityError = true;
+      const downloadSpy = vi
+        .spyOn(defaultMediaTools, "downloadLink")
+        .mockRejectedValue(new Error("simulated video-link download failure"));
+
+      try {
+        const createRes = await jobsPOST(
+          buildJsonPost("http://localhost:3000/api/jobs", {
+            mode: "AI",
+            sourceKind: "LINK",
+            sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            sourceName: "Download failure regression",
+            lang: "my",
+          }),
+        );
+        expect(createRes.status).toBe(201);
+        const { job: created } = (await createRes.json()) as { job: { id: string } };
+
+        const latest: { job: { status: string; hasVideo: boolean; errorMessage: string | null } } = {
+          job: { status: "QUEUED", hasVideo: false, errorMessage: null },
+        };
+        for (let i = 0; i < 40; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const detailRes = await jobGET(
+            new NextRequest(`http://localhost:3000/api/jobs/${created.id}`),
+            { params: Promise.resolve({ id: created.id }) },
+          );
+          const detail = (await detailRes.json()) as typeof latest;
+          latest.job = detail.job;
+          if (latest.job.status === "FAILED" || latest.job.status === "DONE") break;
+        }
+
+        expect(downloadSpy).toHaveBeenCalledOnce();
+        expect(latest.job.status).toBe("FAILED");
+        expect(latest.job.status).not.toBe("DONE");
+        expect(latest.job.hasVideo).toBe(false);
+        expect(latest.job.errorMessage).toContain("simulated video-link download failure");
+      } finally {
+        downloadSpy.mockRestore();
+      }
+    });
+
+    it("does not advertise SRT availability when persisting the SRT fails", async () => {
+      process.env.LOCAL_SOLO_MODE = "true";
+      dbMock.throwConnectivityError = true;
+      const downloadSpy = vi.spyOn(defaultMediaTools, "downloadLink").mockImplementation(async (opts) => {
+        await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
+        await fs.writeFile(opts.outAbsPath, Buffer.alloc(4096, 0x5a));
+        return { durationSeconds: 45, hasAudio: true, hasVideo: true, format: "mp4" };
+      });
+      const writeFile = storage.writeFile.bind(storage);
+      const writeSpy = vi.spyOn(storage, "writeFile").mockImplementation(async (relPath, content, options) => {
+        if (relPath.endsWith("/out.srt")) throw new Error("simulated SRT storage failure");
+        return writeFile(relPath, content, options);
+      });
+
+      try {
+        const createRes = await jobsPOST(
+          buildJsonPost("http://localhost:3000/api/jobs", {
+            mode: "AI",
+            sourceKind: "LINK",
+            sourceUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            sourceName: "SRT persistence regression",
+            lang: "my",
+          }),
+        );
+        expect(createRes.status).toBe(201);
+        const { job: created } = (await createRes.json()) as { job: { id: string } };
+
+        const latest: { job: { status: string; hasSrt: boolean } } = {
+          job: { status: "QUEUED", hasSrt: false },
+        };
+        for (let i = 0; i < 40; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const detailRes = await jobGET(
+            new NextRequest(`http://localhost:3000/api/jobs/${created.id}`),
+            { params: Promise.resolve({ id: created.id }) },
+          );
+          const detail = (await detailRes.json()) as typeof latest;
+          latest.job = detail.job;
+          if (latest.job.status === "FAILED" || latest.job.status === "DONE") break;
+        }
+
+        expect(writeSpy).toHaveBeenCalledWith(
+          `jobs/${created.id}/out.srt`,
+          expect.any(String),
+          expect.objectContaining({ contentType: "application/x-subrip; charset=utf-8" }),
+        );
+        expect(latest?.job.status).toBe("FAILED");
+        expect(latest?.job.hasSrt).toBe(false);
+        expect(await storage.stat(`jobs/${created.id}/out.srt`).catch(() => null)).toBeNull();
+      } finally {
+        writeSpy.mockRestore();
+        downloadSpy.mockRestore();
+      }
+    });
+
     it("supports cancel and delete on Local Solo jobs and keeps 401 auth guard when LOCAL_SOLO_MODE is disabled with working DB", async () => {
       // Security: unauthenticated POST /api/jobs when DB is reachable & LOCAL_SOLO_MODE is off -> 401
       dbMock.throwConnectivityError = false;
