@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+﻿import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/auth", () => ({
@@ -13,12 +13,12 @@ vi.mock("@/lib/link-sources", () => ({
 
 import { POST } from "@/app/api/sources/bridge/route";
 
-const originalNodeEnv = process.env.NODE_ENV;
+const originalNodeEnv = (process.env as Record<string, string | undefined>).NODE_ENV;
 const originalBridgeSecret = process.env.LOCAL_BRIDGE_SECRET;
 
 afterEach(() => {
-  if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
-  else process.env.NODE_ENV = originalNodeEnv;
+  if (originalNodeEnv === undefined) delete (process.env as Record<string, string | undefined>).NODE_ENV;
+  else (process.env as Record<string, string | undefined>).NODE_ENV = originalNodeEnv;
   if (originalBridgeSecret === undefined) delete process.env.LOCAL_BRIDGE_SECRET;
   else process.env.LOCAL_BRIDGE_SECRET = originalBridgeSecret;
   vi.clearAllMocks();
@@ -26,7 +26,7 @@ afterEach(() => {
 
 describe("POST /api/sources/bridge production secret requirement", () => {
   it("rejects the request with 503 when production has no LOCAL_BRIDGE_SECRET", async () => {
-    process.env.NODE_ENV = "production";
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
     delete process.env.LOCAL_BRIDGE_SECRET;
     const req = new NextRequest("https://studio.example/api/sources/bridge", {
       method: "POST",
