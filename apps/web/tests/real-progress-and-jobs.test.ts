@@ -803,7 +803,7 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
           const text = raw.toString("utf8").trim();
           if (!text) continue;
           let rec: { status: string; title?: string; error?: string };
-          try { rec = JSON.parse(text); } catch { continue; } as { status: string; title: string | null };
+          try { rec = JSON.parse(text); } catch { continue; }
           if (rec.status === "READY") {
             expect(rec.title).toBe("Direct Fast Video");
             break;
