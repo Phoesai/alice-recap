@@ -1,6 +1,8 @@
 import fsSync from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { encryptEphemeralKeysForQueue, type EphemeralUserKeys } from "@alice/pipeline";
+import { ApiError } from "@alice/core/errors";
 import {
   isInlineQueueMode,
   recoverStalledInlineJob,
@@ -33,12 +35,31 @@ const runtimeImport = new Function("spec", "return import(spec)") as (spec: stri
  * Enqueues a job stage onto BullMQ when REDIS_URL is configured; otherwise runs
  * the exact same pipeline asynchronously in-process for no-Redis local dev.
  */
+export function assertByokQueueConfiguration(
+  keys?: EphemeralUserKeys | null,
+  opts?: { forceInline?: boolean },
+): void {
+  const distributed = Boolean(env().REDIS_URL && !opts?.forceInline && !isInlineQueueMode(process.env));
+  const hasKeys = Boolean(keys && Object.values(keys).some((value) => typeof value === "string" && value.trim()));
+  if (distributed && hasKeys && !(process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim())) {
+    throw new ApiError(
+      "VALIDATION_FAILED",
+      "Distributed BYOK jobs require ENCRYPTION_KEY or APP_SECRET. Save keys in Vault or run inline.",
+    );
+  }
+}
+
 export async function enqueuePipelineStart(
   jobId: string,
   stage: PipelineStage = "probe",
-  opts?: { syncInTest?: boolean; forceNewJobId?: boolean; forceInline?: boolean },
+  opts?: { syncInTest?: boolean; forceNewJobId?: boolean; forceInline?: boolean; ephemeralKeys?: EphemeralUserKeys },
 ): Promise<{ driver: "bullmq" | "inline" }> {
   const redisUrl = env().REDIS_URL;
+  assertByokQueueConfiguration(opts?.ephemeralKeys, opts);
+  const distributed = Boolean(redisUrl && !opts?.forceInline && !isInlineQueueMode(process.env));
+  const byokEnvelope = distributed
+    ? encryptEphemeralKeysForQueue(opts?.ephemeralKeys, process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim() || "")
+    : undefined;
 
   if (redisUrl && !opts?.forceInline && !isInlineQueueMode(process.env)) {
     try {
@@ -53,7 +74,7 @@ export async function enqueuePipelineStart(
           : `${stage}:${jobId}`;
         await queue.add(
           stage,
-          { jobId },
+          { jobId, ...(byokEnvelope ? { byokEnvelope } : {}) },
           {
             attempts: stage === "probe" ? 1 : 3,
             backoff: { type: "exponential", delay: 5_000 },

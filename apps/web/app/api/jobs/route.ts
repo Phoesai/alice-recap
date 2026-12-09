@@ -48,7 +48,7 @@ import {
 } from "@/lib/link-sources";
 import { readUserSourceCookies } from "@/lib/source-cookies";
 import { copySourcePrepToJob } from "@/lib/source-prep";
-import { enqueuePipelineStart, recoverStalledJobIfInline } from "@/lib/queue";
+import { assertByokQueueConfiguration, enqueuePipelineStart, recoverStalledJobIfInline } from "@/lib/queue";
 import { randomToken } from "@/lib/session";
 import { storage } from "@/lib/storage";
 
@@ -335,6 +335,8 @@ export async function POST(request: NextRequest) {
           .some((key) => typeof key === "string" && key.trim().length > 0),
     );
     const byokAccess = body.accountMode === "byok" && hasPrimaryByokKey;
+    const localEphemeralKeys = toEphemeralUserKeys(body.localByokKeys);
+    assertByokQueueConfiguration(localEphemeralKeys, { forceInline: process.env.RENDER === "true" });
 
     let prepared: LinkSourceRecord | null = null;
     let preparedMediaRel: string | null = null;
@@ -673,9 +675,9 @@ export async function POST(request: NextRequest) {
           }).catch(() => {});
         }
         await deleteLinkSource(ctx.user.id, prepared.sourceId);
-        await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true" });
+        await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true", ephemeralKeys: localEphemeralKeys });
       } else if (job.sourceKind === "LINK") {
-        await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true" });
+        await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true", ephemeralKeys: localEphemeralKeys });
       }
 
       } catch (err) {

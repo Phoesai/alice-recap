@@ -14,6 +14,7 @@ import {
 import {
   clearJobAbort,
   cumulativeProgress,
+  withQueueEphemeralKeys,
   isNonRetryableError,
   logActiveStorageDriver,
   PIPELINE_STAGE_ATTEMPTS,
@@ -48,7 +49,7 @@ function assertWorkerProductionSecrets(rawEnv: NodeJS.ProcessEnv = process.env):
   if (rawEnv.NODE_ENV !== "production") return;
   const issues: string[] = [];
   const sessionSecret = rawEnv.SESSION_SECRET?.trim() ?? "";
-  const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() ?? "";
+  const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() || rawEnv.APP_SECRET?.trim() || "";
 
   if (!sessionSecret) {
     issues.push("SESSION_SECRET is missing or empty.");
@@ -59,7 +60,7 @@ function assertWorkerProductionSecrets(rawEnv: NodeJS.ProcessEnv = process.env):
   }
 
   if (!encryptionKey) {
-    issues.push("ENCRYPTION_KEY is missing or empty.");
+    issues.push("ENCRYPTION_KEY or APP_SECRET is missing or empty.");
   } else if (INSECURE_DEFAULT_SECRETS.has(encryptionKey)) {
     issues.push("ENCRYPTION_KEY cannot use a hardcoded default placeholder.");
   } else if (sessionSecret && encryptionKey === sessionSecret) {
@@ -73,7 +74,7 @@ function assertWorkerProductionSecrets(rawEnv: NodeJS.ProcessEnv = process.env):
   }
 }
 
-type Payload = { jobId: string };
+type Payload = { jobId: string; byokEnvelope?: string };
 
 async function main() {
   assertWorkerProductionSecrets(process.env);
@@ -103,11 +104,20 @@ async function main() {
 
       try {
         await job.updateProgress(cumulativeProgress(stage, 0.05));
-        const outcome = await runStage(stage, jobId, { signal: controller.signal });
+        const outcome = await withQueueEphemeralKeys(
+          jobId,
+          job.data.byokEnvelope,
+          process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim() || "",
+          () => runStage(stage, jobId, { signal: controller.signal }),
+        );
         await job.updateProgress(cumulativeProgress(stage, 1));
 
         if (outcome.nextStage) {
-          await queue.add(outcome.nextStage, { jobId }, jobOptionsFor(outcome.nextStage, jobId));
+          await queue.add(
+            outcome.nextStage,
+            { jobId, ...(job.data.byokEnvelope ? { byokEnvelope: job.data.byokEnvelope } : {}) },
+            jobOptionsFor(outcome.nextStage, jobId),
+          );
         }
       } catch (err) {
         const nonRetryable = isNonRetryableError(err);

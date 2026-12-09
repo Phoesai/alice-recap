@@ -8,7 +8,7 @@ import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
 import { toPublicJob } from "@/lib/jobs";
-import { enqueuePipelineStart } from "@/lib/queue";
+import { assertByokQueueConfiguration, enqueuePipelineStart } from "@/lib/queue";
 import { storage } from "@/lib/storage";
 
 const completeSchema = z.object({
@@ -36,6 +36,8 @@ export async function POST(
     }
 
     const body = await parseJson(request, completeSchema);
+    const ephemeralKeys = toEphemeralUserKeys(body.localByokKeys);
+    assertByokQueueConfiguration(ephemeralKeys);
     const received = Number(job.sourceReceived);
     if (received !== body.size) {
       return NextResponse.json(
@@ -92,7 +94,7 @@ export async function POST(
       if (ephemeral) registerEphemeralJobKeys(job.id, ephemeral);
     }
 
-    await enqueuePipelineStart(job.id, "probe");
+    await enqueuePipelineStart(job.id, "probe", { ephemeralKeys });
 
     return NextResponse.json(
       { status: "QUEUED", job: toPublicJob(updated) },
