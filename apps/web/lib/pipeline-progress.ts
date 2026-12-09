@@ -117,7 +117,7 @@ export function formatClockMmSs(seconds: number): string {
 
 export type EtaEstimate = {
   remainingSeconds: number | null;
-  statusKind: "active" | "paused" | "done" | "error";
+  statusKind: "starting" | "active" | "paused" | "done" | "error";
   formattedMmSs: string;
 };
 
@@ -126,6 +126,7 @@ export function computePipelineEta(opts: {
   elapsedSec: number;
   sourceSeconds?: number | null;
   status?: string | null;
+  progressTransitions?: number;
 }): EtaEstimate {
   const st = (opts.status ?? "").trim().toUpperCase();
   const pct = Math.max(0, Math.min(100, Number.isFinite(opts.progressPct) ? opts.progressPct : 0));
@@ -139,6 +140,11 @@ export function computePipelineEta(opts: {
   }
   if (st === "AWAITING_REVIEW" || st === "AWAITING_TRANSLATION") {
     return { remainingSeconds: 0, statusKind: "paused", formattedMmSs: "00:00" };
+  }
+  const hasMeaningfulProgress = pct >= 10;
+  const hasEnoughProgressSamples = (opts.progressTransitions ?? 0) >= 2;
+  if (!hasMeaningfulProgress && !hasEnoughProgressSamples) {
+    return { remainingSeconds: null, statusKind: "starting", formattedMmSs: "--:--" };
   }
 
   const durSec =
@@ -296,17 +302,16 @@ export function resolveStep1DownloadDisplay(opts: {
       : 0,
   );
   const directEta = opts.downloadEta || logEta;
+  const heuristicEta = computePipelineEta({
+    progressPct: percent,
+    elapsedSec,
+    sourceSeconds: opts.durationSeconds,
+    status: "RUNNING",
+  });
   const etaDisplay = directEta
     ? directEta
-    : percent > 0
-      ? `~${
-          computePipelineEta({
-            progressPct: percent,
-            elapsedSec,
-            sourceSeconds: opts.durationSeconds,
-            status: "RUNNING",
-          }).formattedMmSs
-        }`
+    : heuristicEta.remainingSeconds !== null
+      ? `~Est. ${heuristicEta.formattedMmSs}`
       : "--:--";
 
   return {

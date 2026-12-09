@@ -158,6 +158,35 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(formatClockMmSs(84)).toBe("01:24");
       expect(formatClockMmSs(3661)).toBe("1:01:01");
 
+      const startupEta = computePipelineEta({
+        progressPct: 3,
+        elapsedSec: 5,
+        sourceSeconds: 120,
+        status: "RUNNING",
+      });
+      expect(startupEta.statusKind).toBe("starting");
+      expect(startupEta.remainingSeconds).toBeNull();
+
+      const oneTransitionEta = computePipelineEta({
+        progressPct: 8,
+        elapsedSec: 5,
+        sourceSeconds: 120,
+        status: "RUNNING",
+        progressTransitions: 1,
+      });
+      expect(oneTransitionEta.statusKind).toBe("starting");
+      expect(oneTransitionEta.remainingSeconds).toBeNull();
+
+      const twoTransitionEta = computePipelineEta({
+        progressPct: 8,
+        elapsedSec: 5,
+        sourceSeconds: 120,
+        status: "RUNNING",
+        progressTransitions: 2,
+      });
+      expect(twoTransitionEta.statusKind).toBe("active");
+      expect(twoTransitionEta.remainingSeconds).not.toBeNull();
+
       const earlyEta = computePipelineEta({
         progressPct: 10,
         elapsedSec: 5,
@@ -271,7 +300,7 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(html).toContain('data-testid="pipeline-progress-pct"');
       expect(html).toContain("64%");
       expect(html).toContain("Elapsed 00:18");
-      expect(html).toContain("ETA ~");
+      expect(html).toContain("ETA ~Est.");
       expect(html).toContain("1. Source Ready");
       expect(html).toContain("2. Audio &amp; Whisper STT");
       expect(html).toContain("3. Burmese AI Script &amp; Glossary");
@@ -284,6 +313,18 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(html).toContain("whitespace-pre-wrap");
       expect(html).not.toContain("pipeline-log-toggle");
       expect(html).toContain("Copy Logs");
+
+      const startupHtml = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, {
+          locale: "en",
+          jobId: "job-starting",
+          status: "RUNNING",
+          progress: 3,
+          elapsedSec: 2,
+        }),
+      );
+      expect(startupHtml).toContain(dictionary("en")["studio.startingPipeline"]);
+      expect(startupHtml).not.toContain("ETA ~Est.");
     });
 
     it("renders Burmese localization & clear error diagnostics in MY when stalled or failed", () => {
@@ -326,7 +367,10 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
         "utf8",
       );
       expect(srcText).toContain("PipelineProgressPanel");
-      expect(srcText).toContain("}, 1500);");
+      expect(srcText).toContain("activeJobPollInFlightRef.current");
+      expect(srcText).toContain("Promise.allSettled(requests)");
+      expect(srcText).toContain("scheduleNextPoll(4000)");
+      expect(srcText).toContain("setTimeout(() => void poll(), delayMs)");
     });
   });
 
