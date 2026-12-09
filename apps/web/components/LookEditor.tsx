@@ -45,6 +45,7 @@ export function LookEditor({
   movieTitle,
   movieContext,
   proClipCount,
+  onActiveTabChange,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -57,8 +58,11 @@ export function LookEditor({
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
   proClipCount?: number | null;
+  onActiveTabChange?: (tab: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced") => void;
 }) {
   const t = dictionary(locale);
+  const [activeTab, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
+  const setActiveTab = (tab: typeof activeTab) => { setActiveTabState(tab); onActiveTabChange?.(tab); };
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
   const [hooksGenerating, setHooksGenerating] = useState(false);
@@ -94,7 +98,7 @@ export function LookEditor({
     bgDim: 0.38,
     clipGrade: "natural" as const,
     accentColor: "#FACC15",
-    collageClipStyle: "bw_contrast" as const,
+    collageClipStyle: "natural" as const,
     topFill: "blur_video" as const,
     bottomFill: "blur_video" as const,
     topImagePath: null,
@@ -103,6 +107,14 @@ export function LookEditor({
   };
 
   const subtitleLangMode = look.subtitleLang ?? "same";
+
+  const previousModeRef = useRef(mode);
+  useEffect(() => {
+    if (previousModeRef.current === mode) return;
+    previousModeRef.current = mode;
+    setActiveTabState("Video & Frame");
+    onActiveTabChange?.("Video & Frame");
+  }, [mode, onActiveTabChange]);
 
   useEffect(() => {
     return () => {
@@ -136,6 +148,13 @@ export function LookEditor({
       bgmAudioRef.current.volume = Math.max(0.1, Math.min(1, look.bgm.volume || 0.25));
     }
   }, [look.bgm.volume, bgmPreviewPlaying]);
+
+  useEffect(() => {
+    if (activeTab === "Voice & BGM" || !bgmPreviewPlaying) return;
+    bgmAudioRef.current?.pause();
+    bgmAudioRef.current = null;
+    setBgmPreviewPlaying(false);
+  }, [activeTab, bgmPreviewPlaying]);
 
   function stopBgmPreview() {
     bgmAudioRef.current?.pause();
@@ -394,14 +413,53 @@ export function LookEditor({
 
   return (
     <div data-testid="look-editor" className="alice-look-editor w-full min-w-0">
-      <nav aria-label="Video settings" className="sticky top-2 z-20 flex flex-wrap gap-1 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-card)] p-1.5">
-        {["Video & Frame", "Subtitles", ...(mode === "SUBTITLE" ? [] : ["Voice & BGM"]), "Overlay & Logo", "Advanced"].map((tab) => (
-          <button key={tab} type="button" onClick={() => document.getElementById(`look-${tab.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`)?.scrollIntoView({ behavior: "smooth", block: "start" })} className="rounded-lg px-2.5 py-1.5 text-[10px] font-medium text-brand-muted hover:bg-[var(--alice-surface-raised)] hover:text-brand-foreground sm:text-xs">{tab}</button>
+      <nav aria-label="Video settings" role="tablist" className="sticky top-2 z-20 flex flex-wrap gap-1 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-card)] p-1.5">
+        {[
+          ...(!compact && mode !== "SUBTITLE" ? ["Voice & BGM"] : []),
+          "Video & Frame",
+          "Subtitles",
+          ...(!compact ? ["Overlay & Logo", "Advanced"] : []),
+        ].map((tab) => (
+          <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} aria-controls={`look-${tab.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`} onClick={() => setActiveTab(tab as typeof activeTab)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-medium sm:text-xs ${activeTab === tab ? "bg-[var(--alice-primary)] text-[var(--alice-primary-contrast)]" : "text-brand-muted hover:bg-[var(--alice-surface-raised)] hover:text-brand-foreground"}`}>{tab}</button>
         ))}
       </nav>
       <div className="w-full min-w-0 space-y-4">
+        {activeTab === "Video & Frame" ? <>
         {/* Layout Switcher: Standard Frame vs Blur-Fill vs Facebook 9:16 Poster-Background Composite */}
-        <div id="look-video-frame" className="studio-subcard w-full min-w-0 space-y-3 overflow-hidden p-3.5"><h3 className="text-xs font-semibold text-brand-foreground">Video &amp; Frame</h3>
+        <div id="look-video-frame" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 space-y-3 overflow-hidden p-3.5"><h3 className="text-xs font-semibold text-brand-foreground">Video &amp; Frame</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1 text-xs">
+            <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
+            <select
+              disabled={isPosterBg || isCollage3Stack}
+              value={isPosterBg || isCollage3Stack ? "9:16" : look.ratio}
+              onChange={(e) => onChange({ ...look, ratio: e.target.value as Look["ratio"] })}
+              className="studio-input !py-1.5 disabled:opacity-60 w-full min-w-0 truncate pr-8"
+            >
+              {RATIOS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block space-y-1 text-xs">
+            <span className="text-brand-muted">{t["studio.qualityLabel"]}</span>
+            <select
+              value={look.quality}
+              onChange={(e) => onChange({ ...look, quality: e.target.value as Look["quality"] })}
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
+            >
+              {QUALITIES.map((q) => (
+                <option key={q} value={q}>
+                  {q === "720p" ? t["studio.qualityBalanced"] : t["studio.qualityHigh"]}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          </div>
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-brand-muted">{t["look.layoutLabel"]}</span>
@@ -496,7 +554,7 @@ export function LookEditor({
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine1"]}</span><input className="studio-input !py-1.5" value={fb.hookLine1} onChange={(e) => patchFbPoster({ hookLine1: e.target.value })} maxLength={80} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine2"]}</span><input className="studio-input !py-1.5" value={fb.hookLine2} onChange={(e) => patchFbPoster({ hookLine2: e.target.value })} maxLength={80} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageAccent"]}</span><input type="color" className="h-9 w-full rounded border border-white/15 bg-black" value={fb.accentColor} onChange={(e) => patchFbPoster({ accentColor: e.target.value.toUpperCase() })} /></label>
-              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageClipStyle"]}</span><select className="studio-input !py-1.5 w-full min-w-0 truncate pr-8" value={fb.collageClipStyle} onChange={(e) => patchFbPoster({ collageClipStyle: e.target.value as Look["fbPoster"]["collageClipStyle"] })}>{COLLAGE_CLIP_STYLES.map((style) => <option key={style} value={style}>{t[style === "bw_contrast" ? "look.collageStyleBw" : style === "warm_film" ? "look.collageStyleWarm" : "look.collageStyleZoom"]}</option>)}</select></label>
+              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageClipStyle"]}</span><select className="studio-input !py-1.5 w-full min-w-0 truncate pr-8" value={fb.collageClipStyle} onChange={(e) => patchFbPoster({ collageClipStyle: e.target.value as Look["fbPoster"]["collageClipStyle"] })}>{COLLAGE_CLIP_STYLES.map((style) => <option key={style} value={style}>{t[style === "natural" ? "look.collageStyleNatural" : style === "bw_contrast" ? "look.collageStyleBw" : style === "warm_film" ? "look.collageStyleWarm" : "look.collageStyleZoom"]}</option>)}</select></label>
               <label className="space-y-1 text-xs sm:col-span-2"><span className="text-brand-muted">{t["look.collageSeriesTitle"]}</span><input className="studio-input !py-1.5" value={fb.seriesTitle} onChange={(e) => patchFbPoster({ seriesTitle: e.target.value })} maxLength={60} /></label>
             </div>
           ) : null}
@@ -601,7 +659,7 @@ export function LookEditor({
                 </div>
               ) : null}
             </div>
-          ) : (
+          ) : isPosterBg ? (
             <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
               <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
                 <span className="text-[11px] text-brand-muted">
@@ -798,43 +856,14 @@ export function LookEditor({
                 />
               </label>
             </div>
-          )}
+          ) : null}
         </div>
 
+        </> : null}
+        {activeTab === "Subtitles" ? <>
         {/* Video Size / Font / Caption Styles */}
-        <div id="look-subtitles" className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div id="look-subtitles" role="tabpanel" tabIndex={0} className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2">Subtitles</h3>
-          <label className="block space-y-1 text-xs">
-            <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
-            <select
-              disabled={isPosterBg || isCollage3Stack}
-              value={isPosterBg || isCollage3Stack ? "9:16" : look.ratio}
-              onChange={(e) => onChange({ ...look, ratio: e.target.value as Look["ratio"] })}
-              className="studio-input !py-1.5 disabled:opacity-60 w-full min-w-0 truncate pr-8"
-            >
-              {RATIOS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block space-y-1 text-xs">
-            <span className="text-brand-muted">{t["studio.qualityLabel"]}</span>
-            <select
-              value={look.quality}
-              onChange={(e) => onChange({ ...look, quality: e.target.value as Look["quality"] })}
-              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
-            >
-              {QUALITIES.map((q) => (
-                <option key={q} value={q}>
-                  {q === "720p" ? t["studio.qualityBalanced"] : t["studio.qualityHigh"]}
-                </option>
-              ))}
-            </select>
-          </label>
-
           <label className="block space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.fontLabel"]}</span>
             <select
@@ -1177,9 +1206,10 @@ export function LookEditor({
           ) : null}
         </div>
 
+        </> : null}
         {!compact ? (
           <>
-            <div id="look-advanced" className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            {activeTab === "Advanced" ? <div id="look-advanced" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2 lg:col-span-4">Advanced</h3>
               <label className="block space-y-1 text-xs">
                 <span className="text-brand-muted">
@@ -1235,10 +1265,29 @@ export function LookEditor({
                 />
                 <span>{t["studio.mirrorLabel"]}</span>
               </label>
-            </div>
+              <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
+                <input type="checkbox" checked={look.doNotDisturbAutoRetry} onChange={(e) => onChange({ ...look, doNotDisturbAutoRetry: e.target.checked })} className="h-4 w-4 accent-rose-500" />
+                <span>{t["studio.doNotDisturbEnabled"]}</span>
+              </label>
+              {look.doNotDisturbAutoRetry ? <label className="block space-y-1 text-xs">
+                <span className="text-brand-muted">Automatic retry limit ({look.maxAutoRetries})</span>
+                <input type="range" min={0} max={3} step={1} value={look.maxAutoRetries} onChange={(e) => onChange({ ...look, maxAutoRetries: Number(e.target.value) })} className="w-full accent-rose-500" />
+              </label> : null}
+              <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
+                <input type="checkbox" checked={look.skipSilentOrBgmSegments} onChange={(e) => onChange({ ...look, skipSilentOrBgmSegments: e.target.checked })} className="h-4 w-4 accent-rose-500" />
+                <span>{t["studio.skipBgmSegments"]}</span>
+              </label>
+              <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3 text-xs sm:col-span-2 lg:col-span-4">
+                <div className="space-y-0.5"><span className="font-semibold text-brand-muted">{t["studio.splitPartsLabel"]}</span><p className="text-[11px] text-brand-muted">{look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</p></div>
+                <div className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--alice-border)] p-1 sm:w-auto">
+                  <button type="button" data-testid="split-mode-none" aria-pressed={(look.splitMode ?? "none") !== "3min"} onClick={() => onChange({ ...look, splitMode: "none", chunkSeconds: 0 })} className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${(look.splitMode ?? "none") !== "3min" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted"}`}>{t["studio.splitPartsOff"]}</button>
+                  <button type="button" data-testid="split-mode-3min" aria-pressed={look.splitMode === "3min"} onClick={() => onChange({ ...look, splitMode: "3min", chunkSeconds: 180 })} className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${look.splitMode === "3min" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted"}`}>{t["studio.splitParts3Min"]}</button>
+                </div>
+              </div>
+            </div> : null}
 
-            {mode !== "MANUAL" && mode !== "SUBTITLE" ? (
-              <div id="look-voice-bgm" className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
+            {activeTab === "Voice & BGM" && mode !== "SUBTITLE" ? (
+              <div id="look-voice-bgm" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
                 <h3 className="text-xs font-semibold text-brand-foreground">Voice &amp; BGM</h3>
                 <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="min-w-0 space-y-2 sm:col-span-2">
@@ -1312,7 +1361,8 @@ export function LookEditor({
               </div>
             ) : null}
 
-            <div id="look-overlay-logo" className="studio-subcard w-full min-w-0 grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+            {activeTab === "Overlay & Logo" ? <>
+            <div id="look-overlay-logo" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
               <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2">Overlay &amp; Logo</h3>
               <label className="flex items-center gap-2 text-xs text-brand-muted">
                 <input
@@ -1403,6 +1453,7 @@ export function LookEditor({
                 />
               </label>
             </div>
+            </> : null}
           </>
         ) : null}
       </div>

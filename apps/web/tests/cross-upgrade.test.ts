@@ -575,20 +575,12 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
       const collapsedHtml = renderToStaticMarkup(
         React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
       );
-      expect(collapsedHtml).toContain('data-testid="step2-glossary-toggle"');
-      expect(collapsedHtml).toContain("Advanced / Translation Glossary");
+      expect(collapsedHtml).not.toContain('data-testid="step2-glossary-toggle"');
+      expect(collapsedHtml).not.toContain("Advanced / Translation Glossary");
       expect(collapsedHtml).not.toContain('data-testid="studio-keep-names-input"');
-
-      const openHtml = renderToStaticMarkup(
-        React.createElement(StudioWizard, {
-          locale: "en",
-          initialStep: 2,
-          initialGlossaryOpen: true,
-        }),
-      );
-      expect(openHtml).toContain('data-testid="studio-keep-names-input"');
-      expect(openHtml).toContain("Keep Names / Glossary");
-      expect(openHtml).toContain("Mg Mg, Yangon, Drill");
+      expect(collapsedHtml).toContain('role="tablist"');
+      expect(collapsedHtml).toContain("Advanced");
+      expect(collapsedHtml).not.toContain("Mg Mg, Yangon, Drill");
     });
   });
 

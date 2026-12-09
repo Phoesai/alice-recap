@@ -525,6 +525,7 @@
   "look.subOverBlur": "Subtitle over blurred caption band",
   "look.boxOpacity": "Caption box opacity",
   "look.strokeStrength": "Stroke strength",
+  "look.collageStyleNatural": "Natural color",
   "look.collageStyleBw": "Black and white contrast",
   "look.collageStyleWarm": "Warm film",
   "look.collageStyleZoom": "Zoom crop",

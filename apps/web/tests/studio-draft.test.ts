@@ -125,27 +125,33 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
       }),
     );
     expect(html).toContain('data-testid="look-editor"');
-    expect(html).toContain('data-testid="blur-band-controls"');
-    expect(html).toContain("Blur band start (Y)");
-    expect(html).toContain("Blur band height");
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('aria-selected="true"');
+    expect(html).not.toContain('data-testid="blur-band-controls"');
     expect(html).toContain('class="alice-look-editor w-full min-w-0"');
     expect(html).toContain("grid-cols-1 gap-2.5 overflow-hidden rounded-xl");
     expect(html).toContain("sm:grid-cols-3");
     expect(html).not.toContain("data-logo-drag");
     expect(html).not.toContain("studio.livePreview");
-    expect(html).toContain('type="range" min="0" max="98"');
-    expect(html).toContain('type="range" min="2" max="22"');
-    expect(html).toContain("3-Stack Viral Collage");
-    expect(html).toContain("Logo mask");
-    expect(html).toContain("Frame border");
+    expect(html).toContain("Video &amp; Frame");
+    expect(html).not.toContain("Logo mask");
+    expect(html).not.toContain("Frame border");
 
     const subtitleSettings = renderToStaticMarkup(React.createElement(LookEditor, {
       locale: "en", lang: "en", mode: "SUBTITLE", look: DEFAULT_LOOK, onChange: () => {},
     }));
-    expect(subtitleSettings).toContain("Subtitle language");
+    expect(subtitleSettings).toContain("Subtitles");
+    expect(subtitleSettings.match(/role="tab"/g)).toHaveLength(4);
     expect(subtitleSettings).not.toContain("Same as voice");
     expect(subtitleSettings).not.toContain("Voice &amp; BGM");
     expect(subtitleSettings).not.toContain("BGM preset");
+
+    const aiSettings = renderToStaticMarkup(React.createElement(LookEditor, {
+      locale: "en", lang: "en", mode: "AI", look: DEFAULT_LOOK, onChange: () => {},
+    }));
+    expect(aiSettings.match(/role="tab"/g)).toHaveLength(5);
+    expect(aiSettings).toContain("Voice &amp; BGM");
+    expect(aiSettings).not.toContain("BGM preset");
 
     const collageHtml = renderToStaticMarkup(React.createElement(LookEditor, {
       locale: "en", lang: "en", look: { ...DEFAULT_LOOK, layout: "collage_3stack", ratio: "9:16" }, onChange: () => {},
@@ -266,9 +272,10 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlStep2).toContain("/manual");
     expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');
     expect(htmlStep2).toContain('<option value="groq">Groq</option>');
-    expect(htmlStep2).toContain('data-testid="customize-voice-look-toggle"');
-    expect(htmlStep2).toContain("Voice, BGM &amp; Look (Optional)");
-    expect(htmlStep2).toContain('aria-expanded="false"');
+    expect(htmlStep2).not.toContain('data-testid="customize-voice-look-toggle"');
+    expect(htmlStep2).not.toContain("Voice, BGM &amp; Look (Optional)");
+    expect(htmlStep2).toContain('role="tablist"');
+    expect(htmlStep2).toContain("Video &amp; Frame");
     expect(htmlStep2).not.toContain("Narrator voice");
     expect(htmlStep2).not.toContain("Save as my defaults");
 
@@ -277,8 +284,8 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
       React.createElement(StudioWizard, { locale: "en", initialStep: 3 }),
     );
     expect(htmlStep3).toContain("Start processing");
-    expect(htmlStep3).toContain('data-testid="split-mode-none"');
-    expect(htmlStep3).toContain('data-testid="split-mode-3min"');
+    expect(htmlStep3).not.toContain('data-testid="split-mode-none"');
+    expect(htmlStep3).not.toContain('data-testid="split-mode-3min"');
     expect(htmlStep3).toContain('data-testid="advanced-export-toggle"');
     expect(htmlStep3).toContain("Advanced / Render &amp; Burmese Lexicon");
     expect(htmlStep3).toContain('aria-expanded="false"');

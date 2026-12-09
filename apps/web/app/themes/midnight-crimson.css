@@ -8,7 +8,7 @@ html[data-brand-theme="cobalt-gold"] {
   --alice-bg: #030B18;
   --alice-surface: color-mix(in srgb, #030B18 82%, #313E60);
   --alice-surface-raised: #313E60;
-  --alice-card: color-mix(in srgb, #030B18 76%, #313E60);
+  --alice-card: color-mix(in srgb, #030B18 68%, #313E60);
   --alice-fg: #F5EAE4;
   --alice-muted: color-mix(in srgb, #F5EAE4 76%, #313E60);
   --alice-link: color-mix(in srgb, #FE0032 62%, #F5EAE4);

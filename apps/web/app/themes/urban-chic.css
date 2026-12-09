@@ -5,9 +5,9 @@ html[data-brand-theme="terracotta-amber"] {
   --alice-primary: #E74C3C;
   --alice-accent: #3498DB;
   --alice-bg: #ECF0F1;
-  --alice-surface: color-mix(in srgb, #2C3E50 7%, #ECF0F1);
-  --alice-surface-raised: color-mix(in srgb, #3498DB 14%, #ECF0F1);
-  --alice-card: color-mix(in srgb, #2C3E50 7%, #ECF0F1);
+  --alice-surface: color-mix(in srgb, #2C3E50 9%, #ECF0F1);
+  --alice-surface-raised: color-mix(in srgb, #3498DB 16%, #ECF0F1);
+  --alice-card: color-mix(in srgb, #2C3E50 5%, #ECF0F1);
   --alice-input-bg: #ECF0F1;
   --alice-fg: #2C3E50;
   --alice-muted: color-mix(in srgb, #2C3E50 82%, #ECF0F1);

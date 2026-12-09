@@ -525,6 +525,7 @@
   "look.subOverBlur": "ဝါးထားသော စာတန်းပေါ်တွင် ဘာသာပြန်စာတန်းပြရန်",
   "look.boxOpacity": "စာတန်းနောက်ခံ အလင်းပိတ်မှု",
   "look.strokeStrength": "စာလုံးအနားသတ် အား",
+  "look.collageStyleNatural": "သဘာဝအရောင်",
   "look.collageStyleBw": "အဖြူအမည်း Contrast",
   "look.collageStyleWarm": "နွေးထွေးသော Film",
   "look.collageStyleZoom": "Zoom Crop",

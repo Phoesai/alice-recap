@@ -7,7 +7,7 @@ describe("lookSchema", () => {
     const preset = applyStudioLookPreset(source, "collage_3stack");
     expect(preset.layout).toBe("collage_3stack");
     expect(preset.ratio).toBe("9:16");
-    expect(preset.fbPoster.collageClipStyle).toBe("bw_contrast");
+    expect(preset.fbPoster.collageClipStyle).toBe("natural");
     expect(source.layout).toBe("standard");
     expect(applyStudioLookPreset(source, "unknown")).toBe(source);
   });
@@ -16,6 +16,7 @@ describe("lookSchema", () => {
     expect(DEFAULT_LOOK.layout).toBe("standard");
     expect(DEFAULT_LOOK.blurSourceSubs).toBe(false);
     expect(DEFAULT_LOOK.fbPoster.bgMode).toBe("auto_blur");
+    expect(DEFAULT_LOOK.fbPoster.collageClipStyle).toBe("natural");
     expect(DEFAULT_LOOK.logo.mask).toBe("original");
     expect(DEFAULT_LOOK.logo.sizePct).toBe(12);
     expect(DEFAULT_LOOK.logo.xPct).toBe(82);

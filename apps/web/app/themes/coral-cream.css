@@ -4,9 +4,9 @@ html[data-brand-theme="coral-cream"] {
   --alice-primary: #E25A53;
   --alice-accent: #FDB35D;
   --alice-bg: #FBF5E8;
-  --alice-surface: color-mix(in srgb, #FDB35D 14%, #FBF5E8);
+  --alice-surface: color-mix(in srgb, #FDB35D 15%, #FBF5E8);
   --alice-surface-raised: color-mix(in srgb, #A4D9D6 28%, #FBF5E8);
-  --alice-card: color-mix(in srgb, #FDB35D 14%, #FBF5E8);
+  --alice-card: color-mix(in srgb, #FDB35D 9%, #FBF5E8);
   --alice-input-bg: #FBF5E8;
   --alice-fg: #231F1E;
   --alice-muted: #574B47;
