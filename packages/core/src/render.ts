@@ -300,9 +300,9 @@ export function resolveVoiceConfig(voiceId?: string | null, lang = "my"): VoiceI
 export function resolveFontFamily(fontId?: string | null): string {
   if (fontId) {
     const found = FONTS_CATALOG.find((f) => f.id === fontId);
-    if (found) return found.family;
+    if (found && found.id !== "noto-sans-myanmar") return found.family;
   }
-  return "Noto Sans Myanmar";
+  return "PT16_Burmese";
 }
 
 export function resolveRenderDimensions(

@@ -87,7 +87,8 @@ describe("@alice/core/render", () => {
     expect(VOICES_CATALOG).toHaveLength(17);
     expect(FONTS_CATALOG.every((f) => f.lang === "my" || f.lang === "en")).toBe(true);
     expect(VOICES_CATALOG.every((v) => v.lang === "my" || v.lang === "en")).toBe(true);
-    expect(resolveFontFamily("missing-font")).toBe("Noto Sans Myanmar");
+    expect(resolveFontFamily("missing-font")).toBe("PT16_Burmese");
+    expect(resolveFontFamily("noto-sans-myanmar")).toBe("PT16_Burmese");
     expect(resolveFontFamily("pyidaungsu")).toBe("Pyidaungsu");
     expect(resolveFontFamily("liberation-serif")).toBe("Liberation Serif");
     expect(resolveVoiceConfig(null, "en").lang).toBe("en");
@@ -113,7 +114,7 @@ describe("@alice/core/render", () => {
     );
     expect(ass).toContain("PlayResX: 720");
     expect(ass).toContain("PlayResY: 1280");
-    expect(ass).toContain("Style: Default,Noto Sans Myanmar,");
+    expect(ass).toContain("Style: Default,PT16_Burmese,");
     expect(ass).toContain("Dialogue: 0,0:00:00.50,0:00:02.75,Default,,0,0,0,,မင်္ဂလာပါ Alice");
   });
 
