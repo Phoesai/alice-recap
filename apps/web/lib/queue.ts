@@ -27,6 +27,7 @@ function findRepoRoot(): string {
 const runtimeImport = new Function("spec", "return import(spec)") as (spec: string) => Promise<{
   Queue: new (name: string, opts: unknown) => {
     add: (name: string, data: unknown, jobOpts: unknown) => Promise<unknown>;
+    getWorkers: () => Promise<unknown[]>;
     close: () => Promise<void>;
   };
 }>;
@@ -55,11 +56,6 @@ export async function enqueuePipelineStart(
   opts?: { syncInTest?: boolean; forceNewJobId?: boolean; forceInline?: boolean; ephemeralKeys?: EphemeralUserKeys },
 ): Promise<{ driver: "bullmq" | "inline" }> {
   const redisUrl = env().REDIS_URL;
-  assertByokQueueConfiguration(opts?.ephemeralKeys, opts);
-  const distributed = Boolean(redisUrl && !opts?.forceInline && !isInlineQueueMode(process.env));
-  const byokEnvelope = distributed
-    ? encryptEphemeralKeysForQueue(opts?.ephemeralKeys, process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim() || "")
-    : undefined;
 
   if (redisUrl && !opts?.forceInline && !isInlineQueueMode(process.env)) {
     try {
@@ -69,24 +65,34 @@ export async function enqueuePipelineStart(
       const { Queue } = await runtimeImport(bullmqEsm);
       const queue = new Queue("alice-jobs", { connection: { url: redisUrl } });
       try {
-        const bullJobId = opts?.forceNewJobId
-          ? `${stage}:${jobId}:r${Date.now()}`
-          : `${stage}:${jobId}`;
-        await queue.add(
-          stage,
-          { jobId, ...(byokEnvelope ? { byokEnvelope } : {}) },
-          {
-            attempts: stage === "probe" ? 1 : 3,
-            backoff: { type: "exponential", delay: 5_000 },
-            jobId: bullJobId,
-            removeOnComplete: 500,
-            removeOnFail: 500,
-          },
-        );
+        const activeWorkers = await queue.getWorkers();
+        if (activeWorkers.length === 0) {
+          console.warn("[queue] No active BullMQ worker connection; starting the pipeline inline.");
+        } else {
+          assertByokQueueConfiguration(opts?.ephemeralKeys, opts);
+          const byokEnvelope = encryptEphemeralKeysForQueue(
+            opts?.ephemeralKeys,
+            process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim() || "",
+          );
+          const bullJobId = opts?.forceNewJobId
+            ? `${stage}:${jobId}:r${Date.now()}`
+            : `${stage}:${jobId}`;
+          await queue.add(
+            stage,
+            { jobId, ...(byokEnvelope ? { byokEnvelope } : {}) },
+            {
+              attempts: stage === "probe" ? 1 : 3,
+              backoff: { type: "exponential", delay: 5_000 },
+              jobId: bullJobId,
+              removeOnComplete: 500,
+              removeOnFail: 500,
+            },
+          );
+          return { driver: "bullmq" };
+        }
       } finally {
         await queue.close().catch(() => {});
       }
-      return { driver: "bullmq" };
     } catch (err) {
       console.warn(
         "[queue] BullMQ enqueue unavailable, falling back to inline runner:",
@@ -98,10 +104,8 @@ export async function enqueuePipelineStart(
   if (opts?.syncInTest) {
     await runJobPipeline(jobId, { startStage: stage, retryDelayMs: 0 });
   } else if (process.env.NODE_ENV !== "test") {
-    setImmediate(() => {
-      void runJobPipeline(jobId, { startStage: stage }).catch((err) => {
-        console.error("[pipeline:inline]", jobId, err instanceof Error ? err.message : err);
-      });
+    void runJobPipeline(jobId, { startStage: stage }).catch((err) => {
+      console.error("[pipeline:inline]", jobId, err instanceof Error ? err.message : err);
     });
   }
 
