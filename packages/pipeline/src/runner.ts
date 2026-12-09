@@ -215,11 +215,29 @@ export type EphemeralUserKeys = {
   openaiBaseUrl?: string;
 };
 
-const EPHEMERAL_KEYS_TTL_MS = 60 * 60 * 1000;
+export const EPHEMERAL_KEYS_TTL_MS = 60 * 60 * 1000;
+const EPHEMERAL_KEYS_SWEEP_INTERVAL_MS = 60 * 1000;
 const ephemeralJobKeys = new Map<
   string,
   { keys: EphemeralUserKeys; expiresAt: number }
 >();
+
+export function sweepExpiredEphemeralJobKeys(now = Date.now()): number {
+  let removed = 0;
+  for (const [jobId, entry] of ephemeralJobKeys) {
+    if (entry.expiresAt <= now) {
+      ephemeralJobKeys.delete(jobId);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+const ephemeralKeySweepTimer = setInterval(
+  () => sweepExpiredEphemeralJobKeys(),
+  EPHEMERAL_KEYS_SWEEP_INTERVAL_MS,
+);
+ephemeralKeySweepTimer.unref?.();
 
 /**
  * Registers browser-local BYOK keys strictly in process memory for a single

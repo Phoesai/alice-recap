@@ -1,4 +1,4 @@
-﻿import fs from "node:fs/promises";
+import fs from "node:fs/promises";
 import path from "node:path";
 import {
   createAiRegistry,
@@ -73,6 +73,8 @@ export type LocalSoloJobLogEntry = {
 };
 
 export type LocalSoloJobRecord = {
+  /** Monotonic persisted revision used to detect cross-instance update conflicts. */
+  _rev?: number;
   id: string;
   userId: string;
   mode: "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
@@ -250,9 +252,48 @@ async function readJsonWithRetry<T>(rel: string): Promise<T | null> {
 
 async function writeJobRecord(rec: LocalSoloJobRecord): Promise<void> {
   const rel = localJobRelPath(rec.userId, rec.id);
-  await storage.writeFile(rel, JSON.stringify(rec, null, 2), {
+  const persisted = { ...rec, _rev: normalizeRecordRevision(rec._rev) || 1 };
+  await storage.writeFile(rel, JSON.stringify(persisted, null, 2), {
     contentType: "application/json; charset=utf-8",
   });
+}
+
+function normalizeRecordRevision(revision: unknown): number {
+  return typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0
+    ? revision
+    : 0;
+}
+
+/** Optimistic cross-runtime compare/re-read/update loop for a JSON record. */
+export async function updateRecordWithRevision<T extends { _rev?: number }>(opts: {
+  read: () => Promise<T | null>;
+  write: (record: T) => Promise<void>;
+  update: (record: T) => T;
+  maxAttempts?: number;
+}): Promise<T | null> {
+  const maxAttempts = Math.max(1, Math.min(10, opts.maxAttempts ?? 5));
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const current = await opts.read();
+    if (!current) return null;
+    const revision = normalizeRecordRevision(current._rev);
+    const next = { ...opts.update(current), _rev: revision + 1 } as T;
+
+    // A second read makes cross-runtime changes visible before publishing our update.
+    const latest = await opts.read();
+    if (!latest || normalizeRecordRevision(latest._rev) !== revision) {
+      if (attempt + 1 < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 3 * (attempt + 1)));
+      }
+      continue;
+    }
+
+    await opts.write(next);
+    return next;
+  }
+  throw new ApiError(
+    "INTERNAL",
+    "Local Solo record changed concurrently; please retry the update.",
+  );
 }
 
 async function writeNonEmptySrt(relPath: string, content: string): Promise<void> {
@@ -401,6 +442,7 @@ export async function createLocalSoloJob(opts: {
   }
 
   const record: LocalSoloJobRecord = {
+    _rev: 1,
     id: jobId,
     userId: opts.userId,
     mode: opts.mode,
@@ -457,14 +499,17 @@ async function patchLocalJob(
   jobId: string,
   updater: (cur: LocalSoloJobRecord) => LocalSoloJobRecord,
 ): Promise<LocalSoloJobRecord | null> {
-  return withJobWriteLock(jobId, async () => {
-    const cur = await readLocalSoloJob(userId, jobId);
-    if (!cur) return null;
-    const next = updater(cur);
-    next.updatedAt = new Date().toISOString();
-    await writeJobRecord(next);
-    return next;
-  });
+  return withJobWriteLock(jobId, async () =>
+    updateRecordWithRevision({
+      read: () => readLocalSoloJob(userId, jobId),
+      write: writeJobRecord,
+      update: (cur) => {
+        const next = updater(cur);
+        next.updatedAt = new Date().toISOString();
+        return next;
+      },
+    }),
+  );
 }
 
 function appendLogToRecord(

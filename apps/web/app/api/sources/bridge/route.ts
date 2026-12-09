@@ -34,6 +34,15 @@ export async function OPTIONS() {
 export async function POST(request: NextRequest) {
   try {
     const requiredSecret = process.env.LOCAL_BRIDGE_SECRET?.trim() || "";
+    if (process.env.NODE_ENV === "production" && !requiredSecret) {
+      return NextResponse.json(
+        {
+          error: "LOCAL_BRIDGE_SECRET is required in production.",
+          code: "LOCAL_BRIDGE_SECRET_REQUIRED",
+        },
+        { status: 503, headers: CORS_HEADERS },
+      );
+    }
     if (requiredSecret) {
       const provided = request.headers.get("X-Relay-Secret") ?? "";
       if (provided !== requiredSecret) {
