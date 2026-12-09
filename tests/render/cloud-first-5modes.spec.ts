@@ -246,7 +246,7 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
     expect(proRendered.engine).toBe("browser-wasm");
     expect(proRendered.blob.size).toBe(fakeMp4.byteLength);
     expect(proRendered.durationSeconds).toBe(14);
-    const proFilter = recordedCalls[1]!.args[recordedCalls[1]!.args.indexOf("-filter_complex") + 1]!;
+    const proCall = recordedCalls.find((c) => c.args.includes("-filter_complex")) ?? recordedCalls.at(-1)!; const proFilter = proCall.args[proCall.args.indexOf("-filter_complex") + 1]!;
     expect(proFilter).toContain("trim=start=5.000:end=11.000");
     expect(proFilter).toContain("concat=n=2");
 
