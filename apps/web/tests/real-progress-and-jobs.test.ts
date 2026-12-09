@@ -827,7 +827,7 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
           const text = raw.toString("utf8").trim();
           if (!text) continue;
           let rec: { status: string; title?: string; error?: string };
-          try { rec = JSON.parse(text); } catch { continue; } as { status: string };
+          try { rec = JSON.parse(text); } catch { continue; }
           if (rec.status === "READY") break;
         }
         expect(ytFallbackCalls).toContain("https://www.tiktok.com/@creator/video/7400889");
