@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+﻿import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -279,6 +279,7 @@ describe("Async non-blocking Link 202, Link Cancel, Checkpoint Resume & Local-On
   });
 
   it("keeps BYOK keys strictly in browser localStorage and runs per-request in memory only", async () => {
+    process.env.APP_SECRET ||= "test-app-secret-for-byok-handoff-32bytes";
     const store = createMemStorage();
     writeLocalByokKeys(
       { geminiApiKey: "AIzaLocalOnlyKey123", sttProvider: "groq", sttApiKey: "gsk_Local123" },
