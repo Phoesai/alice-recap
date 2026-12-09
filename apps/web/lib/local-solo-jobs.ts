@@ -255,6 +255,16 @@ async function writeJobRecord(rec: LocalSoloJobRecord): Promise<void> {
   });
 }
 
+async function writeNonEmptySrt(relPath: string, content: string): Promise<void> {
+  await storage.writeFile(relPath, content, {
+    contentType: "application/x-subrip; charset=utf-8",
+  });
+  const stat = await storage.stat(relPath);
+  if (!stat || stat.size <= 0) {
+    throw new ApiError("RENDER_FAILED", "Subtitle export did not produce a non-empty SRT file.");
+  }
+}
+
 export async function readLocalSoloJob(
   userId: string,
   jobId: string,
@@ -629,44 +639,47 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
         const dlAbs = work ? path.join(work.dir, `${jobId}.mp4`) : resolveSafeStoragePath(linkSourcePath);
         await fs.mkdir(path.dirname(dlAbs), { recursive: true }).catch(() => {});
         try {
-          const dlRes = await defaultMediaTools
-            .downloadLink({
-              url: job.sourceUrl,
-              outAbsPath: dlAbs,
-              maxLenMin: 240,
-              includeVideo: true,
-              aiMock: cfg.AI_MOCK,
-              signal: controller.signal,
-              onProgress: (prog) => {
-                const mappedPct = Math.max(12, Math.min(27, Math.round(12 + prog.percent * 0.15)));
-                void patchLocalJob(userId, jobId, (rec) => ({
-                  ...rec,
-                  progress: Math.max(rec.progress, mappedPct),
-                })).catch(() => {});
-              },
-              onLog: (entry) => {
-                void patchLocalJob(userId, jobId, (rec) =>
-                  appendLogToRecord(rec, {
-                    stage: "probe",
-                    status: "RUNNING",
-                    level: entry.level,
-                    message: entry.detail,
-                  }),
-                ).catch(() => {});
-              },
-            })
-            .catch(() => null);
-          if (dlRes) {
-            if (work) {
-              await storage.writeFileFromPath(linkSourcePath, dlAbs, { contentType: "video/mp4" }).catch(() => {});
-            }
-            sourceDurationSec = dlRes.durationSeconds;
-            await patchLocalJob(userId, jobId, (rec) => ({
-              ...rec,
-              sourcePath: linkSourcePath,
-              sourceSeconds: sourceDurationSec,
-            }));
+          const dlRes = await defaultMediaTools.downloadLink({
+            url: job.sourceUrl,
+            outAbsPath: dlAbs,
+            maxLenMin: 240,
+            includeVideo: true,
+            aiMock: cfg.AI_MOCK,
+            signal: controller.signal,
+            onProgress: (prog) => {
+              const mappedPct = Math.max(12, Math.min(27, Math.round(12 + prog.percent * 0.15)));
+              void patchLocalJob(userId, jobId, (rec) => ({
+                ...rec,
+                progress: Math.max(rec.progress, mappedPct),
+              })).catch(() => {});
+            },
+            onLog: (entry) => {
+              void patchLocalJob(userId, jobId, (rec) =>
+                appendLogToRecord(rec, {
+                  stage: "probe",
+                  status: "RUNNING",
+                  level: entry.level,
+                  message: entry.detail,
+                }),
+              ).catch(() => {});
+            },
+          });
+          if (work) {
+            await storage.writeFileFromPath(linkSourcePath, dlAbs, { contentType: "video/mp4" });
           }
+          const downloadedStat = await storage.stat(linkSourcePath).catch(() => null);
+          if (!downloadedStat || downloadedStat.size <= 0) {
+            throw new ApiError(
+              "SOURCE_FILE_MISSING",
+              "Video link download did not produce a non-empty media file.",
+            );
+          }
+          sourceDurationSec = dlRes.durationSeconds;
+          await patchLocalJob(userId, jobId, (rec) => ({
+            ...rec,
+            sourcePath: linkSourcePath,
+            sourceSeconds: sourceDurationSec,
+          }));
         } finally {
           await work?.cleanup().catch(() => {});
         }
@@ -735,9 +748,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
 
         const srtRel = `jobs/${jobId}/out.srt`;
         const srtText = segmentsToSrt(segments, job.lang === "my" ? "translated" : "text");
-        await storage
-          .writeFile(srtRel, srtText, { contentType: "application/x-subrip; charset=utf-8" })
-          .catch(() => {});
+        await writeNonEmptySrt(srtRel, srtText);
 
         await patchLocalJob(userId, jobId, (rec) =>
           appendLogToRecord(
@@ -815,6 +826,12 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             await storage.copy(job.sourcePath, outVideoRel).catch(() => {
               outVideoRel = null;
             });
+          }
+        }
+        if (job.sourceKind !== "AUDIO") {
+          const outputStat = outVideoRel ? await storage.stat(outVideoRel).catch(() => null) : null;
+          if (!outputStat || outputStat.size <= 0) {
+            throw new ApiError("RENDER_FAILED", "Video job did not produce a non-empty MP4 output.");
           }
         }
 
@@ -1201,9 +1218,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
       const finalSegments = currentScript.segments ?? [];
       const srtRel = `jobs/${jobId}/out.srt`;
       const srtText = segmentsToSrt(finalSegments, job.lang === "my" ? "translated" : "text");
-      await storage
-        .writeFile(srtRel, srtText, { contentType: "application/x-subrip; charset=utf-8" })
-        .catch(() => {});
+      await writeNonEmptySrt(srtRel, srtText);
 
       const subSegments = buildSubtitleSegmentsForLook(finalSegments, {
         voiceLang: job.lang,
@@ -1352,6 +1367,13 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
           if (thumbStat && thumbStat.size > 0) thumbRel = tRel;
         } finally {
           await renderWork?.cleanup().catch(() => {});
+        }
+      }
+
+      if (job.sourceKind !== "AUDIO") {
+        const outputStat = outVideoRel ? await storage.stat(outVideoRel).catch(() => null) : null;
+        if (!outputStat || outputStat.size <= 0) {
+          throw new ApiError("RENDER_FAILED", "Video job did not produce a non-empty MP4 output.");
         }
       }
 
