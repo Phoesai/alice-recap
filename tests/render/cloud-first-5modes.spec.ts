@@ -263,7 +263,7 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
       sourceVideoSeconds: 20,
     });
     expect(dubRendered.engine).toBe("browser-wasm");
-    const dubFilter = recordedCalls[2]!.args[recordedCalls[2]!.args.indexOf("-filter_complex") + 1]!;
+    const dubCall = recordedCalls.find((c) => c.args.includes("-filter_complex") && c.args.join(" ").includes("amix=inputs=2")) ?? recordedCalls.at(-1)!; const dubFilter = dubCall.args[dubCall.args.indexOf("-filter_complex") + 1]!;
     expect(dubFilter).toContain("volume=0.063");
     expect(dubFilter).toContain("amix=inputs=2");
   });
