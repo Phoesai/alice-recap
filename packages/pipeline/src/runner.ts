@@ -128,22 +128,60 @@ export const STAGE_TIMEOUT_MS = {
 } as const;
 
 export async function withStageTimeout<T>(
-  promise: Promise<T>,
+  operation: (signal: AbortSignal) => Promise<T>,
   ms: number,
   label: string,
+  callerSignal?: AbortSignal,
 ): Promise<T> {
+  const controller = new AbortController();
+  if (callerSignal?.aborted) {
+    const reason = callerSignal.reason ?? new DOMException("Aborted", "AbortError");
+    controller.abort(reason);
+    throw reason;
+  }
+
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onCallerAbort: (() => void) | undefined;
+  const callerAbortPromise = new Promise<never>((_, reject) => {
+    if (!callerSignal) return;
+    onCallerAbort = () => {
+      const reason = callerSignal.reason ?? new DOMException("Aborted", "AbortError");
+      reject(reason);
+      controller.abort(reason);
+    };
+    callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  });
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const timeoutError = new ApiError(
+        "INTERNAL",
+        `${label} timed out after ${Math.round(ms / 1000)}s.`,
+      );
+      reject(timeoutError);
+      controller.abort(timeoutError);
+    }, ms);
+  });
+  let operationPromise: Promise<T>;
   try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new ApiError("INTERNAL", `${label} timed out after ${Math.round(ms / 1000)}s.`));
-        }, ms);
-      }),
-    ]);
+    operationPromise = Promise.resolve(operation(controller.signal));
+  } catch (err) {
+    operationPromise = Promise.reject(err);
+  }
+
+  try {
+    return await Promise.race([operationPromise, callerAbortPromise, timeoutPromise]);
+  } catch (err) {
+    if (controller.signal.aborted) {
+      // Let signal-aware work finish its abort/cleanup handlers before this stage
+      // rejects and the worker can retry it.
+      await operationPromise.catch(() => {});
+    }
+    throw err;
   } finally {
     if (timer) clearTimeout(timer);
+    if (callerSignal && onCallerAbort) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
   }
 }
 
@@ -1481,6 +1519,25 @@ async function touchJobHeartbeat(
   });
 }
 
+function stageTimeoutFor(stage: PipelineStage): number {
+  switch (stage) {
+    case "probe":
+      return STAGE_TIMEOUT_MS.probe;
+    case "extract":
+    case "captions":
+      return STAGE_TIMEOUT_MS.storage;
+    case "transcribe":
+      return STAGE_TIMEOUT_MS.stt;
+    case "translate":
+    case "recap-script":
+      return STAGE_TIMEOUT_MS.translate;
+    case "tts":
+      return STAGE_TIMEOUT_MS.tts;
+    case "render":
+      return STAGE_TIMEOUT_MS.render;
+  }
+}
+
 export async function runStage(
   stage: PipelineStage,
   jobId: string,
@@ -1497,7 +1554,12 @@ export async function runStage(
   timer?.unref?.();
 
   try {
-    return await executeStageBody(stage, jobId, opts);
+    return await withStageTimeout(
+      (signal) => executeStageBody(stage, jobId, { ...opts, signal }),
+      stageTimeoutFor(stage),
+      `Pipeline ${stage} stage`,
+      opts?.signal,
+    );
   } finally {
     if (timer) clearInterval(timer);
   }

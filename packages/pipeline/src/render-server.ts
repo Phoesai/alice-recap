@@ -193,11 +193,14 @@ export function buildMockThumbJpegBytes(): Buffer {
 }
 
 export async function sha256File(absPath: string): Promise<{ sha256: string; bytes: number }> {
-  const data = await fs.readFile(absPath);
-  return {
-    sha256: createHash("sha256").update(data).digest("hex"),
-    bytes: data.byteLength,
-  };
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of fsSync.createReadStream(absPath)) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    hash.update(buffer);
+    bytes += buffer.byteLength;
+  }
+  return { sha256: hash.digest("hex"), bytes };
 }
 
 function escapeFilterPath(p: string): string {
