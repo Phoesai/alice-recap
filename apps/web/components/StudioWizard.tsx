@@ -3804,6 +3804,8 @@ export function StudioWizard({
     </section>
   );
 
+  const isSubtitleMode = mode === "SUBTITLE";
+
   return (
     <div className="studio-workbench-root space-y-5 pt-4 sm:space-y-8 sm:pt-6">
       {accountPlanPanel}
@@ -5298,7 +5300,7 @@ export function StudioWizard({
 
             <div className="space-y-4">
                 <div className="space-y-5">
-                  {activeLookTab === "Voice & BGM" && mode !== "SUBTITLE" ? <div className="space-y-5">
+                  {activeLookTab === "Voice & BGM" && !isSubtitleMode ? <div className="space-y-5">
                   <div
                     className={`rounded-xl border px-3.5 py-2.5 text-xs ${
                       mode === "PRO"
@@ -5307,12 +5309,12 @@ export function StudioWizard({
                           ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                           : mode === "DUBBING"
                             ? "border-violet-500/35 bg-violet-500/10 text-violet-100"
-                            : mode === "SUBTITLE"
+                            : isSubtitleMode
                               ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                               : "border-white/15 bg-white/[0.04] text-brand-muted"
                     }`}
                   >
-                    {mode === "SUBTITLE"
+                    {isSubtitleMode
                       ? t["studio.modeSubtitleNotice"]
                       : mode === "MANUAL"
                         ? t["studio.modeManualNotice"]
@@ -5336,7 +5338,7 @@ export function StudioWizard({
                 </select>
               </label>
 
-              {mode !== "SUBTITLE" ? (
+              {!isSubtitleMode ? (
                 <label className="block space-y-1.5 text-xs">
                   <span className="font-medium text-brand-muted">{t["studio.povLabel"]}</span>
                   <select
@@ -5415,7 +5417,7 @@ export function StudioWizard({
                 </label>
               ) : null}
 
-              {mode !== "SUBTITLE" ? (
+              {!isSubtitleMode ? (
                 <div className="space-y-2">
                   <label className="block space-y-1.5 text-xs">
                     <span className="font-medium text-brand-muted">TTS provider</span>
