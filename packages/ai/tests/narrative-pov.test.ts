@@ -12,6 +12,8 @@ describe("narrative POV prompt wiring", () => {
     expect(myFirst).toContain("ပထမပုဂ္ဂိုလ်");
     expect(enThird).toContain("objective third-person");
     expect(myMulti).toContain("MALE/FEMALE");
+    expect(myMulti).toContain("natural spoken-storytelling cadence");
+    expect(myMulti).toContain("avoid robotic AI clichés");
   });
 
   it("wires POV into recap translation and dialogue/dubbing prompts", () => {
