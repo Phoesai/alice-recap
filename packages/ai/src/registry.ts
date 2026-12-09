@@ -1,4 +1,4 @@
-﻿import type { NarrativePov } from "@alice/core/studio";
+import type { NarrativePov } from "@alice/core/studio";
 import { createHash } from "node:crypto";
 import {
   normalizeOpenAiCompatBaseUrl,
@@ -1315,6 +1315,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       text: string;
       voiceId: string;
       externalVoiceId?: string;
+      voiceIdOverride?: string;
+      modelId?: string;
       provider?: TtsProviderId;
       sampleAudioUrl?: string | null;
       lang?: string;
@@ -1340,7 +1342,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
     const cacheKeyHash = createHash("sha256")
       .update(
-        `${resolvedVoice.provider}|${resolvedVoice.voiceId}|${resolvedVoice.externalVoiceId ?? ""}|${safeRate}|${input.pitch ?? 0}|${input.genre ?? ""}|${input.text}`,
+        `${resolvedVoice.provider}|${resolvedVoice.voiceId}|${input.externalVoiceId ?? resolvedVoice.externalVoiceId ?? ""}|${input.voiceIdOverride ?? ""}|${input.modelId ?? ""}|${safeRate}|${input.pitch ?? 0}|${input.genre ?? ""}|${input.text}`,
       )
       .digest("hex");
     const cacheKey = `alice:tts:${cacheKeyHash}`;

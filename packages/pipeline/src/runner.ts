@@ -43,6 +43,7 @@ import {
   classifyTerminalProviderFailure,
   redactSecrets,
   inferHeuristicMovieContext,
+  resolveVoiceProfileTarget,
   type AiRegistry,
   type Segment,
   type UserVoiceProfileRef,
@@ -55,6 +56,7 @@ import {
   resolveSafeStoragePath,
   storage as defaultStorage,
 } from "./storage";
+import { readTtsClip, writeTtsClip } from "./tts-cache";
 import { notifyTelegramJobStage, type TelegramJobRef } from "./telegram";
 
 export const PIPELINE_STAGES = [
@@ -822,6 +824,36 @@ export async function synthesizeJobNarration(params: {
   });
   const narrationRel = `jobs/${jobId}/narration.wav`;
   const segments = skipNoSpeechOrBgmSegments(script.segments ?? [], look.skipSilentOrBgmSegments);
+  const synthesizeCachedClip = async (
+    index: number,
+    input: Parameters<AiRegistry["synthesizeTts"]>[0],
+  ): ReturnType<AiRegistry["synthesizeTts"]> => {
+    const resolved = resolveVoiceProfileTarget({
+      voiceId: input.voiceId,
+      userVoiceProfiles,
+    });
+    const provider = input.provider ?? resolved.provider;
+    const voiceRef = input.externalVoiceId ?? resolved.externalVoiceId ?? resolved.voiceId;
+    const model = input.modelId ?? (provider === "elevenlabs"
+      ? lang === "my" ? "eleven_v3" : "eleven_multilingual_v2"
+      : provider);
+    const cacheKey = {
+      text: input.text.trim(),
+      provider,
+      voiceId: voiceRef,
+      model,
+      speed: input.rate ?? 1,
+      pitch: input.pitch ?? 0,
+    };
+    const cached = await readTtsClip(jobId, index, cacheKey, store);
+    const estimatedSeconds = Math.max(1, Number((cacheKey.text.length / (13 * Math.max(0.5, cacheKey.speed))).toFixed(2)));
+    if (cached) {
+      return { audio: cached, seconds: estimatedSeconds, provider, cacheHit: true };
+    }
+    const result = await ai.synthesizeTts({ ...input, modelId: model }, { signal });
+    await writeTtsClip(jobId, index, cacheKey, result.audio, store);
+    return result;
+  };
 
   if (mode === "DUBBING") {
     const dubbingVoices = look.dubbingVoices ?? {
@@ -872,7 +904,8 @@ export async function synthesizeJobNarration(params: {
         voiceId: targetVoiceId,
       });
 
-      const res = await ai.synthesizeTts(
+      const res = await synthesizeCachedClip(
+        cue.index,
         {
           text:
             shapeTtsTextForProsody(
@@ -886,7 +919,6 @@ export async function synthesizeJobNarration(params: {
           pitch: lang === "my" ? 0 : Math.max(-12, Math.min(12, cueProsody.pitchHz + (castSlot?.pitchOffset ?? 0))),
           genre: cueProsody.resolvedGenre,
         },
-        { signal },
       );
       provider = res.provider;
       if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
@@ -967,7 +999,8 @@ export async function synthesizeJobNarration(params: {
           lang,
           voiceId: voice.id,
         });
-        const res = await ai.synthesizeTts(
+        const res = await synthesizeCachedClip(
+          entry.keepIdx,
           {
             text:
               shapeTtsTextForProsody(entry.clip.narration!.trim(), lang) ||
@@ -979,7 +1012,6 @@ export async function synthesizeJobNarration(params: {
             pitch: beatProsody.pitchHz,
             genre: beatProsody.resolvedGenre,
           },
-          { signal },
         );
         provider = res.provider;
         if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
@@ -1095,7 +1127,8 @@ export async function synthesizeJobNarration(params: {
           lang,
           voiceId: voice.id,
         });
-        const res = await ai.synthesizeTts(
+        const res = await synthesizeCachedClip(
+          cue.index,
           {
             text: shaped,
             voiceId: voice.id,
@@ -1105,7 +1138,6 @@ export async function synthesizeJobNarration(params: {
             pitch: cueProsody.pitchHz,
             genre: cueProsody.resolvedGenre,
           },
-          { signal },
         );
         provider = res.provider;
         if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
@@ -1183,7 +1215,8 @@ export async function synthesizeJobNarration(params: {
     .join(" ");
   const narrationText = shapeTtsTextForProsody(rawNarrationText, lang) || rawNarrationText;
 
-  const ttsRes = await ai.synthesizeTts(
+  const ttsRes = await synthesizeCachedClip(
+    0,
     {
       text: narrationText || "Recap narration.",
       voiceId: voice.id,
@@ -1193,7 +1226,6 @@ export async function synthesizeJobNarration(params: {
       pitch: prosody.pitchHz,
       genre: prosody.resolvedGenre,
     },
-    { signal },
   );
 
   let finalSeconds = ttsRes.seconds;

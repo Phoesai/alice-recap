@@ -412,6 +412,8 @@ export function StudioWizard({
   const [narrativePov, setNarrativePov] = useState<NarrativePov>("third_person");
   const [preferAudio, setPreferAudio] = useState(true);
   const [voiceId, setVoiceId] = useState("my-nilar");
+  const [ttsProvider, setTtsProvider] = useState<"auto" | "elevenlabs">("auto");
+  const [existingElevenLabsVoiceId, setExistingElevenLabsVoiceId] = useState("");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
   useEffect(() => setNarrativePov(look.narrativePov ?? "third_person"), [look.narrativePov]);
   const [dubbingCues, setDubbingCues] = useState<DubbingCue[]>([]);
@@ -750,6 +752,8 @@ export function StudioWizard({
           aiProvider?: AiEngineChoice;
           preferAudio?: boolean;
           voiceId?: string;
+          ttsProvider?: "auto" | "elevenlabs";
+          existingElevenLabsVoiceId?: string;
           look?: Look;
           renderOverride?: RenderOverrideMode | "browser";
           burmeseLexicon?: BurmeseLexiconRule[];
@@ -773,6 +777,8 @@ export function StudioWizard({
         if (parsed.aiProvider) setAiProvider(normalizeAiEngineChoice(parsed.aiProvider));
         if (typeof parsed.preferAudio === "boolean") setPreferAudio(parsed.preferAudio);
         if (parsed.voiceId) setVoiceId(parsed.voiceId);
+        if (parsed.ttsProvider === "auto" || parsed.ttsProvider === "elevenlabs") setTtsProvider(parsed.ttsProvider);
+        if (typeof parsed.existingElevenLabsVoiceId === "string") setExistingElevenLabsVoiceId(parsed.existingElevenLabsVoiceId);
         if (parsed.renderOverride) {
           setRenderOverride(normalizeRenderOverrideMode(parsed.renderOverride));
         }
@@ -956,6 +962,8 @@ export function StudioWizard({
           aiProvider,
           preferAudio,
           voiceId,
+          ttsProvider,
+          existingElevenLabsVoiceId,
           look,
           renderOverride,
           burmeseLexicon,
@@ -978,6 +986,8 @@ export function StudioWizard({
     aiProvider,
     preferAudio,
     voiceId,
+    ttsProvider,
+    existingElevenLabsVoiceId,
     look,
     renderOverride,
     burmeseLexicon,
@@ -2841,7 +2851,7 @@ export function StudioWizard({
     }, reviewPartSpeechRates[String(cue.index)] ?? (reviewSpeechRate || look.speechRate || 1));
   }
 
-  async function handlePreviewVoice(overrideVoiceId?: string) {
+  async function handlePreviewVoice(overrideVoiceId?: string, providerOverride?: "elevenlabs") {
     if (previewPlaying && !overrideVoiceId) {
       stopVoicePreview();
       return;
@@ -2861,6 +2871,11 @@ export function StudioWizard({
         },
         body: JSON.stringify({
           voiceId: targetVoiceId,
+          ...(providerOverride ? {
+            provider: providerOverride,
+            voiceIdOverride: overrideVoiceId,
+            modelId: lang === "my" ? "eleven_v3" : "eleven_multilingual_v2",
+          } : {}),
           lang,
           voiceGenre: look.voiceGenre ?? "auto",
           speechRate: look.speechRate ?? 1,
@@ -5533,6 +5548,45 @@ export function StudioWizard({
                     </optgroup>
                   </select>
                 </label>
+              ) : null}
+
+              {mode !== "SUBTITLE" ? (
+                <div className="space-y-2">
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="font-medium text-brand-muted">TTS provider</span>
+                    <select
+                      value={ttsProvider}
+                      onChange={(event) => setTtsProvider(event.target.value as "auto" | "elevenlabs")}
+                      className="studio-input"
+                    >
+                      <option value="auto">Automatic / saved voice</option>
+                      <option value="elevenlabs">ElevenLabs existing voice</option>
+                    </select>
+                  </label>
+                  {ttsProvider === "elevenlabs" ? (
+                    <div className="flex items-end gap-2">
+                      <label className="block min-w-0 flex-1 space-y-1.5 text-xs">
+                        <span className="font-medium text-brand-muted">Existing Voice ID</span>
+                        <input
+                          value={existingElevenLabsVoiceId}
+                          onChange={(event) => setExistingElevenLabsVoiceId(event.target.value.trim())}
+                          placeholder="Paste your ElevenLabs Voice ID"
+                          maxLength={64}
+                          autoComplete="off"
+                          className="studio-input w-full font-mono"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void handlePreviewVoice(existingElevenLabsVoiceId, "elevenlabs")}
+                        disabled={!/^[a-zA-Z0-9_-]{10,64}$/.test(existingElevenLabsVoiceId) || previewLoading}
+                        className="studio-btn-secondary shrink-0 !px-3 !py-2 !text-xs disabled:opacity-50"
+                      >
+                        {previewLoading ? "Testing…" : "Test Voice"}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
 
               {mode === "PRO" ? (

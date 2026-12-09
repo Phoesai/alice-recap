@@ -1,6 +1,9 @@
 import { ApiError } from "@alice/core/errors";
 import type { VoiceGenre } from "@alice/core/look";
+import { classifyTerminalProviderFailure } from "../provider-failure";
 import { createEdgeTtsAdapter } from "./edge";
+import { createElevenLabsTtsProvider } from "./elevenlabs";
+export { createElevenLabsTtsProvider } from "./elevenlabs";
 
 export type TtsProviderId = "edge" | "elevenlabs" | "fish-audio" | "custom-clone";
 
@@ -19,6 +22,8 @@ export type TtsSynthesisInput = {
   text: string;
   voiceId: string;
   externalVoiceId?: string;
+  voiceIdOverride?: string;
+  modelId?: string;
   provider?: TtsProviderId;
   rate?: number;
   pitch?: number;
@@ -117,57 +122,6 @@ export function createEdgeTtsSynthesisProvider(opts?: {
         seconds: res.seconds,
         provider: "edge",
       };
-    },
-  };
-}
-
-export function createElevenLabsTtsProvider(opts?: {
-  apiKey?: string;
-  fetchImpl?: typeof fetch;
-}): TtsSynthesisProvider {
-  return {
-    id: "elevenlabs",
-    async synthesize(input, callOpts) {
-      const apiKey = (opts?.apiKey ?? process.env.ELEVENLABS_API_KEY ?? "").trim();
-      if (!apiKey) {
-        throw new ApiError(
-          "TTS_FAILED",
-          "ElevenLabs TTS provider is not configured (set ELEVENLABS_API_KEY).",
-        );
-      }
-      const voiceRef = encodeURIComponent((input.externalVoiceId || input.voiceId).trim());
-      if (!voiceRef) {
-        throw new ApiError("TTS_FAILED", "ElevenLabs voice ID is required.");
-      }
-      const fetchFn = opts?.fetchImpl ?? fetch;
-      const res = await fetchFn(`https://api.elevenlabs.io/v1/text-to-speech/${voiceRef}`, {
-        method: "POST",
-        headers: {
-          "xi-api-key": apiKey,
-          "Content-Type": "application/json",
-          Accept: "audio/mpeg",
-        },
-        body: JSON.stringify({
-          text: input.text.trim(),
-          model_id: "eleven_multilingual_v2",
-          voice_settings: {
-            stability: 0.5,
-            similarity_boost: 0.78,
-            speed: Math.max(0.7, Math.min(1.2, input.rate ?? 1)),
-          },
-        }),
-        signal: callOpts?.signal,
-      });
-      if (!res.ok) {
-        throw new ApiError("TTS_FAILED", `ElevenLabs TTS failed (${res.status})`);
-      }
-      const audio = Buffer.from(await res.arrayBuffer());
-      if (audio.byteLength === 0) {
-        throw new ApiError("TTS_FAILED", "ElevenLabs TTS returned empty audio");
-      }
-      const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
-      const seconds = Math.max(1, Number((input.text.trim().length / (13 * safeRate)).toFixed(2)));
-      return { audio, seconds, provider: "elevenlabs" };
     },
   };
 }
@@ -312,20 +266,35 @@ export function createTtsProviderRegistry(opts?: {
             userVoiceProfiles: input.userVoiceProfiles,
           });
 
-      const provider = map.get(resolved.provider);
-      if (!provider) {
-        throw new ApiError("TTS_FAILED", `Unsupported TTS provider: ${resolved.provider}`);
+      const providerOrder = [resolved.provider, ...[...map.keys()].filter((id) => id !== resolved.provider)];
+      let firstTerminalError: unknown;
+      for (const providerId of providerOrder) {
+        const provider = map.get(providerId);
+        if (!provider) continue;
+        try {
+          return await provider.synthesize(
+            {
+              ...input,
+              provider: providerId,
+              voiceId: resolved.voiceId,
+              externalVoiceId: input.externalVoiceId ?? resolved.externalVoiceId,
+              sampleAudioUrl: input.sampleAudioUrl ?? resolved.sampleAudioUrl,
+            },
+            callOpts,
+          );
+        } catch (error) {
+          const details = error instanceof ApiError ? error.details : undefined;
+          const failureKind = classifyTerminalProviderFailure({
+            httpStatus: typeof details?.httpStatus === "number" ? details.httpStatus : undefined,
+            detail: details?.detail,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          if (!failureKind) throw error;
+          firstTerminalError ??= error;
+        }
       }
-      return provider.synthesize(
-        {
-          ...input,
-          provider: resolved.provider,
-          voiceId: resolved.voiceId,
-          externalVoiceId: input.externalVoiceId ?? resolved.externalVoiceId,
-          sampleAudioUrl: input.sampleAudioUrl ?? resolved.sampleAudioUrl,
-        },
-        callOpts,
-      );
+      if (firstTerminalError) throw firstTerminalError;
+      throw new ApiError("TTS_FAILED", `Unsupported TTS provider: ${resolved.provider}`);
     },
   };
 }

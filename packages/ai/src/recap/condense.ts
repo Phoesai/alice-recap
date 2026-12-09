@@ -196,6 +196,7 @@ export async function condenseRecapScript(
     `You are a tight movie recap script editor writing in ${input.lang === "my" ? "natural Burmese (Myanmar Unicode)" : "concise English"}.`,
     `Condense the provided narration lines so the TOTAL character length across all items is <= ${targetCharsTotal} characters (to fit cleanly inside ${Math.round(safeTargetSec)} seconds of speech).`,
     "Keep the same item count and exact `index` values. Keep key twists and clarity.",
+    "Refine for natural spoken storytelling cadence; avoid robotic AI clichés, repetitive transitions, and stiff phrasing.",
     charsRule,
     'Return strict JSON only: {"title":"...","hook":"...","items":[{"index":0,"text":"..."}]}.',
   ].join(" ");
