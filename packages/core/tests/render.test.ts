@@ -623,6 +623,34 @@ describe("@alice/core/render", () => {
     expect(dubFc).toContain("[asrc][anar]amix=inputs=2");
   });
 
+  it("uses photo inputs for configured collage panels across server, concat, and browser WASM graphs", () => {
+    const look = {
+      ...DEFAULT_LOOK,
+      layout: "collage_3stack" as const,
+      fbPoster: { ...DEFAULT_LOOK.fbPoster, topFill: "upload" as const, topImagePath: "posters/u/top.png", bottomFill: "upload" as const, bottomImagePath: "posters/u/bottom.webp" },
+    };
+    const dims = { width: 720, height: 1280 };
+    const server = buildServerFfmpegFilter({ look, dims, assPathEscaped: "/tmp/captions.ass", hasNarration: false, collageTopInputIndex: 1, collageBottomInputIndex: 2 });
+    expect(server.videoFilter).toContain("[1:v]scale=720:");
+    expect(server.videoFilter).toContain("[2:v]scale=720:");
+    expect(server.videoFilter).toContain("[stack_mid_src]scale=720:");
+    expect(server.videoFilter).not.toContain("split=3[stack_mid_src][stack_top_src][stack_bottom_src]");
+
+    const finalArgs = buildFinalConcatFfmpegArgs({ concatListAbsPath: "/tmp/list.txt", narrationAbsPath: null, assPathEscaped: "/tmp/captions.ass", outVideoAbsPath: "/tmp/out.mp4", look, dims, collageTopAbsPath: "/tmp/top.png", collageBottomAbsPath: "/tmp/bottom.webp", hasConcatAudio: false, preset: "ultrafast" });
+    expect(finalArgs).toContain("/tmp/top.png");
+    expect(finalArgs).toContain("/tmp/bottom.webp");
+    const finalFc = finalArgs[finalArgs.indexOf("-filter_complex") + 1] ?? "";
+    expect(finalFc).toContain("[1:v]scale=720:");
+    expect(finalFc).toContain("[2:v]scale=720:");
+
+    const wasmArgs = buildBrowserFfmpegWasmArgs({ inputName: "src.mp4", outputName: "out.mp4", look, dims, durationSeconds: 4, collageTopImageName: "top.png", collageBottomImageName: "bottom.webp" });
+    expect(wasmArgs).toContain("top.png");
+    expect(wasmArgs).toContain("bottom.webp");
+    const wasmFc = wasmArgs[wasmArgs.indexOf("-filter_complex") + 1] ?? "";
+    expect(wasmFc).toContain("[1:v]scale=720:");
+    expect(wasmFc).toContain("[2:v]scale=720:");
+  });
+
   it("keeps WASM collage overlays, logo masks, border styling, and subtitle fonts in the final stack", () => {
     const look = {
       ...DEFAULT_LOOK,

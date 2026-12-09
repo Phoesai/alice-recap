@@ -25,6 +25,7 @@ export const LOGO_CORNERS = ["tl", "tr", "bl", "br"] as const;
 export const CAPTION_POSITIONS = ["top", "middle", "bottom"] as const;
 export const RECAP_LAYOUTS = ["standard", "fb_poster_bg", "collage_3stack"] as const;
 export const COLLAGE_CLIP_STYLES = ["bw_contrast", "warm_film", "zoom_crop"] as const;
+export const COLLAGE_FILL_MODES = ["blur_video", "upload"] as const;
 export const LOGO_MASKS = ["original", "circle", "square"] as const;
 export const FRAME_BORDER_COLORS = ["#FACC15", "#FFFFFF", "#E11D48", "#22D3EE"] as const;
 export const FRAME_BGS = ["crop", "blur_fill"] as const;
@@ -87,6 +88,10 @@ export const fbPosterSchema = z.object({
   clipGrade: z.enum(CLIP_GRADES).default("natural"),
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),
   collageClipStyle: z.enum(COLLAGE_CLIP_STYLES).default("bw_contrast"),
+  topFill: z.enum(COLLAGE_FILL_MODES).default("blur_video"),
+  bottomFill: z.enum(COLLAGE_FILL_MODES).default("blur_video"),
+  topImagePath: z.string().max(240).nullable().default(null),
+  bottomImagePath: z.string().max(240).nullable().default(null),
   seriesTitle: z.string().max(60).default(""),
 });
 

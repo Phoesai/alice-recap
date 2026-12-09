@@ -277,21 +277,24 @@ export function StudioPreviewStage({
           onPointerCancel={handlePointerUp}
           className={`relative mx-auto overflow-hidden rounded-xl border border-white/15 bg-zinc-950 select-none ${aspectClass}`}
         >
-          {!previewClipUrl && look.layout === "collage_3stack" ? (
+          {look.layout === "collage_3stack" ? (
             <div className="absolute inset-0 flex h-full w-full min-w-0 flex-col overflow-hidden bg-black">
-              <div className="flex h-[28%] min-h-0 flex-col items-center justify-center gap-1 overflow-hidden px-3 text-center">
-                <p className="max-w-full break-words text-[13px] font-black leading-relaxed" style={{ color: look.fbPoster.accentColor }}>
+              <div className="relative flex h-[28%] min-h-0 flex-col items-center justify-center gap-1 overflow-hidden px-3 text-center">
+                {look.fbPoster.topFill === "upload" && look.fbPoster.topImagePath ? <img src={`/api/look/poster?path=${encodeURIComponent(look.fbPoster.topImagePath)}`} alt="Top collage panel" className="absolute inset-0 h-full w-full object-cover" /> : previewClipUrl || filePreviewUrl ? <video src={previewClipUrl || filePreviewUrl || undefined} muted loop autoPlay playsInline className="absolute inset-0 h-full w-full scale-110 object-cover blur-md" /> : previewThumbUrl ? <img src={previewThumbUrl} alt="" className="absolute inset-0 h-full w-full scale-110 object-cover blur-md" /> : null}
+                <div className="absolute inset-0 bg-black/45" />
+                <p className="relative max-w-full break-words text-[13px] font-black leading-relaxed" style={{ color: look.fbPoster.accentColor }}>
                   {look.fbPoster.hookLine1.trim() || (locale === "my" ? "မထင်မှတ်ထားတဲ့ ဇာတ်လမ်းအလှည့်" : "A surprising story turn")}
                 </p>
-                {look.fbPoster.hookLine2.trim() ? <p className="max-w-full break-words text-[11px] font-bold leading-relaxed text-white">{look.fbPoster.hookLine2}</p> : null}
+                {look.fbPoster.hookLine2.trim() ? <p className="relative max-w-full break-words text-[11px] font-bold leading-relaxed text-white">{look.fbPoster.hookLine2}</p> : null}
               </div>
               <div className="relative h-[38%] min-h-0 overflow-hidden border-y border-white/20">
-                {filePreviewUrl ? (
-                  <video src={filePreviewUrl} muted loop autoPlay playsInline className="h-full w-full object-cover" style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }} />
+                {previewClipUrl || filePreviewUrl ? (
+                  <video src={previewClipUrl || filePreviewUrl || undefined} muted loop autoPlay playsInline className="h-full w-full object-cover" style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }} />
                 ) : previewThumbUrl ? <img src={previewThumbUrl} alt="Collage middle scene" className="h-full w-full object-cover" style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }} /> : null}
               </div>
               <div className="relative h-[34%] min-h-0 overflow-hidden">
-                {filePreviewUrl ? <video src={filePreviewUrl} muted loop autoPlay playsInline className="h-full w-full object-cover" style={{ transform: `scaleX(${look.mirror ? -1 : 1})` }} /> : previewThumbUrl ? <img src={previewThumbUrl} alt="Collage bottom scene" className="h-full w-full object-cover" style={{ transform: `scaleX(${look.mirror ? -1 : 1})` }} /> : null}
+                {look.fbPoster.bottomFill === "upload" && look.fbPoster.bottomImagePath ? <img src={`/api/look/poster?path=${encodeURIComponent(look.fbPoster.bottomImagePath)}`} alt="Bottom collage panel" className="h-full w-full object-cover" /> : previewClipUrl || filePreviewUrl ? <video src={previewClipUrl || filePreviewUrl || undefined} muted loop autoPlay playsInline className="h-full w-full scale-110 object-cover blur-md" /> : previewThumbUrl ? <img src={previewThumbUrl} alt="" className="h-full w-full scale-110 object-cover blur-md" /> : null}
+                <div className="absolute inset-0 bg-black/20" />
                 {look.fbPoster.seriesTitle.trim() ? <span className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">{look.fbPoster.seriesTitle}</span> : null}
               </div>
             </div>
@@ -427,7 +430,7 @@ export function StudioPreviewStage({
               }}
               className="rounded-lg px-3 py-1.5 text-center font-medium leading-[1.65]"
             >
-              မြန်မာစာတန်း နမူနာ — နေရာကို ဆွဲရွှေ့နိုင်ပါသည်
+              မြန်မာစာတန်းထိုး နမူနာ
             </div>
           </div>
           {!previewClipUrl && look.frameBorder.enabled ? (
@@ -441,7 +444,7 @@ export function StudioPreviewStage({
       </div>
 
       {/* Compact 5-Stage Progress Strip */}
-      <div className="space-y-2 rounded-xl border border-white/10 bg-black/40 p-3 text-xs">
+      {!hideActivityLog ? <div className="space-y-2 rounded-xl border border-white/10 bg-black/40 p-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-brand-foreground">
             {renderStatus?.label ??
@@ -498,7 +501,7 @@ export function StudioPreviewStage({
             </button>
           </div>
         ) : null}
-      </div>
+      </div> : null}
 
       {/* Collapsible Activity Log */}
       {!hideActivityLog ? (

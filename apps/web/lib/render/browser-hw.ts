@@ -131,6 +131,8 @@ function drawVideoFrameWithLook(
   width: number,
   height: number,
   look: Look,
+  collageTopImage: HTMLImageElement | null = null,
+  collageBottomImage: HTMLImageElement | null = null,
 ) {
   const vw = video.videoWidth || width;
   const vh = video.videoHeight || height;
@@ -183,6 +185,47 @@ function drawVideoFrameWithLook(
     ctx.fillRect(region.x, bandY, region.width, bandH);
     ctx.restore();
   };
+
+  if (look.layout === "collage_3stack") {
+    const topH = Math.round(height * 0.28);
+    const midH = Math.round(height * 0.38);
+    const bottomY = topH + midH;
+    const drawCover = (source: CanvasImageSource, sw: number, sh: number, y: number, panelH: number, effect: "blur" | "bw" | "warm" | "zoom" | "none" = "none", mirror = false) => {
+      const scale = Math.max(width / sw, panelH / sh) * (effect === "zoom" ? 1.25 : 1);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, y, width, panelH); ctx.clip();
+      ctx.filter = effect === "blur" ? "blur(18px) brightness(.72)" : effect === "bw" ? "grayscale(1) contrast(1.2)" : effect === "warm" ? "sepia(.35) saturate(1.2)" : "none";
+      if (mirror) { ctx.translate(width, 0); ctx.scale(-1, 1); }
+      ctx.drawImage(source, (width - dw) / 2, y + (panelH - dh) / 2, dw, dh);
+      ctx.restore();
+    };
+    drawCover(look.fbPoster.topFill === "upload" && collageTopImage ? collageTopImage : video,
+      look.fbPoster.topFill === "upload" && collageTopImage ? collageTopImage.naturalWidth : vw,
+      look.fbPoster.topFill === "upload" && collageTopImage ? collageTopImage.naturalHeight : vh, 0, topH,
+      look.fbPoster.topFill !== "upload" || !collageTopImage ? "blur" : "none");
+    ctx.fillStyle = "rgba(0,0,0,.32)"; ctx.fillRect(0, 0, width, topH);
+    const midEffect = look.fbPoster.collageClipStyle === "bw_contrast" ? "bw" : look.fbPoster.collageClipStyle === "warm_film" ? "warm" : "zoom";
+    drawCover(video, vw, vh, topH, midH, midEffect, look.mirror);
+    drawCover(look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage : video,
+      look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage.naturalWidth : vw,
+      look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage.naturalHeight : vh, bottomY, height - bottomY,
+      look.fbPoster.bottomFill !== "upload" || !collageBottomImage ? "blur" : "none");
+    ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.fillRect(0, bottomY, width, height - bottomY);
+    const fontFamily = resolveFontFamily(look.fontId);
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = `800 ${Math.max(18, Math.round(width * 0.05))}px "${fontFamily}", sans-serif`;
+    ctx.fillStyle = look.fbPoster.accentColor;
+    if (look.fbPoster.hookLine1) ctx.fillText(look.fbPoster.hookLine1, width / 2, topH * .44, width - 32);
+    ctx.fillStyle = "#fff";
+    ctx.font = `700 ${Math.max(14, Math.round(width * .035))}px "${fontFamily}", sans-serif`;
+    if (look.fbPoster.hookLine2) ctx.fillText(look.fbPoster.hookLine2, width / 2, topH * .75, width - 32);
+    if (look.fbPoster.seriesTitle) { ctx.textAlign = "left"; ctx.font = `700 ${Math.max(10, Math.round(width * .025))}px sans-serif`; ctx.fillText(look.fbPoster.seriesTitle, 12, height - 12, width - 24); }
+    ctx.restore();
+    return;
+  }
 
   if (look.layout === "fb_poster_bg") {
     const grad = ctx.createLinearGradient(0, 0, 0, height);
@@ -707,6 +750,21 @@ export async function renderWithBrowserWebCodecs(
     hardwareAcceleration: "prefer-hardware",
   });
 
+  const loadCollageImage = async (assetPath: string | null | undefined): Promise<HTMLImageElement | null> => {
+    if (!assetPath) return null;
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.src = `/api/look/poster?path=${encodeURIComponent(assetPath)}`;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("Collage image unavailable"));
+      });
+      return image;
+    } catch { return null; }
+  };
+  const collageTopImage = input.look.layout === "collage_3stack" && input.look.fbPoster.topFill === "upload" ? await loadCollageImage(input.look.fbPoster.topImagePath) : null;
+  const collageBottomImage = input.look.layout === "collage_3stack" && input.look.fbPoster.bottomFill === "upload" ? await loadCollageImage(input.look.fbPoster.bottomImagePath) : null;
   let thumbBase64 = "";
 
   try {
@@ -729,7 +787,7 @@ export async function renderWithBrowserWebCodecs(
         }
       }
 
-      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look);
+      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look, collageTopImage, collageBottomImage);
 
       const activeSeg = input.segments.find((s) => outTimeSec >= s.start && outTimeSec <= s.end);
       const caption = activeSeg ? activeSeg.translated ?? activeSeg.text : "";

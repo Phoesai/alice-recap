@@ -12,7 +12,6 @@ import {
   IconSliders,
   IconSparkles,
 } from "@/components/Icons";
-import { LandingShowcase } from "@/components/LandingShowcase";
 import { BackToTopButton, MagneticButton, ScrollReveal, SpotlightCard } from "@/components/ui/MotionPrimitives";
 import { env } from "@/lib/env";
 import { dictionary } from "@/lib/i18n";
@@ -53,8 +52,8 @@ export default async function HomePage() {
       <FunnelPing step="visit" path="/" />
 
       <HeroInteractive locale={locale} />
-      {/* Hero Section with Pain-Point Copy + Real Interactive Demo Showcase */}
-      <section className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.95fr]">
+      {/* Hero section with the primary studio CTA. */}
+      <section className="grid items-center gap-10">
         <div className="space-y-6">
           <div className="alice-status-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-medium">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--alice-accent)]" />
@@ -92,10 +91,6 @@ export default async function HomePage() {
             </a>
           </div>
         </div>
-
-        <ScrollReveal className="min-w-0">
-          <LandingShowcase locale={locale} />
-        </ScrollReveal>
       </section>
 
       {/* Creator Pain-Point -> Solution Bento */}

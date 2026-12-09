@@ -1,4 +1,4 @@
-﻿import { execFile, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { computeFreezeSyncPlan, type SyncMode } from "@alice/core/look";
 
 export function buildFreezeSyncFilter(opts: {
@@ -337,6 +337,8 @@ export async function cutAndConcatClips(params: {
   look: Look;
   dims: { width: number; height: number };
   posterBgAbsPath?: string | null;
+  collageTopAbsPath?: string | null;
+  collageBottomAbsPath?: string | null;
   hasVideo: boolean;
   hasAudio: boolean;
   preset: string;
@@ -392,6 +394,8 @@ export async function cutAndConcatClips(params: {
         look: params.look,
         dims: params.dims,
         posterBgAbsPath: params.posterBgAbsPath ?? null,
+        collageTopAbsPath: params.collageTopAbsPath ?? null,
+        collageBottomAbsPath: params.collageBottomAbsPath ?? null,
         hasConcatAudio: includeSourceAudio,
         preset: params.preset,
         skipSpeedScale: true,
@@ -431,6 +435,8 @@ export async function renderServerVideo(opts: {
   narrationSeconds?: number;
   recapClips?: RecapKeepRange[] | null;
   posterBgAbsPath?: string | null;
+  collageTopAbsPath?: string | null;
+  collageBottomAbsPath?: string | null;
   sourceDuckVolume?: string;
   renderPreset?: string;
   aiMock: boolean;
@@ -453,6 +459,8 @@ export async function renderServerVideo(opts: {
     (await fs.stat(opts.posterBgAbsPath).catch(() => null))?.isFile()
       ? opts.posterBgAbsPath
       : null;
+  const validCollageTopPath = opts.look.layout === "collage_3stack" && opts.look.fbPoster.topFill === "upload" && opts.collageTopAbsPath && (await fs.stat(opts.collageTopAbsPath).catch(() => null))?.isFile() ? opts.collageTopAbsPath : null;
+  const validCollageBottomPath = opts.look.layout === "collage_3stack" && opts.look.fbPoster.bottomFill === "upload" && opts.collageBottomAbsPath && (await fs.stat(opts.collageBottomAbsPath).catch(() => null))?.isFile() ? opts.collageBottomAbsPath : null;
   const computedClipDuration = clips
     ? Number(
         clips
@@ -573,6 +581,8 @@ export async function renderServerVideo(opts: {
             look: pass.look,
             dims: pass.dims,
             posterBgAbsPath: validPosterPath,
+            collageTopAbsPath: validCollageTopPath,
+            collageBottomAbsPath: validCollageBottomPath,
             hasVideo,
             hasAudio,
             preset: pass.preset,
@@ -597,6 +607,8 @@ export async function renderServerVideo(opts: {
       if (opts.narrationAbsPath) nextSingleIdx += 1;
       const bgmInputIndex = bgmInputSpec ? nextSingleIdx++ : null;
       const posterInputIndex = validPosterPath ? nextSingleIdx++ : null;
+      const collageTopInputIndex = validCollageTopPath ? nextSingleIdx++ : null;
+      const collageBottomInputIndex = validCollageBottomPath ? nextSingleIdx++ : null;
 
       let extendSlowFactor: number | undefined;
       let extendPadSec: number | undefined;
@@ -627,6 +639,8 @@ export async function renderServerVideo(opts: {
         hasSourceAudio: hasVideo && hasAudio,
         bgmInputIndex,
         posterInputIndex,
+        collageTopInputIndex,
+        collageBottomInputIndex,
         extendSlowFactor,
         extendPadSec,
         sourceDuckVolume: opts.sourceDuckVolume,
@@ -656,6 +670,8 @@ export async function renderServerVideo(opts: {
       if (validPosterPath) {
         args.push("-loop", "1", "-i", validPosterPath);
       }
+      if (validCollageTopPath) args.push("-loop", "1", "-i", validCollageTopPath);
+      if (validCollageBottomPath) args.push("-loop", "1", "-i", validCollageBottomPath);
       const audioFallbackIdx = !hasVideo && !hasNarration && hasAudio ? nextSingleIdx++ : null;
       if (audioFallbackIdx !== null) {
         args.push("-i", opts.sourceAbsPath);

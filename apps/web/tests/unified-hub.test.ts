@@ -1,4 +1,4 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import en from "@alice/core/i18n/en.json";
 import my from "@alice/core/i18n/my.json";
 import { HelpCenter } from "../components/HelpCenter";
-import { LandingShowcase } from "../components/LandingShowcase";
 import { BackToTopButton, MagneticButton, ScrollReveal, SpotlightCard, TiltCard } from "../components/ui/MotionPrimitives";
 import { MobileHomeHub } from "../components/MobileHomeHub";
 import { ToolHubDashboard } from "../components/ToolHubDashboard";
@@ -288,11 +287,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     }
   });
 
-  it("renders the landing showcase and reusable motion primitives without hiding server content", () => {
-    const showcase = renderToStaticMarkup(React.createElement(LandingShowcase, { locale: "en" }));
-    expect(showcase).toContain("alice-hero-parallax");
-    expect(showcase).toContain("studio-card");
-
+  it("keeps reusable motion primitives without the removed landing showcase", () => {
     const primitives = renderToStaticMarkup(React.createElement("div", null,
       React.createElement(MagneticButton, null, React.createElement("a", { href: "/studio" }, "Open Studio")),
       React.createElement(SpotlightCard, null, React.createElement("article", null, "Spotlight")),
@@ -311,6 +306,8 @@ describe("Unified Creator Tool Registry & Hub", () => {
     const homepage = fs.readFileSync(path.resolve(process.cwd(), "apps/web/app/page.tsx"), "utf8");
     const styles = fs.readFileSync(path.resolve(process.cwd(), "apps/web/app/globals.css"), "utf8");
     const plans = fs.readFileSync(path.resolve(process.cwd(), "apps/web/components/PlansCheckout.tsx"), "utf8");
+    expect(homepage).toContain("<HeroInteractive locale={locale} />");
+    expect(homepage).not.toContain("LandingShowcase");
     expect(homepage).toContain("<MagneticButton>");
     expect(homepage).toContain("<BackToTopButton />");
     expect(homepage).toContain("<ScrollReveal>");

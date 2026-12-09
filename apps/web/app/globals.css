@@ -590,7 +590,7 @@ html {
   .alice-scroll-reveal[data-scroll-reveal-ready="true"] { opacity: 1; }
 }
 
-.landing-showcase > :not(.alice-hero-parallax) {
-  position: relative;
-  z-index: 1;
+.alice-look-editor .studio-subcard {
+  background: var(--alice-surface-raised);
+  border: 1.5px solid var(--alice-border);
 }

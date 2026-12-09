@@ -6,6 +6,7 @@ import {
   CAPTION_POSITIONS,
   CLIP_GRADES,
   COLLAGE_CLIP_STYLES,
+  COLLAGE_FILL_MODES,
   FRAME_BGS,
   FRAME_BORDER_COLORS,
   LOGO_MASKS,
@@ -92,6 +93,13 @@ export function LookEditor({
     bgBlur: 12,
     bgDim: 0.38,
     clipGrade: "natural" as const,
+    accentColor: "#FACC15",
+    collageClipStyle: "bw_contrast" as const,
+    topFill: "blur_video" as const,
+    bottomFill: "blur_video" as const,
+    topImagePath: null,
+    bottomImagePath: null,
+    seriesTitle: "",
   };
 
   const subtitleLangMode = look.subtitleLang ?? "same";
@@ -203,7 +211,7 @@ export function LookEditor({
     });
   }
 
-  async function handleUploadPoster(file: File | null) {
+  async function handleUploadPoster(file: File | null, collageTarget?: "top" | "bottom") {
     if (!file) return;
     setPosterError(null);
     setPosterUploading(true);
@@ -224,7 +232,9 @@ export function LookEditor({
         setPosterError(json.error ?? "Upload failed");
       } else {
         setAiCoverProvider(null);
-        patchFbPoster({ bgMode: "poster_image", bgImagePath: json.bgImagePath });
+        if (collageTarget === "top") patchFbPoster({ topFill: "upload", topImagePath: json.bgImagePath });
+        else if (collageTarget === "bottom") patchFbPoster({ bottomFill: "upload", bottomImagePath: json.bgImagePath });
+        else patchFbPoster({ bgMode: "poster_image", bgImagePath: json.bgImagePath });
       }
     } catch {
       setPosterError("Background image upload failed");
@@ -383,10 +393,15 @@ export function LookEditor({
   };
 
   return (
-    <div data-testid="look-editor" className="w-full min-w-0">
+    <div data-testid="look-editor" className="alice-look-editor w-full min-w-0">
+      <nav aria-label="Video settings" className="sticky top-2 z-20 flex flex-wrap gap-1 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-card)] p-1.5">
+        {["Video & Frame", "Subtitles", ...(mode === "SUBTITLE" ? [] : ["Voice & BGM"]), "Overlay & Logo", "Advanced"].map((tab) => (
+          <button key={tab} type="button" onClick={() => document.getElementById(`look-${tab.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`)?.scrollIntoView({ behavior: "smooth", block: "start" })} className="rounded-lg px-2.5 py-1.5 text-[10px] font-medium text-brand-muted hover:bg-[var(--alice-surface-raised)] hover:text-brand-foreground sm:text-xs">{tab}</button>
+        ))}
+      </nav>
       <div className="w-full min-w-0 space-y-4">
         {/* Layout Switcher: Standard Frame vs Blur-Fill vs Facebook 9:16 Poster-Background Composite */}
-        <div className="studio-subcard w-full min-w-0 space-y-3 overflow-hidden p-3.5">
+        <div id="look-video-frame" className="studio-subcard w-full min-w-0 space-y-3 overflow-hidden p-3.5"><h3 className="text-xs font-semibold text-brand-foreground">Video &amp; Frame</h3>
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-brand-muted">{t["look.layoutLabel"]}</span>
@@ -457,6 +472,27 @@ export function LookEditor({
 
           {isCollage3Stack ? (
             <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              {(["top", "bottom"] as const).map((side) => {
+                const fill = side === "top" ? fb.topFill : fb.bottomFill;
+                const imagePath = side === "top" ? fb.topImagePath : fb.bottomImagePath;
+                const patch = (next: "upload" | "blur_video") => patchFbPoster(side === "top" ? { topFill: next } : { bottomFill: next });
+                return (
+                  <div key={side} className="space-y-2 rounded-lg border border-[var(--alice-border)] p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-brand-foreground">{side === "top" ? "Top Image" : "Bottom Image"}</span>
+                      <div className="flex rounded-lg border border-[var(--alice-border)] p-0.5">
+                        {COLLAGE_FILL_MODES.map((option) => <button key={option} type="button" aria-pressed={fill === option} onClick={() => patch(option)} className={`rounded px-2 py-1 text-[10px] ${fill === option ? "bg-[var(--alice-primary)]/20 text-brand-foreground" : "text-brand-muted"}`}>{option === "upload" ? "Upload Photo" : "Blur Video BG"}</button>)}
+                      </div>
+                    </div>
+                    {fill === "upload" ? (
+                      <div className="flex items-center gap-2">
+                        <input type="file" accept="image/jpeg,image/png,image/webp" aria-label={`${side} image`} disabled={posterUploading} onChange={(e) => void handleUploadPoster(e.target.files?.[0] ?? null, side)} className="min-w-0 flex-1 text-[10px]" />
+                        {imagePath ? <img src={`/api/look/poster?path=${encodeURIComponent(imagePath)}`} alt={`${side} collage panel`} className="h-12 w-9 rounded object-cover" /> : null}
+                      </div>
+                    ) : <p className="text-[10px] text-brand-muted">Uses a softened crop of the source video.</p>}
+                  </div>
+                );
+              })}
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine1"]}</span><input className="studio-input !py-1.5" value={fb.hookLine1} onChange={(e) => patchFbPoster({ hookLine1: e.target.value })} maxLength={80} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine2"]}</span><input className="studio-input !py-1.5" value={fb.hookLine2} onChange={(e) => patchFbPoster({ hookLine2: e.target.value })} maxLength={80} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageAccent"]}</span><input type="color" className="h-9 w-full rounded border border-white/15 bg-black" value={fb.accentColor} onChange={(e) => patchFbPoster({ accentColor: e.target.value.toUpperCase() })} /></label>
@@ -766,7 +802,8 @@ export function LookEditor({
         </div>
 
         {/* Video Size / Font / Caption Styles */}
-        <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div id="look-subtitles" className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+          <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2">Subtitles</h3>
           <label className="block space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.ratioLabel"]}</span>
             <select
@@ -839,9 +876,9 @@ export function LookEditor({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-brand-muted">{t["studio.subLangLabel"]}</span>
-            <select
-              value={subtitleLangMode}
+                <span className="text-brand-muted">{mode === "SUBTITLE" ? "Subtitle language" : t["studio.subLangLabel"]}</span>
+                <select
+                  value={mode === "SUBTITLE" && subtitleLangMode === "same" ? lang : subtitleLangMode}
               onChange={(e) =>
                 onChange({
                   ...look,
@@ -850,7 +887,7 @@ export function LookEditor({
               }
               className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
             >
-              {SUBTITLE_LANGUAGES.map((sub) => (
+              {SUBTITLE_LANGUAGES.filter((sub) => mode !== "SUBTITLE" || sub !== "same").map((sub) => (
                 <option key={sub} value={sub}>
                   {subLangLabel(sub)}
                 </option>
@@ -1142,7 +1179,8 @@ export function LookEditor({
 
         {!compact ? (
           <>
-            <div className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div id="look-advanced" className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+              <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2 lg:col-span-4">Advanced</h3>
               <label className="block space-y-1 text-xs">
                 <span className="text-brand-muted">
                   {t["studio.zoomLabel"]} ({look.zoom.toFixed(2)}x)
@@ -1199,8 +1237,9 @@ export function LookEditor({
               </label>
             </div>
 
-            {mode !== "MANUAL" ? (
-              <div className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
+            {mode !== "MANUAL" && mode !== "SUBTITLE" ? (
+              <div id="look-voice-bgm" className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
+                <h3 className="text-xs font-semibold text-brand-foreground">Voice &amp; BGM</h3>
                 <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="min-w-0 space-y-2 sm:col-span-2">
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs">
@@ -1273,7 +1312,8 @@ export function LookEditor({
               </div>
             ) : null}
 
-            <div className="studio-subcard w-full min-w-0 grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+            <div id="look-overlay-logo" className="studio-subcard w-full min-w-0 grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+              <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2">Overlay &amp; Logo</h3>
               <label className="flex items-center gap-2 text-xs text-brand-muted">
                 <input
                   type="checkbox"
@@ -1366,7 +1406,6 @@ export function LookEditor({
           </>
         ) : null}
       </div>
-
     </div>
   );
 }
