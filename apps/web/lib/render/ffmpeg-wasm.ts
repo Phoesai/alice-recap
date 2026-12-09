@@ -32,6 +32,56 @@ declare global {
 
 const VENDOR_CORE_JS = "/vendor/ffmpeg/ffmpeg-core.js";
 const VENDOR_CORE_WASM = "/vendor/ffmpeg/ffmpeg-core.wasm";
+const BURMESE_FONT_URL = "/vendor/fonts/PT16_Burmese-Bold.ttf";
+const MAX_WASM_SOURCE_BYTES = 128 * 1024 * 1024;
+const MAX_WASM_SOURCE_SECONDS = 10 * 60;
+
+function oversizedSourceError(): ApiError {
+  return new ApiError(
+    "RENDER_UNSUPPORTED_BROWSER",
+    "Source exceeds browser WASM size or duration limits — switching to server render",
+  );
+}
+
+async function readVideoResponseBounded(response: Response): Promise<Uint8Array> {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_WASM_SOURCE_BYTES) {
+    throw oversizedSourceError();
+  }
+
+  if (!response.body) {
+    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Video response cannot be streamed safely in browser WASM");
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_WASM_SOURCE_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw oversizedSourceError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function isMissingAudioStreamError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /(?:stream map .*0:a(?::\d+)?['\"]? matches no streams|does not contain any stream|matches no streams)/i.test(message);
+}
 
 let coreAvailablePromise: Promise<boolean> | null = null;
 let loadedCorePromise: Promise<{
@@ -111,9 +161,13 @@ async function getSelfHostedCoreRunner(): Promise<{
         if (typeof window.createFFmpegCore !== "function") {
           return null;
         }
+        const ffmpegDiagnostics: string[] = [];
         const core = await window.createFFmpegCore({
           mainScriptUrlOrBlob: VENDOR_CORE_JS,
           locateFile: (p: string) => (p.endsWith(".wasm") ? VENDOR_CORE_WASM : VENDOR_CORE_JS),
+          logger: (event: { type?: string; message?: string }) => {
+            if (event.type === "stderr" && event.message) ffmpegDiagnostics.push(event.message);
+          },
         });
         return {
           async exec(args, files, outputName) {
@@ -123,6 +177,7 @@ async function getSelfHostedCoreRunner(): Promise<{
                 core.FS.writeFile(name, data);
                 written.push(name);
               }
+              ffmpegDiagnostics.length = 0;
               const exitCode =
                 typeof core.exec === "function"
                   ? await core.exec(args)
@@ -130,7 +185,8 @@ async function getSelfHostedCoreRunner(): Promise<{
                     ? core.callMain(args)
                     : 1;
               if (exitCode !== 0) {
-                throw new Error(`ffmpeg.wasm exited with code ${exitCode}`);
+                const diagnostic = ffmpegDiagnostics.slice(-12).join(" ").slice(-1_000);
+                throw new Error(`ffmpeg.wasm exited with code ${exitCode}${diagnostic ? `: ${diagnostic}` : ""}`);
               }
               const out = core.FS.readFile(outputName);
               const copy = new Uint8Array(out.byteLength);
@@ -239,6 +295,11 @@ export async function renderWithFfmpegWasmCore(
   }
 
   try {
+    const sourceSeconds = input.sourceVideoSeconds ?? input.durationSeconds;
+    if ((input.sourceSize ?? 0) > MAX_WASM_SOURCE_BYTES || sourceSeconds > MAX_WASM_SOURCE_SECONDS) {
+      throw oversizedSourceError();
+    }
+
     input.onProgress?.(18, "Loading video into browser ffmpeg.wasm...");
     const videoRes = await fetch(input.videoUrl, {
       credentials: "same-origin",
@@ -247,10 +308,52 @@ export async function renderWithFfmpegWasmCore(
     if (!videoRes.ok) {
       throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Could not fetch video for ffmpeg.wasm");
     }
-    const videoBytes = new Uint8Array(await videoRes.arrayBuffer());
+    const responseLength = Number(videoRes.headers.get("content-length"));
+    if (Number.isFinite(responseLength) && responseLength > MAX_WASM_SOURCE_BYTES) {
+      throw oversizedSourceError();
+    }
+    const videoBytes = await readVideoResponseBounded(videoRes);
 
     const files: Record<string, Uint8Array> = { "input.mp4": videoBytes };
     let fontsDirName: string | null = null;
+    let hasSourceAudio = input.hasSourceAudio;
+    if (hasSourceAudio == null) {
+      try {
+        await runner.exec(
+          [
+            "-y",
+            "-i",
+            "input.mp4",
+            "-map",
+            "0:a:0",
+            "-t",
+            "0.05",
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            "audio-probe.wav",
+          ],
+          files,
+          "audio-probe.wav",
+        );
+        hasSourceAudio = true;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        if (isMissingAudioStreamError(err)) {
+          hasSourceAudio = false;
+        } else {
+          throw new ApiError(
+            "RENDER_UNSUPPORTED_BROWSER",
+            "Could not inspect source audio safely in browser WASM — switching to server render",
+          );
+        }
+      }
+    }
     if (input.look.customFontAssetPath) {
       const fontRes = await fetch(`/api/look/font?path=${encodeURIComponent(input.look.customFontAssetPath)}`, {
         credentials: "same-origin",
@@ -283,8 +386,11 @@ export async function renderWithFfmpegWasmCore(
         signal: input.signal,
       }).catch(() => null);
       if (assRes?.ok) {
-        files["captions.ass"] = new TextEncoder().encode(await assRes.text());
-        assName = "captions.ass";
+        const assText = await assRes.text();
+        if (assText.trim()) {
+          files["captions.ass"] = new TextEncoder().encode(assText);
+          assName = "captions.ass";
+        }
       }
     }
     if (!assName && input.segments.length > 0) {
@@ -297,6 +403,33 @@ export async function renderWithFfmpegWasmCore(
       );
       files["captions.ass"] = new TextEncoder().encode(generatedAss);
       assName = "captions.ass";
+    }
+    const subtitlesRequested = Boolean(
+      input.assUrl || input.srtUrl || input.mode === "SUBTITLE" || input.segments.length > 0,
+    );
+    if (subtitlesRequested && !assName) {
+      throw new ApiError(
+        "RENDER_UNSUPPORTED_BROWSER",
+        "Requested subtitles are unavailable in browser WASM — switching to server render",
+      );
+    }
+
+    if (assName && input.look.customFontAssetPath) {
+      const customFontName = Object.keys(files).find((name) => name.startsWith("alice-custom-font."));
+      if (customFontName) fontsDirName = ".";
+    } else if (assName && (input.lang ?? "my") !== "en") {
+      const fontRes = await fetch(BURMESE_FONT_URL, {
+        credentials: "same-origin",
+        signal: input.signal,
+      });
+      if (!fontRes.ok) {
+        throw new ApiError(
+          "RENDER_UNSUPPORTED_BROWSER",
+          "Bundled Myanmar font unavailable for browser rendering — switching to server render",
+        );
+      }
+      files["PT16_Burmese-Bold.ttf"] = new Uint8Array(await fontRes.arrayBuffer());
+      fontsDirName = ".";
     }
 
     const timeline = resolveRecapTimelinePlan({
@@ -322,7 +455,7 @@ export async function renderWithFfmpegWasmCore(
       sourceVideoSeconds: input.sourceVideoSeconds,
       recap: input.recap,
       recapClips: input.recapClips,
-      hasSourceAudio: true,
+      hasSourceAudio: hasSourceAudio ?? true,
       includeSubtitles: Boolean(assName),
     });
 

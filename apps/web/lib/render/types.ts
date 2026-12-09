@@ -18,6 +18,8 @@ export type BrowserRenderInput = {
   height: number;
   durationSeconds: number;
   sourceVideoSeconds?: number;
+  sourceSize?: number | null;
+  hasSourceAudio?: boolean;
   onProgress?: (pct: number, detail: string) => void;
   signal?: AbortSignal;
 };

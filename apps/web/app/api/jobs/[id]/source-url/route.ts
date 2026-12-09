@@ -90,6 +90,7 @@ export async function GET(
         dimensions,
         durationSeconds: script?.narrationSeconds ?? job.sourceSeconds ?? 30,
         sourceSeconds: job.sourceSeconds ?? null,
+        sourceSize: job.sourceSize == null ? null : Number(job.sourceSize),
         recapClips,
         dubbingCues: script?.dubbingCues ?? null,
         script,

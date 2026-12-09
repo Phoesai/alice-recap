@@ -35,6 +35,8 @@ export type SourceBundlePayload = {
   dimensions: { width: number; height: number };
   durationSeconds: number;
   sourceSeconds?: number | null;
+  sourceSize?: number | null;
+  hasSourceAudio?: boolean | null;
   recapClips?: RecapKeepRange[] | null;
   dubbingCues?: DubbingCue[] | null;
   script?: {
@@ -300,6 +302,8 @@ export async function runRenderLadder(opts: {
         height: bundle.dimensions.height,
         durationSeconds: effectiveOutputDuration,
         sourceVideoSeconds: bundle.sourceSeconds ?? bundle.durationSeconds,
+        sourceSize: opts.localFile?.size ?? bundle.sourceSize ?? null,
+        hasSourceAudio: bundle.hasSourceAudio ?? undefined,
         onProgress: (pct, detail) => opts.onStatus?.(detail, pct),
         signal: opts.signal,
       };
