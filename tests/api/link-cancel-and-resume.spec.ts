@@ -136,7 +136,8 @@ describe("Async non-blocking Link 202, Link Cancel, Checkpoint Resume & Local-On
     );
     expect(idorCancel.status).toBe(404);
 
-    // User A cancels cleanly
+    // User A cancels cleanly (allow async source persistence flush on fast Windows I/O)
+    await new Promise((r) => setTimeout(r, 40));
     const okCancel = await linkCancelPOST(
       new NextRequest(`http://localhost:3000/api/sources/link/${body.sourceId}/cancel`, {
         method: "POST",
