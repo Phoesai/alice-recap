@@ -229,7 +229,7 @@ export function UnifiedNav({
           </a>
 
           {/* Desktop Primary Links */}
-          <div data-testid="desktop-primary-links" className="ml-2 hidden min-w-0 flex-1 items-center gap-1.5 md:flex xl:gap-2.5">
+          <div data-testid="desktop-primary-links" className="ml-2 hidden min-w-0 flex-1 items-center gap-1.5 lg:flex xl:gap-2.5">
             <a
               href="/hub"
               aria-current={isRouteActive(pathname, "/hub") ? "page" : undefined}
@@ -385,7 +385,7 @@ export function UnifiedNav({
                 </a>
               </div>
             ) : (
-              <div className="hidden items-center gap-2 md:flex">
+              <div className="hidden items-center gap-2 lg:flex">
                 <a href="/login" className="studio-btn-secondary !px-3 !py-1.5 !text-xs">
                   {t["auth.signin"]}
                 </a>
@@ -415,7 +415,7 @@ export function UnifiedNav({
                   data-open={accountOpen}
                   aria-hidden={!accountOpen}
                   inert={!accountOpen}
-                  className="alice-menu-surface alice-popover-panel absolute right-0 top-full z-50 mt-2 w-52 max-w-[90vw] rounded-xl border p-2 shadow-xl"
+                  className="alice-menu-surface alice-popover-panel absolute right-0 top-full z-50 mt-2 w-52 max-w-[calc(100vw-1.5rem)] rounded-xl border p-2 shadow-xl"
                 >
                     <a role="menuitem" href="/account" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.account"]}</a>
                     <a role="menuitem" href="/manual" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.manual"]}</a>
@@ -476,7 +476,7 @@ export function UnifiedNav({
                 setMobileMoreOpen((prev) => !prev);
                 setDrawerOpen(false);
               }}
-              className="alice-theme-control inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition md:hidden"
+              className="alice-theme-control inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition lg:hidden"
             >
               {mobileMoreOpen ? <IconClose className="h-4 w-4" /> : <IconMenu className="h-4 w-4" />}
             </button>
@@ -487,7 +487,7 @@ export function UnifiedNav({
         {mobileMoreOpen ? (
           <div
             data-testid="mobile-more-menu"
-            className="alice-menu-surface space-y-3 border-t px-4 py-4 md:hidden"
+            className="alice-menu-surface space-y-3 border-t px-4 py-4 lg:hidden"
           >
             <div className="grid grid-cols-2 gap-2">
               <a
@@ -605,7 +605,7 @@ export function UnifiedNav({
       {drawerOpen ? (
         <div
           data-testid="mobile-tools-drawer"
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/70 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/70 backdrop-blur-sm lg:hidden"
           role="dialog"
           aria-modal="true"
           aria-label={t["nav.allTools"]}
@@ -691,7 +691,7 @@ export function UnifiedNav({
       <nav
         data-testid="mobile-bottom-nav"
         aria-label={t["nav.mobileNavigation"]}
-        className="alice-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t px-2 pt-1 backdrop-blur-xl pb-safe md:hidden"
+        className="alice-bottom-nav fixed inset-x-0 bottom-0 z-40 border-t px-2 pt-1 backdrop-blur-xl pb-safe lg:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-4 gap-1 pb-1">
           <a

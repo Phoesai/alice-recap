@@ -16,6 +16,7 @@ import { IconAlert, IconCheck, IconChevronDown, IconSparkles } from "./Icons";
 export type PipelineProgressPanelProps = {
   locale: Locale;
   jobTitle?: string | null;
+  jobId?: string | null;
   status?: string | null;
   stage?: string | null;
   progress?: number | null;
@@ -38,6 +39,7 @@ export type PipelineProgressPanelProps = {
 export function PipelineProgressPanel({
   locale,
   jobTitle,
+  jobId,
   status,
   stage,
   progress,
@@ -59,6 +61,8 @@ export function PipelineProgressPanel({
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
   const logViewportRef = useRef<HTMLDivElement | null>(null);
+  const progressSamplesRef = useRef<{ key: string; lastPct: number; transitions: number } | null>(null);
+  const [progressTransitions, setProgressTransitions] = useState(0);
 
   const normalizedStatus = (status ?? "").trim().toUpperCase();
   const isErrorState =
@@ -114,6 +118,29 @@ export function PipelineProgressPanel({
     return null;
   }, [stage, uploading, extracting, submitting]);
 
+  const progressSampleKey = jobId ?? jobTitle ?? "pipeline";
+  useEffect(() => {
+    const previous = progressSamplesRef.current;
+    if (!previous || previous.key !== progressSampleKey) {
+      progressSamplesRef.current = {
+        key: progressSampleKey,
+        lastPct: progressPct,
+        transitions: 0,
+      };
+      setProgressTransitions(0);
+      return;
+    }
+    if (progressPct > previous.lastPct) {
+      const transitions = previous.transitions + 1;
+      progressSamplesRef.current = { key: progressSampleKey, lastPct: progressPct, transitions };
+      setProgressTransitions(transitions);
+    }
+  }, [progressPct, progressSampleKey]);
+  const observedProgressTransitions =
+    progressSamplesRef.current?.key === progressSampleKey
+      ? progressTransitions
+      : 0;
+
   const fiveStages = useMemo(
     () =>
       resolveFiveStageStates({
@@ -130,8 +157,9 @@ export function PipelineProgressPanel({
         elapsedSec: effectiveElapsedSec,
         sourceSeconds,
         status: status ?? (submitting || uploading || extracting ? "RUNNING" : undefined),
+        progressTransitions: observedProgressTransitions,
       }),
-    [progressPct, effectiveElapsedSec, sourceSeconds, status, submitting, uploading, extracting],
+    [progressPct, effectiveElapsedSec, sourceSeconds, status, submitting, uploading, extracting, observedProgressTransitions],
   );
 
   useEffect(() => {
@@ -139,20 +167,6 @@ export function PipelineProgressPanel({
       logViewportRef.current.scrollTop = logViewportRef.current.scrollHeight;
     }
   }, [logs]);
-
-  const etaText = useMemo(() => {
-    if (eta.statusKind === "done") return t["studio.progressEtaDone"];
-    if (eta.statusKind === "paused") return t["studio.progressEtaPaused"];
-    if (eta.statusKind === "error") return t["studio.progressEtaUnavailable"];
-    const etaFormatted =
-      typeof serverEtaSeconds === "number" &&
-      Number.isFinite(serverEtaSeconds) &&
-      serverEtaSeconds > 0 &&
-      progressPct < 5
-        ? formatClockMmSs(serverEtaSeconds)
-        : eta.formattedMmSs;
-    return `${t["studio.progressEtaLabel"]} ~${etaFormatted}`;
-  }, [eta, progressPct, serverEtaSeconds, t]);
 
   const stageStatusLabel = useMemo(() => {
     if (browserRenderLabel && normalizedStatus === "AWAITING_BROWSER_RENDER") {
@@ -167,6 +181,7 @@ export function PipelineProgressPanel({
     if (extracting) return t["studio.extractingAudio"];
     if (submitting) return t["studio.startingPipeline"];
     if (normalizedStatus === "DONE") return t["studio.progressEtaDone"];
+    if (normalizedStatus === "QUEUED" || normalizedStatus === "RUNNING") return t["studio.startingPipeline"];
     return t["studio.progressPanelTitle"];
   }, [
     browserRenderLabel,
@@ -177,6 +192,20 @@ export function PipelineProgressPanel({
     t,
     uploading,
   ]);
+
+  const etaText = useMemo(() => {
+    if (eta.statusKind === "starting") return stageStatusLabel;
+    if (eta.statusKind === "done") return t["studio.progressEtaDone"];
+    if (eta.statusKind === "paused") return t["studio.progressEtaPaused"];
+    if (eta.statusKind === "error") return t["studio.progressEtaUnavailable"];
+    const etaFormatted =
+      typeof serverEtaSeconds === "number" &&
+      Number.isFinite(serverEtaSeconds) &&
+      serverEtaSeconds > 0
+        ? formatClockMmSs(serverEtaSeconds)
+        : eta.formattedMmSs;
+    return `${t["studio.progressEtaLabel"]} ~Est. ${etaFormatted}`;
+  }, [eta, serverEtaSeconds, stageStatusLabel, t]);
 
   async function handleCopyLogs() {
     const lines = logs.map(

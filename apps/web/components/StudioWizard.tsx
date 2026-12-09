@@ -510,6 +510,7 @@ export function StudioWizard({
   const userEditedBlurSubsRef = useRef(false);
   const skipNextDraftSaveRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
+  const activeJobPollInFlightRef = useRef(false);
   const loggedWorkerEventIdsRef = useRef<Set<string>>(new Set());
   activeJobIdRef.current = activeJobId;
 
@@ -1323,20 +1324,51 @@ export function StudioWizard({
     if (!hasActive) return;
 
     const pollJobId = activeTarget?.id ?? selectedJobEventsId;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void loadJobs();
+    const scheduleNextPoll = (delayMs: number) => {
+      if (!active) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void poll(), delayMs);
+    };
+
+    const poll = async () => {
+      if (!active) return;
+      if (activeJobPollInFlightRef.current) {
+        scheduleNextPoll(1500);
+        return;
+      }
+      if (typeof document !== "undefined" && document.hidden) {
+        scheduleNextPoll(4000);
+        return;
+      }
+
+      activeJobPollInFlightRef.current = true;
+      const requests: Promise<unknown>[] = [loadJobs()];
       if (pollJobId) {
-        void loadJobDetail(pollJobId);
-        void loadEvents(pollJobId);
+        requests.push(loadJobDetail(pollJobId), loadEvents(pollJobId));
       }
       if (selectedJobEventsId && selectedJobEventsId !== pollJobId) {
-        void loadEvents(selectedJobEventsId);
+        requests.push(loadEvents(selectedJobEventsId));
       }
-    }, 1500);
+      try {
+        await Promise.allSettled(requests);
+      } finally {
+        activeJobPollInFlightRef.current = false;
+        if (active) {
+          scheduleNextPoll(
+            typeof document !== "undefined" && document.hidden ? 4000 : 1500,
+          );
+        }
+      }
+    };
 
-    return () => clearInterval(timer);
+    scheduleNextPoll(1500);
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
   }, [activeJobId, jobs, loadEvents, loadJobDetail, loadJobs, selectedJobEventsId]);
 
   useEffect(() => {
@@ -3678,7 +3710,13 @@ export function StudioWizard({
                   ? t["studio.progressEtaDone"]
                   : prepEtaInfo.statusKind === "error"
                     ? `${t["studio.step1EtaLabel"]} --:--`
-                    : `${t["studio.step1EtaLabel"]} ~${prepEtaInfo.formattedMmSs}`}
+                    : prepEtaInfo.statusKind === "starting"
+                      ? translate(locale, "studio.prepRunning", {
+                          stage: translate(locale, `studio.stage.${sourcePrep.stage}`).startsWith("studio.stage.")
+                            ? sourcePrep.stage
+                            : translate(locale, `studio.stage.${sourcePrep.stage}`),
+                        })
+                      : `${t["studio.step1EtaLabel"]} ~Est. ${prepEtaInfo.formattedMmSs}`}
               </span>
             ) : null}
             <span
@@ -6505,6 +6543,7 @@ export function StudioWizard({
       {showPipelineProgressPanel ? (
         <PipelineProgressPanel
           locale={locale}
+          jobId={trackedProgressJob?.id ?? null}
           jobTitle={
             trackedProgressJob?.sourceName ??
             preparedSource?.title ??
