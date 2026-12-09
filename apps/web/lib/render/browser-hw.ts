@@ -196,7 +196,7 @@ function drawVideoFrameWithLook(
       const dh = sh * scale;
       ctx.save();
       ctx.beginPath(); ctx.rect(0, y, width, panelH); ctx.clip();
-      ctx.filter = effect === "blur" ? "blur(18px) brightness(.72)" : effect === "bw" ? "grayscale(1) contrast(1.2)" : effect === "warm" ? "sepia(.35) saturate(1.2)" : "none";
+      ctx.filter = effect === "blur" ? "blur(14px) brightness(.65)" : effect === "bw" ? "grayscale(1) contrast(1.2)" : effect === "warm" ? "sepia(.35) saturate(1.2)" : "none";
       if (mirror) { ctx.translate(width, 0); ctx.scale(-1, 1); }
       ctx.drawImage(source, (width - dw) / 2, y + (panelH - dh) / 2, dw, dh);
       ctx.restore();
@@ -206,7 +206,7 @@ function drawVideoFrameWithLook(
       look.fbPoster.topFill === "upload" && collageTopImage ? collageTopImage.naturalHeight : vh, 0, topH,
       look.fbPoster.topFill !== "upload" || !collageTopImage ? "blur" : "none");
     ctx.fillStyle = "rgba(0,0,0,.32)"; ctx.fillRect(0, 0, width, topH);
-    const midEffect = look.fbPoster.collageClipStyle === "bw_contrast" ? "bw" : look.fbPoster.collageClipStyle === "warm_film" ? "warm" : "zoom";
+    const midEffect = look.fbPoster.collageClipStyle === "bw_contrast" ? "bw" : look.fbPoster.collageClipStyle === "warm_film" ? "warm" : look.fbPoster.collageClipStyle === "zoom_crop" ? "zoom" : "none";
     drawCover(video, vw, vh, topH, midH, midEffect, look.mirror);
     drawCover(look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage : video,
       look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage.naturalWidth : vw,

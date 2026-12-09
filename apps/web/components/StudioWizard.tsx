@@ -19,9 +19,6 @@ import {
   defaultBlurSourceSubsForMode,
   lookSchema,
   type CastVoiceSlot,
-  GENRE_BGM_PRESETS,
-  normalizeBgmPreset,
-  SUBTITLE_LANGUAGES,
   TARGET_LENGTHS,
   VOICE_GENRES,
   type Look,
@@ -276,12 +273,10 @@ export function StudioWizard({
   locale,
   initialStep = 1,
   initialSourceTab = "file",
-  initialGlossaryOpen = false,
 }: {
   locale: Locale;
   initialStep?: StudioStep;
   initialSourceTab?: "file" | "link";
-  initialGlossaryOpen?: boolean;
 }) {
   const t = dictionary(locale);
   const [step, setStep] = useState<StudioStep>(initialStep);
@@ -293,10 +288,7 @@ export function StudioWizard({
   const [advancedSourceOpen, setAdvancedSourceOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
   );
-  const [customizeVoiceLookOpen, setCustomizeVoiceLookOpen] = useState(
-    DEFAULT_STUDIO_UI_STATE.customizeVoiceLookOpen,
-  );
-  const [step2GlossaryOpen, setStep2GlossaryOpen] = useState(initialGlossaryOpen);
+  const [activeLookTab, setActiveLookTab] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
   const [advancedExportOpen, setAdvancedExportOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedExportOpen,
   );
@@ -447,8 +439,6 @@ export function StudioWizard({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
-  const [step3BgmPlaying, setStep3BgmPlaying] = useState(false);
-  const step3BgmAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [selectedJobEventsId, setSelectedJobEventsId] = useState<string | null>(null);
@@ -1872,8 +1862,6 @@ export function StudioWizard({
     if (nextMode === "MANUAL") {
       const currentKeys = readLocalByokKeys();
       setByokDrawerOpen(!hasAnyLocalByokKey(currentKeys));
-    } else {
-      setCustomizeVoiceLookOpen(true);
     }
     const autoBlurSubs = defaultBlurSourceSubsForMode(nextMode);
     if (nextMode === "SUBTITLE") {
@@ -1931,13 +1919,11 @@ export function StudioWizard({
     setMovieContext(null);
     lastPrepKeyRef.current = null;
     stopVoicePreview();
-    stopStep3BgmPreview();
     setActiveJobId(null);
     setRerenderJob(null);
     setReviewJob(null);
     setStep(1);
     setAdvancedSourceOpen(false);
-    setCustomizeVoiceLookOpen(false);
     userEditedBlurSubsRef.current = false;
     setAdvancedExportOpen(false);
     setReviewLexiconOpen(false);
@@ -2627,36 +2613,6 @@ export function StudioWizard({
     setCuePreviewId(null);
   }
 
-  function stopStep3BgmPreview() {
-    step3BgmAudioRef.current?.pause();
-    step3BgmAudioRef.current = null;
-    setStep3BgmPlaying(false);
-  }
-
-  function toggleStep3BgmPreview() {
-    if (step3BgmPlaying) {
-      stopStep3BgmPreview();
-      return;
-    }
-    const preset = normalizeBgmPreset(look.bgm.preset);
-    if (preset === "none") return;
-    stopStep3BgmPreview();
-    const audio = new Audio(`/api/bgm/preview?preset=${encodeURIComponent(preset)}`);
-    audio.loop = true;
-    audio.volume = Math.max(0.1, Math.min(1, look.bgm.volume || 0.25));
-    audio.onended = () => setStep3BgmPlaying(false);
-    audio.onerror = () => {
-      setStep3BgmPlaying(false);
-      setErrorText(t["studio.voicePreviewError"]);
-    };
-    step3BgmAudioRef.current = audio;
-    setStep3BgmPlaying(true);
-    void audio.play().catch(() => {
-      setStep3BgmPlaying(false);
-      setErrorText(t["studio.voicePreviewError"]);
-    });
-  }
-
   useEffect(() => {
     return () => {
       voicePreviewAudioRef.current?.pause();
@@ -2667,8 +2623,6 @@ export function StudioWizard({
         URL.revokeObjectURL(cuePreviewAudioUrlRef.current);
         cuePreviewAudioUrlRef.current = null;
       }
-      step3BgmAudioRef.current?.pause();
-      step3BgmAudioRef.current = null;
     };
   }, []);
 
@@ -5342,29 +5296,9 @@ export function StudioWizard({
             </div>
             {prepStatusBanner}
 
-            {/* Collapsed-by-default Voice, BGM & Look (Optional) drawer */}
-            <div className="studio-subcard overflow-hidden border-white/10">
-              <button
-                type="button"
-                data-testid="customize-voice-look-toggle"
-                aria-expanded={customizeVoiceLookOpen}
-                onClick={() => setCustomizeVoiceLookOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
-              >
-                <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-[var(--alice-link)]" />
-                  <span>{t["studio.customizeVoiceLookToggle"]}</span>
-                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-brand-muted">
-                    {lang.toUpperCase()} · {look.ratio} · {look.quality}
-                  </span>
-                </span>
-                <span className="text-[11px] text-brand-muted">
-                  {customizeVoiceLookOpen ? "▲" : "▼"}
-                </span>
-              </button>
-
-              {customizeVoiceLookOpen ? (
-                <div className="space-y-5 border-t border-white/10 p-4">
+            <div className="space-y-4">
+                <div className="space-y-5">
+                  {activeLookTab === "Voice & BGM" && mode !== "SUBTITLE" ? <div className="space-y-5">
                   <div
                     className={`rounded-xl border px-3.5 py-2.5 text-xs ${
                       mode === "PRO"
@@ -5421,33 +5355,6 @@ export function StudioWizard({
                 </label>
               ) : null}
 
-              <label className="block space-y-1.5 text-xs">
-                <span className="font-medium text-brand-muted">{mode === "SUBTITLE" ? "Subtitle language" : t["studio.subLangLabel"]}</span>
-                <select
-                  value={mode === "SUBTITLE" && (look.subtitleLang ?? "same") === "same" ? lang : (look.subtitleLang ?? "same")}
-                  onChange={(e) =>
-                    setLook((prev) => ({
-                      ...prev,
-                      subtitleLang: e.target.value as Look["subtitleLang"],
-                    }))
-                  }
-                  className="studio-input"
-                >
-                  {SUBTITLE_LANGUAGES.filter((sub) => mode !== "SUBTITLE" || sub !== "same").map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub === "my"
-                        ? t["studio.subLangMy"]
-                        : sub === "en"
-                          ? t["studio.subLangEn"]
-                          : sub === "dual"
-                            ? t["studio.subLangDual"]
-                            : sub === "none"
-                              ? t["studio.subLangNone"]
-                              : t["studio.subLangSame"]}
-                    </option>
-                  ))}
-                </select>
-              </label>
 
               {mode === "AI" || mode === "PRO" ? (
                 <label className="block space-y-1.5 text-xs">
@@ -5903,94 +5810,9 @@ export function StudioWizard({
                   ) : null}
                 </div>
 
-                <div className="grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-brand-muted">{t["studio.bgmFreeLabel"]}</span>
-                      {movieContext?.suggestedBgm && movieContext.suggestedBgm !== "none" ? (
-                        <span className="rounded bg-[var(--alice-accent)]/20 px-1.5 py-0.5 text-[10px] text-[var(--alice-link)]">
-                          {t["studio.bgmSuggestedBadge"]}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        value={normalizeBgmPreset(look.bgm.preset)}
-                        onChange={(e) => {
-                          stopStep3BgmPreview();
-                          setLook((prev) => ({
-                            ...prev,
-                            bgm: {
-                              ...prev.bgm,
-                              preset: e.target.value as Look["bgm"]["preset"],
-                            },
-                          }));
-                        }}
-                        className="studio-input !py-1.5 flex-1"
-                      >
-                        {GENRE_BGM_PRESETS.map((b) => (
-                          <option key={b} value={b}>
-                            {b === "horror-ambient"
-                              ? t["studio.bgmPresetHorror"]
-                              : b === "romance-piano"
-                                ? t["studio.bgmPresetRomance"]
-                                : b === "action-pulse"
-                                  ? t["studio.bgmPresetAction"]
-                                  : b === "mystery-pad"
-                                    ? t["studio.bgmPresetMystery"]
-                                    : t["studio.bgmPresetNone"]}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={normalizeBgmPreset(look.bgm.preset) === "none"}
-                        onClick={toggleStep3BgmPreview}
-                        className="shrink-0 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 disabled:opacity-40"
-                      >
-                        {step3BgmPlaying ? `■ ${t["studio.bgmStopBtn"]}` : `▶ ${t["studio.bgmPreviewBtn"]}`}
-                      </button>
-                    </div>
-                  </div>
-
-                  {normalizeBgmPreset(look.bgm.preset) !== "none" ? (
-                    <div className="space-y-1.5">
-                      <span className="block text-brand-muted">
-                        {t["studio.bgmVolumeLabel"]} ({Math.round(look.bgm.volume * 100)}%)
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={0.6}
-                        step={0.05}
-                        value={look.bgm.volume}
-                        onChange={(e) =>
-                          setLook((prev) => ({
-                            ...prev,
-                            bgm: { ...prev.bgm, volume: Number(e.target.value) },
-                          }))
-                        }
-                        className="w-full accent-rose-500"
-                      />
-                      <label className="flex items-center gap-2 text-[11px] text-brand-muted">
-                        <input
-                          type="checkbox"
-                          checked={look.bgm.autoDuck !== false}
-                          onChange={(e) =>
-                            setLook((prev) => ({
-                              ...prev,
-                              bgm: { ...prev.bgm, autoDuck: e.target.checked },
-                            }))
-                          }
-                          className="h-3.5 w-3.5 accent-rose-500"
-                        />
-                        <span>{t["studio.bgmAutoDuckLabel"]}</span>
-                      </label>
-                    </div>
-                  ) : null}
-                </div>
               </div>
             ) : null}
+                  </div> : null}
                   <LookEditor
                     locale={locale}
                     lang={lang}
@@ -6009,8 +5831,9 @@ export function StudioWizard({
                     proClipCount={
                       mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
                     }
+                    onActiveTabChange={setActiveLookTab}
                   />
-                  <div>
+                  {activeLookTab === "Advanced" ? <div>
                     <button
                       type="button"
                       onClick={() => void handleSaveDefaults()}
@@ -6018,36 +5841,10 @@ export function StudioWizard({
                     >
                       {t["studio.saveDefaults"]}
                     </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            {/* Collapsed-by-default Advanced / Translation Glossary (Keep Names lock) */}
-            <div className="studio-subcard overflow-hidden border-white/10">
-              <button
-                type="button"
-                data-testid="step2-glossary-toggle"
-                aria-expanded={step2GlossaryOpen}
-                onClick={() => setStep2GlossaryOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
-              >
-                <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-[var(--alice-link)]" />
-                  <span>{t["studio.step2GlossaryToggle"]}</span>
-                  {parsedKeepNames.length > 0 ? (
-                    <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
-                      {parsedKeepNames.length} locked
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-[11px] text-brand-muted">
-                  {step2GlossaryOpen ? "▲" : "▼"}
-                </span>
-              </button>
-
-              {step2GlossaryOpen ? (
-                <div className="space-y-2.5 border-t border-white/10 p-4 text-xs">
+                  </div> : null}
+            {activeLookTab === "Advanced" ? <div className="studio-subcard overflow-hidden border-white/10">
+              <div className="space-y-2.5 p-4 text-xs">
+                <h3 className="font-semibold text-brand-foreground">{t["studio.keepNamesTitle"]}</h3>
                   <label className="block space-y-1">
                     <span className="font-medium text-brand-muted">
                       {t["studio.keepNamesTitle"]}
@@ -6077,8 +5874,9 @@ export function StudioWizard({
                     </div>
                   )}
                 </div>
-              ) : null}
+            </div> : null}
             </div>
+          </div>
           </div>
         ) : null}
 
@@ -6086,20 +5884,6 @@ export function StudioWizard({
         {step === 3 ? (
           <div className="space-y-4">
             <AliceMascotGuideCard step={3} mode={mode} locale={locale} />
-            <section className="studio-subcard space-y-2.5 p-3.5" aria-label={t["studio.doNotDisturbTitle"]}>
-              <div>
-                <h3 className="text-xs font-semibold text-brand-foreground">{t["studio.doNotDisturbTitle"]}</h3>
-                <p className="mt-0.5 text-[11px] text-brand-muted">{t["studio.doNotDisturbDesc"]}</p>
-              </div>
-              <label className="flex items-center gap-2 text-xs text-brand-foreground">
-                <input type="checkbox" checked={look.doNotDisturbAutoRetry} onChange={(e) => setLook((prev) => ({ ...prev, doNotDisturbAutoRetry: e.target.checked }))} />
-                {t["studio.doNotDisturbEnabled"]}
-              </label>
-              <label className="flex items-center gap-2 text-xs text-brand-foreground">
-                <input type="checkbox" checked={look.skipSilentOrBgmSegments} onChange={(e) => setLook((prev) => ({ ...prev, skipSilentOrBgmSegments: e.target.checked }))} />
-                {t["studio.skipBgmSegments"]}
-              </label>
-            </section>
             {prepStatusBanner}
 
             {step5Mismatch?.exceedsThreshold && look.durationFitMode !== "extend_video" ? (
@@ -6221,46 +6005,6 @@ export function StudioWizard({
               </div>
             ) : null}
 
-            <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs">
-              <div className="space-y-0.5">
-                <span className="font-semibold text-brand-muted">{t["studio.splitPartsLabel"]}</span>
-                <p className="text-[11px] text-brand-muted">
-                  {look.splitMode === "3min"
-                    ? t["studio.splitParts3Min"]
-                    : t["studio.splitPartsOff"]}
-                </p>
-              </div>
-              <div className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1 sm:w-auto">
-                <button
-                  type="button"
-                  data-testid="split-mode-none"
-                  onClick={() =>
-                    setLook((prev) => ({ ...prev, splitMode: "none", chunkSeconds: 0 }))
-                  }
-                  className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${
-                    (look.splitMode ?? "none") !== "3min"
-                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
-                      : "text-brand-muted hover:text-brand-foreground"
-                  }`}
-                >
-                  {t["studio.splitPartsOff"]}
-                </button>
-                <button
-                  type="button"
-                  data-testid="split-mode-3min"
-                  onClick={() =>
-                    setLook((prev) => ({ ...prev, splitMode: "3min", chunkSeconds: 180 }))
-                  }
-                  className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${
-                    look.splitMode === "3min"
-                      ? "bg-[var(--alice-primary)]/15 text-brand-foreground"
-                      : "text-brand-muted hover:text-brand-foreground"
-                  }`}
-                >
-                  {t["studio.splitParts3Min"]}
-                </button>
-              </div>
-            </div>
 
 
             {/* Collapsed-by-default Advanced / Render & Burmese Lexicon drawer */}
