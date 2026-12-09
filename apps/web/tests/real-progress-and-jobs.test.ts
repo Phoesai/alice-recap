@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+﻿import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import React from "react";
@@ -800,7 +800,10 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
         for (let i = 0; i < 40; i += 1) {
           await new Promise((r) => setTimeout(r, 25));
           const raw = await storage.readFile(`sources/${LOCAL_SOLO_USER_ID}/${fastSrc.sourceId}.json`);
-          const rec = JSON.parse(raw.toString("utf8")) as { status: string; title: string | null };
+          const text = raw.toString("utf8").trim();
+          if (!text) continue;
+          let rec: { status: string; title?: string; error?: string };
+          try { rec = JSON.parse(text); } catch { continue; } as { status: string; title: string | null };
           if (rec.status === "READY") {
             expect(rec.title).toBe("Direct Fast Video");
             break;
@@ -821,7 +824,10 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
         for (let i = 0; i < 40; i += 1) {
           await new Promise((r) => setTimeout(r, 25));
           const raw = await storage.readFile(`sources/${LOCAL_SOLO_USER_ID}/${fbSrc.sourceId}.json`);
-          const rec = JSON.parse(raw.toString("utf8")) as { status: string };
+          const text = raw.toString("utf8").trim();
+          if (!text) continue;
+          let rec: { status: string; title?: string; error?: string };
+          try { rec = JSON.parse(text); } catch { continue; } as { status: string };
           if (rec.status === "READY") break;
         }
         expect(ytFallbackCalls).toContain("https://www.tiktok.com/@creator/video/7400889");
