@@ -1343,6 +1343,12 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             ? await ensureLocalInputFile(narrationRel).catch(() => null)
             : null;
           const assAbsPath = await ensureLocalInputFile(assRel);
+          const collageAssetAbsPath = async (assetPath: string | null | undefined) => {
+            if (!assetPath || !assetPath.startsWith(`posters/${userId}/`) || assetPath.includes("..")) return null;
+            return ensureLocalInputFile(assetPath).catch(() => null);
+          };
+          const collageTopAbsPath = await collageAssetAbsPath(look.fbPoster.topImagePath);
+          const collageBottomAbsPath = await collageAssetAbsPath(look.fbPoster.bottomImagePath);
           const outVideoAbsPath = renderWork
             ? path.join(renderWork.dir, "out.mp4")
             : resolveSafeStoragePath(outRel);
@@ -1367,6 +1373,8 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             sourceVideoSeconds: sourceDurationSec,
             narrationSeconds: currentScript.narrationSeconds ?? undefined,
             recapClips,
+            collageTopAbsPath,
+            collageBottomAbsPath,
             sourceDuckVolume,
             aiMock: false,
             signal: controller.signal,

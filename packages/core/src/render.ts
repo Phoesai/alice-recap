@@ -1012,6 +1012,8 @@ export function buildServerFfmpegFilter(params: {
   hasSourceAudio?: boolean;
   bgmInputIndex?: number | null;
   posterInputIndex?: number | null;
+  collageTopInputIndex?: number | null;
+  collageBottomInputIndex?: number | null;
   extendSlowFactor?: number;
   extendPadSec?: number;
   sourceDuckVolume?: string;
@@ -1025,6 +1027,8 @@ export function buildServerFfmpegFilter(params: {
     hasSourceAudio = true,
     bgmInputIndex = null,
     posterInputIndex = null,
+    collageTopInputIndex = null,
+    collageBottomInputIndex = null,
     extendSlowFactor,
     extendPadSec,
     sourceDuckVolume,
@@ -1068,14 +1072,29 @@ export function buildServerFfmpegFilter(params: {
       ? [`[0:v]null[collage_pre]`, buildSourceSubsBlurGraph("collage_pre", "collage_clean", dims.height, undefined, look.blurBandY, look.blurBandHeight)]
       : [];
     const collageSource = look.blurSourceSubs ? "[collage_clean]" : "[0:v]";
+    const bgPanel = (fill: string, idx: number | null, src: string, h: number, label: string) => {
+      if (fill === "upload" && idx !== null) return `[${idx}:v]scale=${dims.width}:${h}:force_original_aspect_ratio=increase,crop=${dims.width}:${h},fps=30,setsar=1[${label}]`;
+      return `${src}scale=${dims.width}:${h}:force_original_aspect_ratio=increase,crop=${dims.width}:${h},boxblur=18:4,eq=brightness=-0.22,fps=30,setsar=1[${label}]`;
+    };
+    const topFill = look.fbPoster.topFill ?? "blur_video";
+    const bottomFill = look.fbPoster.bottomFill ?? "blur_video";
+    const hasTopImage = topFill === "upload" && collageTopInputIndex !== null;
+    const hasBottomImage = bottomFill === "upload" && collageBottomInputIndex !== null;
+    const splitCount = 1 + Number(!hasTopImage) + Number(!hasBottomImage);
+    const sourceSteps = `${collageSource}${speedSteps ? `${speedSteps},` : ""}`;
+    const bgSourceSplit = splitCount === 1
+      ? `${sourceSteps}null[stack_mid_src]`
+      : `${sourceSteps}split=${splitCount}[stack_mid_src]${!hasTopImage ? "[stack_top_src]" : ""}${!hasBottomImage ? "[stack_bottom_src]" : ""}`;
     videoFilter = [
       ...collagePre,
-      `${collageSource}${speedSteps ? `${speedSteps},` : ""}split=2[stack_mid_src][stack_bottom_src]`,
-      `[stack_mid_src]scale=${dims.width}:${middleHeight}:force_original_aspect_ratio=increase,crop=${dims.width}:${middleHeight}${midStyle},fps=30,setsar=1[stack_mid]`,
-      `[stack_bottom_src]scale=${dims.width}:${bottomHeight}:force_original_aspect_ratio=increase,crop=${dims.width}:${bottomHeight}${look.mirror ? ",hflip" : ""},fps=30,setsar=1[stack_bottom]`,
+      bgSourceSplit,
+      `[stack_mid_src]scale=${dims.width}:${middleHeight}:force_original_aspect_ratio=increase,crop=${dims.width}:${middleHeight}${midStyle}${look.mirror ? ",hflip" : ""},fps=30,setsar=1[stack_mid]`,
+      bgPanel(topFill, collageTopInputIndex ?? null, "[stack_top_src]", topHeight, "stack_top"),
+      bgPanel(bottomFill, collageBottomInputIndex ?? null, "[stack_bottom_src]", bottomHeight, "stack_bottom"),
       `color=c=black:s=${dims.width}x${dims.height}:r=30,format=yuv420p[stack_bg]`,
-      `[stack_bg][stack_mid]overlay=0:${topHeight}:shortest=1[stack_stage]`,
-      `[stack_stage][stack_bottom]overlay=0:${topHeight + middleHeight}:shortest=1,${assExpr},fps=30,format=yuv420p[vo]`,
+      `[stack_bg][stack_top]overlay=0:0:shortest=1[stack_stage]`,
+      `[stack_stage][stack_mid]overlay=0:${topHeight}:shortest=1[stack_stage_mid]`,
+      `[stack_stage_mid][stack_bottom]overlay=0:${topHeight + middleHeight}:shortest=1,${assExpr},fps=30,format=yuv420p[vo]`,
     ].join(";");
   } else if (look.frameBg === "blur_fill") {
     const blurSigma = Math.max(2, Math.min(35, look.blurStrength ?? 14));
@@ -1310,6 +1329,8 @@ export function buildFinalConcatFfmpegArgs(params: {
   look: Look;
   dims?: { width: number; height: number };
   posterBgAbsPath?: string | null;
+  collageTopAbsPath?: string | null;
+  collageBottomAbsPath?: string | null;
   hasConcatAudio: boolean;
   preset: string;
   skipSpeedScale?: boolean;
@@ -1328,6 +1349,8 @@ export function buildFinalConcatFfmpegArgs(params: {
     look,
     dims,
     posterBgAbsPath = null,
+    collageTopAbsPath = null,
+    collageBottomAbsPath = null,
     hasConcatAudio,
     preset,
     skipSpeedScale = true,
@@ -1366,6 +1389,10 @@ export function buildFinalConcatFfmpegArgs(params: {
     posterIdx = nextIdx++;
     args.push("-loop", "1", "-i", posterBgAbsPath);
   }
+  const collageTopIdx = look.layout === "collage_3stack" && look.fbPoster.topFill === "upload" && collageTopAbsPath ? nextIdx++ : null;
+  if (collageTopIdx !== null) args.push("-loop", "1", "-i", collageTopAbsPath!);
+  const collageBottomIdx = look.layout === "collage_3stack" && look.fbPoster.bottomFill === "upload" && collageBottomAbsPath ? nextIdx++ : null;
+  if (collageBottomIdx !== null) args.push("-loop", "1", "-i", collageBottomAbsPath!);
 
   let videoFilter: string;
   if (look.layout === "fb_poster_bg") {
@@ -1391,14 +1418,28 @@ export function buildFinalConcatFfmpegArgs(params: {
       const botH = Math.max(2, targetDims.height - topH - midH);
       const midGrade = look.fbPoster.collageClipStyle === "bw_contrast" ? ",hue=s=0,eq=contrast=1.2" : look.fbPoster.collageClipStyle === "warm_film" ? ",colorbalance=rs=.08:gs=.02:bs=-.06,eq=saturation=1.15" : `,scale=${Math.round(targetDims.width * 1.2)}:${Math.round(midH * 1.2)}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${midH}`;
       const concatCollagePre = look.blurSourceSubs ? ["[0:v]null[concat_pre]", buildSourceSubsBlurGraph("concat_pre", "concat_clean", targetDims.height, undefined, look.blurBandY, look.blurBandHeight)] : [];
-      const concatCollageSource = look.blurSourceSubs ? "[concat_clean]" : "[0:v]";
+      const source = look.blurSourceSubs ? "[concat_clean]" : "[0:v]";
+      const topSrc = collageTopIdx === null ? "[concat_top_src]" : `[${collageTopIdx}:v]`;
+      const botSrc = collageBottomIdx === null ? "[concat_bottom_src]" : `[${collageBottomIdx}:v]`;
+      const topFilter = collageTopIdx !== null
+        ? `${topSrc}scale=${targetDims.width}:${topH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${topH},fps=30,setsar=1[concat_top]`
+        : `[concat_top_src]scale=${targetDims.width}:${topH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${topH},boxblur=18:4,eq=brightness=-0.22,fps=30,setsar=1[concat_top]`;
+      const bottomFilter = collageBottomIdx !== null
+        ? `${botSrc}scale=${targetDims.width}:${botH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${botH},fps=30,setsar=1[concat_bottom]`
+        : `[concat_bottom_src]scale=${targetDims.width}:${botH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${botH},boxblur=18:4,eq=brightness=-0.22,fps=30,setsar=1[concat_bottom]`;
+      const splitCount = 1 + Number(collageTopIdx === null) + Number(collageBottomIdx === null);
+      const splitLabels = `[concat_mid_src]${collageTopIdx === null ? "[concat_top_src]" : ""}${collageBottomIdx === null ? "[concat_bottom_src]" : ""}`;
+      const concatSource = `${source}${vChain.length ? `${vChain.join(",")},` : ""}`;
+      const concatSplit = splitCount === 1 ? `${concatSource}null[concat_mid_src]` : `${concatSource}split=${splitCount}${splitLabels}`;
       videoFilter = [
         ...concatCollagePre,
-        `${concatCollageSource}${vChain.length ? `${vChain.join(",")},` : ""}split=2[concat_mid_src][concat_bottom_src]`,
-        `[concat_mid_src]scale=${targetDims.width}:${midH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${midH}${midGrade},fps=30,setsar=1[concat_mid]`,
-        `[concat_bottom_src]scale=${targetDims.width}:${botH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${botH}${look.mirror ? ",hflip" : ""},fps=30,setsar=1[concat_bottom]`,
+        concatSplit,
+        `[concat_mid_src]scale=${targetDims.width}:${midH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${midH}${midGrade}${look.mirror ? ",hflip" : ""},fps=30,setsar=1[concat_mid]`,
+        topFilter,
+        bottomFilter,
         `color=c=black:s=${targetDims.width}x${targetDims.height}:r=30,format=yuv420p[concat_bg]`,
-        `[concat_bg][concat_mid]overlay=0:${topH}:shortest=1[concat_stage]`,
+        `[concat_bg][concat_top]overlay=0:0:shortest=1[concat_stage_top]`,
+        `[concat_stage_top][concat_mid]overlay=0:${topH}:shortest=1[concat_stage]`,
         `[concat_stage][concat_bottom]overlay=0:${topH + midH}:shortest=1,${assExpr},fps=30,format=yuv420p[vo]`,
       ].join(";");
     } else if (look.blurSourceSubs && !(skipSpeedScale && look.frameBg === "blur_fill")) {
@@ -1811,6 +1852,8 @@ export function buildBrowserFfmpegWasmArgs(params: {
   recapClips?: readonly RecapKeepRange[] | null;
   hasSourceAudio?: boolean;
   includeSubtitles?: boolean;
+  collageTopImageName?: string | null;
+  collageBottomImageName?: string | null;
 }): string[] {
   const hasNarration = Boolean(params.narrationName);
   const hasSourceAudio = params.hasSourceAudio !== false;
@@ -1839,6 +1882,11 @@ export function buildBrowserFfmpegWasmArgs(params: {
     const bgmSpec = buildBgmLavfiSpec(params.look.bgm.preset, params.durationSeconds);
     if (bgmSpec) args.push("-f", "lavfi", "-i", bgmSpec);
   }
+  let nextImageIdx = useBgm ? (params.narrationName ? 3 : 2) : (params.narrationName ? 2 : 1);
+  const collageTopIdx = params.look.layout === "collage_3stack" && params.look.fbPoster.topFill === "upload" && params.collageTopImageName ? nextImageIdx++ : null;
+  if (collageTopIdx !== null) args.push("-loop", "1", "-i", params.collageTopImageName!);
+  const collageBottomIdx = params.look.layout === "collage_3stack" && params.look.fbPoster.bottomFill === "upload" && params.collageBottomImageName ? nextImageIdx++ : null;
+  if (collageBottomIdx !== null) args.push("-loop", "1", "-i", params.collageBottomImageName!);
 
   const w = params.dims.width;
   const h = params.dims.height;
@@ -1980,14 +2028,27 @@ export function buildBrowserFfmpegWasmArgs(params: {
       const midH = Math.max(2, Math.floor((h * 0.38) / 2) * 2);
       const botH = Math.max(2, h - topH - midH);
       const midStyle = params.look.fbPoster.collageClipStyle === "bw_contrast" ? ",hue=s=0,eq=contrast=1.2" : params.look.fbPoster.collageClipStyle === "warm_film" ? ",colorbalance=rs=.08:gs=.02:bs=-.06,eq=saturation=1.15" : `,scale=${Math.round(w * 1.2)}:${Math.round(midH * 1.2)}:force_original_aspect_ratio=increase,crop=${w}:${midH}`;
+      const useTopImage = collageTopIdx !== null;
+      const useBottomImage = collageBottomIdx !== null;
+      const splitCount = 1 + Number(!useTopImage) + Number(!useBottomImage);
+      const splitLabels = `[wasm_mid_src]${!useTopImage ? "[wasm_top_src]" : ""}${!useBottomImage ? "[wasm_bottom_src]" : ""}`;
+      const wasmSplit = splitCount === 1 ? "[vstack_input]null[wasm_mid_src]" : `[vstack_input]split=${splitCount}${splitLabels}`;
+      const topFilter = useTopImage
+        ? `[${collageTopIdx}:v]scale=${w}:${topH}:force_original_aspect_ratio=increase,crop=${w}:${topH},fps=24,setsar=1[wasm_top]`
+        : `[wasm_top_src]scale=${w}:${topH}:force_original_aspect_ratio=increase,crop=${w}:${topH},boxblur=18:4,eq=brightness=-0.22,fps=24,setsar=1[wasm_top]`;
+      const bottomFilter = useBottomImage
+        ? `[${collageBottomIdx}:v]scale=${w}:${botH}:force_original_aspect_ratio=increase,crop=${w}:${botH},fps=24,setsar=1[wasm_bottom]`
+        : `[wasm_bottom_src]scale=${w}:${botH}:force_original_aspect_ratio=increase,crop=${w}:${botH},boxblur=18:4,eq=brightness=-0.22,fps=24,setsar=1[wasm_bottom]`;
       const collageAss = hasAss ? `,${assFilter}` : "";
       filters.push(
-        `[vstack_input]split=2[wasm_mid_src][wasm_bottom_src]`,
-        `[wasm_mid_src]scale=${w}:${midH}:force_original_aspect_ratio=increase,crop=${w}:${midH}${midStyle},fps=24,setsar=1[wasm_mid]`,
-        `[wasm_bottom_src]scale=${w}:${botH}:force_original_aspect_ratio=increase,crop=${w}:${botH},fps=24,setsar=1[wasm_bottom]`,
+        wasmSplit,
+        `[wasm_mid_src]scale=${w}:${midH}:force_original_aspect_ratio=increase,crop=${w}:${midH}${midStyle}${params.look.mirror ? ",hflip" : ""},fps=24,setsar=1[wasm_mid]`,
+        topFilter,
+        bottomFilter,
         `color=c=black:s=${w}x${h}:r=24,format=yuv420p[wasm_bg]`,
-        `[wasm_bg][wasm_mid]overlay=0:${topH}:shortest=1[wasm_stage]`,
-        `[wasm_stage][wasm_bottom]overlay=0:${topH + midH}:shortest=1${collageAss}${borderStep},fps=24,format=yuv420p[vstack_out]`,
+        `[wasm_bg][wasm_top]overlay=0:0:shortest=1[wasm_stage_top]`,
+        `[wasm_stage_top][wasm_mid]overlay=0:${topH}:shortest=1[wasm_stage_mid]`,
+        `[wasm_stage_mid][wasm_bottom]overlay=0:${topH + midH}:shortest=1${collageAss}${borderStep},fps=24,format=yuv420p[vstack_out]`,
       );
       videoLabel = "[vstack_out]";
     }

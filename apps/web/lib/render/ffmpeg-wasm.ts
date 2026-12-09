@@ -315,6 +315,17 @@ export async function renderWithFfmpegWasmCore(
     const videoBytes = await readVideoResponseBounded(videoRes);
 
     const files: Record<string, Uint8Array> = { "input.mp4": videoBytes };
+    const loadCollagePhoto = async (assetPath: string | null | undefined, name: string): Promise<string | null> => {
+      if (!assetPath) return null;
+      const response = await fetch(`/api/look/poster?path=${encodeURIComponent(assetPath)}`, { credentials: "same-origin", signal: input.signal });
+      if (!response.ok) throw new ApiError("RENDER_UNSUPPORTED_BROWSER", `Could not load the collage ${name} photo for browser rendering`);
+      const ext = /\\.(png|webp)$/i.exec(assetPath)?.[1]?.toLowerCase() ?? "jpg";
+      const fileName = `collage-${name}.${ext}`;
+      files[fileName] = new Uint8Array(await response.arrayBuffer());
+      return fileName;
+    };
+    const collageTopImageName = input.look.layout === "collage_3stack" && input.look.fbPoster.topFill === "upload" ? await loadCollagePhoto(input.look.fbPoster.topImagePath, "top") : null;
+    const collageBottomImageName = input.look.layout === "collage_3stack" && input.look.fbPoster.bottomFill === "upload" ? await loadCollagePhoto(input.look.fbPoster.bottomImagePath, "bottom") : null;
     let fontsDirName: string | null = null;
     let hasSourceAudio = input.hasSourceAudio;
     if (hasSourceAudio == null) {
@@ -457,6 +468,8 @@ export async function renderWithFfmpegWasmCore(
       recapClips: input.recapClips,
       hasSourceAudio: hasSourceAudio ?? true,
       includeSubtitles: Boolean(assName),
+      collageTopImageName,
+      collageBottomImageName,
     });
 
     let outBytes: Uint8Array;

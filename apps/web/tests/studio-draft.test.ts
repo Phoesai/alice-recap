@@ -128,7 +128,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(html).toContain('data-testid="blur-band-controls"');
     expect(html).toContain("Blur band start (Y)");
     expect(html).toContain("Blur band height");
-    expect(html).toContain('class="w-full min-w-0"');
+    expect(html).toContain('class="alice-look-editor w-full min-w-0"');
     expect(html).toContain("grid-cols-1 gap-2.5 overflow-hidden rounded-xl");
     expect(html).toContain("sm:grid-cols-3");
     expect(html).not.toContain("data-logo-drag");
@@ -139,12 +139,24 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(html).toContain("Logo mask");
     expect(html).toContain("Frame border");
 
+    const subtitleSettings = renderToStaticMarkup(React.createElement(LookEditor, {
+      locale: "en", lang: "en", mode: "SUBTITLE", look: DEFAULT_LOOK, onChange: () => {},
+    }));
+    expect(subtitleSettings).toContain("Subtitle language");
+    expect(subtitleSettings).not.toContain("Same as voice");
+    expect(subtitleSettings).not.toContain("Voice &amp; BGM");
+    expect(subtitleSettings).not.toContain("BGM preset");
+
     const collageHtml = renderToStaticMarkup(React.createElement(LookEditor, {
       locale: "en", lang: "en", look: { ...DEFAULT_LOOK, layout: "collage_3stack", ratio: "9:16" }, onChange: () => {},
     }));
     expect(collageHtml).toContain("Hook accent color");
     expect(collageHtml).toContain("Middle clip style");
     expect(collageHtml).toContain("Series title badge");
+    expect(collageHtml).toContain("Top Image");
+    expect(collageHtml).toContain("Bottom Image");
+    expect(collageHtml).toContain("Upload Photo");
+    expect(collageHtml).toContain("Blur Video BG");
   });
 
   it("renders collage, draggable logo, frame border, and sub-over-blur on the shared preview stage", () => {
@@ -183,15 +195,17 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
   });
 
   it("renders workflow mode cards as a wrapping 2-column grid with contained labels and badges", () => {
-    const html = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en", initialStep: 2 }));
-    expect(html).toContain("grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2");
-    expect(html).not.toContain("lg:grid-cols-4");
+    const html = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en", initialStep: 1 }));
+    expect(html).toContain("grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4");
     expect(html).toContain("studio-mode-subtitle");
     expect(html).toContain("studio-mode-ai");
     expect(html).toContain("studio-mode-pro");
     expect(html).toContain("studio-mode-dubbing");
-    expect(html).toContain("whitespace-normal break-words rounded-full");
-    expect(html).toContain("leading-relaxed");
+    expect(html).toContain("Subtitle Only");
+    expect(html).toContain("Recap to Recap");
+    expect(html).toContain("Original to Recap");
+    expect(html).toContain("Dubbing Only");
+    expect(html).toContain("Upload &amp; Mode");
   });
 
   it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {
@@ -199,15 +213,16 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlEn).toContain("studio-workbench-actionbar");
     expect(htmlEn).toContain("Cloud Audio Fast-Path");
     expect(htmlEn).toContain('data-testid="studio-preview-stage"');
-    expect(htmlEn).toContain("မြန်မာစာတန်း နမူနာ");
+    expect(htmlEn).toContain("မြန်မာစာတန်းထိုး နမူနာ");
+    expect(htmlEn).not.toContain("နေရာကို ဆွဲရွှေ့နိုင်ပါသည်");
     expect(htmlEn).toContain("Studio Access / Plan");
     expect(htmlEn).toContain("Free Mode · Bring Your Own Keys");
     expect(htmlEn).toContain("Keys Required");
 
     // Streamlined 3-step stepper visible
-    expect(htmlEn).toContain("1. Upload");
-    expect(htmlEn).toContain("2. Mode");
-    expect(htmlEn).toContain("3. Export");
+    expect(htmlEn).toContain("Upload &amp; Mode");
+    expect(htmlEn).toContain("Video Options");
+    expect(htmlEn).toContain("Start processing");
 
     // Legacy 5-step clutter tabs must NOT appear in stepper
     expect(htmlEn).not.toContain("3. Voice &amp; Language");
@@ -235,22 +250,18 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
 
     // Burmese locale renders all 3 concise Burmese stepper labels cleanly
     const htmlMy = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "my" }));
-    expect(htmlMy).toContain("၁. ဖိုင်တင်");
-    expect(htmlMy).toContain("၂. ပုံစံရွေး");
-    expect(htmlMy).toContain("၃. ထုတ်ယူ");
+    expect(htmlMy).toContain("Upload &amp; Mode");
+    expect(htmlMy).toContain("Video Options");
+    expect(htmlMy).toContain("Start processing");
     expect(htmlMy).toContain('data-testid="advanced-source-toggle"');
     expect(htmlMy).toContain('aria-expanded="false"');
 
-    // Step 2: four workflow modes; legacy MANUAL remains a separate BYOK workspace.
+    // Step 2 is the dedicated mode-aware video settings panel.
     const htmlStep2 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
     );
-    expect(htmlStep2).toContain('data-testid="studio-mode-subtitle"');
-    expect(htmlStep2).toContain('data-testid="studio-mode-ai"');
-    expect(htmlStep2).toContain('data-testid="studio-mode-pro"');
-    expect(htmlStep2).toContain('data-testid="studio-mode-dubbing"');
-    expect(htmlStep2).toContain("grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2");
-    expect(htmlStep2).not.toContain("lg:grid-cols-4");
+    expect(htmlStep2).not.toContain('data-testid="studio-mode-subtitle"');
+    expect(htmlStep2).toContain("Video Options");
     expect(htmlStep2).not.toContain('data-testid="studio-mode-manual"');
     expect(htmlStep2).toContain("/manual");
     expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');

@@ -6,7 +6,6 @@ import { parseKeepNamesGlossary } from "@alice/core/glossary";
 import { type Locale } from "@alice/core/i18n";
 import {
   getStudioAccessStatus,
-  STUDIO_MODE_METADATA,
   STUDIO_WORKFLOW_MODES,
   type NarrativePov,
   type StudioAccountMode,
@@ -3533,9 +3532,9 @@ export function StudioWizard({
   }
 
   const stepsMeta = [
-    { num: 1 as const, label: t["studio.wizardStep1"], icon: IconFilm },
-    { num: 2 as const, label: t["studio.wizardStep2"], icon: IconSparkles },
-    { num: 3 as const, label: t["studio.wizardStep3"], icon: IconPlay },
+    { num: 1 as const, label: "Upload & Mode", icon: IconFilm },
+    { num: 2 as const, label: "Video Options", icon: IconSparkles },
+    { num: 3 as const, label: "Start processing", icon: IconPlay },
   ];
 
   const modeIcons = {
@@ -4094,6 +4093,21 @@ export function StudioWizard({
         {step === 1 ? (
           <div className="space-y-4">
             <AliceMascotGuideCard step={1} mode={mode} locale={locale} />
+            <section aria-label="Workflow mode" className="space-y-2.5">
+              <h2 className="text-sm font-semibold text-brand-foreground">Upload &amp; Mode</h2>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {(["SUBTITLE", "AI", "PRO", "DUBBING"] as const).map((m) => {
+                  const Icon = modeIcons[m];
+                  const title = m === "SUBTITLE" ? "Subtitle Only" : m === "AI" ? "Recap to Recap" : m === "PRO" ? "Original to Recap" : "Dubbing Only";
+                  return (
+                    <button key={m} type="button" aria-pressed={mode === m} data-testid={`studio-mode-${m.toLowerCase()}`} onClick={() => handleSelectMode(m)} className={`studio-card rounded-xl p-3 text-left transition ${mode === m ? "ring-2 ring-[var(--alice-primary)]" : "hover:border-[var(--alice-primary)]"}`}>
+                      <span className="flex items-center gap-2 text-xs font-semibold text-brand-foreground"><Icon className="h-4 w-4 text-[var(--alice-link)]" />{title}<span className="ml-auto rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-brand-muted">{m}</span></span>
+                      <span className="mt-1 block text-[11px] leading-relaxed text-brand-muted">{t[`studio.modeDesc.${m}`]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex rounded-xl border border-white/15 bg-black/45 p-1">
                 <button
@@ -5267,66 +5281,10 @@ export function StudioWizard({
           </div>
         ) : null}
 
-        {/* STEP 2: Mode */}
+        {/* STEP 2: Video Options */}
         {step === 2 ? (
           <div className="space-y-4">
             <AliceMascotGuideCard step={2} mode={mode} locale={locale} />
-            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-              {STUDIO_MODE_METADATA.map(({ mode: m }) => {
-                const locked = false;
-                const Icon = modeIcons[m];
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    aria-pressed={mode === m}
-                    data-testid={`studio-mode-${m.toLowerCase()}`}
-                    onClick={() => handleSelectMode(m)}
-                    className={`studio-card w-full min-w-0 rounded-2xl p-4 text-left transition hover:border-[var(--alice-primary)] ${
-                      mode === m ? "ring-2 ring-[var(--alice-primary)]" : ""
-                    }`}
-                  >
-                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-                      <span className="inline-flex min-w-0 flex-1 flex-wrap items-center gap-2 font-semibold leading-relaxed text-[var(--alice-fg)]">
-                        <Icon className={`h-4 w-4 shrink-0 ${mode === m ? "text-[var(--alice-primary)]" : "text-[var(--alice-muted)]"}`} />
-                        <span className="min-w-0 break-words">{t[`studio.modeTitle.${m}`]}</span>
-                      </span>
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="alice-status-pill min-w-0 whitespace-normal break-words rounded-full px-2 py-0.5 text-[10px] font-medium leading-relaxed">
-                          {m === "PRO"
-                            ? "Visual Recap + Cuts"
-                            : m === "AI"
-                              ? "Narration Recap"
-                              : m === "DUBBING"
-                                ? "Multi-Speaker Dub"
-                                : m === "SUBTITLE"
-                                  ? "Video + Captions"
-                                  : "BYOK / SRT"}
-                        </span>
-                        {m === "PRO" &&
-                        mode === "PRO" &&
-                        typeof sourcePrep?.clipCount === "number" &&
-                        sourcePrep.clipCount > 0 ? (
-                          <span className="studio-subcard rounded-full px-2 py-0.5 text-[10px] font-medium">
-                            {translate(locale, "studio.proClipCount", {
-                              count: sourcePrep.clipCount,
-                            })}
-                          </span>
-                        ) : null}
-                        {locked ? (
-                          <span className="alice-accent-chip rounded-full px-2.5 py-0.5 text-[10px] font-medium">
-                            {t["plans.buy"]}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <p className="mt-2 text-xs leading-relaxed text-[var(--alice-muted)]">
-                      {t[`studio.modeDesc.${m}`]}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
             {studioAccess.allowed && accountMode === "byok" ? (
               <ByokLocalDrawer
                 locale={locale}
@@ -5464,9 +5422,9 @@ export function StudioWizard({
               ) : null}
 
               <label className="block space-y-1.5 text-xs">
-                <span className="font-medium text-brand-muted">{t["studio.subLangLabel"]}</span>
+                <span className="font-medium text-brand-muted">{mode === "SUBTITLE" ? "Subtitle language" : t["studio.subLangLabel"]}</span>
                 <select
-                  value={look.subtitleLang ?? "same"}
+                  value={mode === "SUBTITLE" && (look.subtitleLang ?? "same") === "same" ? lang : (look.subtitleLang ?? "same")}
                   onChange={(e) =>
                     setLook((prev) => ({
                       ...prev,
@@ -5475,7 +5433,7 @@ export function StudioWizard({
                   }
                   className="studio-input"
                 >
-                  {SUBTITLE_LANGUAGES.map((sub) => (
+                  {SUBTITLE_LANGUAGES.filter((sub) => mode !== "SUBTITLE" || sub !== "same").map((sub) => (
                     <option key={sub} value={sub}>
                       {sub === "my"
                         ? t["studio.subLangMy"]
@@ -6304,55 +6262,6 @@ export function StudioWizard({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {preparedSource?.status === "READY" ? (
-                <button
-                  type="button"
-                  disabled={submitting || uploading}
-                  onClick={() => void handleStart()}
-                  className="studio-btn-primary"
-                >
-                  <IconSparkles className="h-4 w-4" />
-                  {submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}
-                </button>
-              ) : sourceTab === "file" ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={!file || uploading || submitting}
-                    onClick={() => void handleStart()}
-                    className="studio-btn-primary"
-                  >
-                    <IconSparkles className="h-4 w-4" />
-                    {uploading || submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}
-                  </button>
-                  {uploading ? (
-                    <button
-                      type="button"
-                      onClick={() => abortRef.current?.abort()}
-                      className="studio-btn-secondary"
-                    >
-                      {t["studio.pauseUpload"]}
-                    </button>
-                  ) : null}
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={
-                    submitting ||
-                    uploading ||
-                    preparedSource?.status === "DOWNLOADING" ||
-                    !linkUrl.trim()
-                  }
-                  onClick={() => void handleSubmitLink()}
-                  className="studio-btn-primary"
-                >
-                  <IconSparkles className="h-4 w-4" />
-                  {submitting ? t["studio.startingPipeline"] : t["studio.submitLink"]}
-                </button>
-              )}
-            </div>
 
             {/* Collapsed-by-default Advanced / Render & Burmese Lexicon drawer */}
             <div className="studio-subcard overflow-hidden border-white/10">
@@ -6560,9 +6469,13 @@ export function StudioWizard({
           >
             ← {t["common.back"]}
           </button>
-          <button
+          {step === 3 ? (
+            <button type="button" disabled={submitting || uploading || extracting || (sourceTab === "link" && preparedSource?.status === "DOWNLOADING") || (!file && sourceTab === "file" && preparedSource?.status !== "READY") || (sourceTab === "link" && !linkUrl.trim() && preparedSource?.status !== "READY")} onClick={() => void handleStart()} className="studio-btn-primary !text-xs">
+              <IconSparkles className="h-4 w-4" />{submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}
+            </button>
+          ) : <button
             type="button"
-            disabled={step === 3 || (step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING")}
+            disabled={step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING"}
             onClick={() => {
               if (
                 step === 1 &&
@@ -6587,7 +6500,7 @@ export function StudioWizard({
             className="studio-btn-primary !text-xs"
           >
             {t["common.next"]} →
-          </button>
+          </button>}
         </div>
           </div>
         </div>

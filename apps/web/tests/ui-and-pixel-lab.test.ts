@@ -167,12 +167,12 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
 
       expect(htmlEn).toContain('data-testid="studio-wizard-steps"');
       expect(htmlEn).toContain("whitespace-nowrap");
-      expect(htmlEn).toContain("1. Upload");
-      expect(htmlEn).toContain("2. Mode");
-      expect(htmlEn).toContain("3. Export");
-      expect(htmlMy).toContain("၁. ဖိုင်တင်");
-      expect(htmlMy).toContain("၂. ပုံစံရွေး");
-      expect(htmlMy).toContain("၃. ထုတ်ယူ");
+      expect(htmlEn).toContain("Upload &amp; Mode");
+      expect(htmlEn).toContain("Video Options");
+      expect(htmlEn).toContain("Start processing");
+      expect(htmlMy).toContain("Upload &amp; Mode");
+      expect(htmlMy).toContain("Video Options");
+      expect(htmlMy).toContain("Start processing");
 
       const stepsMatch = htmlEn.match(
         /data-testid="studio-wizard-steps"[\s\S]*?<\/div>\s*<div/,

@@ -3185,6 +3185,8 @@ async function executeStageBody(
       const dims = resolveEffectiveRenderDimensions(look);
       const posterRel = look.fbPoster?.bgImagePath?.trim() ?? "";
       const posterBgAbsPath = await resolveOptionalPosterAbs(store, job.userId, posterRel);
+      const collageTopAbsPath = await resolveOptionalPosterAbs(store, job.userId, look.fbPoster?.topImagePath?.trim() ?? "");
+      const collageBottomAbsPath = await resolveOptionalPosterAbs(store, job.userId, look.fbPoster?.bottomImagePath?.trim() ?? "");
       const recapClips =
         job.mode === "PRO" && currentScript.recap?.keep?.length
           ? getOrderedRecapClips(currentScript.recap, job.sourceSeconds ?? undefined)
@@ -3269,6 +3271,8 @@ async function executeStageBody(
           narrationSeconds: currentScript.narrationSeconds ?? undefined,
           recapClips,
           posterBgAbsPath,
+          collageTopAbsPath,
+          collageBottomAbsPath,
           sourceDuckVolume,
           aiMock,
           signal,
@@ -3645,6 +3649,8 @@ export async function rerenderJobWithLook(
   const dims = resolveEffectiveRenderDimensions(nextLook);
   const nextPosterRel = nextLook.fbPoster?.bgImagePath?.trim() ?? "";
   const nextPosterBgAbsPath = await resolveOptionalPosterAbs(store, job.userId, nextPosterRel);
+  const nextCollageTopAbsPath = await resolveOptionalPosterAbs(store, job.userId, nextLook.fbPoster.topImagePath?.trim() ?? "");
+  const nextCollageBottomAbsPath = await resolveOptionalPosterAbs(store, job.userId, nextLook.fbPoster.bottomImagePath?.trim() ?? "");
 
   const srtRel = `jobs/${job.id}/subtitles.srt`;
   const assRel = `jobs/${job.id}/captions.ass`;
@@ -3844,6 +3850,8 @@ export async function rerenderJobWithLook(
         narrationSeconds: updatedScript.narrationSeconds ?? undefined,
         recapClips,
         posterBgAbsPath: nextPosterBgAbsPath,
+        collageTopAbsPath: nextCollageTopAbsPath,
+        collageBottomAbsPath: nextCollageBottomAbsPath,
         sourceDuckVolume,
         aiMock,
       });
