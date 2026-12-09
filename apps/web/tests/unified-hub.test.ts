@@ -1,4 +1,4 @@
-import fs from "node:fs";
+﻿import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -313,7 +313,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(homepage).toContain("<MagneticButton>");
     expect(homepage).toContain("<BackToTopButton />");
     expect(homepage).toContain("<ScrollReveal>");
-    expect(styles).toContain("html {\n  scroll-behavior: smooth;");
+    expect(styles.replace(/\r\n/g, "\n")).toContain("html {\n  scroll-behavior: smooth;");
     expect(styles).toContain(".alice-glass-nav");
     expect(styles).toContain(".alice-card-hover:hover");
     expect(styles).toContain(".alice-spotlight::before");
