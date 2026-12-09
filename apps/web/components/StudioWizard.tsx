@@ -77,7 +77,6 @@ import {
   clearStaleSourceDraft,
   DEFAULT_STUDIO_UI_STATE,
   isMissingSourceNotFound,
-  migrateLegacyStudioStep,
   normalizeAiEngineChoice,
   normalizeRenderOverrideMode,
   sanitizeBurmeseLexiconRules,
@@ -271,15 +270,15 @@ const MODES = STUDIO_WORKFLOW_MODES;
 
 export function StudioWizard({
   locale,
-  initialStep = 1,
   initialSourceTab = "file",
 }: {
   locale: Locale;
+  /** @deprecated Kept for compatibility; new Studio sessions always begin on Upload & Mode. */
   initialStep?: StudioStep;
   initialSourceTab?: "file" | "link";
 }) {
   const t = dictionary(locale);
-  const [step, setStep] = useState<StudioStep>(initialStep);
+  const [step, setStep] = useState<StudioStep>(1);
   const [quickModesOpen, setQuickModesOpen] = useState(false);
   const [isLocalHost, setIsLocalHost] = useState(false);
   useEffect(() => {
@@ -732,7 +731,6 @@ export function StudioWizard({
       let draftSourceId: string | null = urlSource;
       if (saved) {
         const parsed = JSON.parse(saved) as {
-          step?: number;
           sourceTab?: "file" | "link";
           linkUrl?: string;
           preparedSourceId?: string | null;
@@ -751,9 +749,6 @@ export function StudioWizard({
           movieContext?: MovieContext | null;
           activeJobId?: string | null;
         };
-        if (typeof parsed.step === "number" && !urlSource) {
-          setStep(migrateLegacyStudioStep(parsed.step));
-        }
         if ((parsed.sourceTab === "file" || parsed.sourceTab === "link") && !urlSource) {
           setSourceTab(parsed.sourceTab);
         }
@@ -3896,10 +3891,10 @@ export function StudioWizard({
 
         {/* Split-Pane Studio Workbench: Left Inspector (6 cols) + Right Sticky Preview (6 cols) */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-          <div className="order-1 lg:order-2 lg:col-span-6 min-w-0 lg:sticky lg:top-20 z-10">
+          <div className="order-2 lg:order-2 lg:col-span-6 min-w-0 lg:sticky lg:top-20 z-10">
             <StudioPreviewStage
               locale={locale}
-              filePreviewUrl={filePreviewUrl}
+              filePreviewUrl={persistentPreviewUrl}
               previewThumbUrl={previewThumbUrl}
               sourceTab={sourceTab}
               linkUrl={linkUrl}
@@ -3953,7 +3948,7 @@ export function StudioWizard({
               </div>
             ) : null}
           </div>
-          <div className="order-2 lg:order-1 lg:col-span-6 min-w-0 space-y-4">
+          <div className="order-1 lg:order-1 lg:col-span-6 min-w-0 space-y-4">
 
         {/* Streamlined 3-step Cloud-First stepper */}
         <div data-testid="studio-wizard-steps" className="grid grid-cols-3 gap-1 border-b border-white/10 pb-3 sm:gap-2 sm:pb-4">

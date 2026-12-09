@@ -166,6 +166,8 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
       );
 
       expect(htmlEn).toContain('data-testid="studio-wizard-steps"');
+      expect(htmlEn).toContain("order-1 lg:order-1 lg:col-span-6");
+      expect(htmlEn).toContain("order-2 lg:order-2 lg:col-span-6");
       expect(htmlEn).toContain("whitespace-nowrap");
       expect(htmlEn).toContain("Upload &amp; Mode");
       expect(htmlEn).toContain("Video Options");

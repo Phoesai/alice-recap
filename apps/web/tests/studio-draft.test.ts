@@ -178,7 +178,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     };
     const html = renderToStaticMarkup(React.createElement(StudioPreviewStage, {
       locale: "en",
-      filePreviewUrl: null,
+      filePreviewUrl: "/preview/1000105152.mp4",
       previewThumbUrl: null,
       sourceTab: "file",
       linkUrl: "",
@@ -193,6 +193,9 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(html).toContain('data-testid="preview-logo-overlay"');
     expect(html).toContain('data-testid="preview-frame-border"');
     expect(html).toContain('data-testid="preview-blur-band"');
+    expect(html).toContain('src="/preview/1000105152.mp4"');
+    expect(html).toContain("မြန်မာစာတန်းထိုး နမူနာ");
+    expect(html).not.toContain("Blur Y:");
     expect(html).toContain("Hook line");
     expect(html).toContain("Punch line");
     expect(html).toContain("Series");
@@ -262,35 +265,20 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlMy).toContain('data-testid="advanced-source-toggle"');
     expect(htmlMy).toContain('aria-expanded="false"');
 
-    // Step 2 is the dedicated mode-aware video settings panel.
+    // Legacy initialStep values are ignored so reloads always return to Upload & Mode.
     const htmlStep2 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
     );
-    expect(htmlStep2).not.toContain('data-testid="studio-mode-subtitle"');
-    expect(htmlStep2).toContain("Video Options");
-    expect(htmlStep2).not.toContain('data-testid="studio-mode-manual"');
-    expect(htmlStep2).toContain("/manual");
-    expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');
-    expect(htmlStep2).toContain('<option value="groq">Groq</option>');
-    expect(htmlStep2).not.toContain('data-testid="customize-voice-look-toggle"');
-    expect(htmlStep2).not.toContain("Voice, BGM &amp; Look (Optional)");
-    expect(htmlStep2).toContain('role="tablist"');
-    expect(htmlStep2).toContain("Video &amp; Frame");
-    expect(htmlStep2).not.toContain("Narrator voice");
-    expect(htmlStep2).not.toContain("Save as my defaults");
+    expect(htmlStep2).toContain('data-testid="studio-mode-subtitle"');
+    expect(htmlStep2).not.toContain('data-testid="step2-ai-engine-picker"');
+    expect(htmlStep2).not.toContain('data-testid="advanced-export-toggle"');
 
-    // Step 3: Start processing primary CTA visible, Render & Burmese Lexicon drawer collapsed by default
     const htmlStep3 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 3 }),
     );
-    expect(htmlStep3).toContain("Start processing");
-    expect(htmlStep3).not.toContain('data-testid="split-mode-none"');
-    expect(htmlStep3).not.toContain('data-testid="split-mode-3min"');
-    expect(htmlStep3).toContain('data-testid="advanced-export-toggle"');
-    expect(htmlStep3).toContain("Advanced / Render &amp; Burmese Lexicon");
-    expect(htmlStep3).toContain('aria-expanded="false"');
-    expect(htmlStep3).not.toContain("Force server FFmpeg render");
-    expect(htmlStep3).not.toContain("Burmese Lexicon / Custom Names");
+    expect(htmlStep3).toContain('data-testid="studio-mode-subtitle"');
+    expect(htmlStep3).not.toContain('data-testid="step2-ai-engine-picker"');
+    expect(htmlStep3).not.toContain('data-testid="advanced-export-toggle"');
 
     // Dedicated RenderEnginePicker renders all 4 engine options cleanly
     const htmlPicker = renderToStaticMarkup(
@@ -374,6 +362,9 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
       "utf8",
     );
     expect(src).toContain("const didRestoreDraftRef = useRef(false);");
+    expect(src).toContain("const [step, setStep] = useState<StudioStep>(1);");
+    expect(src).not.toContain("setStep(migrateLegacyStudioStep(parsed.step))");
+    expect(src).toMatch(/<StudioPreviewStage[\s\S]*?filePreviewUrl=\{persistentPreviewUrl\}/);
     expect(src).toMatch(
       /useEffect\(\(\)\s*=>\s*\{\s*if\s*\(didRestoreDraftRef\.current\)\s*return;\s*didRestoreDraftRef\.current\s*=\s*true;/,
     );
