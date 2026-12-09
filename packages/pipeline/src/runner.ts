@@ -40,6 +40,8 @@ import { detectCookiePlatformForUrl } from "@alice/core/upload";
 import {
   createAiRegistry,
   ensureProRecapLocalized,
+  classifyTerminalProviderFailure,
+  redactSecrets,
   inferHeuristicMovieContext,
   type AiRegistry,
   type Segment,
@@ -187,7 +189,17 @@ export async function withStageTimeout<T>(
 
 export function isNonRetryableError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;
-  if (err instanceof ApiError) return NON_RETRYABLE_CODES.has(err.code);
+  if (err instanceof ApiError) {
+    if (NON_RETRYABLE_CODES.has(err.code)) return true;
+    const httpStatus = typeof err.details?.httpStatus === "number" ? err.details.httpStatus : undefined;
+    const terminal = classifyTerminalProviderFailure({
+      httpStatus,
+      detail: err.details?.detail,
+      message: err.message,
+    });
+    // Gemini TTS 400/401/402/403 responses are deterministic for the same key/request.
+    return Boolean(terminal) || (err.details?.provider === "gemini" && [400, 401, 402, 403].includes(httpStatus ?? 0));
+  }
   return false;
 }
 
@@ -1252,6 +1264,7 @@ export async function resolveUserKeysFromDb(
   const rows = await userKeyModel.findMany({ where: { userId } });
   const secret =
     process.env.ENCRYPTION_KEY?.trim() ||
+    process.env.APP_SECRET?.trim() ||
     process.env.SESSION_SECRET?.trim() ||
     "dev-only-encryption-key-change-me";
   const out: { groq?: string; assemblyai?: string; gemini?: string; openrouter?: string } = {};
@@ -1407,7 +1420,7 @@ export async function settleJobFailure(
       : err instanceof DOMException && err.name === "AbortError"
         ? "JOB_CANCELLED"
         : "INTERNAL";
-  const message = err instanceof Error ? err.message : "Pipeline failed";
+  const message = redactSecrets(err instanceof Error ? err.message : "Pipeline failed");
 
   await db.$transaction(async (tx) => {
     const job = await tx.job.findUnique({ where: { id: jobId } });
@@ -1465,7 +1478,7 @@ export async function settleJobFailure(
         stage,
         status: targetStatus,
         level: "error",
-        message: `[error] ${message}`.slice(0, 500),
+        message: redactSecrets(`[error] ${message}`).slice(0, 500),
         meta: { code },
       },
     });
@@ -1752,7 +1765,7 @@ async function executeStageBody(
         }), 30_000, "Probe telemetry update");
         job.script = heartbeatScript as unknown as typeof job.script;
         await withPipelineTimeout(db.jobEvent.create({
-          data: { jobId: job.id, stage: "probe", status: "RUNNING", level: "info", message },
+          data: { jobId: job.id, stage: "probe", status: "RUNNING", level: "info", message: redactSecrets(message) },
         }), 30_000, "Probe activity log write");
       };
 

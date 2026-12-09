@@ -20,7 +20,7 @@ export function validateProductionSecrets(
 
   const issues: string[] = [];
   const sessionSecret = rawEnv.SESSION_SECRET?.trim() ?? "";
-  const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() ?? "";
+  const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() || rawEnv.APP_SECRET?.trim() || "";
 
   if (!sessionSecret) {
     issues.push("SESSION_SECRET is missing or empty.");
@@ -31,7 +31,7 @@ export function validateProductionSecrets(
   }
 
   if (!encryptionKey) {
-    issues.push("ENCRYPTION_KEY is missing or empty.");
+    issues.push("ENCRYPTION_KEY or APP_SECRET is missing or empty.");
   } else if (INSECURE_DEFAULT_SECRETS.has(encryptionKey)) {
     issues.push("ENCRYPTION_KEY cannot use a hardcoded default placeholder.");
   } else if (sessionSecret && encryptionKey === sessionSecret) {
@@ -58,6 +58,7 @@ const envSchema = z.object({
     z.string().min(16).default(DEV_SESSION_SECRET),
   ),
   ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  APP_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
   ADMIN_EMAILS: z.preprocess(emptyToUndefined, z.string().optional()),

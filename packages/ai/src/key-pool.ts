@@ -334,7 +334,19 @@ export function redactSecrets(
   out = out
     .replace(GOOGLE_KEY_REGEX, '****[REDACTED]')
     .replace(OPENAI_STYLE_KEY_REGEX, '****[REDACTED]')
-    .replace(GROQ_KEY_REGEX, '****[REDACTED]');
+    .replace(GROQ_KEY_REGEX, '****[REDACTED]')
+    // Error messages sometimes include Authorization headers verbatim.
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/%=-]{8,}/gi, 'Bearer ****[REDACTED]')
+    // Scrub URL/query and form-encoded credential fields, including encoded key shapes.
+    .replace(/([?&;](?:key|api[_-]?key|token|access[_-]?token)=)([^&#;\s]+)/gi, (_match, prefix: string, value: string) => {
+      let decoded = value;
+      try { decoded = decodeURIComponent(value.replace(/\+/g, "%20")); } catch { /* keep encoded */ }
+      const redacted = decoded
+        .replace(GOOGLE_KEY_REGEX, '****[REDACTED]')
+        .replace(OPENAI_STYLE_KEY_REGEX, '****[REDACTED]')
+        .replace(GROQ_KEY_REGEX, '****[REDACTED]');
+      return `${prefix}${redacted === decoded ? "****[REDACTED]" : encodeURIComponent(redacted)}`;
+    });
 
   for (const pattern of extraPatterns) {
     out = out.replace(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`), '****[REDACTED]');

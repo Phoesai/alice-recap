@@ -1,5 +1,6 @@
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
+import { classifyTerminalProviderFailure } from "../provider-failure";
 import { callGeminiGenerateContent } from "../gemini-models";
 import { redactSecrets } from "../key-pool";
 import type { TtsAdapter } from "../types";
@@ -63,10 +64,12 @@ export function createGeminiTtsAdapter(opts: {
 
       if (res.status === 401 || res.status === 403) {
         const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        const terminalKind = classifyTerminalProviderFailure({ httpStatus: res.status, detail });
         throw new ApiError("TTS_FAILED", "Gemini TTS authentication failed", {
           provider: "gemini",
           httpStatus: res.status,
           detail,
+          ...(terminalKind ? { terminalKind } : {}),
         });
       }
 
@@ -86,10 +89,16 @@ export function createGeminiTtsAdapter(opts: {
 
       if (!res.ok) {
         const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+        const terminalKind = classifyTerminalProviderFailure({
+          httpStatus: res.status,
+          detail,
+          message: `Gemini TTS HTTP ${res.status}`,
+        });
         throw new ApiError("TTS_FAILED", `Gemini TTS HTTP ${res.status}`, {
           provider: "gemini",
           httpStatus: res.status,
           detail,
+          ...(terminalKind ? { terminalKind } : {}),
         });
       }
 

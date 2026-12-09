@@ -26,19 +26,19 @@ export type PublicKeysMap = {
 export function getEncryptionSecret(): string {
   const cfg = env();
   if (cfg.NODE_ENV === "production") {
-    const encKey = cfg.ENCRYPTION_KEY?.trim() ?? "";
+    const encKey = cfg.ENCRYPTION_KEY?.trim() || cfg.APP_SECRET?.trim() || "";
     if (
       !encKey ||
       encKey === cfg.SESSION_SECRET.trim() ||
       INSECURE_DEFAULT_SECRETS.has(encKey)
     ) {
       throw new Error(
-        "Fatal configuration error (NODE_ENV=production): ENCRYPTION_KEY must be explicitly configured and must not match or fall back to SESSION_SECRET or a hardcoded default.",
+        "Fatal configuration error (NODE_ENV=production): ENCRYPTION_KEY or APP_SECRET must be explicitly configured and must not match SESSION_SECRET or a hardcoded default.",
       );
     }
     return encKey;
   }
-  return cfg.ENCRYPTION_KEY ?? cfg.SESSION_SECRET;
+  return cfg.ENCRYPTION_KEY ?? cfg.APP_SECRET ?? cfg.SESSION_SECRET;
 }
 
 export function resolveProviderOrThrow(raw: string): KeyProviderId {
