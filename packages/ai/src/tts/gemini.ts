@@ -3,6 +3,7 @@ import { ApiError } from "@alice/core/errors";
 import { classifyTerminalProviderFailure } from "../provider-failure";
 import { callGeminiGenerateContent } from "../gemini-models";
 import { redactSecrets } from "../key-pool";
+import { resolveVoiceConfig } from "@alice/core/render";
 import type { TtsAdapter } from "../types";
 
 const DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts";
@@ -41,7 +42,8 @@ export function createGeminiTtsAdapter(opts: {
         throw new ApiError("TTS_FAILED", "Gemini API key missing for TTS fallback");
       }
 
-      const { res } = await callGeminiGenerateContent({
+      const voiceName = resolveVoiceConfig(input.voiceId).gender === "male" ? "Charon" : "Kore";
+      const { res, modelUsed } = await callGeminiGenerateContent({
         fetchFn,
         apiKey,
         tier: "tts",
@@ -53,7 +55,7 @@ export function createGeminiTtsAdapter(opts: {
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
-                  voiceName: input.voiceId.includes("male") ? "Charon" : "Kore",
+                  voiceName,
                 },
               },
             },
@@ -116,6 +118,7 @@ export function createGeminiTtsAdapter(opts: {
       const isWav = raw.length >= 12 && raw.subarray(0, 4).toString("ascii") === "RIFF";
       const audio = isWav ? raw : wrapPcm16ToWav(raw, 24_000);
       const estSeconds = Math.max(1, Number((input.text.length / 13).toFixed(2)));
+      console.info(`[tts:gemini] voice=${voiceName} model=${modelUsed}`);
       return { audio, seconds: estSeconds };
     },
   };

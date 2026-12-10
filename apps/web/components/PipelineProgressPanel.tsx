@@ -194,6 +194,7 @@ export function PipelineProgressPanel({
   }, [logs]);
 
   const stageStatusLabel = useMemo(() => {
+    if (normalizedStatus === "DONE") return t["studio.progressEtaDone"];
     if (browserRenderLabel && normalizedStatus === "AWAITING_BROWSER_RENDER") {
       return browserRenderLabel;
     }
@@ -206,7 +207,6 @@ export function PipelineProgressPanel({
     if (uploading) return t["studio.stage.upload"];
     if (extracting) return t["studio.extractingAudio"];
     if (submitting) return t["studio.startingPipeline"];
-    if (normalizedStatus === "DONE") return t["studio.progressEtaDone"];
     if (normalizedStatus === "QUEUED" || normalizedStatus === "RUNNING") return t["studio.startingPipeline"];
     return t["studio.progressPanelTitle"];
   }, [

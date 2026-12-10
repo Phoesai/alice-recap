@@ -265,6 +265,21 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
   });
 
   describe("2. PipelineProgressPanel SSR rendering in EN and MY", () => {
+    it("shows the output-ready completion label for DONE jobs instead of the current stage", () => {
+      const html = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, {
+          locale: "en",
+          status: "DONE",
+          stage: "tts",
+          progress: 74,
+          processingActive: false,
+        }),
+      );
+      expect(html).toContain("Completed — Output ready for download");
+      expect(html).not.toContain("Generating captions");
+      expect(html).toContain("100%");
+    });
+
     it("renders progress percentage, 5 stages, elapsed/ETA timers, and timestamped terminal logs in EN", () => {
       const html = renderToStaticMarkup(
         React.createElement(PipelineProgressPanel, {

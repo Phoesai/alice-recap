@@ -18,7 +18,7 @@ import { redactSecrets } from "../key-pool";
 import type { RecapKeyframe, RecapScriptAdapter, Segment } from "../types";
 import { extractJsonObject } from "../translate/common";
 
-const DEFAULT_AI_MODEL = "gemini-2.5-flash-lite";
+const DEFAULT_AI_MODEL = "gemini-2.5-flash";
 const DEFAULT_PRO_MODEL = "gemini-2.5-flash";
 
 const recapPlanSchema = z.object({
@@ -278,23 +278,22 @@ export function createGeminiRecapAdapter(opts: {
       });
       const userParts = buildUserParts(input, isPro);
       const maxAttempts = isPro ? 2 : 1;
+      let validationAttempts = 0;
+      let transientRetries = 0;
       let lastError: unknown = null;
 
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      while (validationAttempts < maxAttempts) {
         try {
+          const preferredModel = transientRetries === 0 ? opts.model ?? model : "gemini-2.0-flash";
           const { res } = await callGeminiGenerateContent({
             fetchFn,
             apiKey,
-            tier: isPro || hasVisualFrames ? "flash" : "lite",
-            preferredModel: opts.model ?? model,
+            tier: "flash",
+            preferredModel,
+            ignoreCachedModel: transientRetries > 0,
             body: {
               systemInstruction: { parts: [{ text: system }] },
-              contents: [
-                {
-                  role: "user",
-                  parts: userParts,
-                },
-              ],
+              contents: [{ role: "user", parts: userParts }],
               generationConfig: {
                 temperature: isPro ? 0.45 : 0.3,
                 responseMimeType: "application/json",
@@ -304,13 +303,16 @@ export function createGeminiRecapAdapter(opts: {
           });
 
           if (!res.ok) {
+            const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
+            if ([429, 502, 503].includes(res.status) && transientRetries < 2) {
+              await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** transientRetries));
+              transientRetries += 1;
+              continue;
+            }
             if (opts.throwOnHttpError) {
-              const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
               if (res.status === 401 || res.status === 403) {
                 throw new ApiError("TRANSLATE_UNREACHABLE", "Gemini key rejected", {
-                  provider: "gemini",
-                  httpStatus: res.status,
-                  detail,
+                  provider: "gemini", httpStatus: res.status, detail,
                 });
               }
               if (res.status === 429) {
@@ -318,20 +320,15 @@ export function createGeminiRecapAdapter(opts: {
                 const parsedRetry = retryHeaderRaw ? Number.parseInt(retryHeaderRaw, 10) : Number.NaN;
                 const retryAfterHeaderSec = Number.isFinite(parsedRetry) ? parsedRetry : undefined;
                 throw new ApiError("RATE_LIMITED_PROVIDER", "Gemini recap rate limited", {
-                  provider: "gemini",
-                  httpStatus: 429,
+                  provider: "gemini", httpStatus: 429,
                   retryAfterSec: retryAfterHeaderSec ?? 20,
-                  ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}),
-                  detail,
+                  ...(retryAfterHeaderSec !== undefined ? { retryAfterHeaderSec } : {}), detail,
                 });
               }
               throw new ApiError("TRANSLATE_UNREACHABLE", `Gemini recap HTTP ${res.status}`, {
-                provider: "gemini",
-                httpStatus: res.status,
-                detail,
+                provider: "gemini", httpStatus: res.status, detail,
               });
             }
-            if (res.status === 429 && attempt < maxAttempts) continue;
             return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
           }
 
@@ -340,33 +337,35 @@ export function createGeminiRecapAdapter(opts: {
           };
           const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
           const parsedRaw = recapPlanSchema.parse(extractJsonObject(raw));
-
           const candidate: RecapPlan = {
             keep: parsedRaw.keep,
-            order:
-              parsedRaw.order && parsedRaw.order.length > 0
-                ? parsedRaw.order
-                : parsedRaw.keep.map((_, i) => i),
+            order: parsedRaw.order && parsedRaw.order.length > 0
+              ? parsedRaw.order
+              : parsedRaw.keep.map((_, i) => i),
             title: parsedRaw.title || fallbackTitle,
             hook: parsedRaw.hook || "",
             visualAnalyzed: hasVisualFrames,
           };
-
           const normalized = normalizeRecapPlan(candidate, input.durationSeconds, targetLength);
-          if (normalized) {
-            return normalized;
-          }
-          if (validateRecapPlan(candidate, input.durationSeconds)) {
-            return candidate;
-          }
+          if (normalized) return normalized;
+          if (validateRecapPlan(candidate, input.durationSeconds)) return candidate;
           lastError = new ApiError("TRANSLATE_UNREACHABLE", "Gemini recap plan failed validation", {
             provider: "gemini",
           });
+          validationAttempts += 1;
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
+          const status = err instanceof ApiError && typeof err.details?.httpStatus === "number"
+            ? err.details.httpStatus
+            : undefined;
+          if ([429, 502, 503].includes(status ?? 0) && transientRetries < 2) {
+            await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** transientRetries));
+            transientRetries += 1;
+            continue;
+          }
           if (err instanceof ApiError && opts.throwOnHttpError) throw err;
           lastError = err;
-          // Retry once on PRO JSON/validation failure before failing over/falling back (§11.5)
+          validationAttempts += 1;
         }
       }
 

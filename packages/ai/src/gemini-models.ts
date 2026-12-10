@@ -158,6 +158,7 @@ export async function callGeminiGenerateContent(opts: {
   body: unknown;
   signal?: AbortSignal;
   timeoutMs?: number;
+  ignoreCachedModel?: boolean;
 }): Promise<{ res: Response; modelUsed: string }> {
   const cleanKey = sanitizeEnvValue(opts.apiKey) ?? opts.apiKey.trim();
   const timeoutMs = Math.max(250, Math.min(120_000, opts.timeoutMs ?? DEFAULT_AI_PROVIDER_TIMEOUT_MS));
@@ -170,7 +171,7 @@ export async function callGeminiGenerateContent(opts: {
     );
   const key = cacheKey(opts.tier, cleanKey);
   const cached = resolvedCache.get(key);
-  const activeCached = cached && cached.expiresAt > Date.now() ? cached.model : null;
+  const activeCached = !opts.ignoreCachedModel && cached && cached.expiresAt > Date.now() ? cached.model : null;
 
   const rawEnvModel = sanitizeEnvValue(process.env.GEMINI_MODEL);
   const envOverride = rawEnvModel

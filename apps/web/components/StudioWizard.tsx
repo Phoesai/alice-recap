@@ -412,6 +412,7 @@ export function StudioWizard({
   const [movieLookupLoading, setMovieLookupLoading] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [highlightedOutputJobId, setHighlightedOutputJobId] = useState<string | null>(null);
   const [fonts, setFonts] = useState<FontOption[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voiceProfiles, setVoiceProfiles] = useState<VoiceProfileOption[]>([]);
@@ -503,6 +504,7 @@ export function StudioWizard({
   const skipNextDraftSaveRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
   const activeJobPollInFlightRef = useRef(false);
+  const outputHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loggedWorkerEventIdsRef = useRef<Set<string>>(new Set());
   activeJobIdRef.current = activeJobId;
 
@@ -3520,6 +3522,29 @@ export function StudioWizard({
     window.location.assign(res.data.url);
   }
 
+  function handleDownloadOutputs(job: JobItem) {
+    const primaryKind = job.hasVideo
+      ? "video"
+      : job.hasAudio
+        ? "narration"
+        : job.hasSrt
+          ? "srt"
+          : job.hasThumb
+            ? "thumb"
+            : job.hasPostKit
+              ? "postkit"
+              : null;
+    const outputCard = document.getElementById(`studio-job-output-${job.id}`);
+    setHighlightedOutputJobId(job.id);
+    if (outputHighlightTimerRef.current) clearTimeout(outputHighlightTimerRef.current);
+    outputHighlightTimerRef.current = setTimeout(() => {
+      setHighlightedOutputJobId((current) => current === job.id ? null : current);
+      outputHighlightTimerRef.current = null;
+    }, 2600);
+    requestAnimationFrame(() => outputCard?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    if (primaryKind) void handleDownloadArtifact(job.id, primaryKind);
+  }
+
   async function handleOpenPostKit(id: string) {
     setPostKitJobId(id);
     setPostKitLoading(true);
@@ -3924,8 +3949,7 @@ export function StudioWizard({
         <button type="button" data-testid="studio-quick-modes-trigger" onClick={() => setQuickModesOpen(true)} className="studio-btn-secondary !px-3 !py-2 !text-xs"><IconSparkles className="h-3.5 w-3.5" />{t["quickModes.navLabel"]}</button>
         <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" disabled={submitting || uploading || extracting || (!file && !linkUrl.trim() && preparedSource?.status !== "READY" && activeJob?.status !== "DONE")} onClick={() => {
           if (activeJob?.status === "DONE") {
-            if (activeJob.hasVideo) void handleDownloadArtifact(activeJob.id, "video");
-            else document.getElementById("studio-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            handleDownloadOutputs(activeJob);
           } else { setStep(2); void handleStart(); }
         }}>{activeJob?.status === "DONE" ? "Download Outputs" : submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}</button>
       </header>
@@ -6628,7 +6652,9 @@ export function StudioWizard({
           <div className="space-y-3">
             {jobs.map((job) => {
               const statusLabel = translate(locale, `job.status.${job.status}`);
-              const stageLabel = job.stage ? translate(locale, `studio.stage.${job.stage}`) : "";
+              const stageLabel = job.status === "DONE"
+                ? t["studio.progressEtaDone"]
+                : job.stage ? translate(locale, `studio.stage.${job.stage}`) : "";
               const events = eventsByJob[job.id] ?? [];
               const errLabel = job.errorCode
                 ? formatApiError(job.errorCode, job.errorMessage ?? job.errorCode)
@@ -6639,8 +6665,12 @@ export function StudioWizard({
               return (
                 <div
                   key={job.id}
+                  id={`studio-job-output-${job.id}`}
+                  data-testid="job-output-download-card"
                   className={`studio-card space-y-2.5 p-4 text-sm transition ${
-                    activeJobId === job.id ? "border-[var(--alice-primary)]/40 ring-1 ring-rose-500/30" : ""
+                    highlightedOutputJobId === job.id
+                      ? "border-emerald-400/80 ring-2 ring-emerald-400/70 shadow-[0_0_30px_rgba(52,211,153,0.2)]"
+                      : activeJobId === job.id ? "border-[var(--alice-primary)]/40 ring-1 ring-rose-500/30" : ""
                   }`}
                 >
                   <div className="flex flex-wrap items-center gap-2.5">

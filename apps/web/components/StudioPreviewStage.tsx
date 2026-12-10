@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
 import type { Look } from "@alice/core/look";
 import {
+  formatClockMmSs,
   mapStageToFiveStageIndex,
   type PipelineLogLine,
 } from "@/lib/pipeline-progress";
@@ -22,6 +23,7 @@ export type PreviewJobLike = {
   stage?: string | null;
   progress?: number | null;
   sourceSeconds?: number | null;
+  outputSeconds?: number | null;
   errorCode?: string | null;
   errorMessage?: string | null;
 };
@@ -242,11 +244,14 @@ export function StudioPreviewStage({
   const stageIdx = activeJob
     ? mapStageToFiveStageIndex(activeJob.stage ?? null, activeJob.status)
     : -1;
-  const pct =
-    renderStatus?.pct ??
-    activeJob?.progress ??
-    progressPercent ??
-    0;
+  const isDone = activeJob?.status === "DONE";
+  const pct = isDone ? 100 : renderStatus?.pct ?? activeJob?.progress ?? progressPercent ?? 0;
+  const completedStatusLabel = locale === "my"
+    ? "ပြီးဆုံးပါပြီ — ဒေါင်းလုဒ်ဆွဲရန် အသင့်ဖြစ်ပါပြီ"
+    : "Completed — Output ready for download";
+  const outputDurationLabel = typeof activeJob?.outputSeconds === "number" && activeJob.outputSeconds > 0
+    ? formatClockMmSs(activeJob.outputSeconds)
+    : null;
 
   const isStalled =
     activeJob &&
@@ -452,6 +457,16 @@ export function StudioPreviewStage({
           )}
 
 
+          {isDone && outputDurationLabel ? (
+            <div
+              data-testid="preview-output-duration"
+              className="pointer-events-none absolute bottom-3 right-3 z-50 rounded-md border border-white/20 bg-black/75 px-2 py-1 font-mono text-[11px] font-semibold tabular-nums text-white shadow-lg"
+              aria-label={locale === "my" ? `အထွက်ကြာချိန် ${outputDurationLabel}` : `Output duration ${outputDurationLabel}`}
+            >
+              {outputDurationLabel}
+            </div>
+          ) : null}
+
           {!previewClipUrl && look.logo.enabled ? (
             <div
               data-testid="preview-logo-overlay"
@@ -610,10 +625,9 @@ export function StudioPreviewStage({
       {!hideActivityLog ? <div className="space-y-2 rounded-xl border border-white/10 bg-black/40 p-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-brand-foreground">
-            {renderStatus?.label ??
-              (activeJob
-                ? `Pipeline: ${activeJob.status}`
-                : "Ready to process")}
+            {isDone
+              ? completedStatusLabel
+              : renderStatus?.label ?? (activeJob ? `Pipeline: ${activeJob.status}` : "Ready to process")}
           </span>
           <span className="font-mono text-[11px] text-[var(--alice-link)]">
             {Math.round(pct)}%
