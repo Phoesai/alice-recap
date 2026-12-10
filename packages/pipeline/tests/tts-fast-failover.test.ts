@@ -44,7 +44,7 @@ describe("fast TTS failover", () => {
       return new Response(Buffer.from("mp3"), { status: 200 });
     }) as typeof fetch, "sk-test-openai-key");
     await openai.synthesize({ text: "A Burmese narration.", voiceId: "my-nilar" });
-    expect(openAiBody?.voice).toBe("nova");
+    expect((openAiBody as Record<string, unknown> | null)?.voice).toBe("nova");
   });
 
   it("allows two 30-second Edge attempts before neural/HTTP provider failover", async () => {
