@@ -287,11 +287,25 @@ export async function runRenderLadder(opts: {
     let lastFailedPath: "browser-hw" | "browser-wasm" = "browser-hw";
     let lastReason = "BROWSER_UNAVAILABLE";
 
+    const hasNarration = Boolean(bundle.audioUrl);
+    const hasSourceAudio = bundle.hasSourceAudio !== false;
+    const requiresFfmpegAudioProcessing =
+      hasNarration &&
+      ((hasSourceAudio && renderLook.originalAudio === "duck") ||
+        (renderLook.bgm.preset !== "none" &&
+          renderLook.bgm.volume > 0 &&
+          renderLook.bgm.autoDuck !== false));
+    const forceWasm = resolvedMode === "DUBBING" || requiresFfmpegAudioProcessing;
+
     if (!effectiveVideoUrl) {
       lastFailedPath = "unknown" as "browser-hw";
       lastReason = "NO_BROWSER_VIDEO_SOURCE";
-      attempts.push({ path: "browser-hw", ok: false, reason: lastReason });
-      attempts.push({ path: "browser-wasm", ok: false, reason: lastReason });
+      if (forceWasm) {
+        attempts.push({ path: "browser-wasm", ok: false, reason: lastReason });
+      } else {
+        attempts.push({ path: "browser-hw", ok: false, reason: lastReason });
+        attempts.push({ path: "browser-wasm", ok: false, reason: lastReason });
+      }
     } else {
       const renderInput: BrowserRenderInput = {
         videoUrl: effectiveVideoUrl,
@@ -317,7 +331,7 @@ export async function runRenderLadder(opts: {
 
       // Prefer the direct Canvas/WebCodecs compositor for local video files and
       // Auto/Hardware selections; the WASM tier is only a fallback when requested.
-      if (opts.preferredEngine !== "wasm") {
+      if (!forceWasm && opts.preferredEngine !== "wasm") {
         try {
           opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
           clientResult = await tryHw(renderInput);
@@ -332,7 +346,7 @@ export async function runRenderLadder(opts: {
       }
 
       // Path 2: browser-wasm (self-hosted single-thread ffmpeg.wasm)
-      if (!clientResult && opts.preferredEngine !== "webcodecs") {
+      if (!clientResult && (forceWasm || opts.preferredEngine !== "webcodecs")) {
         try {
           opts.onStatus?.("Path 2/3: Trying browser WASM renderer...", 25);
           clientResult = await tryWasm(renderInput);
