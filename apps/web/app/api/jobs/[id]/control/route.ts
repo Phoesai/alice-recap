@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
@@ -21,7 +21,15 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   try {
     const parsed = controlSchema.safeParse(await request.clone().json().catch(() => null));
     if (!parsed.success) throw new ApiError("VALIDATION_FAILED", "Choose pause, restart, or a supported render engine.");
-    if (parsed.data.action === "restart") return resumeJob(request, context);
+    if (parsed.data.action === "restart") {
+      const body = await request.clone().json().catch(() => ({})) as { localByokKeys?: unknown };
+      const forwardedRequest = new NextRequest(request.url, {
+        method: "POST",
+        headers: request.headers,
+        body: JSON.stringify(body.localByokKeys ? { localByokKeys: body.localByokKeys } : {}),
+      });
+      return resumeJob(forwardedRequest, context);
+    }
     verifyCsrf(request);
     const ctx = await requireAuth(request);
     await requireNotMaintenance();

@@ -139,6 +139,37 @@ export function clearLocalByokKeys(storage?: LocalByokStorageLike | null): void 
   }
 }
 
+export function localByokHeaders(keys: LocalByokKeys): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const values: Array<[string, string | undefined]> = [
+    ["x-byok-gemini", keys.geminiApiKey],
+    ["x-byok-openrouter", keys.openrouterKey],
+    ["x-byok-groq", keys.groqKey || (keys.sttProvider === "groq" ? keys.sttApiKey : undefined)],
+    ["x-byok-openai", keys.openaiCompatKey],
+    ["x-byok-openai-base-url", keys.openaiCompatBaseUrl],
+    ["x-byok-assemblyai", keys.sttProvider === "assemblyai" ? keys.sttApiKey : undefined],
+  ];
+  for (const [name, value] of values) {
+    if (value?.trim()) headers[name] = value.trim();
+  }
+  return headers;
+}
+
+export function localByokKeysFromHeaders(headers: Headers): z.infer<typeof localByokKeysSchema> | undefined {
+  const raw = {
+    geminiApiKey: headers.get("x-byok-gemini") ?? undefined,
+    openrouterKey: headers.get("x-byok-openrouter") ?? undefined,
+    groqKey: headers.get("x-byok-groq") ?? undefined,
+    openaiCompatKey: headers.get("x-byok-openai") ?? undefined,
+    openaiCompatBaseUrl: headers.get("x-byok-openai-base-url") ?? undefined,
+    sttProvider: headers.has("x-byok-assemblyai") ? "assemblyai" : undefined,
+    sttApiKey: headers.get("x-byok-assemblyai") ?? undefined,
+  };
+  const parsed = localByokKeysSchema.safeParse(raw);
+  if (!parsed.success || !Object.values(raw).some(Boolean)) return undefined;
+  return parsed.data;
+}
+
 export function hasLocalGeminiKey(
   keys: Pick<LocalByokKeys, "geminiApiKey"> & Partial<LocalByokKeys>,
 ): boolean {

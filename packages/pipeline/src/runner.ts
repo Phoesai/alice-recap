@@ -124,9 +124,10 @@ const NON_RETRYABLE_CODES = new Set([
 
 export const STAGE_TIMEOUT_MS = {
   probe: 90_000,
+  extract: 120_000,
   storage: 30_000,
   stt: 60_000,
-  translate: 60_000,
+  translate: 180_000,
   tts: 60_000,
   render: 120_000,
 } as const;
@@ -1614,6 +1615,7 @@ function stageTimeoutFor(stage: PipelineStage): number {
     case "probe":
       return STAGE_TIMEOUT_MS.probe;
     case "extract":
+      return STAGE_TIMEOUT_MS.extract;
     case "captions":
       return STAGE_TIMEOUT_MS.storage;
     case "transcribe":
@@ -1692,7 +1694,8 @@ async function executeStageBody(
       const method = Reflect.get(target, property, receiver);
       if (typeof method !== "function") return method;
       return (...args: unknown[]) => {
-        const invoke = () => withPipelineTimeout(Promise.resolve(method.apply(target, args)), 60_000, `AI ${String(property)} request`);
+        const timeoutMs = property === "translate" || property === "planRecap" ? 180_000 : 60_000;
+        const invoke = () => withPipelineTimeout(Promise.resolve(method.apply(target, args)), timeoutMs, `AI ${String(property)} request`);
         return autoRetry.enabled
           ? withAutoRetry(invoke, {
               maxRetries: autoRetry.maxRetries,
@@ -2272,7 +2275,7 @@ async function executeStageBody(
             : await resolveUserKeysFromDb(db, job.userId)
           : undefined;
       const userKeys =
-        job.mode === "MANUAL"
+        job.mode === "MANUAL" || ephemeralKeys
           ? { ...(dbOrMockKeys ?? {}), ...(ephemeralKeys ?? {}) }
           : undefined;
 
@@ -2447,7 +2450,7 @@ async function executeStageBody(
             : await resolveUserKeysFromDb(db, job.userId)
           : undefined;
       const userKeys =
-        job.mode === "MANUAL"
+        job.mode === "MANUAL" || ephemeralKeys
           ? { ...(dbOrMockKeys ?? {}), ...(ephemeralKeys ?? {}) }
           : undefined;
 
@@ -2764,6 +2767,15 @@ async function executeStageBody(
           : [];
 
       const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      const recapEphemeralKeys = getEphemeralJobKeys(job.id);
+      const recapDbKeys = job.mode === "MANUAL"
+        ? opts?.deps?.userKeysResolver
+          ? await opts.deps.userKeysResolver(job.userId)
+          : await resolveUserKeysFromDb(db, job.userId)
+        : undefined;
+      const recapUserKeys = recapEphemeralKeys || recapDbKeys
+        ? { ...(recapDbKeys ?? {}), ...(recapEphemeralKeys ?? {}) }
+        : undefined;
       const rawPlan = await ai.planRecap(
         {
           segments: sourceSegments,
@@ -2776,7 +2788,7 @@ async function executeStageBody(
           targetLength: look.targetLength,
           narrativePov: look.narrativePov,
         },
-        { providerPreference: currentScript.aiProvider, signal },
+        { mode: job.mode, userKeys: recapUserKeys, providerPreference: currentScript.aiProvider, signal },
       );
 
       const localizedPlan = isPro
@@ -2790,6 +2802,7 @@ async function executeStageBody(
             translateFn: (trInput) =>
               ai.translate({ ...trInput, narrativePov: look.narrativePov }, {
                 mode: job.mode,
+                userKeys: recapUserKeys,
                 providerPreference: currentScript.aiProvider,
                 signal,
               }),
@@ -2823,7 +2836,7 @@ async function executeStageBody(
                 movieContext: resolvedMovieContext ?? undefined,
                 keepNames: currentScript.keepNames,
               },
-              { mode: job.mode, providerPreference: currentScript.aiProvider, signal },
+              { mode: job.mode, userKeys: recapUserKeys, providerPreference: currentScript.aiProvider, signal },
             )
             .catch(() => null);
           if (trRes) baseForRemap = trRes.segments;
