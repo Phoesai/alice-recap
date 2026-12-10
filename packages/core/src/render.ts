@@ -1361,6 +1361,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     collageTopAbsPath = null,
     collageBottomAbsPath = null,
     hasConcatAudio,
+    preset,
     skipSpeedScale = true,
     bgmInputSpec = null,
     enableKeyframeSplit = true,
@@ -1493,7 +1494,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     args.push("-an");
   }
 
-  args.push("-threads", "1", "-filter_complex_threads", "1", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-max_muxing_queue_size", "512");
+  args.push("-threads", "1", "-filter_complex_threads", "1", "-c:v", "libx264", "-preset", preset, "-crf", "26", "-max_muxing_queue_size", "512");
   const resolvedSplitSec = splitSegmentSeconds ?? resolveLookSplitSeconds(look);
   if (enableKeyframeSplit && resolvedSplitSec > 0) {
     args.push("-force_key_frames", `expr:gte(t,n_forced*${resolvedSplitSec})`);
