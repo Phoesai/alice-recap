@@ -188,10 +188,13 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
       const footerEn = renderToStaticMarkup(React.createElement(Footer, { locale: "en" }));
       const footerMy = renderToStaticMarkup(React.createElement(Footer, { locale: "my" }));
 
-      expect(footerEn).toContain("ALICE Recap");
-      expect(footerEn).toContain("MY / EN");
+      const footerTextEn = footerEn.replace(/<[^>]+>/g, "");
+      const footerTextMy = footerMy.replace(/<[^>]+>/g, "");
+      expect(footerTextEn).toContain("ALICE Recap");
+      expect(footerTextEn).toContain("MY / EN");
       expect(footerEn).not.toContain("TH");
-      expect(footerMy).toContain("MY / EN");
+      expect(footerTextMy).toContain("ALICE Recap");
+      expect(footerTextMy).toContain("MY / EN");
       expect(footerMy).not.toContain("TH");
 
       const layoutSrc = await fs.readFile(
