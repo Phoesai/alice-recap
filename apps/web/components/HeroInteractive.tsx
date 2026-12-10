@@ -6,7 +6,7 @@ import { useThemePreferences } from "./ThemeProvider";
 import { BRAND_THEME_META } from "@alice/core/theme";
 import { translate } from "@/lib/i18n";
 import { MagneticButton } from "./ui/MotionPrimitives";
-import { HERO_AUDIO_SYNC_SECONDS, HERO_STATIC_ART_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "@/lib/hero-video";
+import { HERO_STATIC_ART_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "@/lib/hero-video";
 
 export function HeroInteractive({ locale }: { locale: Locale }) {
   const t = (key: string) => translate(locale, key);
@@ -20,8 +20,6 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioStartedRef = useRef(false);
 
   useEffect(() => {
     setActiveVideoSrc(preferredVideoSrc);
@@ -30,23 +28,26 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
     setVideoPlaybackBlocked(false);
     setAudioEnabled(false);
     setAudioBlocked(false);
-    audioRef.current?.pause();
-    if (audioRef.current) audioRef.current.currentTime = 0;
-    audioStartedRef.current = false;
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.currentTime = 0;
+      video.muted = true;
+      video.loop = true;
+    }
   }, [preferredVideoSrc]);
 
   useEffect(() => {
     return () => {
-      audioRef.current?.pause();
+      videoRef.current?.pause();
     };
   }, []);
 
   function handleVideoError() {
     setVideoHasData(false);
     setVideoPlaybackBlocked(false);
-    audioRef.current?.pause();
-    if (audioRef.current) audioRef.current.currentTime = 0;
-    audioStartedRef.current = false;
+    setAudioEnabled(false);
+    setAudioBlocked(false);
     const next = nextHeroVideoFallback(activeVideoSrc);
     if (next) {
       setActiveVideoSrc(next);
@@ -68,46 +69,59 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
     });
   }
 
-  function startSyncedAudio() {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audioStartedRef.current = true;
-    audio.currentTime = 0;
-    void audio.play().catch(() => {
-      audioStartedRef.current = false;
-      setAudioBlocked(true);
-      setAudioEnabled(false);
+  function resumeMutedIdle(video: HTMLVideoElement) {
+    video.currentTime = 0;
+    video.muted = true;
+    video.loop = true;
+    setAudioEnabled(false);
+    setAudioBlocked(false);
+    void video.play().then(() => {
+      setVideoPlaybackBlocked(false);
+      setVideoHasData(true);
+    }).catch(() => {
+      setVideoPlaybackBlocked(true);
+      setVideoHasData(false);
     });
   }
 
-  function handleVideoTimeUpdate() {
+  function handleVideoEnded() {
     const video = videoRef.current;
-    if (!video || !audioEnabled) return;
-    if (video.currentTime < 1 && audioStartedRef.current) {
-      audioRef.current?.pause();
-      if (audioRef.current) audioRef.current.currentTime = 0;
-      audioStartedRef.current = false;
-    }
-    if (video.currentTime >= HERO_AUDIO_SYNC_SECONDS && !audioStartedRef.current) {
-      startSyncedAudio();
-    }
+    if (!video) return;
+    resumeMutedIdle(video);
   }
 
   function handleAudioToggle() {
+    const video = videoRef.current;
+    if (!video || videoFailed) return;
+
     if (audioEnabled) {
-      audioRef.current?.pause();
-      audioStartedRef.current = false;
-      setAudioEnabled(false);
-      setAudioBlocked(false);
+      video.pause();
+      resumeMutedIdle(video);
       return;
     }
-    setAudioBlocked(false);
-    setAudioEnabled(true);
-    if (videoFailed || (videoRef.current?.currentTime ?? 0) >= HERO_AUDIO_SYNC_SECONDS) {
-      startSyncedAudio();
-    }
-  }
 
+    setAudioBlocked(false);
+    video.pause();
+    video.currentTime = 0;
+    video.muted = false;
+    video.loop = false;
+    setAudioEnabled(true);
+    void video.play().then(() => {
+      setVideoPlaybackBlocked(false);
+      setVideoHasData(true);
+    }).catch(() => {
+      video.pause();
+      video.currentTime = 0;
+      video.muted = true;
+      video.loop = true;
+      setAudioEnabled(false);
+      setAudioBlocked(true);
+      void video.play().catch(() => {
+        setVideoPlaybackBlocked(true);
+        setVideoHasData(false);
+      });
+    });
+  }
 
 
   return (
@@ -166,14 +180,14 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
                 src={activeVideoSrc}
                 poster={HERO_STATIC_ART_SRC}
                 autoPlay
-                loop
-                muted
+                loop={!audioEnabled}
+                muted={!audioEnabled}
                 playsInline
                 preload="auto"
                 onError={handleVideoError}
                 onLoadedData={() => setVideoHasData(true)}
                 onPlaying={() => { setVideoHasData(true); setVideoPlaybackBlocked(false); }}
-                onTimeUpdate={handleVideoTimeUpdate}
+                onEnded={handleVideoEnded}
                 onCanPlay={(event) => {
                   void event.currentTarget.play().then(() => {
                     setVideoPlaybackBlocked(false);
@@ -220,7 +234,6 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
               </button>
             ) : null}
 
-            <audio ref={audioRef} src="/demo/alice-welcome.mp3" preload="auto" data-testid="hero-welcome-audio" />
             <button
               type="button"
               onClick={handleAudioToggle}
