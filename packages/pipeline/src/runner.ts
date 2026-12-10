@@ -1746,6 +1746,12 @@ async function executeStageBody(
     ...prevScript,
     heartbeatAt: new Date().toISOString(),
   };
+  const stageEntryProgress =
+    stage === "probe"
+      ? 5
+      : stage === "extract"
+        ? Math.max(job.progress ?? 0, 15, cumulativeProgress(stage, 0.1))
+        : cumulativeProgress(stage, 0.1);
 
   const statusStr = String(job.status);
   if (
@@ -1763,7 +1769,7 @@ async function executeStageBody(
       data: {
         status: "RUNNING",
         stage,
-        progress: stage === "probe" ? 5 : cumulativeProgress(stage, 0.1),
+        progress: stageEntryProgress,
         startedAt: job.startedAt ?? new Date(),
         script: heartbeatScript as object,
       },
@@ -1795,7 +1801,7 @@ async function executeStageBody(
       where: { id: job.id },
       data: {
         stage,
-        progress: stage === "probe" ? 5 : cumulativeProgress(stage, 0.1),
+        progress: stageEntryProgress,
         script: heartbeatScript as object,
       },
     });
@@ -1879,8 +1885,9 @@ async function executeStageBody(
       if (
         job.sourceKind !== "LINK" &&
         preparedSourceId &&
-        job.sourceSize != null && Number(job.sourceSize) > 0 &&
-        sourceStat && sourceStat.size > 0 &&
+        sourceStat &&
+        sourceStat.size > 0 &&
+        (job.sourceSize == null || Number(job.sourceSize) > 0) &&
         typeof job.sourceSeconds === "number" && job.sourceSeconds > 0
       ) {
         const cachedDur = job.sourceSeconds;

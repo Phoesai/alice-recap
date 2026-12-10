@@ -265,20 +265,20 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlMy).toContain('data-testid="advanced-source-toggle"');
     expect(htmlMy).toContain('aria-expanded="false"');
 
-    // Legacy initialStep values are ignored so reloads always return to Upload & Mode.
+    // Explicit initialStep remains honored for callers and tests; persisted draft step is not restored.
     const htmlStep2 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 2 }),
     );
-    expect(htmlStep2).toContain('data-testid="studio-mode-subtitle"');
-    expect(htmlStep2).not.toContain('data-testid="step2-ai-engine-picker"');
-    expect(htmlStep2).not.toContain('data-testid="advanced-export-toggle"');
+    expect(htmlStep2).not.toContain('data-testid="studio-mode-subtitle"');
+    expect(htmlStep2).toContain('data-testid="step2-ai-engine-picker"');
+    expect(htmlStep2).toContain("AI Engine");
 
     const htmlStep3 = renderToStaticMarkup(
       React.createElement(StudioWizard, { locale: "en", initialStep: 3 }),
     );
-    expect(htmlStep3).toContain('data-testid="studio-mode-subtitle"');
+    expect(htmlStep3).not.toContain('data-testid="studio-mode-subtitle"');
     expect(htmlStep3).not.toContain('data-testid="step2-ai-engine-picker"');
-    expect(htmlStep3).not.toContain('data-testid="advanced-export-toggle"');
+    expect(htmlStep3).toContain('data-testid="advanced-export-toggle"');
 
     // Dedicated RenderEnginePicker renders all 4 engine options cleanly
     const htmlPicker = renderToStaticMarkup(
@@ -362,7 +362,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
       "utf8",
     );
     expect(src).toContain("const didRestoreDraftRef = useRef(false);");
-    expect(src).toContain("const [step, setStep] = useState<StudioStep>(1);");
+    expect(src).toContain("const [step, setStep] = useState<StudioStep>(initialStep ?? 1);");
     expect(src).not.toContain("setStep(migrateLegacyStudioStep(parsed.step))");
     expect(src).toMatch(/<StudioPreviewStage[\s\S]*?filePreviewUrl=\{persistentPreviewUrl\}/);
     expect(src).toMatch(
