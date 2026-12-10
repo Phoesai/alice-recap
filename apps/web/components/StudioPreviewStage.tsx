@@ -388,11 +388,6 @@ export function StudioPreviewStage({
                 }}
                 className="touch-none absolute inset-x-0 -top-1.5 h-3 cursor-n-resize"
               />
-              <div className="flex h-full items-center justify-center">
-                <span className="rounded bg-black/75 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
-                  Blur Y: {blurY}% · H: {blurH}%
-                </span>
-              </div>
               {/* Bottom resize handle */}
               <div
                 onPointerDown={(e) => {
