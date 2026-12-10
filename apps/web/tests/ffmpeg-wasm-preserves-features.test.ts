@@ -154,6 +154,45 @@ describe("ffmpeg.wasm feature preservation", () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
+  it("renders a local browser video directly for an AUDIO source instead of requiring ffmpeg.wasm", async () => {
+    const localFile = Object.assign(new Blob([new Uint8Array([1, 2, 3])], { type: "application/octet-stream" }), { name: "local-source.mp4" }) as File;
+    const tryBrowserHw = vi.fn(async (input: BrowserRenderInput) => ({
+      blob: new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" }),
+      thumbBase64: "",
+      durationSeconds: 5,
+      engine: "browser-hw" as const,
+    }));
+    const outcome = await runRenderLadder({
+      jobId: "audio-source-local-video",
+      csrfToken: "csrf",
+      localFile,
+      preferredEngine: "auto",
+      mode: "AI",
+      transport: {
+        fetchSourceBundle: async () => ({
+          videoUrl: null,
+          audioUrl: "/narration.wav",
+          mode: "AI",
+          sourceKind: "AUDIO",
+          lang: "my",
+          look: DEFAULT_LOOK,
+          dimensions: { width: 720, height: 1280 },
+          durationSeconds: 5,
+          sourceSeconds: 5,
+          script: { segments: [{ start: 0, end: 5, text: "hello", translated: "မင်္ဂလာပါ" }] },
+        }),
+        tryBrowserHw,
+        uploadBrowserOutput: vi.fn(async () => ({ bytes: 3, sha256: "hash" })),
+        completeBrowserRender: vi.fn(async () => ({ ok: true })),
+        triggerServerFallback: vi.fn(async () => ({ ok: true })),
+      },
+    });
+
+    expect(outcome.path).toBe("browser-hw");
+    expect(tryBrowserHw).toHaveBeenCalledOnce();
+    expect(tryBrowserHw.mock.calls[0]?.[0].videoUrl).toMatch(/^blob:/);
+  });
+
   it("rejects oversized content-length before reading video bytes", async () => {
     const exec = vi.fn(async () => ({ output: new Uint8Array([1]) }));
     const arrayBuffer = vi.fn(async () => new ArrayBuffer(0));

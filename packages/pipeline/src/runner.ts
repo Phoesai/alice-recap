@@ -701,6 +701,8 @@ export type JobScriptData = {
   recoveryCount?: number;
   userPausedAt?: string;
   preferredRenderEngine?: "auto" | "webcodecs" | "wasm" | "server";
+  renderResumeAttempts?: number;
+  renderAttemptStarted?: boolean;
 };
 
 function applyLexiconToSegments(
@@ -3705,6 +3707,31 @@ export async function runJobPipeline(
           runToken,
         );
         return { status: "CANCELLED" };
+      }
+
+      if (currentStage === "render") {
+        const latest = await db.job.findUnique({ where: { id: jobId } });
+        if (!latest) return { status: "FAILED" };
+        const latestScript = (latest.script as JobScriptData | null) ?? {};
+        const renderResumeAttempts = Math.max(0, latestScript.renderResumeAttempts ?? 0) +
+          (latestScript.renderAttemptStarted ? 1 : 0);
+        if (renderResumeAttempts > 2) {
+          const message = "Server FFmpeg exceeded memory limit — switch to Browser WebCodecs or Fast Export";
+          await settleJobFailure(
+            jobId,
+            "render",
+            new ApiError("RENDER_OOM", message),
+            opts?.deps,
+            runToken,
+          );
+          return { status: "FAILED" };
+        }
+        await db.job.update({
+          where: { id: jobId },
+          data: {
+            script: { ...latestScript, renderResumeAttempts, renderAttemptStarted: true } as object,
+          },
+        });
       }
 
       const maxAttempts = PIPELINE_STAGE_ATTEMPTS[currentStage];

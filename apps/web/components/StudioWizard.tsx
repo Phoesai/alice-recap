@@ -267,6 +267,9 @@ type SourcePrepState = {
 };
 
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
+const RECENT_JOBS_HIDDEN_STATUSES = new Set([
+  "QUEUED", "RUNNING", "PAUSED", "AWAITING_REVIEW", "AWAITING_BROWSER_RENDER",
+]);
 const MODES = STUDIO_WORKFLOW_MODES;
 
 export function StudioWizard({
@@ -440,6 +443,9 @@ export function StudioWizard({
   const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
+  const hasActivePollJob = jobs.some((job) => ACTIVE_POLL_STATUSES.has(job.status));
+  const jobsRef = useRef<JobItem[]>(jobs);
+  jobsRef.current = jobs;
   const [selectedJobEventsId, setSelectedJobEventsId] = useState<string | null>(null);
   const [eventsByJob, setEventsByJob] = useState<Record<string, JobEventItem[]>>({});
   const [renderStatusByJob, setRenderStatusByJob] = useState<
@@ -504,6 +510,17 @@ export function StudioWizard({
   const skipNextDraftSaveRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
   const activeJobPollInFlightRef = useRef(false);
+  const statusPollInFlightRef = useRef<Set<string>>(new Set());
+  const eventsPollInFlightRef = useRef<Set<string>>(new Set());
+  const pollingCycleRef = useRef(0);
+  const pollingBackoffRef = useRef({
+    attempt: 0,
+    cycle: -1,
+    active: false,
+    endpoints: new Set<string>(),
+    delayMs: 0,
+  });
+  const lastPollingErrorNoticeRef = useRef<Map<string, string>>(new Map());
   const outputHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loggedWorkerEventIdsRef = useRef<Set<string>>(new Set());
   activeJobIdRef.current = activeJobId;
@@ -531,6 +548,39 @@ export function StudioWizard({
     [],
   );
 
+  const notePollingFailure = useCallback((endpoint: string, status: number, retryAfterMs?: number) => {
+    if (![429, 502, 503].includes(status)) return 0;
+    const state = pollingBackoffRef.current;
+    state.endpoints.add(endpoint);
+    if (state.cycle !== pollingCycleRef.current) {
+      state.cycle = pollingCycleRef.current;
+      state.attempt += 1;
+    }
+    const backoffs = [4000, 8000, 15000, 30000];
+    state.delayMs = Math.max(backoffs[Math.min(state.attempt - 1, backoffs.length - 1)]!, retryAfterMs ?? 0);
+    if (!state.active) {
+      state.active = true;
+      appendClientProgressLog(
+        "poll",
+        `[WARN] [poll] Server busy (HTTP ${status}) — backing off polling automatically...`,
+        "warn",
+      );
+    }
+    return state.delayMs;
+  }, [appendClientProgressLog]);
+
+  const notePollingRecovery = useCallback((endpoint: string) => {
+    const state = pollingBackoffRef.current;
+    state.endpoints.delete(endpoint);
+    lastPollingErrorNoticeRef.current.delete(endpoint);
+    if (state.endpoints.size === 0) {
+      state.attempt = 0;
+      state.cycle = -1;
+      state.active = false;
+      state.delayMs = 0;
+    }
+  }, []);
+
   const loadJobs = useCallback(async () => {
     const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
     if (res.ok) {
@@ -551,51 +601,77 @@ export function StudioWizard({
   }, []);
 
   const loadJobDetail = useCallback(async (jobId: string) => {
-    const res = await apiFetch<{ job: JobItem }>(
-      `/api/jobs/${encodeURIComponent(jobId)}`,
-    );
-    if (res.ok && res.data.job) {
-      setPipelinePanelError((prev) =>
-        prev?.code === "POLL_ERROR" ? null : prev,
+    if (statusPollInFlightRef.current.has(jobId)) return;
+    statusPollInFlightRef.current.add(jobId);
+    try {
+      const res = await apiFetch<{ job: JobItem }>(
+        `/api/jobs/${encodeURIComponent(jobId)}`,
       );
-      setJobs((prev) => {
-        const exists = prev.some((item) => item.id === res.data.job.id);
-        return exists
-          ? prev.map((item) => (item.id === res.data.job.id ? res.data.job : item))
-          : [res.data.job, ...prev];
-      });
-    } else if (!res.ok) {
-      const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
-      setPipelinePanelError({
-        status: res.status,
-        code: "POLL_ERROR",
-        message: diag,
-      });
-      appendClientProgressLog("poll", `Polling failure — ${diag}`, "error");
-    }
-  }, [appendClientProgressLog]);
-
-  const loadEvents = useCallback(async (jobId: string) => {
-    const res = await apiFetch<{ events: JobEventItem[] }>(
-      `/api/jobs/${encodeURIComponent(jobId)}/events`,
-    );
-    if (res.ok) {
-      setEventsByJob((prev) => ({ ...prev, [jobId]: res.data.events }));
-      for (const event of res.data.events) {
-        if (event.message && !loggedWorkerEventIdsRef.current.has(event.id)) {
-          loggedWorkerEventIdsRef.current.add(event.id);
-          appendClientProgressLog(
-            event.stage ?? "worker",
-            `Worker ${event.status ?? event.level}: ${event.message}`,
-            event.level === "error" ? "error" : event.level === "warn" ? "warn" : "info",
-          );
+      if (res.ok && res.data.job) {
+        notePollingRecovery(`job:${jobId}`);
+        setPipelinePanelError((prev) => prev?.code === "POLL_ERROR" ? null : prev);
+        setJobs((prev) => {
+          const exists = prev.some((item) => item.id === res.data.job.id);
+          return exists
+            ? prev.map((item) => (item.id === res.data.job.id ? res.data.job : item))
+            : [res.data.job, ...prev];
+        });
+      } else if (!res.ok) {
+        if ([429, 502, 503].includes(res.status)) {
+          notePollingFailure(`job:${jobId}`, res.status, res.error.retryAfterMs);
+          return;
+        }
+        notePollingRecovery(`job:${jobId}`);
+        const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
+        setPipelinePanelError({ status: res.status, code: "POLL_ERROR", message: diag });
+        const key = `job:${res.status}:${res.error.code}`;
+        if (lastPollingErrorNoticeRef.current.get(`job:${jobId}`) !== key) {
+          lastPollingErrorNoticeRef.current.set(`job:${jobId}`, key);
+          appendClientProgressLog("poll", `Polling failure — ${diag}`, "error");
         }
       }
-    } else {
-      const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
-      appendClientProgressLog("events", `Log polling error — ${diag}`, "warn");
+    } finally {
+      statusPollInFlightRef.current.delete(jobId);
     }
-  }, [appendClientProgressLog]);
+  }, [appendClientProgressLog, notePollingFailure, notePollingRecovery]);
+
+  const loadEvents = useCallback(async (jobId: string) => {
+    if (eventsPollInFlightRef.current.has(jobId)) return;
+    eventsPollInFlightRef.current.add(jobId);
+    try {
+      const res = await apiFetch<{ events: JobEventItem[] }>(
+        `/api/jobs/${encodeURIComponent(jobId)}/events`,
+      );
+      if (res.ok) {
+        notePollingRecovery(`events:${jobId}`);
+        setEventsByJob((prev) => ({ ...prev, [jobId]: res.data.events }));
+        for (const event of res.data.events) {
+          if (event.message && !loggedWorkerEventIdsRef.current.has(event.id)) {
+            loggedWorkerEventIdsRef.current.add(event.id);
+            appendClientProgressLog(
+              event.stage ?? "worker",
+              `Worker ${event.status ?? event.level}: ${event.message}`,
+              event.level === "error" ? "error" : event.level === "warn" ? "warn" : "info",
+            );
+          }
+        }
+      } else {
+        if ([429, 502, 503].includes(res.status)) {
+          notePollingFailure(`events:${jobId}`, res.status, res.error.retryAfterMs);
+          return;
+        }
+        notePollingRecovery(`events:${jobId}`);
+        const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
+        const key = `events:${res.status}:${res.error.code}`;
+        if (lastPollingErrorNoticeRef.current.get(`events:${jobId}`) !== key) {
+          lastPollingErrorNoticeRef.current.set(`events:${jobId}`, key);
+          appendClientProgressLog("events", `Log polling error — ${diag}`, "warn");
+        }
+      }
+    } finally {
+      eventsPollInFlightRef.current.delete(jobId);
+    }
+  }, [appendClientProgressLog, notePollingFailure, notePollingRecovery]);
 
   const recoverFromStaleDraftSource = useCallback(
     (deadSourceId?: string | null) => {
@@ -1333,16 +1409,7 @@ export function StudioWizard({
   }, [activeJobId, extracting, jobs, submitting, uploading]);
 
   useEffect(() => {
-    const activeTarget =
-      (activeJobId ? jobs.find((j) => j.id === activeJobId) : null) ??
-      jobs.find((j) => ACTIVE_POLL_STATUSES.has(j.status)) ??
-      null;
-    const hasActive =
-      jobs.some((j) => ACTIVE_POLL_STATUSES.has(j.status)) ||
-      Boolean(activeTarget && ACTIVE_POLL_STATUSES.has(activeTarget.status));
-    if (!hasActive) return;
-
-    const pollJobId = activeTarget?.id ?? selectedJobEventsId;
+    if (!hasActivePollJob) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1354,6 +1421,14 @@ export function StudioWizard({
 
     const poll = async () => {
       if (!active) return;
+      const currentJobs = jobsRef.current;
+      if (!currentJobs.some((job) => ACTIVE_POLL_STATUSES.has(job.status))) return;
+      const activeTarget =
+        (activeJobId ? currentJobs.find((job) => job.id === activeJobId) : null) ??
+        currentJobs.find((job) => ACTIVE_POLL_STATUSES.has(job.status)) ??
+        null;
+      const pollJobId = activeTarget?.id ?? selectedJobEventsId;
+      pollingCycleRef.current += 1;
       if (activeJobPollInFlightRef.current) {
         scheduleNextPoll(1500);
         return;
@@ -1377,7 +1452,9 @@ export function StudioWizard({
         activeJobPollInFlightRef.current = false;
         if (active) {
           scheduleNextPoll(
-            typeof document !== "undefined" && document.hidden ? 4000 : 1500,
+            pollingBackoffRef.current.active
+              ? pollingBackoffRef.current.delayMs
+              : typeof document !== "undefined" && document.hidden ? 4000 : 1500,
           );
         }
       }
@@ -1388,7 +1465,7 @@ export function StudioWizard({
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [activeJobId, jobs, loadEvents, loadJobDetail, loadJobs, selectedJobEventsId]);
+  }, [activeJobId, hasActivePollJob, loadEvents, loadJobDetail, loadJobs, selectedJobEventsId]);
 
   useEffect(() => {
     for (const job of jobs) {
@@ -3545,6 +3622,28 @@ export function StudioWizard({
     if (primaryKind) void handleDownloadArtifact(job.id, primaryKind);
   }
 
+  async function handleDownloadWavSrtPack(id: string) {
+    const [narration, subtitles] = await Promise.all([
+      apiFetch<{ url: string }>(`/api/jobs/${encodeURIComponent(id)}/download-url?kind=narration`),
+      apiFetch<{ url: string }>(`/api/jobs/${encodeURIComponent(id)}/download-url?kind=srt`),
+    ]);
+    if (!narration.ok) {
+      setErrorText(formatApiError(narration.error.code, narration.error.error, narration.error.details));
+      return;
+    }
+    if (!subtitles.ok) {
+      setErrorText(formatApiError(subtitles.error.code, subtitles.error.error, subtitles.error.details));
+      return;
+    }
+    for (const url of [narration.data.url, subtitles.data.url]) {
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.click();
+    }
+  }
+
   async function handleOpenPostKit(id: string) {
     setPostKitJobId(id);
     setPostKitLoading(true);
@@ -3906,6 +4005,10 @@ export function StudioWizard({
   );
 
   const isSubtitleMode = mode === "SUBTITLE";
+
+  const recentJobs = jobs.filter((job) =>
+    job.id !== activeJobId && !RECENT_JOBS_HIDDEN_STATUSES.has(job.status),
+  );
 
   return (
     <div className="studio-workbench-root space-y-5 pt-4 sm:space-y-8 sm:pt-6">
@@ -6644,13 +6747,13 @@ export function StudioWizard({
           ) : null}
         </div>
 
-        {jobs.length === 0 ? (
+        {recentJobs.length === 0 ? (
           <div className="studio-subcard p-6 text-center text-sm text-brand-muted">
             {t["studio.noJobs"]}
           </div>
         ) : (
           <div className="space-y-3">
-            {jobs.map((job) => {
+            {recentJobs.map((job) => {
               const statusLabel = translate(locale, `job.status.${job.status}`);
               const stageLabel = job.status === "DONE"
                 ? t["studio.progressEtaDone"]
@@ -6663,7 +6766,7 @@ export function StudioWizard({
               const retention = formatRetentionCountdown(job.expiresAt);
 
               return (
-                <div
+                <details
                   key={job.id}
                   id={`studio-job-output-${job.id}`}
                   data-testid="job-output-download-card"
@@ -6673,6 +6776,10 @@ export function StudioWizard({
                       : activeJobId === job.id ? "border-[var(--alice-primary)]/40 ring-1 ring-rose-500/30" : ""
                   }`}
                 >
+                  <summary className="cursor-pointer font-medium text-brand-foreground">
+                    {job.sourceName ?? job.id} · {job.mode} · {statusLabel.startsWith("job.status.") ? job.status : statusLabel}
+                  </summary>
+                  <div className="space-y-2.5 pt-2">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-brand-muted">
                       {job.mode}
@@ -6747,6 +6854,16 @@ export function StudioWizard({
 
                       {job.hasAudio ? (
                         <button type="button" onClick={() => void handleDownloadArtifact(job.id, "narration")} className="studio-btn-secondary !px-2.5 !py-1 !text-xs">Download Narration WAV</button>
+                      ) : null}
+                      {job.status === "DONE" && job.hasAudio && job.hasSrt ? (
+                        <>
+                          <button type="button" onClick={() => void handleDownloadWavSrtPack(job.id)} className="studio-btn-secondary !px-2.5 !py-1 !text-xs">
+                            Download WAV + SRT Pack
+                          </button>
+                          <a href="https://www.capcut.com/editor" target="_blank" rel="noopener noreferrer" className="studio-btn-secondary !px-2.5 !py-1 !text-xs">
+                            Open in CapCut Web
+                          </a>
+                        </>
                       ) : null}
 
                       {job.hasVideo ? (
@@ -6982,7 +7099,8 @@ export function StudioWizard({
                       )}
                     </div>
                   ) : null}
-                </div>
+                  </div>
+                </details>
               );
             })}
           </div>

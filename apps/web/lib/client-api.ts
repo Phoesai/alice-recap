@@ -8,6 +8,7 @@ export type ApiErrorPayload = {
   code: string;
   details?: Record<string, unknown>;
   logs?: LinkDownloadLogEntry[];
+  retryAfterMs?: number;
 };
 
 export function readBrowserCookie(name: string): string | null {
@@ -30,6 +31,14 @@ export async function ensureCsrfToken(signal?: AbortSignal): Promise<string> {
   return data.csrf ?? readBrowserCookie(CSRF_COOKIE) ?? "";
 }
 
+function parseRetryAfterMs(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
+}
+
 export async function apiFetch<T>(
   path: string,
   init: RequestInit = {},
@@ -48,6 +57,7 @@ export async function apiFetch<T>(
 
     const res = await fetch(path, { ...init, headers, cache: "no-store" });
     const json = (await res.json().catch(() => ({}))) as T & Partial<ApiErrorPayload>;
+    const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
 
     if (!res.ok) {
       return {
@@ -58,6 +68,7 @@ export async function apiFetch<T>(
           code: json.code ?? "INTERNAL",
           details: json.details,
           ...(Array.isArray(json.logs) ? { logs: json.logs } : {}),
+          ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
         },
       };
     }

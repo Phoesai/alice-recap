@@ -268,6 +268,20 @@ export function ToolHubDashboard({
         })}
       </div>
 
+      <SpotlightCard className="rounded-2xl">
+        <article data-testid="hub-capcut-editor-card" className="studio-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold">Web Video &amp; Subtitle Editor (CapCut Web / Fast Export Workflow)</h2>
+            <p className="hub-card-muted max-w-3xl text-xs leading-relaxed">
+              Download the narration WAV and Burmese SRT from Fast Export, then drop both files into CapCut Web to align the voiceover and captions in seconds.
+            </p>
+          </div>
+          <a href="https://www.capcut.com/editor" target="_blank" rel="noopener noreferrer" className="studio-btn-primary inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 !px-3.5 !text-xs">
+            Open in CapCut Web <IconExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </article>
+      </SpotlightCard>
+
       {/* Compact Responsive Tool Grid */}
       <ScrollReveal>
       <div
