@@ -22,10 +22,10 @@ export function readBrowserCookie(name: string): string | null {
   return null;
 }
 
-export async function ensureCsrfToken(): Promise<string> {
+export async function ensureCsrfToken(signal?: AbortSignal): Promise<string> {
   const existing = readBrowserCookie(CSRF_COOKIE);
   if (existing && existing.length >= 16) return existing;
-  const res = await fetch("/api/auth/me", { cache: "no-store" });
+  const res = await fetch("/api/auth/me", { cache: "no-store", signal });
   const data = (await res.json()) as { csrf?: string };
   return data.csrf ?? readBrowserCookie(CSRF_COOKIE) ?? "";
 }
@@ -39,7 +39,7 @@ export async function apiFetch<T>(
 
   try {
     if (method !== "GET" && method !== "HEAD") {
-      const csrf = await ensureCsrfToken();
+      const csrf = await ensureCsrfToken(init.signal ?? undefined);
       if (csrf) headers.set(CSRF_HEADER, csrf);
       if (init.body && !headers.has("Content-Type") && typeof init.body === "string") {
         headers.set("Content-Type", "application/json");

@@ -6,6 +6,7 @@ import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
+import { readLinkSource } from "@/lib/link-sources";
 import {
   readSourcePrep,
   readSourcePrepSrt,
@@ -72,6 +73,33 @@ export async function POST(
     const parsed = prepareSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
       throw new ApiError("VALIDATION_FAILED", "Invalid preparation parameters.");
+    }
+
+    const source = await readLinkSource(ctx.user.id, sourceId);
+    if (
+      source.status === "READY" &&
+      typeof source.bytes === "number" && source.bytes > 0 &&
+      typeof source.durationSeconds === "number" && Number.isFinite(source.durationSeconds) && source.durationSeconds > 0
+    ) {
+      // Metadata from upload/download already includes a valid duration. Kick optional
+      // preview preparation in the background, but never make Start Processing wait.
+      const prep = await startSourcePrep({
+        userId: ctx.user.id,
+        sourceId,
+        mode: parsed.data.mode,
+        lang: parsed.data.lang,
+        aiProvider: parsed.data.aiProvider,
+        narrativePov: parsed.data.narrativePov,
+        movieTitle: parsed.data.movieTitle,
+        forceRetry: parsed.data.retry,
+        ephemeralKeys: toEphemeralUserKeys(parsed.data.localByokKeys),
+      }).catch((err) => {
+        console.warn("[source-prep:background-start]", sourceId, err instanceof Error ? err.message : err);
+      });
+      return NextResponse.json(
+        { prep, sourceReady: true },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
     }
 
     const prep = await startSourcePrep({

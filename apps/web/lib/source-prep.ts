@@ -584,17 +584,25 @@ async function startSourcePrepInner(opts: {
       let materializedMediaAbs: string | null = null;
       if (!wavStat || wavStat.size <= 0) {
         materializedMediaAbs = await ensureLocalInputFile(mediaRel);
-        const probeRes = await defaultMediaTools.probe({
-          absPath: materializedMediaAbs,
-          sourceKind: source.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
-          durationHintSec: source.durationSeconds,
-          maxLenMin: 240,
-          aiMock,
-          signal,
-        });
-        state.durationSeconds = probeRes.durationSeconds;
-        state.completedStages = ["probe"];
-        await saveProgress({ stage: "extract" });
+        if (typeof source.durationSeconds === "number" && Number.isFinite(source.durationSeconds) && source.durationSeconds > 0) {
+          // A completed upload/download already has a trusted duration; reuse it rather
+          // than synchronously probing a potentially very large source again.
+          state.durationSeconds = source.durationSeconds;
+          state.completedStages = ["probe"];
+          await saveProgress({ stage: "extract" });
+        } else {
+          const probeRes = await defaultMediaTools.probe({
+            absPath: materializedMediaAbs,
+            sourceKind: source.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
+            durationHintSec: source.durationSeconds,
+            maxLenMin: 240,
+            aiMock,
+            signal,
+          });
+          state.durationSeconds = probeRes.durationSeconds;
+          state.completedStages = ["probe"];
+          await saveProgress({ stage: "extract" });
+        }
 
         const work = storage.driver === "r2" ? await createScopedTempDir("alice-prep-wav-") : null;
         try {

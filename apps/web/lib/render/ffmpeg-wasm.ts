@@ -319,13 +319,14 @@ export async function renderWithFfmpegWasmCore(
       if (!assetPath) return null;
       const response = await fetch(`/api/look/poster?path=${encodeURIComponent(assetPath)}`, { credentials: "same-origin", signal: input.signal });
       if (!response.ok) throw new ApiError("RENDER_UNSUPPORTED_BROWSER", `Could not load the collage ${name} photo for browser rendering`);
-      const ext = /\\.(png|webp)$/i.exec(assetPath)?.[1]?.toLowerCase() ?? "jpg";
+      const ext = /\.(png|webp)$/i.exec(assetPath)?.[1]?.toLowerCase() ?? "jpg";
       const fileName = `collage-${name}.${ext}`;
       files[fileName] = new Uint8Array(await response.arrayBuffer());
       return fileName;
     };
     const collageTopImageName = input.look.layout === "collage_3stack" && input.look.fbPoster.topFill === "upload" ? await loadCollagePhoto(input.look.fbPoster.topImagePath, "top") : null;
     const collageBottomImageName = input.look.layout === "collage_3stack" && input.look.fbPoster.bottomFill === "upload" ? await loadCollagePhoto(input.look.fbPoster.bottomImagePath, "bottom") : null;
+    const posterBackgroundImageName = input.look.layout === "fb_poster_bg" && input.look.fbPoster.bgMode !== "auto_blur" ? await loadCollagePhoto(input.look.fbPoster.bgImagePath, "poster") : null;
     let fontsDirName: string | null = null;
     let hasSourceAudio = input.hasSourceAudio;
     if (hasSourceAudio == null) {
@@ -470,6 +471,7 @@ export async function renderWithFfmpegWasmCore(
       includeSubtitles: Boolean(assName),
       collageTopImageName,
       collageBottomImageName,
+      posterBackgroundImageName,
     });
 
     let outBytes: Uint8Array;

@@ -1,4 +1,4 @@
-﻿import fs from "node:fs/promises";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import React from "react";
@@ -490,7 +490,7 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
         }),
         { params: Promise.resolve({ sourceId }) },
       );
-      expect(postRes.status).toBe(202);
+      expect(postRes.status).toBe(200);
       const postJson = (await postRes.json()) as {
         prep: { progressPct: number; elapsedSeconds: number; status: string };
       };

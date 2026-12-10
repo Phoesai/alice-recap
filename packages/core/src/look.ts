@@ -80,6 +80,11 @@ export const captionStyleSchema = z.object({
 export const fbPosterSchema = z.object({
   hookLine1: z.string().max(80).default(""),
   hookLine2: z.string().max(80).default(""),
+  hookYPercent: z.number().min(0).max(80).default(10),
+  hookFontSize: z.number().int().min(14).max(42).default(28),
+  hookLine1Color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),
+  hookLine2Color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#EF4444"),
+  hookBackdrop: z.boolean().default(true),
   titleTag: z.string().max(60).default(""),
   bgMode: z.enum(FB_BG_MODES).default("auto_blur"),
   bgImagePath: z.string().max(240).nullable().default(null),

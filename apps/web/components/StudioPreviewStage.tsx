@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@alice/core/i18n";
 import type { Look } from "@alice/core/look";
 import {
@@ -31,6 +31,8 @@ type DragMode =
   | { type: "blur-top"; startY: number; origY: number; origH: number }
   | { type: "blur-bottom"; startY: number; origY: number; origH: number }
   | { type: "sub-move"; startY: number; origY: number }
+  | { type: "hook-move"; startY: number; origY: number }
+  | { type: "hook-size"; startY: number; origSize: number }
   | { type: "logo"; startX: number; startY: number; origX: number; origY: number }
   | null;
 
@@ -86,12 +88,26 @@ export function StudioPreviewStage({
   hideActivityLog?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const backgroundVideoRef = useRef<HTMLVideoElement | null>(null);
+  const foregroundVideoRef = useRef<HTMLVideoElement | null>(null);
   const [dragMode, setDragMode] = useState<DragMode>(null);
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [logsOpen, setLogsOpen] = useState(false);
 
+  const isPosterBg = look.layout === "fb_poster_bg";
+  const isCollage = look.layout === "collage_3stack";
+  const isStackLayout = isPosterBg || isCollage;
+  const activePreviewVideoSrc = filePreviewUrl || previewClipUrl;
+  const posterImageSelected =
+    isPosterBg && look.fbPoster.bgMode !== "auto_blur" && Boolean(look.fbPoster.bgImagePath);
+  const shouldBlurBackground = isPosterBg
+    ? look.fbPoster.bgMode === "auto_blur"
+    : isCollage && (look.fbPoster.topFill === "blur_video" || look.fbPoster.bottomFill === "blur_video");
+  const backgroundFilter = `blur(${Math.max(0, Math.min(40, look.fbPoster.bgBlur))}px) brightness(${Math.round((1 - Math.max(0, Math.min(0.85, look.fbPoster.bgDim))) * 100)}%)`;
   const aspectClass =
-    look.ratio === "9:16"
+    isStackLayout
+      ? "aspect-[9/16] w-full max-w-[270px] max-h-[380px] lg:max-h-[460px]"
+      : look.ratio === "9:16"
       ? "aspect-[9/16] w-full max-w-[270px] max-h-[380px] lg:max-h-[460px]"
       : look.ratio === "4:5"
         ? "aspect-[4/5] w-full max-w-[320px] max-h-[400px]"
@@ -115,6 +131,36 @@ export function StudioPreviewStage({
     ? Math.max(4, Math.min(96, blurY + blurH / 2))
     : configuredSubY;
 
+  useEffect(() => {
+    const foreground = foregroundVideoRef.current;
+    const background = backgroundVideoRef.current;
+    if (!foreground || !background) return;
+    const syncBackground = () => {
+      if (Math.abs(background.currentTime - foreground.currentTime) > 0.12) {
+        try { background.currentTime = foreground.currentTime; } catch { /* wait for metadata */ }
+      }
+    };
+    const playBackground = () => {
+      syncBackground();
+      void background.play().catch(() => {});
+    };
+    const pauseBackground = () => background.pause();
+    foreground.addEventListener("timeupdate", syncBackground);
+    foreground.addEventListener("seeked", syncBackground);
+    foreground.addEventListener("play", playBackground);
+    foreground.addEventListener("pause", pauseBackground);
+    background.addEventListener("loadedmetadata", syncBackground);
+    syncBackground();
+    if (!foreground.paused) playBackground();
+    return () => {
+      foreground.removeEventListener("timeupdate", syncBackground);
+      foreground.removeEventListener("seeked", syncBackground);
+      foreground.removeEventListener("play", playBackground);
+      foreground.removeEventListener("pause", pauseBackground);
+      background.removeEventListener("loadedmetadata", syncBackground);
+    };
+  }, [activePreviewVideoSrc, look.layout]);
+
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (!dragMode || !frameRef.current) return;
     const rect = frameRef.current.getBoundingClientRect();
@@ -136,7 +182,13 @@ export function StudioPreviewStage({
     }
     const deltaPct = ((e.clientY - dragMode.startY) / rect.height) * 100;
 
-    if (dragMode.type === "blur-move") {
+    if (dragMode.type === "hook-move") {
+      const nextY = Math.round(Math.max(0, Math.min(78, dragMode.origY + deltaPct)));
+      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookYPercent: nextY } }));
+    } else if (dragMode.type === "hook-size") {
+      const nextSize = Math.round(Math.max(14, Math.min(42, dragMode.origSize + deltaPct * 0.35)));
+      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookFontSize: nextSize } }));
+    } else if (dragMode.type === "blur-move") {
       const nextY = Math.round(Math.max(0, Math.min(100 - blurH, dragMode.origY + deltaPct)));
       onChangeLook((prev) => ({ ...prev, blurBandY: nextY }));
     } else if (dragMode.type === "blur-top") {
@@ -277,26 +329,84 @@ export function StudioPreviewStage({
           onPointerCancel={handlePointerUp}
           className={`relative mx-auto overflow-hidden rounded-xl border border-white/15 bg-zinc-950 select-none ${aspectClass}`}
         >
-          {look.layout === "collage_3stack" ? (
-            <div className="absolute inset-0 flex h-full w-full min-w-0 flex-col overflow-hidden bg-black">
-              <div className="relative flex h-[28%] min-h-0 flex-col items-center justify-center gap-1 overflow-hidden bg-gradient-to-br from-zinc-700 to-zinc-950 px-3 text-center">
-                {look.fbPoster.topFill === "upload" && look.fbPoster.topImagePath ? <img src={`/api/look/poster?path=${encodeURIComponent(look.fbPoster.topImagePath)}`} alt="Top collage panel" className="absolute inset-0 h-full w-full object-cover" /> : previewClipUrl || filePreviewUrl ? <video src={previewClipUrl || filePreviewUrl || undefined} muted loop autoPlay playsInline className="absolute inset-0 h-full w-full scale-110 object-cover" style={{ filter: "blur(14px) brightness(0.65)" }} /> : previewThumbUrl ? <img src={previewThumbUrl} alt="" className="absolute inset-0 h-full w-full scale-110 object-cover" style={{ filter: "blur(14px) brightness(0.65)" }} /> : null}
-                <div className="absolute inset-0 bg-black/45" />
-                <p className="relative max-w-full break-words text-[13px] font-black leading-relaxed" style={{ color: look.fbPoster.accentColor }}>
-                  {look.fbPoster.hookLine1.trim() || (locale === "my" ? "မထင်မှတ်ထားတဲ့ ဇာတ်လမ်းအလှည့်" : "A surprising story turn")}
-                </p>
-                {look.fbPoster.hookLine2.trim() ? <p className="relative max-w-full break-words text-[11px] font-bold leading-relaxed text-white">{look.fbPoster.hookLine2}</p> : null}
-              </div>
-              <div className="relative h-[38%] min-h-0 overflow-hidden border-y border-white/20">
-                {previewClipUrl || filePreviewUrl ? (
-                  <video src={previewClipUrl || filePreviewUrl || undefined} muted loop autoPlay playsInline className="h-full w-full object-cover" style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }} />
-                ) : previewThumbUrl ? <img src={previewThumbUrl} alt="Collage middle scene" className="h-full w-full object-cover" style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }} /> : null}
-              </div>
-              <div className="relative h-[34%] min-h-0 overflow-hidden bg-gradient-to-br from-zinc-700 to-zinc-950">
-                {look.fbPoster.bottomFill === "upload" && look.fbPoster.bottomImagePath ? <img src={`/api/look/poster?path=${encodeURIComponent(look.fbPoster.bottomImagePath)}`} alt="Bottom collage panel" className="h-full w-full object-cover" /> : previewClipUrl || filePreviewUrl ? <video src={previewClipUrl || filePreviewUrl || undefined} muted loop autoPlay playsInline className="h-full w-full scale-110 object-cover" style={{ filter: "blur(14px) brightness(0.65)" }} /> : previewThumbUrl ? <img src={previewThumbUrl} alt="" className="h-full w-full scale-110 object-cover" style={{ filter: "blur(14px) brightness(0.65)" }} /> : null}
-                <div className="absolute inset-0 bg-black/20" />
-                {look.fbPoster.seriesTitle.trim() ? <span className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">{look.fbPoster.seriesTitle}</span> : null}
-              </div>
+          {isStackLayout ? (
+            <div data-testid="preview-poster-composite" className="absolute inset-0 overflow-hidden bg-gradient-to-b from-zinc-800 via-zinc-950 to-zinc-800">
+              {posterImageSelected && look.fbPoster.bgImagePath ? (
+                <img
+                  src={`/api/look/poster?path=${encodeURIComponent(look.fbPoster.bgImagePath)}`}
+                  alt="Poster background"
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              ) : shouldBlurBackground && activePreviewVideoSrc ? (
+                <video
+                  ref={backgroundVideoRef}
+                  src={activePreviewVideoSrc}
+                  muted
+                  loop
+                  playsInline
+                  aria-hidden="true"
+                  className="absolute inset-0 h-full w-full object-cover"
+                  style={{ filter: backgroundFilter, transform: "scale(1.12)" }}
+                />
+              ) : previewThumbUrl && (isCollage || look.fbPoster.bgMode === "auto_blur") ? (
+                <img
+                  src={previewThumbUrl}
+                  alt=""
+                  className="absolute inset-0 h-full w-full scale-110 object-cover"
+                  style={{ filter: backgroundFilter, transform: "scale(1.12)" }}
+                />
+              ) : null}
+              {isCollage && look.fbPoster.topFill === "upload" && look.fbPoster.topImagePath ? (
+                <img
+                  src={`/api/look/poster?path=${encodeURIComponent(look.fbPoster.topImagePath)}`}
+                  alt="Top collage background"
+                  className="absolute inset-x-0 top-0 h-[28%] w-full object-cover"
+                />
+              ) : null}
+              {isCollage && look.fbPoster.bottomFill === "upload" && look.fbPoster.bottomImagePath ? (
+                <img
+                  src={`/api/look/poster?path=${encodeURIComponent(look.fbPoster.bottomImagePath)}`}
+                  alt="Bottom collage background"
+                  className="absolute inset-x-0 bottom-0 h-[34%] w-full object-cover"
+                />
+              ) : null}
+              {isPosterBg && posterImageSelected ? <div className="absolute inset-0 bg-black/10" /> : null}
+              {isCollage ? <div className="absolute inset-0 bg-black/10" /> : null}
+              {isPosterBg && look.fbPoster.titleTag.trim() ? (
+                <span className="absolute left-1/2 top-[31%] z-20 max-w-[88%] -translate-x-1/2 truncate rounded-lg bg-black/75 px-2 py-1 text-center text-[10px] font-semibold text-yellow-200">
+                  {look.fbPoster.titleTag.trim()}
+                </span>
+              ) : null}
+              {isPosterBg ? (
+                <div className="absolute inset-x-0 top-1/2 aspect-video w-full -translate-y-1/2 overflow-hidden border-y border-white/20 bg-black/25">
+                  {activePreviewVideoSrc ? (
+                    <video
+                      ref={foregroundVideoRef}
+                      src={activePreviewVideoSrc}
+                      controls
+                      playsInline
+                      className="h-full w-full object-cover"
+                      style={{ filter: look.fbPoster.clipGrade === "noir_bw" ? "grayscale(1) contrast(1.2)" : look.fbPoster.clipGrade === "cinematic" ? "saturate(1.15) contrast(1.05)" : undefined }}
+                    />
+                  ) : previewThumbUrl ? <img src={previewThumbUrl} alt={movieTitle || "Preview"} className="h-full w-full object-cover" /> : null}
+                </div>
+              ) : (
+                <>
+                  <div className="absolute inset-x-0 top-[28%] h-[38%] overflow-hidden border-y border-white/20 bg-black/25">
+                    {activePreviewVideoSrc ? (
+                      <video
+                        ref={foregroundVideoRef}
+                        src={activePreviewVideoSrc}
+                        controls
+                        playsInline
+                        className="h-full w-full object-cover"
+                        style={{ filter: look.fbPoster.collageClipStyle === "bw_contrast" ? "grayscale(1) contrast(1.2)" : look.fbPoster.collageClipStyle === "warm_film" ? "sepia(.35) saturate(1.2)" : undefined, transform: `${look.fbPoster.collageClipStyle === "zoom_crop" ? "scale(1.25) " : ""}scaleX(${look.mirror ? -1 : 1})` }}
+                      />
+                    ) : previewThumbUrl ? <img src={previewThumbUrl} alt="Collage middle scene" className="h-full w-full object-cover" /> : null}
+                  </div>
+                  {look.fbPoster.seriesTitle.trim() ? <span className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">{look.fbPoster.seriesTitle}</span> : null}
+                </>
+              )}
             </div>
           ) : previewClipUrl ? (
             <video
@@ -333,6 +443,7 @@ export function StudioPreviewStage({
             </div>
           )}
 
+
           {!previewClipUrl && look.logo.enabled ? (
             <div
               data-testid="preview-logo-overlay"
@@ -354,6 +465,37 @@ export function StudioPreviewStage({
               }}
             >
               {look.logo.text.trim() || "ALICE Recap"}
+            </div>
+          ) : null}
+
+          {isStackLayout && (look.fbPoster.hookLine1.trim() || look.fbPoster.hookLine2.trim()) ? (
+            <div
+              data-testid="preview-hook-lines"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                frameRef.current?.setPointerCapture(e.pointerId);
+                setDragMode({ type: "hook-move", startY: e.clientY, origY: look.fbPoster.hookYPercent });
+              }}
+              className="touch-none absolute inset-x-3 z-30 flex cursor-move flex-col items-center gap-1 text-center"
+              style={{ top: `${look.fbPoster.hookYPercent}%`, transform: "translateY(-10%)" }}
+              title="Drag to move hook lines"
+            >
+              {look.fbPoster.hookLine1.trim() ? (
+                <p className={`max-w-full break-words font-black leading-tight ${look.fbPoster.hookBackdrop ? "rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm" : ""}`} style={{ color: look.fbPoster.hookLine1Color, fontSize: `${look.fbPoster.hookFontSize}px` }}>{look.fbPoster.hookLine1.trim()}</p>
+              ) : null}
+              {look.fbPoster.hookLine2.trim() ? (
+                <p className={`max-w-full break-words font-black leading-tight ${look.fbPoster.hookBackdrop ? "rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm" : ""}`} style={{ color: look.fbPoster.hookLine2Color, fontSize: `${Math.max(12, look.fbPoster.hookFontSize - 2)}px` }}>{look.fbPoster.hookLine2.trim()}</p>
+              ) : null}
+              <button
+                type="button"
+                aria-label="Resize hook text"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  frameRef.current?.setPointerCapture(e.pointerId);
+                  setDragMode({ type: "hook-size", startY: e.clientY, origSize: look.fbPoster.hookFontSize });
+                }}
+                className="touch-none absolute -bottom-3 -right-2 grid h-4 w-4 cursor-nwse-resize place-items-center rounded-full border border-white/50 bg-black/70 text-[9px] text-white"
+              >↘</button>
             </div>
           ) : null}
 

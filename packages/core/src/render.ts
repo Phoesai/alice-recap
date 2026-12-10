@@ -484,16 +484,15 @@ export function segmentsToAss(
   ];
 
   if (isPosterBg || isCollage3Stack) {
-    const hookSize = Math.max(30, Math.round((dims.width / 720) * 42));
-    const punchSize = Math.max(30, Math.round((dims.width / 720) * 40));
+    const hookSize = Math.max(14, Math.round((dims.width / 720) * look.fbPoster.hookFontSize));
+    const hookOutline = look.fbPoster.hookBackdrop ? Math.max(10, Math.round(hookSize * 0.42)) : Math.max(2, Math.round(hookSize * 0.1));
+    const hookBackColor = look.fbPoster.hookBackdrop ? "&H55000000" : "&HFF000000";
+    const hookOutlineColor = look.fbPoster.hookBackdrop ? "&H55000000" : "&H00000000";
+    const hookBorderStyle = look.fbPoster.hookBackdrop ? 3 : 1;
     const titleSize = Math.max(22, Math.round((dims.width / 720) * 28));
-    // Bold Gold top hook
     styles.push(
-      `Style: HookTop,${font},${hookSize},${hexToAssColor(look.fbPoster.accentColor)},&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,2,8,36,36,24,1`,
-    );
-    // Bold Red second-line punch hook
-    styles.push(
-      `Style: HookPunch,${font},${punchSize},&H004444EF,&H000000FF,&H00FFFFFF,&H96000000,1,0,0,0,100,100,0,0,1,4,2,8,36,36,24,1`,
+      `Style: HookTop,${font},${hookSize},${hexToAssColor(look.fbPoster.hookLine1Color)},&H000000FF,${hookOutlineColor},${hookBackColor},1,0,0,0,100,100,0,0,${hookBorderStyle},${hookOutline},2,8,24,24,18,1`,
+      `Style: HookPunch,${font},${hookSize},${hexToAssColor(look.fbPoster.hookLine2Color)},&H000000FF,${hookOutlineColor},${hookBackColor},1,0,0,0,100,100,0,0,${hookBorderStyle},${hookOutline},2,8,24,24,18,1`,
     );
     // Bold Yellow movie title pill right above centered strip
     styles.push(
@@ -564,7 +563,8 @@ export function segmentsToAss(
       const wrapped1 = wrapAssCaptionLines(line1, lang === "my" ? 26 : 30, 2, lang)
         .map(escapeAssText)
         .join("\\N");
-      const y1 = Math.round(dims.height * 0.10);
+      const hookY = Math.max(0, Math.min(80, look.fbPoster.hookYPercent));
+      const y1 = Math.round(dims.height * (hookY / 100));
       lines.push(
         `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},HookTop,,0,0,0,,{\\an8\\pos(${cx},${y1})}${wrapped1}`,
       );
@@ -573,7 +573,9 @@ export function segmentsToAss(
       const wrapped2 = wrapAssCaptionLines(line2, lang === "my" ? 26 : 30, 2, lang)
         .map(escapeAssText)
         .join("\\N");
-      const y2 = Math.round(dims.height * 0.21);
+      const hookY = Math.max(0, Math.min(80, look.fbPoster.hookYPercent));
+      const lineGapPct = Math.max(8, (look.fbPoster.hookFontSize * 2.4 / dims.height) * 100);
+      const y2 = Math.round(dims.height * (Math.min(94, hookY + lineGapPct) / 100));
       lines.push(
         `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},HookPunch,,0,0,0,,{\\an8\\pos(${cx},${y2})}${wrapped2}`,
       );
@@ -1856,6 +1858,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
   includeSubtitles?: boolean;
   collageTopImageName?: string | null;
   collageBottomImageName?: string | null;
+  posterBackgroundImageName?: string | null;
 }): string[] {
   const hasNarration = Boolean(params.narrationName);
   const hasSourceAudio = params.hasSourceAudio !== false;
@@ -1889,6 +1892,8 @@ export function buildBrowserFfmpegWasmArgs(params: {
   if (collageTopIdx !== null) args.push("-loop", "1", "-i", params.collageTopImageName!);
   const collageBottomIdx = params.look.layout === "collage_3stack" && params.look.fbPoster.bottomFill === "upload" && params.collageBottomImageName ? nextImageIdx++ : null;
   if (collageBottomIdx !== null) args.push("-loop", "1", "-i", params.collageBottomImageName!);
+  const posterBackgroundIdx = params.look.layout === "fb_poster_bg" && params.look.fbPoster.bgMode !== "auto_blur" && params.posterBackgroundImageName ? nextImageIdx++ : null;
+  if (posterBackgroundIdx !== null) args.push("-loop", "1", "-i", params.posterBackgroundImageName!);
 
   const w = params.dims.width;
   const h = params.dims.height;
@@ -1904,7 +1909,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
   const assFilter = hasAss && params.assName
     ? `ass=${params.assName}${params.fontsDirName ? `:fontsdir=${params.fontsDirName}` : ""}`
     : "";
-  const assStep = `${hasAss && params.look.layout !== "collage_3stack" ? `,${assFilter}` : ""}${params.look.layout !== "collage_3stack" ? borderStep : ""}`;
+  const assStep = `${hasAss && params.look.layout !== "collage_3stack" && params.look.layout !== "fb_poster_bg" ? `,${assFilter}` : ""}${params.look.layout !== "collage_3stack" && params.look.layout !== "fb_poster_bg" ? borderStep : ""}`;
 
   const filters: string[] = [];
   let videoLabel = "[vo]";
@@ -2054,6 +2059,22 @@ export function buildBrowserFfmpegWasmArgs(params: {
       );
       videoLabel = "[vstack_out]";
     }
+  }
+
+  if (params.look.layout === "fb_poster_bg") {
+    const stripHeight = Math.max(2, Math.floor((w * 9 / 16) / 2) * 2);
+    const stripY = Math.round((h - stripHeight) / 2);
+    const blur = Math.max(0, Math.min(40, params.look.fbPoster.bgBlur));
+    const dim = Math.max(0, Math.min(0.85, params.look.fbPoster.bgDim));
+    const bgFilter = posterBackgroundIdx !== null
+      ? `[${posterBackgroundIdx}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}${blur > 0 ? `,gblur=sigma=${Math.max(1, blur * .45).toFixed(1)}` : ""},eq=brightness=${(-dim * .55).toFixed(2)},setsar=1[wasm_poster_bg]`
+      : `[0:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},gblur=sigma=${Math.max(4, blur)},eq=brightness=${(-dim * .55).toFixed(2)},setsar=1[wasm_poster_bg]`;
+    filters.push(
+      bgFilter,
+      `[0:v]scale=${w}:${stripHeight}:force_original_aspect_ratio=increase,crop=${w}:${stripHeight}:setsar=1[wasm_poster_fg]`,
+      `[wasm_poster_bg][wasm_poster_fg]overlay=0:${stripY}:shortest=1${hasAss ? `,${assFilter}` : ""}${borderStep},fps=24,format=yuv420p[wasm_poster_out]`,
+    );
+    videoLabel = "[wasm_poster_out]";
   }
 
   if (useBgm && bgmInputIndex !== null) {
