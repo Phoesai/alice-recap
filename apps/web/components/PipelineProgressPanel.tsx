@@ -73,6 +73,7 @@ export function PipelineProgressPanel({
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
   const [selectedEngine, setSelectedEngine] = useState<"auto" | "webcodecs" | "wasm" | "server">("auto");
+  const activeRenderEngine = (renderEngine || selectedEngine).toLowerCase();
   useEffect(() => {
     const actualEngine = (renderEngine ?? "").toLowerCase();
     if (["auto", "webcodecs", "wasm", "server"].includes(actualEngine)) {
@@ -365,8 +366,7 @@ export function PipelineProgressPanel({
               className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >Restart / Resume</button>
             <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-brand-muted">Live Render Engine</span>
-              <span className="text-brand-muted">{renderEngine || "auto"}</span>
+              <span className="text-brand-muted">Render: {activeRenderEngine}</span>
               <select aria-label="Render engine" value={selectedEngine} onChange={(event) => setSelectedEngine(event.target.value as typeof selectedEngine)} className="rounded-lg border border-white/15 bg-black/50 px-2 py-1.5 text-brand-foreground">
                 <option value="auto">Auto</option><option value="webcodecs">WebCodecs</option><option value="wasm">Browser WASM</option><option value="server">Server FFmpeg</option>
               </select>
@@ -483,7 +483,7 @@ export function PipelineProgressPanel({
         open={isErrorState}
         className="overflow-hidden rounded-xl border border-white/10 bg-black/55"
       >
-        <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-brand-muted">Activity log ({logs.length})</summary>
+        <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-brand-muted">{t["studio.events"]} ({logs.length}) · Activity log</summary>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-[11px]">
           <div className="inline-flex items-center gap-1.5 font-medium text-brand-muted" aria-live="polite">
             <IconChevronDown className="h-3.5 w-3.5 rotate-180" />

@@ -76,32 +76,14 @@ export async function POST(
     }
 
     const source = await readLinkSource(ctx.user.id, sourceId);
-    if (
+    const hasPreparedSourceMetadata =
       source.status === "READY" &&
       typeof source.bytes === "number" && source.bytes > 0 &&
-      typeof source.durationSeconds === "number" && Number.isFinite(source.durationSeconds) && source.durationSeconds > 0
-    ) {
-      // Metadata from upload/download already includes a valid duration. Kick optional
-      // preview preparation in the background, but never make Start Processing wait.
-      const prep = await startSourcePrep({
-        userId: ctx.user.id,
-        sourceId,
-        mode: parsed.data.mode,
-        lang: parsed.data.lang,
-        aiProvider: parsed.data.aiProvider,
-        narrativePov: parsed.data.narrativePov,
-        movieTitle: parsed.data.movieTitle,
-        forceRetry: parsed.data.retry,
-        ephemeralKeys: toEphemeralUserKeys(parsed.data.localByokKeys),
-      }).catch((err) => {
-        console.warn("[source-prep:background-start]", sourceId, err instanceof Error ? err.message : err);
-      });
-      return NextResponse.json(
-        { prep, sourceReady: true },
-        { status: 200, headers: { "Cache-Control": "no-store" } },
-      );
-    }
+      typeof source.durationSeconds === "number" && Number.isFinite(source.durationSeconds) && source.durationSeconds > 0;
 
+    // startSourcePrep enforces cooldown and per-user daily quota before it schedules work.
+    // With known bytes/duration, its worker reuses the duration and skips ffprobe; only
+    // after those guards pass do we return the immediate 200 fast response.
     const prep = await startSourcePrep({
       userId: ctx.user.id,
       sourceId,
@@ -115,8 +97,11 @@ export async function POST(
     });
 
     return NextResponse.json(
-      { prep: toPublicPrep(prep) },
-      { status: prep.status === "READY" ? 200 : 202, headers: { "Cache-Control": "no-store" } },
+      { prep: toPublicPrep(prep), ...(hasPreparedSourceMetadata ? { sourceReady: true } : {}) },
+      {
+        status: hasPreparedSourceMetadata || prep.status === "READY" ? 200 : 202,
+        headers: { "Cache-Control": "no-store" },
+      },
     );
   } catch (err) {
     if (err instanceof ApiError && err.status === 429) {
