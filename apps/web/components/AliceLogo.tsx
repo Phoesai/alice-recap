@@ -1,4 +1,4 @@
-﻿import React from "react";
+import React from "react";
 
 interface AliceLogoProps {
   className?: string;
@@ -7,6 +7,7 @@ interface AliceLogoProps {
   showWordmark?: boolean;
 }
 
+/** Theme-aware Cottage Window Cinema Frame mark and ALICE Recap wordmark. */
 export function AliceLogo({
   className = "",
   size = 32,
@@ -14,12 +15,12 @@ export function AliceLogo({
   showWordmark = true,
 }: AliceLogoProps) {
   const isWatermark = variant === "watermark";
-  const primaryFill = isWatermark ? "#FFFFFF" : "var(--alice-primary, #E0A84B)";
-  const accentFill = isWatermark ? "#FFFFFF" : "var(--alice-accent, #C93B4B)";
-  const frameStroke = isWatermark ? "#FFFFFF" : "var(--alice-primary, #E0A84B)";
+  const primary = isWatermark ? "#FFFFFF" : "var(--alice-primary, #E0A84B)";
+  const accent = isWatermark ? "#FFFFFF" : "var(--alice-accent, #C93B4B)";
+  const foreground = isWatermark ? "#FFFFFF" : "var(--alice-fg)";
 
   return (
-    <span className={`inline-flex items-center gap-2.5 select-none ${className}`}>
+    <span className={`inline-flex shrink-0 select-none items-center gap-2.5 ${className}`}>
       <svg
         width={size}
         height={size}
@@ -27,66 +28,46 @@ export function AliceLogo({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
+        focusable="false"
       >
+        {/* Arched cottage-window frame and roof/sill */}
         <path
-          d="M20 1.8L20.9 3.6L22.7 4.5L20.9 5.4L20 7.2L19.1 5.4L17.3 4.5L19.1 3.6L20 1.8Z"
-          fill={primaryFill}
-        />
-        <path
-          d="M8.5 34.5V18C8.5 11.65 13.65 6.5 20 6.5C26.35 6.5 31.5 11.65 31.5 18V34.5"
-          stroke={frameStroke}
+          d="M6.5 35V17a13.5 13.5 0 0 1 27 0v18"
+          stroke={primary}
           strokeWidth="2.4"
           strokeLinecap="round"
         />
-        <rect x="5.5" y="34" width="29" height="2.8" rx="1.4" fill={primaryFill} />
+        <path d="M5 35.5h30" stroke={primary} strokeWidth="2.6" strokeLinecap="round" />
         <path
-          d="M12.5 16.5H27.5M16.5 10.5V16.5M20 9.5V16.5M23.5 10.5V16.5"
-          stroke={frameStroke}
-          strokeWidth="1.5"
+          d="M10.5 17h19M15.25 10.6V17M20 6.2V17M24.75 10.6V17"
+          stroke={primary}
+          strokeWidth="1.35"
           strokeLinecap="round"
-          strokeOpacity={isWatermark ? 0.85 : 0.75}
+          strokeOpacity={isWatermark ? 0.9 : 0.75}
         />
-        <rect
-          x="11.5"
-          y="18.8"
-          width="17"
-          height="7.4"
-          rx="1.6"
-          fill={accentFill}
-          fillOpacity={isWatermark ? 0.25 : 0.22}
-          stroke={frameStroke}
-          strokeWidth="1.6"
-        />
-        <polygon points="18.3,20.5 18.3,24.5 22.6,22.5" fill={primaryFill} />
-        <rect
-          x="11.5"
-          y="28"
-          width="17"
-          height="4.4"
-          rx="1.3"
-          stroke={frameStroke}
-          strokeWidth="1.5"
-          strokeOpacity={isWatermark ? 0.85 : 0.8}
-        />
+
+        {/* Three stacked cinema panes; the center pane carries the play mark. */}
+        <rect x="11" y="18.3" width="18" height="4.7" rx="1.25" fill={accent} fillOpacity={isWatermark ? 0.18 : 0.14} stroke={primary} strokeWidth="1.25" />
+        <rect x="11" y="24.1" width="18" height="5.4" rx="1.35" fill={accent} fillOpacity={isWatermark ? 0.28 : 0.22} stroke={primary} strokeWidth="1.35" />
+        <polygon points="18.1,25.15 18.1,28.45 22.2,26.8" fill={foreground} />
+        <rect x="11" y="30.7" width="18" height="3.3" rx="1.1" fill={accent} fillOpacity={isWatermark ? 0.18 : 0.12} stroke={primary} strokeWidth="1.2" />
       </svg>
-      {showWordmark && (
+      {showWordmark ? (
         <span className="inline-flex items-baseline gap-1 tracking-tight leading-none">
           <span
             className="text-base font-extrabold tracking-wide"
-            style={{ color: isWatermark ? "#FFFFFF" : "var(--alice-fg)" }}
+            style={{ color: foreground }}
           >
             ALICE
           </span>
           <span
             className="text-xs font-semibold uppercase tracking-widest"
-            style={{
-              color: isWatermark ? "rgba(255,255,255,0.82)" : "var(--alice-muted)",
-            }}
+            style={{ color: isWatermark ? "rgba(255,255,255,0.82)" : "var(--alice-muted)" }}
           >
             Recap
           </span>
         </span>
-      )}
+      ) : null}
     </span>
   );
 }

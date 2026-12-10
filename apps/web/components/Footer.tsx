@@ -1,5 +1,6 @@
 import type { Locale } from "@alice/core/i18n";
 import { dictionary } from "@/lib/i18n";
+import { AliceLogo } from "./AliceLogo";
 
 export function Footer({
   locale,
@@ -14,13 +15,7 @@ export function Footer({
     <footer className={`alice-app-footer border-t ${className}`}>
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs sm:px-6">
         <div className="flex items-center gap-2.5">
-          <span
-            className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-bold text-brand-foreground"
-            style={{ background: "linear-gradient(135deg, var(--alice-primary), var(--alice-accent))" }}
-          >
-            A
-          </span>
-          <span className="font-medium text-[var(--alice-fg)]">{t["app.name"]}</span>
+          <AliceLogo size={26} variant="nav" />
           <span className="opacity-40">·</span>
           <span>MY / EN</span>
         </div>

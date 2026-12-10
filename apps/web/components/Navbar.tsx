@@ -5,7 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { LOCALES, LOCALE_COOKIE, type Locale } from "@alice/core/i18n";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary } from "@/lib/i18n";
-import { IconAlert, IconClose, IconMenu, IconShield, IconSparkles, IconWallet } from "./Icons";
+import { IconAlert, IconClose, IconMenu, IconShield, IconWallet } from "./Icons";
+import { AliceLogo } from "./AliceLogo";
 
 type MeResponse = {
   user: {
@@ -105,9 +106,7 @@ export function Navbar({ initialLocale }: { initialLocale: Locale }) {
 
       <nav className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
         <a href="/" className="group flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 via-rose-600 to-fuchsia-600 text-brand-foreground shadow-md shadow-rose-500/25 transition group-hover:scale-105">
-            <IconSparkles className="h-4 w-4" />
-          </span>
+          <AliceLogo size={32} variant="nav" showWordmark={false} className="transition group-hover:scale-105" />
           <span className="text-sm font-bold tracking-tight text-brand-foreground">{t["app.name"]}</span>
         </a>
 
