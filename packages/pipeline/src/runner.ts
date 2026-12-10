@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
 import type { AiEnginePreference } from "@alice/core/ai-gateway";
@@ -228,6 +229,7 @@ export function isNonRetryableError(err: unknown): boolean {
 }
 
 const activeControllers = new Map<string, AbortController>();
+const activeRunTokens = new Map<string, string>();
 const recoveryLocks = new Set<string>();
 
 export type EphemeralUserKeys = {
@@ -556,17 +558,26 @@ export function resolveJobLastHeartbeatMs(
   return Math.max(eventMs ?? 0, startedMs ?? 0, createdMs ?? 0);
 }
 
-export function registerJobAbort(jobId: string): AbortController {
+export function registerJobAbort(jobId: string, runToken?: string): AbortController {
   const existing = activeControllers.get(jobId);
+  const existingRunToken = activeRunTokens.get(jobId);
+  if (existing && existingRunToken && existingRunToken !== runToken) {
+    const staleController = new AbortController();
+    staleController.abort(new DOMException("Superseded run token", "AbortError"));
+    return staleController;
+  }
   if (existing) existing.abort();
   const controller = new AbortController();
   activeControllers.set(jobId, controller);
+  if (runToken) activeRunTokens.set(jobId, runToken);
+  else activeRunTokens.delete(jobId);
   return controller;
 }
 
 export function clearJobAbort(jobId: string, controller?: AbortController): void {
   if (controller && activeControllers.get(jobId) !== controller) return;
   activeControllers.delete(jobId);
+  activeRunTokens.delete(jobId);
 }
 
 export function abortRunningJob(jobId: string): boolean {
@@ -574,6 +585,7 @@ export function abortRunningJob(jobId: string): boolean {
   if (!controller) return false;
   controller.abort();
   activeControllers.delete(jobId);
+  activeRunTokens.delete(jobId);
   return true;
 }
 
@@ -684,6 +696,7 @@ export type JobScriptData = {
   splitParts?: RecapSplitPart[];
   telegram?: TelegramJobRef;
   heartbeatAt?: string;
+  activeRunToken?: string;
   lastRecoveredAt?: string;
   recoveryCount?: number;
   userPausedAt?: string;
@@ -840,6 +853,20 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+function approvedRecapNarrationLines(script: JobScriptData): string[] {
+  if (!script.recap) return [];
+  const segments = script.segments ?? [];
+  return getOrderedRecapClips(script.recap).map((clip) => {
+    const authoredNarration = clip.narration?.trim();
+    if (authoredNarration) return authoredNarration;
+    return segments
+      .filter((segment) => segment.end > clip.start && segment.start < clip.end)
+      .map((segment) => segment.translated?.trim() ?? "")
+      .filter(Boolean)
+      .join(" ");
+  }).filter(Boolean);
+}
+
 export async function synthesizeJobNarration(params: {
   jobId: string;
   mode: string;
@@ -874,6 +901,12 @@ export async function synthesizeJobNarration(params: {
     signal,
   } = params;
   const voice = resolveVoiceConfig(voiceId, lang);
+  if (mode === "AI" || mode === "PRO") {
+    const recapLines = approvedRecapNarrationLines(script);
+    if (recapLines.length === 0) {
+      throw new ApiError("TTS_FAILED", "Approved recap narration is required for AI and PRO speech synthesis.");
+    }
+  }
   const prosody = resolveVoiceProsody({
     voiceGenre: look.voiceGenre,
     speechRate: look.speechRate,
@@ -908,7 +941,7 @@ export async function synthesizeJobNarration(params: {
     const cached = await readTtsClip(jobId, index, cacheKey, store);
     const estimatedSeconds = Math.max(1, Number((cacheKey.text.length / (13 * Math.max(0.5, cacheKey.speed))).toFixed(2)));
     if (cached) {
-      console.info(`[pipeline:tts] Reused cached segment ${index + 1} for job ${jobId}`);
+      console.info(`[pipeline:tts] Cache hit job=${jobId} clip=${index + 1} provider=${provider}`);
       return { audio: cached, seconds: estimatedSeconds, provider, cacheHit: true };
     }
     let result: Awaited<ReturnType<AiRegistry["synthesizeTts"]>> | undefined;
@@ -930,6 +963,7 @@ export async function synthesizeJobNarration(params: {
       }
     }
     if (!result) throw new ApiError("TTS_FAILED", `TTS segment ${index + 1} returned no audio.`);
+    console.info(`[pipeline:tts] Synthesized job=${jobId} clip=${index + 1} provider=${result.provider}`);
     const actualProviderKey = result.provider === provider
       ? cacheKey
       : { ...cacheKey, provider: result.provider };
@@ -1059,7 +1093,7 @@ export async function synthesizeJobNarration(params: {
     };
   }
 
-  if (mode === "PRO" && script.recap && script.recap.keep.length > 0) {
+  if ((mode === "PRO" || mode === "AI") && script.recap && script.recap.keep.length > 0) {
     const order =
       script.recap.order.length > 0
         ? script.recap.order
@@ -1166,7 +1200,7 @@ export async function synthesizeJobNarration(params: {
     }
   }
 
-  if (mode === "AI" && segments.length > 0 && media.alignDubbingAudioClips) {
+  if (mode === "AI" && !script.recap?.keep.length && segments.length > 0 && media.alignDubbingAudioClips) {
     type GroupedNarrationCue = {
       index: number;
       start: number;
@@ -1307,7 +1341,10 @@ export async function synthesizeJobNarration(params: {
     }
   }
 
-  const rawNarrationText = segments
+  const recapNarration = (mode === "AI" || mode === "PRO")
+    ? approvedRecapNarrationLines(script).join(" ")
+    : "";
+  const rawNarrationText = recapNarration || segments
     .map((s) => (s.translated ?? s.text ?? "").trim())
     .filter(Boolean)
     .join(" ");
@@ -1462,15 +1499,30 @@ export async function settleJobSuccess(
     stage?: string;
   },
   deps?: PipelineDeps,
+  expectedRunToken?: string,
 ): Promise<void> {
   const db = deps?.db ?? defaultPrisma;
   const freeHours = deps?.retentionHoursFree ?? Number(process.env.RETENTION_HOURS_FREE ?? 12);
   const paidHours = deps?.retentionHoursPaid ?? Number(process.env.RETENTION_HOURS_PAID ?? 168);
+  let settled = false;
 
   await db.$transaction(async (tx) => {
     const job = await tx.job.findUnique({ where: { id: jobId } });
     if (!job) return;
+    const jobScript = (job.script as JobScriptData | null) ?? {};
+    if (expectedRunToken && jobScript.activeRunToken !== expectedRunToken) return;
     if (job.status === "CANCELLED" || job.status === "DONE") return;
+    if (expectedRunToken) {
+      const tokenClaim = await tx.job.updateMany({
+        where: {
+          id: job.id,
+          status: job.status,
+          script: { path: ["activeRunToken"], equals: expectedRunToken },
+        },
+        data: { status: job.status },
+      });
+      if (tokenClaim.count === 0) return;
+    }
 
     assertValidTransition(job.status, "DONE");
 
@@ -1536,8 +1588,10 @@ export async function settleJobSuccess(
         meta: { jobId: job.id, mode: job.mode },
       },
     });
+    settled = true;
   });
 
+  if (!settled) return;
   const latest = await db.job.findUnique({ where: { id: jobId } });
   const latestScript = (latest?.script as JobScriptData | null) ?? patch.script;
   if (latest && latestScript?.telegram?.chatId) {
@@ -1560,6 +1614,7 @@ export async function settleJobFailure(
   stage: PipelineStage,
   err: unknown,
   deps?: PipelineDeps,
+  expectedRunToken?: string,
 ): Promise<void> {
   const db = deps?.db ?? defaultPrisma;
   const code =
@@ -1569,6 +1624,7 @@ export async function settleJobFailure(
         ? "JOB_CANCELLED"
         : "INTERNAL";
   const message = redactSecrets(err instanceof Error ? err.message : "Pipeline failed");
+  let settled = false;
 
   await db.$transaction(async (tx) => {
     const job = await tx.job.findUnique({ where: { id: jobId } });
@@ -1584,6 +1640,7 @@ export async function settleJobFailure(
     }
 
     const jobScript = (job.script as JobScriptData | null) ?? {};
+    if (expectedRunToken && jobScript.activeRunToken !== expectedRunToken) return;
     const userPaused = code === "JOB_CANCELLED" && Boolean(jobScript.userPausedAt);
     const targetStatus: JobStatus = userPaused ? "PAUSED" : code === "JOB_CANCELLED" ? "CANCELLED" : "FAILED";
     assertValidTransition(job.status, targetStatus);
@@ -1592,6 +1649,7 @@ export async function settleJobFailure(
       where: {
         id: job.id,
         status: { notIn: ["DONE", "FAILED", "CANCELLED", "EXPIRED"] },
+        ...(expectedRunToken ? { script: { path: ["activeRunToken"], equals: expectedRunToken } } : {}),
       },
       data: {
         status: targetStatus,
@@ -1603,6 +1661,7 @@ export async function settleJobFailure(
       },
     });
     if (claimed.count === 0) return;
+    settled = true;
 
     if (!userPaused && job.creditsHeld > 0) {
       const idemKey = await nextSettleIdempotencyKey(tx as unknown as typeof defaultPrisma, job.id);
@@ -1637,6 +1696,7 @@ export async function settleJobFailure(
     });
   });
 
+  if (!settled) return;
   const latest = await db.job.findUnique({ where: { id: jobId } });
   const latestScript = latest?.script as JobScriptData | null;
   if (latest && (latest.status === "FAILED" || latest.status === "CANCELLED") && latestScript?.telegram?.chatId) {
@@ -1708,7 +1768,7 @@ function stageTimeoutFor(stage: PipelineStage): number {
 export async function runStage(
   stage: PipelineStage,
   jobId: string,
-  opts?: { signal?: AbortSignal; deps?: PipelineDeps; heartbeatIntervalMs?: number },
+  opts?: { signal?: AbortSignal; deps?: PipelineDeps; heartbeatIntervalMs?: number; runToken?: string },
 ): Promise<{ nextStage: PipelineStage | null; status: JobStatus }> {
   const db = opts?.deps?.db ?? defaultPrisma;
   const intervalMs = opts?.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
@@ -1735,7 +1795,7 @@ export async function runStage(
 async function executeStageBody(
   stage: PipelineStage,
   jobId: string,
-  opts?: { signal?: AbortSignal; deps?: PipelineDeps },
+  opts?: { signal?: AbortSignal; deps?: PipelineDeps; runToken?: string },
 ): Promise<{ nextStage: PipelineStage | null; status: JobStatus }> {
   const db = opts?.deps?.db ?? defaultPrisma;
   const aiBase =
@@ -2628,6 +2688,7 @@ async function executeStageBody(
             stage: "translate",
           },
           opts?.deps,
+          opts?.runToken,
         );
         return { nextStage: null, status: "DONE" };
       }
@@ -3132,6 +3193,7 @@ async function executeStageBody(
             stage: "captions",
           },
           opts?.deps,
+          opts?.runToken,
         );
         return { nextStage: null, status: "DONE" };
       }
@@ -3205,6 +3267,7 @@ async function executeStageBody(
             stage: "captions",
           },
           opts?.deps,
+          opts?.runToken,
         );
         return { nextStage: null, status: "DONE" };
       }
@@ -3300,6 +3363,7 @@ async function executeStageBody(
             stage: "captions",
           },
           opts?.deps,
+          opts?.runToken,
         );
         return { nextStage: null, status: "DONE" };
       }
@@ -3542,6 +3606,7 @@ async function executeStageBody(
           stage: "render",
         },
         opts?.deps,
+        opts?.runToken,
       );
 
       return { nextStage: null, status: "DONE" };
@@ -3555,11 +3620,27 @@ export async function runJobPipeline(
     startStage?: PipelineStage;
     retryDelayMs?: number;
     deps?: PipelineDeps;
+    runToken?: string;
   },
 ): Promise<{ status: JobStatus }> {
-  const controller = registerJobAbort(jobId);
-  const executionEphemeralKeys = getEphemeralJobKeys(jobId);
+  const runToken = opts?.runToken ?? randomUUID();
   const db = opts?.deps?.db ?? defaultPrisma;
+  const activeJob = await db.job.findUnique({ where: { id: jobId } });
+  const activeScript = (activeJob?.script as JobScriptData | null) ?? {};
+  if (opts?.runToken && activeScript.activeRunToken !== runToken) {
+    return { status: (activeJob?.status as JobStatus) ?? "RUNNING" };
+  }
+  const controller = registerJobAbort(jobId, runToken);
+  if (controller.signal.aborted || activeControllers.get(jobId) !== controller) {
+    return { status: (activeJob?.status as JobStatus) ?? "RUNNING" };
+  }
+  const executionEphemeralKeys = getEphemeralJobKeys(jobId);
+  if (activeJob && !opts?.runToken && activeControllers.get(jobId) === controller) {
+    await db.job.updateMany({
+      where: { id: jobId, status: activeJob.status },
+      data: { script: { ...activeScript, activeRunToken: runToken } as object },
+    });
+  }
   const pauseMonitor = setInterval(() => {
     if (controller.signal.aborted) return;
     void db.job.findUnique({ where: { id: jobId } }).then((latest: { status?: string } | null) => {
@@ -3572,15 +3653,24 @@ export async function runJobPipeline(
   const retryDelay = opts?.retryDelayMs ?? 1500;
   let currentStage: PipelineStage | null = opts?.startStage ?? "probe";
   let lastStatus: JobStatus = "QUEUED";
+  const isCurrentRun = async () => {
+    if (activeControllers.get(jobId) !== controller) return false;
+    const latest = await db.job.findUnique({ where: { id: jobId } });
+    const latestScript = (latest?.script as JobScriptData | null) ?? {};
+    return latestScript.activeRunToken === runToken;
+  };
 
   try {
     while (currentStage) {
+      if (!(await isCurrentRun())) return { status: "RUNNING" };
       if (controller.signal.aborted) {
+        if (activeControllers.get(jobId) !== controller) return { status: "RUNNING" };
         await settleJobFailure(
           jobId,
           currentStage,
           new DOMException("Cancelled", "AbortError"),
           opts?.deps,
+          runToken,
         );
         return { status: "CANCELLED" };
       }
@@ -3595,11 +3685,13 @@ export async function runJobPipeline(
           outcome = await runStage(currentStage, jobId, {
             signal: controller.signal,
             deps: opts?.deps,
+            runToken,
           });
           break;
         } catch (err) {
           if (attempt >= maxAttempts || isNonRetryableError(err)) {
-            await settleJobFailure(jobId, currentStage, err, opts?.deps);
+            if (!(await isCurrentRun())) return { status: "RUNNING" };
+            await settleJobFailure(jobId, currentStage, err, opts?.deps, runToken);
             const db = opts?.deps?.db ?? defaultPrisma;
             const latest = await db.job.findUnique({ where: { id: jobId } });
             return { status: (latest?.status as JobStatus) ?? "FAILED" };
@@ -3617,8 +3709,9 @@ export async function runJobPipeline(
 
     return { status: lastStatus };
   } catch (err) {
+    if (!(await isCurrentRun().catch(() => false))) return { status: "RUNNING" };
     try {
-      await settleJobFailure(jobId, currentStage ?? "probe", err, opts?.deps);
+      await settleJobFailure(jobId, currentStage ?? "probe", err, opts?.deps, runToken);
     } catch (settleErr) {
       console.error(
         "[pipeline:unhandled-failure-settlement]",

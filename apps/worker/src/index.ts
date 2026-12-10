@@ -74,7 +74,7 @@ function assertWorkerProductionSecrets(rawEnv: NodeJS.ProcessEnv = process.env):
   }
 }
 
-type Payload = { jobId: string; byokEnvelope?: string };
+type Payload = { jobId: string; byokEnvelope?: string; runToken?: string };
 
 async function main() {
   assertWorkerProductionSecrets(process.env);
@@ -98,8 +98,14 @@ async function main() {
         throw new UnrecoverableError(`Unknown stage: ${job.name}`);
       }
 
-      const { jobId } = job.data;
-      const controller = registerJobAbort(jobId);
+      const { jobId, runToken } = job.data;
+      if (runToken) {
+        const activeJob = await prisma.job.findUnique({ where: { id: jobId } });
+        const activeScript = (activeJob?.script as { activeRunToken?: string } | null) ?? {};
+        if (activeScript.activeRunToken !== runToken) return;
+      }
+      const controller = registerJobAbort(jobId, runToken);
+      if (controller.signal.aborted) return;
       const maxAttempts = PIPELINE_STAGE_ATTEMPTS[stage];
 
       try {
@@ -108,14 +114,14 @@ async function main() {
           jobId,
           job.data.byokEnvelope,
           process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim() || "",
-          () => runStage(stage, jobId, { signal: controller.signal }),
+          () => runStage(stage, jobId, { signal: controller.signal, runToken }),
         );
         await job.updateProgress(cumulativeProgress(stage, 1));
 
         if (outcome.nextStage) {
           await queue.add(
             outcome.nextStage,
-            { jobId, ...(job.data.byokEnvelope ? { byokEnvelope: job.data.byokEnvelope } : {}) },
+            { jobId, ...(job.data.byokEnvelope ? { byokEnvelope: job.data.byokEnvelope } : {}), ...(runToken ? { runToken } : {}) },
             jobOptionsFor(outcome.nextStage, jobId),
           );
         }
@@ -123,14 +129,14 @@ async function main() {
         const nonRetryable = isNonRetryableError(err);
         const exhausted = job.attemptsMade + 1 >= maxAttempts;
         if (nonRetryable || exhausted) {
-          await settleJobFailure(jobId, stage, err);
+          await settleJobFailure(jobId, stage, err, undefined, runToken);
           if (nonRetryable) {
             throw new UnrecoverableError(err instanceof Error ? err.message : "Unrecoverable stage error");
           }
         }
         throw err;
       } finally {
-        clearJobAbort(jobId);
+        clearJobAbort(jobId, controller);
       }
     },
     { connection, concurrency: CONCURRENCY },

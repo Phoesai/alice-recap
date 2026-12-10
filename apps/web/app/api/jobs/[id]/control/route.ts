@@ -63,14 +63,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
     if (parsed.data.action === "switch_engine") {
       if (!parsed.data.renderEngine) throw new ApiError("VALIDATION_FAILED", "A render engine is required.");
-      const updated = await prisma.job.update({
+      await prisma.job.update({
         where: { id },
         data: { script: { ...script, preferredRenderEngine: parsed.data.renderEngine } as object },
       });
-      await prisma.jobEvent.create({
-        data: { jobId: id, stage: "render", status: job.status, level: "info", message: `Render engine preference set to ${parsed.data.renderEngine}; ready speech and upstream artifacts will be reused.` },
+      const forwardedRequest = new NextRequest(request.url, {
+        method: "POST",
+        headers: request.headers,
+        body: "{}",
       });
-      return NextResponse.json({ job: toPublicJob(updated) }, { headers: { "Cache-Control": "no-store" } });
+      return resumeJob(forwardedRequest, context);
     }
 
     throw new ApiError("JOB_NOT_READY", "Use the resume endpoint to restart from the latest valid checkpoint.");
