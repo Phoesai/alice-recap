@@ -327,6 +327,27 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(startupHtml).not.toContain("ETA ~Est.");
     });
 
+    it("places pause/resume and render-engine switching controls in the progress-panel header", () => {
+      const html = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, {
+          locale: "en",
+          jobId: "job-paused",
+          status: "PAUSED",
+          stage: "render",
+          progress: 82,
+          renderEngine: "wasm",
+          onPause: () => {},
+          onResume: () => {},
+          onSwitchEngine: () => {},
+        }),
+      );
+      expect(html).toContain("Restart / Resume");
+      expect(html).toContain("Switch &amp; Retry Render");
+      expect(html).toContain("Render: wasm");
+      expect(html).toContain('aria-label="Render engine"');
+      expect(html.match(/· Activity log/g)).toHaveLength(1);
+    });
+
     it("renders Burmese localization & clear error diagnostics in MY when stalled or failed", () => {
       const myDict = dictionary("my");
       const html = renderToStaticMarkup(

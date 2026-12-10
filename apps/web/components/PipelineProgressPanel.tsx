@@ -34,6 +34,10 @@ export type PipelineProgressPanelProps = {
   errorDiagnostic?: string | null;
   onDismiss?: () => void;
   onResume?: () => void;
+  onPause?: () => void;
+  onSwitchEngine?: (engine: "auto" | "webcodecs" | "wasm" | "server") => void;
+  renderEngine?: string | null;
+  controlBusy?: boolean;
 };
 
 export function PipelineProgressPanel({
@@ -57,9 +61,24 @@ export function PipelineProgressPanel({
   errorDiagnostic,
   onDismiss,
   onResume,
+  onPause,
+  onSwitchEngine,
+  renderEngine,
+  controlBusy = false,
 }: PipelineProgressPanelProps) {
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
+  const [selectedEngine, setSelectedEngine] = useState<"auto" | "webcodecs" | "wasm" | "server">("auto");
+  useEffect(() => {
+    const actualEngine = (renderEngine ?? "").toLowerCase();
+    if (["auto", "webcodecs", "wasm", "server"].includes(actualEngine)) {
+      setSelectedEngine(actualEngine as typeof selectedEngine);
+    } else if (actualEngine.includes("wasm")) {
+      setSelectedEngine("wasm");
+    } else if (actualEngine.includes("webcodecs") || actualEngine.includes("browser-hw")) {
+      setSelectedEngine("webcodecs");
+    }
+  }, [renderEngine]);
   const logViewportRef = useRef<HTMLDivElement | null>(null);
   const progressSamplesRef = useRef<{ key: string; lastPct: number; transitions: number } | null>(null);
   const [progressTransitions, setProgressTransitions] = useState(0);
@@ -73,7 +92,8 @@ export function PipelineProgressPanel({
   const isDone = normalizedStatus === "DONE";
   const isPaused =
     normalizedStatus === "AWAITING_REVIEW" ||
-    normalizedStatus === "AWAITING_TRANSLATION";
+    normalizedStatus === "AWAITING_TRANSLATION" ||
+    normalizedStatus === "PAUSED";
 
   const [tickSec, setTickSec] = useState(0);
   useEffect(() => {
@@ -324,6 +344,29 @@ export function PipelineProgressPanel({
             </button>
           ) : null}
         </div>
+        {(onPause || onResume || onSwitchEngine) && (
+          <div className="flex w-full flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+            {onPause && ["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"].includes(normalizedStatus) ? (
+              <button type="button" disabled={controlBusy} onClick={onPause} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:opacity-50">
+                Pause / Stop
+              </button>
+            ) : null}
+            {onResume && (normalizedStatus === "PAUSED" || isStalled || ["FAILED", "CANCELLED"].includes(normalizedStatus)) ? (
+              <button type="button" disabled={controlBusy} onClick={onResume} className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:opacity-50">
+                Restart / Resume
+              </button>
+            ) : null}
+            {onSwitchEngine ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-brand-muted">Render: {renderEngine || "auto"}</span>
+                <select aria-label="Render engine" value={selectedEngine} onChange={(event) => setSelectedEngine(event.target.value as typeof selectedEngine)} className="rounded-lg border border-white/15 bg-black/50 px-2 py-1.5 text-brand-foreground">
+                  <option value="auto">Auto</option><option value="webcodecs">WebCodecs</option><option value="wasm">WASM</option><option value="server">Server</option>
+                </select>
+                <button type="button" disabled={controlBusy} onClick={() => onSwitchEngine(selectedEngine)} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:opacity-50">Switch &amp; Retry Render</button>
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
 
       {/* Determinate Overall Progress Bar (0–100%) */}
@@ -438,7 +481,7 @@ export function PipelineProgressPanel({
           <div className="inline-flex items-center gap-1.5 font-medium text-brand-muted" aria-live="polite">
             <IconChevronDown className="h-3.5 w-3.5 rotate-180" />
             <span>{t["studio.events"]} ({logs.length})</span>
-            <span className="text-brand-muted">· Activity log</span>
+
           </div>
 
           <button
