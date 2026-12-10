@@ -31,8 +31,10 @@ type DragMode =
   | { type: "blur-top"; startY: number; origY: number; origH: number }
   | { type: "blur-bottom"; startY: number; origY: number; origH: number }
   | { type: "sub-move"; startY: number; origY: number }
-  | { type: "hook-move"; startY: number; origY: number }
-  | { type: "hook-size"; startY: number; origSize: number }
+  | { type: "hook1-move"; startY: number; origY: number }
+  | { type: "hook1-size"; startY: number; origSize: number }
+  | { type: "hook2-move"; startY: number; origY: number }
+  | { type: "hook2-size"; startY: number; origSize: number }
   | { type: "logo"; startX: number; startY: number; origX: number; origY: number }
   | null;
 
@@ -182,12 +184,18 @@ export function StudioPreviewStage({
     }
     const deltaPct = ((e.clientY - dragMode.startY) / rect.height) * 100;
 
-    if (dragMode.type === "hook-move") {
-      const nextY = Math.round(Math.max(0, Math.min(78, dragMode.origY + deltaPct)));
-      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookYPercent: nextY } }));
-    } else if (dragMode.type === "hook-size") {
-      const nextSize = Math.round(Math.max(14, Math.min(42, dragMode.origSize + deltaPct * 0.35)));
-      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookFontSize: nextSize } }));
+    if (dragMode.type === "hook1-move") {
+      const nextY = Math.round(Math.max(4, Math.min(92, dragMode.origY + deltaPct)));
+      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookLine1YPercent: nextY } }));
+    } else if (dragMode.type === "hook1-size") {
+      const nextSize = Math.round(Math.max(14, Math.min(44, dragMode.origSize + deltaPct * 0.35)));
+      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookLine1Size: nextSize } }));
+    } else if (dragMode.type === "hook2-move") {
+      const nextY = Math.round(Math.max(4, Math.min(92, dragMode.origY + deltaPct)));
+      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookLine2YPercent: nextY } }));
+    } else if (dragMode.type === "hook2-size") {
+      const nextSize = Math.round(Math.max(14, Math.min(44, dragMode.origSize + deltaPct * 0.35)));
+      onChangeLook((prev) => ({ ...prev, fbPoster: { ...prev.fbPoster, hookLine2Size: nextSize } }));
     } else if (dragMode.type === "blur-move") {
       const nextY = Math.round(Math.max(0, Math.min(100 - blurH, dragMode.origY + deltaPct)));
       onChangeLook((prev) => ({ ...prev, blurBandY: nextY }));
@@ -468,36 +476,54 @@ export function StudioPreviewStage({
             </div>
           ) : null}
 
-          {isStackLayout && (look.fbPoster.hookLine1.trim() || look.fbPoster.hookLine2.trim()) ? (
-            <div
-              data-testid="preview-hook-lines"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                frameRef.current?.setPointerCapture(e.pointerId);
-                setDragMode({ type: "hook-move", startY: e.clientY, origY: look.fbPoster.hookYPercent });
-              }}
-              className="touch-none absolute inset-x-3 z-30 flex cursor-move flex-col items-center gap-1 text-center"
-              style={{ top: `${look.fbPoster.hookYPercent}%`, transform: "translateY(-10%)" }}
-              title="Drag to move hook lines"
-            >
-              {look.fbPoster.hookLine1.trim() ? (
-                <p className={`max-w-full break-words font-black leading-tight ${look.fbPoster.hookBackdrop ? "rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm" : ""}`} style={{ color: look.fbPoster.hookLine1Color, fontSize: `${look.fbPoster.hookFontSize}px` }}>{look.fbPoster.hookLine1.trim()}</p>
-              ) : null}
-              {look.fbPoster.hookLine2.trim() ? (
-                <p className={`max-w-full break-words font-black leading-tight ${look.fbPoster.hookBackdrop ? "rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm" : ""}`} style={{ color: look.fbPoster.hookLine2Color, fontSize: `${Math.max(12, look.fbPoster.hookFontSize - 2)}px` }}>{look.fbPoster.hookLine2.trim()}</p>
-              ) : null}
-              <button
-                type="button"
-                aria-label="Resize hook text"
+          {isStackLayout ? ([
+            {
+              line: 1 as const,
+              text: look.fbPoster.hookLine1,
+              size: look.fbPoster.hookLine1Size,
+              y: look.fbPoster.hookLine1YPercent,
+              color: look.fbPoster.hookLine1Color,
+              backdrop: look.fbPoster.hookLine1Backdrop,
+            },
+            {
+              line: 2 as const,
+              text: look.fbPoster.hookLine2,
+              size: look.fbPoster.hookLine2Size,
+              y: look.fbPoster.hookLine2YPercent,
+              color: look.fbPoster.hookLine2Color,
+              backdrop: look.fbPoster.hookLine2Backdrop,
+            },
+          ].map((hook) => {
+            if (!hook.text.trim()) return null;
+            const moveType = hook.line === 1 ? "hook1-move" : "hook2-move";
+            const sizeType = hook.line === 1 ? "hook1-size" : "hook2-size";
+            return (
+              <div
+                key={hook.line}
+                data-testid={`preview-hook-line-${hook.line}`}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   frameRef.current?.setPointerCapture(e.pointerId);
-                  setDragMode({ type: "hook-size", startY: e.clientY, origSize: look.fbPoster.hookFontSize });
+                  setDragMode({ type: moveType, startY: e.clientY, origY: hook.y });
                 }}
-                className="touch-none absolute -bottom-3 -right-2 grid h-4 w-4 cursor-nwse-resize place-items-center rounded-full border border-white/50 bg-black/70 text-[9px] text-white"
-              >↘</button>
-            </div>
-          ) : null}
+                className={`touch-none absolute inset-x-3 z-30 flex cursor-move justify-center text-center font-black leading-tight ${hook.backdrop ? "rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm" : ""}`}
+                style={{ top: `${hook.y}%`, transform: "translateY(-10%)", color: hook.color, fontSize: `${hook.size}px` }}
+                title={`Drag to move Hook Line ${hook.line}`}
+              >
+                <span className="max-w-full break-words">{hook.text.trim()}</span>
+                <button
+                  type="button"
+                  aria-label={`Resize Hook Line ${hook.line}`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    frameRef.current?.setPointerCapture(e.pointerId);
+                    setDragMode({ type: sizeType, startY: e.clientY, origSize: hook.size });
+                  }}
+                  className="touch-none absolute -bottom-2 -right-2 grid h-4 w-4 cursor-nwse-resize place-items-center rounded-full border border-white/50 bg-black/70 text-[9px] text-white"
+                >↘</button>
+              </div>
+            );
+          })) : null}
 
           {/* Safe-Zone Guide */}
           {showSafeZone ? (

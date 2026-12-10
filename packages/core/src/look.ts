@@ -77,14 +77,17 @@ export const captionStyleSchema = z.object({
   subOverBlur: z.boolean().default(false),
 });
 
-export const fbPosterSchema = z.object({
+const fbPosterSettingsSchema = z.object({
   hookLine1: z.string().max(80).default(""),
   hookLine2: z.string().max(80).default(""),
-  hookYPercent: z.number().min(0).max(80).default(10),
-  hookFontSize: z.number().int().min(14).max(42).default(28),
+  hookLine1Size: z.number().int().min(14).max(44).default(28),
+  hookLine1YPercent: z.number().min(4).max(92).default(10),
   hookLine1Color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),
+  hookLine1Backdrop: z.boolean().default(true),
+  hookLine2Size: z.number().int().min(14).max(44).default(26),
+  hookLine2YPercent: z.number().min(4).max(92).default(22),
   hookLine2Color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#EF4444"),
-  hookBackdrop: z.boolean().default(true),
+  hookLine2Backdrop: z.boolean().default(true),
   titleTag: z.string().max(60).default(""),
   bgMode: z.enum(FB_BG_MODES).default("auto_blur"),
   bgImagePath: z.string().max(240).nullable().default(null),
@@ -99,6 +102,24 @@ export const fbPosterSchema = z.object({
   bottomImagePath: z.string().max(240).nullable().default(null),
   seriesTitle: z.string().max(60).default(""),
 });
+
+/** Accept legacy shared hook settings and fan them out when reading older saved looks. */
+export const fbPosterSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const value = raw as Record<string, unknown>;
+  const legacySize = typeof value.hookFontSize === "number" ? value.hookFontSize : 28;
+  const legacyY = typeof value.hookYPercent === "number" ? Math.max(4, Math.min(92, value.hookYPercent)) : 10;
+  const legacyBackdrop = typeof value.hookBackdrop === "boolean" ? value.hookBackdrop : true;
+  return {
+    ...value,
+    hookLine1Size: value.hookLine1Size ?? legacySize,
+    hookLine1YPercent: value.hookLine1YPercent ?? legacyY,
+    hookLine1Backdrop: value.hookLine1Backdrop ?? legacyBackdrop,
+    hookLine2Size: value.hookLine2Size ?? Math.max(14, legacySize - 2),
+    hookLine2YPercent: value.hookLine2YPercent ?? Math.min(92, legacyY + 12),
+    hookLine2Backdrop: value.hookLine2Backdrop ?? legacyBackdrop,
+  };
+}, fbPosterSettingsSchema);
 
 export const CAST_VOICE_SLOT_IDS = [
   "cast_01", "cast_02", "cast_03", "cast_04", "cast_05", "cast_06", "cast_07",

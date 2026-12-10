@@ -43,6 +43,7 @@ import {
 import {
   hasAnyLocalByokKey,
   hasPrimaryAiByokKey,
+  localByokHeaders,
   readLocalByokKeys,
 } from "@/lib/byok-local";
 import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
@@ -288,9 +289,6 @@ export function StudioWizard({
     DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
   );
   const [activeLookTab, setActiveLookTab] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
-  const [advancedExportOpen, setAdvancedExportOpen] = useState(
-    DEFAULT_STUDIO_UI_STATE.advancedExportOpen,
-  );
   const [reviewLexiconOpen, setReviewLexiconOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.reviewLexiconOpen,
   );
@@ -1951,7 +1949,6 @@ export function StudioWizard({
     setStep(1);
     setAdvancedSourceOpen(false);
     userEditedBlurSubsRef.current = false;
-    setAdvancedExportOpen(false);
     setReviewLexiconOpen(false);
     setRenderOverride("auto");
     setUploading(false);
@@ -3392,10 +3389,12 @@ export function StudioWizard({
     }
   }
 
-  async function postJobControl(job: JobItem, action: "pause" | "switch_engine", renderEngine?: "auto" | "webcodecs" | "wasm" | "server") {
+  async function postJobControl(job: JobItem, action: "pause" | "switch_engine" | "restart", renderEngine?: "auto" | "webcodecs" | "wasm" | "server") {
+    const localKeys = readLocalByokKeys();
     return apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(job.id)}/control`, {
       method: "POST",
-      body: JSON.stringify({ action, ...(renderEngine ? { renderEngine } : {}) }),
+      headers: localByokHeaders(localKeys),
+      body: JSON.stringify({ action, localByokKeys: localKeys, ...(renderEngine ? { renderEngine } : {}) }),
     });
   }
 
@@ -3457,14 +3456,15 @@ export function StudioWizard({
       },
     ]);
     try {
-      const payload =
-        job.mode === "MANUAL" ? { localByokKeys: readLocalByokKeys() } : {};
+      const resumeKeys = readLocalByokKeys();
+      const payload = { localByokKeys: resumeKeys };
       const res = await apiFetch<{
         job: JobItem;
         resumedFromStage?: string;
         reusedCheckpoints?: string[];
       }>(`/api/jobs/${encodeURIComponent(job.id)}/resume`, {
         method: "POST",
+        headers: localByokHeaders(resumeKeys),
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
@@ -5951,6 +5951,54 @@ export function StudioWizard({
                       ))}
                     </div>
                   )}
+                  <div className="space-y-4 border-t border-white/10 pt-4">
+                    <section className="space-y-2.5">
+                      <h3 className="font-semibold text-brand-foreground">{t["studio.advancedExportToggle"]}</h3>
+                      <label className="block space-y-1">
+                        <span className="text-brand-muted">{t["studio.exportModeLabel"]}</span>
+                        <select className="studio-input" value={look.exportMode ?? "full_mp4"} onChange={(e) => setLook((prev) => ({ ...prev, exportMode: e.target.value as Look["exportMode"] }))}>
+                          <option value="full_mp4">{t["studio.exportModeFullMp4"]}</option>
+                          <option value="audio_srt">{t["studio.exportModeAudioSrt"]}</option>
+                          <option value="script_srt">{t["studio.exportModeScriptSrt"]}</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-brand-muted">{t["studio.syncModeLabel"]}</span>
+                        <select className="studio-input" value={look.syncMode ?? "freeze"} onChange={(e) => setLook((prev) => ({ ...prev, syncMode: e.target.value as Look["syncMode"] }))}>
+                          <option value="freeze">{t["studio.syncModeFreeze"]}</option>
+                          <option value="slowmo">{t["studio.syncModeSlowmo"]}</option>
+                        </select>
+                      </label>
+                      {(look.syncMode ?? "freeze") === "freeze" ? (
+                        <label className="flex items-center gap-3 text-xs text-brand-muted">
+                          <span>{t["studio.maxFreezeSecLabel"]}: {(look.maxFreezeSec ?? 2.5).toFixed(1)}s</span>
+                          <input type="range" min={1} max={5} step={0.5} value={look.maxFreezeSec ?? 2.5} onChange={(e) => setLook((prev) => ({ ...prev, maxFreezeSec: Number(e.target.value) }))} className="w-40 accent-rose-500" />
+                        </label>
+                      ) : null}
+                    </section>
+                    <RenderEnginePicker locale={locale} value={renderOverride} onChange={setRenderOverride} isLinkSource={sourceTab === "link" || preparedSource?.kind === "LINK"} />
+                    <section className="space-y-3 border-t border-white/10 pt-3">
+                      <div>
+                        <h3 className="font-semibold text-brand-foreground">{t["studio.burmeseLexiconTitle"]}</h3>
+                        <p className="mt-1 text-[11px] text-brand-muted">{t["studio.burmeseLexiconHint"]}</p>
+                      </div>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="min-w-[130px] flex-1 space-y-1"><span className="text-brand-muted">{t["studio.reviewCharFrom"]}</span><input type="text" value={lexiconFrom} onChange={(e) => setLexiconFrom(e.target.value)} placeholder="John" className="studio-input !py-1.5 text-xs" /></label>
+                        <label className="min-w-[130px] flex-1 space-y-1"><span className="text-brand-muted">{t["studio.reviewCharTo"]}</span><input type="text" value={lexiconTo} onChange={(e) => setLexiconTo(e.target.value)} placeholder="ကိုဂျွန်" className="studio-input !py-1.5 text-xs" /></label>
+                        <button type="button" disabled={!lexiconFrom.trim()} onClick={handleAddLexiconRule} className="studio-btn-secondary !py-1.5 !text-xs disabled:opacity-45">{t["studio.burmeseLexiconAddBtn"]}</button>
+                      </div>
+                      {burmeseLexicon.length === 0 ? <p className="text-[11px] text-brand-muted">{t["studio.burmeseLexiconEmpty"]}</p> : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {burmeseLexicon.map((rule, idx) => (
+                            <span key={`${rule.from}-${idx}`} className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/40 px-2.5 py-0.5 text-[11px] text-brand-muted">
+                              <span>{rule.from} → {rule.to || "(remove)"}</span>
+                              <button type="button" onClick={() => handleRemoveLexiconRule(idx)} className="text-brand-muted hover:text-[var(--alice-link)]" aria-label="Remove lexicon rule">×</button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </div>
                 </div>
             </div> : null}
             </div>
@@ -6085,199 +6133,6 @@ export function StudioWizard({
 
 
 
-            {/* Collapsed-by-default Advanced / Render & Burmese Lexicon drawer */}
-            <div className="studio-subcard overflow-hidden border-white/10">
-              <button
-                type="button"
-                data-testid="advanced-export-toggle"
-                aria-expanded={advancedExportOpen}
-                onClick={() => setAdvancedExportOpen((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-brand-muted hover:text-brand-foreground"
-              >
-                <span className="flex flex-wrap items-center gap-2">
-                  <IconSliders className="h-3.5 w-3.5 text-brand-muted" />
-                  <span>{t["studio.advancedExportToggle"]}</span>
-                  {renderOverride !== "auto" || burmeseLexicon.length > 0 ? (
-                    <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
-                      {renderOverride !== "auto" ? renderOverride : ""}
-                      {renderOverride !== "auto" && burmeseLexicon.length > 0 ? " · " : ""}
-                      {burmeseLexicon.length > 0 ? `${burmeseLexicon.length} lexicon` : ""}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-[11px] text-brand-muted">
-                  {advancedExportOpen ? "▲" : "▼"}
-                </span>
-              </button>
-
-              {advancedExportOpen ? (
-                <div className="space-y-4 border-t border-white/10 p-4 text-xs">
-                  {/* Export Mode & Freeze-Only Smart Sync */}
-                  <div className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-3 text-xs">
-                    <div className="space-y-1.5">
-                      <label className="font-medium text-brand-foreground">
-                        {t["studio.exportModeLabel"]}
-                      </label>
-                      <div className="grid gap-1.5 sm:grid-cols-3">
-                        {(
-                          [
-                            { id: "full_mp4", label: t["studio.exportModeFullMp4"], fast: false },
-                            { id: "audio_srt", label: t["studio.exportModeAudioSrt"], fast: true },
-                            { id: "script_srt", label: t["studio.exportModeScriptSrt"], fast: true },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() =>
-                              setLook((prev) => ({ ...prev, exportMode: opt.id }))
-                            }
-                            className={`flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition ${
-                              (look.exportMode ?? "full_mp4") === opt.id
-                                ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
-                                : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
-                            }`}
-                          >
-                            <span className="font-medium">{opt.label}</span>
-                            {opt.fast ? (
-                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                                Lightweight Cloud
-                              </span>
-                            ) : null}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5 border-t border-white/10 pt-2.5">
-                      <label className="font-medium text-brand-foreground">
-                        {t["studio.syncModeLabel"]}
-                      </label>
-                      <div className="grid gap-1.5 sm:grid-cols-2">
-                        {(
-                          [
-                            { id: "freeze", label: t["studio.syncModeFreeze"] },
-                            { id: "slowmo", label: t["studio.syncModeSlowmo"] },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() =>
-                              setLook((prev) => ({ ...prev, syncMode: opt.id }))
-                            }
-                            className={`rounded-lg border px-2.5 py-1.5 text-left transition ${
-                              (look.syncMode ?? "freeze") === opt.id
-                                ? "border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 text-brand-foreground"
-                                : "border-white/10 bg-white/[0.02] text-brand-muted hover:text-brand-foreground"
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-
-                      {(look.syncMode ?? "freeze") === "freeze" ? (
-                        <div className="flex items-center justify-between gap-3 pt-1">
-                          <span className="text-[11px] text-brand-muted">
-                            {t["studio.maxFreezeSecLabel"]}:{" "}
-                            <strong className="text-brand-foreground">
-                              {(look.maxFreezeSec ?? 2.5).toFixed(1)}s
-                            </strong>
-                          </span>
-                          <input
-                            type="range"
-                            min={1.0}
-                            max={5.0}
-                            step={0.5}
-                            value={look.maxFreezeSec ?? 2.5}
-                            onChange={(e) =>
-                              setLook((prev) => ({
-                                ...prev,
-                                maxFreezeSec: Number(e.target.value),
-                              }))
-                            }
-                            className="w-36 accent-rose-500"
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <RenderEnginePicker
-                    locale={locale}
-                    value={renderOverride}
-                    onChange={setRenderOverride}
-                    isLinkSource={sourceTab === "link" || preparedSource?.kind === "LINK"}
-                  />
-
-                  <div className="space-y-2.5 border-t border-white/10 pt-3">
-                    <div>
-                      <span className="block font-medium text-brand-muted">
-                        {t["studio.burmeseLexiconTitle"]}
-                      </span>
-                      <p className="mt-0.5 text-[11px] text-brand-muted">
-                        {t["studio.burmeseLexiconHint"]}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-end gap-2">
-                      <label className="min-w-[130px] flex-1 space-y-1">
-                        <span className="text-brand-muted">{t["studio.reviewCharFrom"]}</span>
-                        <input
-                          type="text"
-                          value={lexiconFrom}
-                          onChange={(e) => setLexiconFrom(e.target.value)}
-                          placeholder="John"
-                          className="studio-input !py-1.5 text-xs"
-                        />
-                      </label>
-                      <label className="min-w-[130px] flex-1 space-y-1">
-                        <span className="text-brand-muted">{t["studio.reviewCharTo"]}</span>
-                        <input
-                          type="text"
-                          value={lexiconTo}
-                          onChange={(e) => setLexiconTo(e.target.value)}
-                          placeholder="ကိုဂျွန်"
-                          className="studio-input !py-1.5 text-xs"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        disabled={!lexiconFrom.trim()}
-                        onClick={handleAddLexiconRule}
-                        className="studio-btn-secondary !py-1.5 !text-xs disabled:opacity-45"
-                      >
-                        {t["studio.burmeseLexiconAddBtn"]}
-                      </button>
-                    </div>
-                    {burmeseLexicon.length === 0 ? (
-                      <p className="text-[11px] text-brand-muted">{t["studio.burmeseLexiconEmpty"]}</p>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {burmeseLexicon.map((rule, idx) => (
-                          <span
-                            key={`${rule.from}-${idx}`}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/40 px-2.5 py-0.5 text-[11px] text-brand-muted"
-                          >
-                            <span>
-                              {rule.from} → {rule.to || "(remove)"}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveLexiconRule(idx)}
-                              className="text-brand-muted hover:text-[var(--alice-link)]"
-                              aria-label="Remove lexicon rule"
-                            >
-                              ×
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : null}
-            </div>
           </div>
         ) : null}
 

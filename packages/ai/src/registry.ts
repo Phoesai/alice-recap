@@ -608,11 +608,12 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
     const chain: TranslateAdapter[] = [];
     for (const p of ordered) {
-      if (p === "gemini" && geminiPool.size > 0) {
-        chain.push(createPoolBackedGeminiTranslateAdapter());
-      } else if (p === "groq" && groqPool.size > 0) {
-        chain.push(createPoolBackedGroqTranslateAdapter());
-      } else if (p === "openrouter" && openrouterKey) {
+      if (p === "gemini" && opts?.userKeys?.gemini) chain.push(createGeminiTranslateAdapter({ apiKey: opts.userKeys.gemini, id: "user-gemini", fetchImpl: registryFetch }));
+      if (p === "gemini" && geminiPool.size > 0) chain.push(createPoolBackedGeminiTranslateAdapter());
+      if (p === "groq" && opts?.userKeys?.groq) chain.push(createGroqTranslateAdapter({ apiKey: opts.userKeys.groq, id: "user-groq", fetchImpl: registryFetch }));
+      if (p === "groq" && groqPool.size > 0) chain.push(createPoolBackedGroqTranslateAdapter());
+      if (p === "openrouter" && opts?.userKeys?.openrouter) chain.push(createOpenRouterTranslateAdapter({ apiKey: opts.userKeys.openrouter, id: "user-openrouter", fetchImpl: registryFetch }));
+      if (p === "openrouter" && openrouterKey) {
         chain.push(
           createOpenRouterTranslateAdapter({
             apiKey: openrouterKey,
@@ -620,15 +621,14 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             fetchImpl: registryFetch,
           }),
         );
-      } else if (p === "openai" && (openaiKey || openaiBaseUrl)) {
-        chain.push(
-          createOpenAiTranslateAdapter({
-            apiKey: openaiKey,
-            baseUrl: openaiBaseUrl,
-            fetchImpl: registryFetch,
-          }),
-        );
-      } else if (p === "deepseek" && deepseekKey) {
+      }
+      if (p === "openai" && (opts?.userKeys?.openai || opts?.userKeys?.openaiBaseUrl)) {
+        chain.push(createOpenAiTranslateAdapter({ apiKey: opts.userKeys.openai ?? "", baseUrl: opts.userKeys.openaiBaseUrl, id: "user-openai", fetchImpl: registryFetch }));
+      }
+      if (p === "openai" && (openaiKey || openaiBaseUrl)) {
+        chain.push(createOpenAiTranslateAdapter({ apiKey: openaiKey, baseUrl: openaiBaseUrl, fetchImpl: registryFetch }));
+      }
+      if (p === "deepseek" && deepseekKey) {
         // DeepSeek is a first-class link in the chain: it must honour
         // `providerOrder` like every other provider. Previously it was appended
         // after the loop, which meant it could never be the second provider in a
@@ -956,11 +956,12 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         breaker.recordFailure(adapter.id);
         if (!firstFailure) firstFailure = { id: adapter.id, err };
         const reason = err instanceof ApiError ? err.code : "provider_error";
+        const detail = redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 180);
         attempts.push({
           provider: adapter.id,
           kind: httpStatus === 429 ? "rate_limited" : "error",
           httpStatus,
-          note: httpStatus === 429 ? undefined : reason,
+          note: `${reason}: ${detail}`,
         });
         if (nextAdapter) {
           emitDiagnostic(opts?.onProviderEvent, {
@@ -970,7 +971,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             status: "failover",
             httpStatus,
             reason,
-            message: `Translate provider ${adapter.id} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}) — switching to ${nextAdapter.id}`,
+            message: `Translate provider ${adapter.id} failed (${httpStatus ? `HTTP ${httpStatus}` : reason}: ${detail}) — switching to ${nextAdapter.id}`,
           });
         }
       }
@@ -1000,6 +1001,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
   async function planRecap(
     input: Parameters<RecapScriptAdapter["plan"]>[0],
     opts?: {
+      mode?: string;
+      userKeys?: { gemini?: string; groq?: string; openrouter?: string; openai?: string; openaiBaseUrl?: string };
       providerPreference?: string | null;
       onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
       signal?: AbortSignal;
@@ -1029,12 +1032,12 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
     const providers: string[] = [];
     for (const p of ordered) {
-      if (p === "gemini" && geminiPool.size > 0) providers.push("gemini");
-      else if (p === "groq" && groqPool.size > 0) providers.push("groq");
-      else if (p === "openrouter" && openrouterKey) providers.push("openrouter");
-      else if (p === "openai" && (openaiKey || openaiBaseUrl)) providers.push("openai");
+      if (p === "gemini" && (opts?.userKeys?.gemini || geminiPool.size > 0)) providers.push("gemini");
+      if (p === "groq" && (opts?.userKeys?.groq || groqPool.size > 0)) providers.push("groq");
+      if (p === "openrouter" && (opts?.userKeys?.openrouter || openrouterKey)) providers.push("openrouter");
+      if (p === "openai" && (opts?.userKeys?.openai || opts?.userKeys?.openaiBaseUrl || openaiKey || openaiBaseUrl)) providers.push("openai");
+      if (p === "deepseek" && deepseekKey) providers.push("deepseek");
     }
-    if (deepseekKey && !providers.includes("deepseek")) providers.push("deepseek");
 
     if (providers.length === 0) {
       return buildFallbackRecapPlan(input.durationSeconds, cleanFallbackTitle, input.targetLength);
@@ -1058,7 +1061,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       }
       try {
         let planOut: RecapPlan | undefined;
-        if (provider === "gemini") {
+        if (provider === "gemini" && opts?.userKeys?.gemini) {
+          planOut = await createGeminiRecapAdapter({
+            apiKey: opts.userKeys.gemini,
+            fetchImpl: registryFetch,
+            throwOnHttpError: true,
+          }).plan(input, opts);
+        } else if (provider === "gemini") {
           planOut = await executeWithKeyPool({
             pool: geminiPool,
             modelId: geminiModelId,
@@ -1072,6 +1081,16 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
                 throwOnHttpError: true,
               }).plan(input, opts),
           });
+        } else if (provider === "groq" && opts?.userKeys?.groq) {
+          planOut = await createOpenAiCompatibleRecapAdapter({
+            id: "groq",
+            url: "https://api.groq.com/openai/v1/chat/completions",
+            apiKey: opts.userKeys.groq,
+            model: groqModelId,
+            supportsVision: false,
+            fetchImpl: registryFetch,
+            throwOnHttpError: true,
+          }).plan(input, opts);
         } else if (provider === "groq") {
           planOut = await executeWithKeyPool({
             pool: groqPool,
@@ -1094,7 +1113,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
           planOut = await createOpenAiCompatibleRecapAdapter({
             id: "openrouter",
             url: "https://openrouter.ai/api/v1/chat/completions",
-            apiKey: openrouterKey,
+            apiKey: opts?.userKeys?.openrouter || openrouterKey,
             model: openrouterModelId,
             extraHeaders: { "X-Title": "ALICE Recap Studio" },
             supportsVision: true,
@@ -1102,10 +1121,12 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
             throwOnHttpError: true,
           }).plan(input, opts);
         } else if (provider === "openai") {
+          const useUserKey = Boolean(opts?.userKeys?.openai || opts?.userKeys?.openaiBaseUrl);
+          const baseUrl = normalizeOpenAiCompatBaseUrl(useUserKey ? opts?.userKeys?.openaiBaseUrl : openaiBaseUrl);
           planOut = await createOpenAiCompatibleRecapAdapter({
             id: "openai",
-            url: `${compatBaseUrl}/chat/completions`,
-            apiKey: openaiKey,
+            url: `${baseUrl}/chat/completions`,
+            apiKey: useUserKey ? opts?.userKeys?.openai ?? "" : openaiKey,
             model: openaiModelId,
             supportsVision: true,
             fetchImpl: registryFetch,

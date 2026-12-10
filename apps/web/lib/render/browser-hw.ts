@@ -187,17 +187,23 @@ function drawVideoFrameWithLook(
     ctx.restore();
   };
 
-  const hookFontSize = Math.round((width / 720) * look.fbPoster.hookFontSize);
-  const hookStartY = (height * Math.max(0, Math.min(80, look.fbPoster.hookYPercent))) / 100 + hookFontSize;
-  const drawHookLine = (text: string, color: string, baselineY: number) => {
+  const drawHookLine = (
+    text: string,
+    color: string,
+    configuredSize: number,
+    yPercent: number,
+    backdrop: boolean,
+  ) => {
     const cleanText = text.trim();
     if (!cleanText) return;
+    const hookFontSize = Math.round((width / 720) * configuredSize);
+    const baselineY = Math.max(hookFontSize + 2, Math.min(height - 4, height * Math.max(4, Math.min(92, yPercent)) / 100 + hookFontSize));
     ctx.save();
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     ctx.font = `800 ${hookFontSize}px "${resolveFontFamily(look.fontId)}", "Noto Sans Myanmar", sans-serif`;
     const textWidth = Math.min(width - 48, ctx.measureText(cleanText).width);
-    if (look.fbPoster.hookBackdrop) {
+    if (backdrop) {
       ctx.fillStyle = "rgba(0, 0, 0, 0.66)";
       ctx.fillRect((width - textWidth - 24) / 2, baselineY - hookFontSize * 1.12, textWidth + 24, hookFontSize * 1.45);
     }
@@ -236,8 +242,8 @@ function drawVideoFrameWithLook(
       look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage.naturalHeight : vh, bottomY, height - bottomY,
       look.fbPoster.bottomFill !== "upload" || !collageBottomImage ? "blur" : "none");
     ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.fillRect(0, bottomY, width, height - bottomY);
-    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, hookStartY);
-    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, hookStartY + hookFontSize * 1.45);
+    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
+    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
     if (look.fbPoster.seriesTitle.trim()) {
       ctx.save();
       ctx.textAlign = "left";
@@ -288,10 +294,8 @@ function drawVideoFrameWithLook(
     });
     applyBottomSubBlur({ x: 0, y: stripY, width, height: stripH });
 
-    const hookY1 = hookStartY;
-    const hookY2 = hookStartY + hookFontSize * 1.45;
-    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, hookY1);
-    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, hookY2);
+    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
+    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
     if (look.fbPoster.titleTag.trim()) {
       const tSize = Math.max(18, Math.round((width / 720) * 24));
       ctx.save();

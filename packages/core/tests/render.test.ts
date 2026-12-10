@@ -128,6 +128,14 @@ describe("@alice/core/render", () => {
         ...DEFAULT_LOOK.fbPoster,
         hookLine1: "ဆုမဲပေါက်လို့ ပျော်ရွှင်နေတဲ့",
         hookLine2: "ကောင်မလေး",
+        hookLine1Size: 40,
+        hookLine1YPercent: 12,
+        hookLine1Color: "#123456",
+        hookLine1Backdrop: false,
+        hookLine2Size: 24,
+        hookLine2YPercent: 65,
+        hookLine2Color: "#ABCDEF",
+        hookLine2Backdrop: true,
         titleTag: "Lucky Strike (2026)",
         bgMode: "poster_image" as const,
         bgImagePath: "posters/u1/poster.jpg",
@@ -147,8 +155,10 @@ describe("@alice/core/render", () => {
       dims,
       30,
     );
-    expect(ass).toContain("Style: HookTop,");
-    expect(ass).toContain("Style: HookPunch,");
+    expect(ass).toMatch(/Style: HookTop,[^,]+,60,/);
+    expect(ass).toMatch(/Style: HookPunch,[^,]+,36,/);
+    expect(ass).toContain("\\pos(540,230)");
+    expect(ass).toContain("\\pos(540,1248)");
     expect(ass).toContain("Style: TitleTag,");
     expect(ass).toContain("Lucky Strike (2026)");
 

@@ -98,7 +98,7 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
     expect(sixth.fallback?.reason).toBe("circuit_open");
   });
 
-  it("batches translations by 50, retries invalid JSON twice, and caches 30-day hits", async () => {
+  it("batches translations by 45, retries invalid JSON twice, and caches 30-day hits", async () => {
     let httpCalls = 0;
     let firstBatchBadJson = true;
 
@@ -114,8 +114,8 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
         );
       }
 
-      // Return 50 or 20 segments depending on call index
-      const count = httpCalls <= 3 ? 50 : 20;
+      // Return 45 or 30 segments depending on call index
+      const count = httpCalls <= 3 ? 45 : 30;
       const segments = Array.from({ length: count }, (_, i) => ({
         i,
         text: `မြန်မာ_${i}`,
@@ -137,7 +137,7 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
       breaker: new CircuitBreaker(),
     });
 
-    // 120 segments -> 3 batches (50, 50, 20); batch 1 retries once on malformed JSON => 4 calls
+    // 120 segments -> 3 sequential batches (45, 45, 30); batch 1 retries once on malformed JSON => 4 calls
     const input = Array.from({ length: 120 }, (_, i) => ({
       start: i,
       end: i + 0.8,

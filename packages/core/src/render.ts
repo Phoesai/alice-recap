@@ -484,16 +484,19 @@ export function segmentsToAss(
   ];
 
   if (isPosterBg || isCollage3Stack) {
-    const hookSize = Math.max(14, Math.round((dims.width / 720) * look.fbPoster.hookFontSize));
-    const hookOutline = look.fbPoster.hookBackdrop ? Math.max(10, Math.round(hookSize * 0.42)) : Math.max(2, Math.round(hookSize * 0.1));
-    const hookBackColor = look.fbPoster.hookBackdrop ? "&H55000000" : "&HFF000000";
-    const hookOutlineColor = look.fbPoster.hookBackdrop ? "&H55000000" : "&H00000000";
-    const hookBorderStyle = look.fbPoster.hookBackdrop ? 3 : 1;
+    const hookStyles = ([
+      { name: "HookTop", size: look.fbPoster.hookLine1Size, color: look.fbPoster.hookLine1Color, backdrop: look.fbPoster.hookLine1Backdrop },
+      { name: "HookPunch", size: look.fbPoster.hookLine2Size, color: look.fbPoster.hookLine2Color, backdrop: look.fbPoster.hookLine2Backdrop },
+    ] as const).map(({ name, size, color, backdrop }) => {
+      const scaledSize = Math.max(14, Math.round((dims.width / 720) * size));
+      const outline = backdrop ? Math.max(10, Math.round(scaledSize * 0.42)) : Math.max(2, Math.round(scaledSize * 0.1));
+      const backColor = backdrop ? "&H55000000" : "&HFF000000";
+      const outlineColor = backdrop ? "&H55000000" : "&H00000000";
+      const borderStyle = backdrop ? 3 : 1;
+      return `Style: ${name},${font},${scaledSize},${hexToAssColor(color)},&H000000FF,${outlineColor},${backColor},1,0,0,0,100,100,0,0,${borderStyle},${outline},2,8,24,24,18,1`;
+    });
     const titleSize = Math.max(22, Math.round((dims.width / 720) * 28));
-    styles.push(
-      `Style: HookTop,${font},${hookSize},${hexToAssColor(look.fbPoster.hookLine1Color)},&H000000FF,${hookOutlineColor},${hookBackColor},1,0,0,0,100,100,0,0,${hookBorderStyle},${hookOutline},2,8,24,24,18,1`,
-      `Style: HookPunch,${font},${hookSize},${hexToAssColor(look.fbPoster.hookLine2Color)},&H000000FF,${hookOutlineColor},${hookBackColor},1,0,0,0,100,100,0,0,${hookBorderStyle},${hookOutline},2,8,24,24,18,1`,
-    );
+    styles.push(...hookStyles);
     // Bold Yellow movie title pill right above centered strip
     styles.push(
       `Style: TitleTag,${font},${titleSize},&H0047E0FD,&H000000FF,&H00000000,&HAA000000,1,0,0,0,100,100,0,0,1,3,2,5,36,36,20,1`,
@@ -563,8 +566,7 @@ export function segmentsToAss(
       const wrapped1 = wrapAssCaptionLines(line1, lang === "my" ? 26 : 30, 2, lang)
         .map(escapeAssText)
         .join("\\N");
-      const hookY = Math.max(0, Math.min(80, look.fbPoster.hookYPercent));
-      const y1 = Math.round(dims.height * (hookY / 100));
+      const y1 = Math.round(dims.height * (Math.max(4, Math.min(92, look.fbPoster.hookLine1YPercent)) / 100));
       lines.push(
         `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},HookTop,,0,0,0,,{\\an8\\pos(${cx},${y1})}${wrapped1}`,
       );
@@ -573,9 +575,7 @@ export function segmentsToAss(
       const wrapped2 = wrapAssCaptionLines(line2, lang === "my" ? 26 : 30, 2, lang)
         .map(escapeAssText)
         .join("\\N");
-      const hookY = Math.max(0, Math.min(80, look.fbPoster.hookYPercent));
-      const lineGapPct = Math.max(8, (look.fbPoster.hookFontSize * 2.4 / dims.height) * 100);
-      const y2 = Math.round(dims.height * (Math.min(94, hookY + lineGapPct) / 100));
+      const y2 = Math.round(dims.height * (Math.max(4, Math.min(92, look.fbPoster.hookLine2YPercent)) / 100));
       lines.push(
         `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},HookPunch,,0,0,0,,{\\an8\\pos(${cx},${y2})}${wrapped2}`,
       );

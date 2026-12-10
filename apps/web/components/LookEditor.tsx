@@ -91,6 +91,14 @@ export function LookEditor({
   const fb = look.fbPoster ?? {
     hookLine1: "",
     hookLine2: "",
+    hookLine1Size: 28,
+    hookLine1YPercent: 10,
+    hookLine1Color: "#FACC15",
+    hookLine1Backdrop: true,
+    hookLine2Size: 26,
+    hookLine2YPercent: 22,
+    hookLine2Color: "#EF4444",
+    hookLine2Backdrop: true,
     titleTag: "",
     bgMode: "auto_blur" as const,
     bgImagePath: null,
@@ -560,26 +568,34 @@ export function LookEditor({
           ) : null}
           {isPosterBg || isCollage3Stack ? (
             <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
-              <label className="block space-y-1 text-xs sm:col-span-2">
-                <span className="text-brand-muted">Hook Font Size ({fb.hookFontSize}px)</span>
-                <input type="range" min={14} max={42} step={1} value={fb.hookFontSize} onChange={(e) => patchFbPoster({ hookFontSize: Number(e.target.value) })} className="w-full accent-rose-500" />
-              </label>
-              <label className="block space-y-1 text-xs sm:col-span-2">
-                <span className="text-brand-muted">Hook Vertical Position ({fb.hookYPercent}%)</span>
-                <input type="range" min={0} max={70} step={1} value={fb.hookYPercent} onChange={(e) => patchFbPoster({ hookYPercent: Number(e.target.value) })} className="w-full accent-rose-500" />
-              </label>
-              <label className="block space-y-1 text-xs">
-                <span className="text-brand-muted">Hook Line 1 Color</span>
-                <input type="color" value={fb.hookLine1Color} onChange={(e) => patchFbPoster({ hookLine1Color: e.target.value.toUpperCase() })} className="h-9 w-full rounded border border-white/15 bg-black" />
-              </label>
-              <label className="block space-y-1 text-xs">
-                <span className="text-brand-muted">Hook Line 2 Color</span>
-                <input type="color" value={fb.hookLine2Color} onChange={(e) => patchFbPoster({ hookLine2Color: e.target.value.toUpperCase() })} className="h-9 w-full rounded border border-white/15 bg-black" />
-              </label>
-              <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
-                <input type="checkbox" checked={fb.hookBackdrop} onChange={(e) => patchFbPoster({ hookBackdrop: e.target.checked })} />
-                Dark hook badge backdrop
-              </label>
+              {([1, 2] as const).map((line) => {
+                const first = line === 1;
+                const sizeKey = first ? "hookLine1Size" : "hookLine2Size";
+                const yKey = first ? "hookLine1YPercent" : "hookLine2YPercent";
+                const colorKey = first ? "hookLine1Color" : "hookLine2Color";
+                const backdropKey = first ? "hookLine1Backdrop" : "hookLine2Backdrop";
+                return (
+                  <div key={line} className="space-y-2 rounded-xl border border-white/10 bg-black/25 p-3 text-xs">
+                    <h4 className="font-semibold text-brand-foreground">Hook Line {line} appearance</h4>
+                    <label className="block space-y-1">
+                      <span className="text-brand-muted">Font Size ({fb[sizeKey]}px)</span>
+                      <input type="range" min={14} max={44} step={1} value={fb[sizeKey]} onChange={(e) => patchFbPoster({ [sizeKey]: Number(e.target.value) })} className="w-full accent-rose-500" />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-brand-muted">Vertical Position ({fb[yKey]}%)</span>
+                      <input type="range" min={4} max={92} step={1} value={fb[yKey]} onChange={(e) => patchFbPoster({ [yKey]: Number(e.target.value) })} className="w-full accent-rose-500" />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-brand-muted">Text Color</span>
+                      <input type="color" value={fb[colorKey]} onChange={(e) => patchFbPoster({ [colorKey]: e.target.value.toUpperCase() })} className="h-9 w-full rounded border border-white/15 bg-black" />
+                    </label>
+                    <label className="flex items-center gap-2 text-brand-muted">
+                      <input type="checkbox" checked={fb[backdropKey]} onChange={(e) => patchFbPoster({ [backdropKey]: e.target.checked })} />
+                      Badge backdrop
+                    </label>
+                  </div>
+                );
+              })}
             </div>
           ) : null}
 

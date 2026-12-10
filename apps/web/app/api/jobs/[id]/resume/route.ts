@@ -11,7 +11,7 @@ import {
   type JobScriptData,
 } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
-import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
+import { localByokKeysSchema, localByokKeysFromHeaders, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -56,6 +56,7 @@ export async function POST(
       }
       localByokKeys = parsed.data.localByokKeys;
     }
+    localByokKeys ??= localByokKeysFromHeaders(request.headers);
 
     const job = await prisma.job.findUnique({ where: { id } });
     if (!job || job.userId !== ctx.user.id) {
@@ -84,7 +85,7 @@ export async function POST(
       }
     }
 
-    const ephemeral = job.mode === "MANUAL" ? toEphemeralUserKeys(localByokKeys) : undefined;
+    const ephemeral = toEphemeralUserKeys(localByokKeys);
     if (ephemeral) {
       registerEphemeralJobKeys(job.id, ephemeral);
     }

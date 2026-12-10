@@ -278,7 +278,9 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     );
     expect(htmlStep3).not.toContain('data-testid="studio-mode-subtitle"');
     expect(htmlStep3).not.toContain('data-testid="step2-ai-engine-picker"');
-    expect(htmlStep3).toContain('data-testid="advanced-export-toggle"');
+    // Render and Burmese lexicon settings now live only in the LookEditor's Advanced tab.
+    expect(htmlStep3).not.toContain('data-testid="advanced-export-toggle"');
+    expect(htmlStep3).not.toContain("Burmese Lexicon");
 
     // Dedicated RenderEnginePicker renders all 4 engine options cleanly
     const htmlPicker = renderToStaticMarkup(
