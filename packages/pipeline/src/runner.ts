@@ -854,17 +854,49 @@ async function mapWithConcurrency<T, R>(
 }
 
 function approvedRecapNarrationLines(script: JobScriptData): string[] {
-  if (!script.recap) return [];
   const segments = script.segments ?? [];
-  return getOrderedRecapClips(script.recap).map((clip) => {
-    const authoredNarration = clip.narration?.trim();
-    if (authoredNarration) return authoredNarration;
-    return segments
-      .filter((segment) => segment.end > clip.start && segment.start < clip.end)
-      .map((segment) => segment.translated?.trim() ?? "")
-      .filter(Boolean)
-      .join(" ");
-  }).filter(Boolean);
+  const recapLines = script.recap
+    ? getOrderedRecapClips(script.recap).map((clip) => {
+        const authoredNarration = clip.narration?.trim();
+        if (authoredNarration) return authoredNarration;
+        return segments
+          .filter((segment) => segment.end > clip.start && segment.start < clip.end)
+          .map((segment) => segment.translated?.trim() ?? "")
+          .filter(Boolean)
+          .join(" ");
+      }).filter(Boolean)
+    : [];
+  if (recapLines.length > 0) return recapLines;
+
+  // Direct narration calls can supply the recap script in different cue shapes.
+  // Deliberately do not read sourceSegments, translatedSegments, or sttSegments:
+  // those are subtitle/transcription inputs, not an approved recap script.
+  const rawScript = script as JobScriptData & Record<string, unknown>;
+  const containers = [rawScript, rawScript.recapScript, rawScript.recap].filter(
+    (value): value is Record<string, unknown> => Boolean(value && typeof value === "object"),
+  );
+  const cueText = (cue: unknown): string => {
+    if (typeof cue === "string") return cue.trim();
+    if (!cue || typeof cue !== "object") return "";
+    const item = cue as Record<string, unknown>;
+    for (const key of ["narration", "line", "translated", "text", "content"]) {
+      if (typeof item[key] === "string" && (item[key] as string).trim()) {
+        return (item[key] as string).trim();
+      }
+    }
+    return "";
+  };
+  const cueLines = (value: unknown): string[] => {
+    const cues = Array.isArray(value) ? value : value === undefined || value === null ? [] : [value];
+    return cues.map(cueText).filter(Boolean);
+  };
+  for (const container of containers) {
+    for (const field of ["clips", "segments", "cues", "lines", "narration"] as const) {
+      const lines = cueLines(container[field]);
+      if (lines.length > 0) return lines;
+    }
+  }
+  return [];
 }
 
 export async function synthesizeJobNarration(params: {
