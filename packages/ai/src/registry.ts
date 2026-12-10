@@ -62,7 +62,7 @@ import { createGeminiTranslateAdapter } from "./translate/gemini";
 import { createGroqTranslateAdapter } from "./translate/groq";
 import { createOpenAiTranslateAdapter } from "./translate/openai";
 import { createOpenRouterTranslateAdapter } from "./translate/openrouter";
-import { createEdgeTtsAdapter } from "./tts/edge";
+import { createEdgeTtsAdapter, createHttpFallbackTtsAdapter } from "./tts/edge";
 import { createGeminiTtsAdapter } from "./tts/gemini";
 import {
   createTtsProviderRegistry,
@@ -1419,6 +1419,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         ? [mockTtsAdapter]
         : [
             createEdgeTtsAdapter(),
+            createHttpFallbackTtsAdapter(config?.fetchImpl, config?.openaiApiKey),
             ...(geminiPool.size > 0 ? [createPoolBackedGeminiTtsAdapter()] : []),
           ];
 

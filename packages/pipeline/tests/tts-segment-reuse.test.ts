@@ -16,12 +16,12 @@ afterEach(async () => {
 });
 
 describe("incremental TTS segment disk caching", () => {
-  it("caches each recap clip as it completes and reuses it on retry with concurrency capped at two", async () => {
+  it("synthesizes only approved AI recap narration clips and reuses durable clips on retry", async () => {
     const jobId = `tts_segments_${randomUUID().replaceAll("-", "")}`;
     jobIds.push(jobId);
     let active = 0;
     let maxActive = 0;
-    const synthesizeTts = vi.fn(async () => {
+    const synthesizeTts = vi.fn(async (_input: { text: string }) => {
       active += 1;
       maxActive = Math.max(maxActive, active);
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -37,7 +37,7 @@ describe("incremental TTS segment disk caching", () => {
     } as unknown as MediaTools;
     const voice = resolveVoiceConfig(null, "my");
     const script = {
-      segments: [{ start: 0, end: 4, text: "dialogue", translated: "အကြောင်းအရာ" }],
+      segments: [{ start: 0, end: 4, text: "dialogue", translated: "RAW SUBTITLE SHOULD NOT BE SPOKEN" }],
       recap: {
         keep: [
           { start: 0, end: 2, narration: "ပထမ ဇာတ်ဝင်ခန်း" },
@@ -52,7 +52,7 @@ describe("incremental TTS segment disk caching", () => {
 
     const run = () => synthesizeJobNarration({
       jobId,
-      mode: "PRO",
+      mode: "AI",
       lang: "my",
       voiceId: voice.id,
       look: DEFAULT_LOOK,
@@ -65,6 +65,7 @@ describe("incremental TTS segment disk caching", () => {
 
     await run();
     expect(synthesizeTts).toHaveBeenCalledTimes(3);
+    expect(synthesizeTts.mock.calls.flatMap(([input]) => input.text)).not.toContain("RAW SUBTITLE SHOULD NOT BE SPOKEN");
     expect(maxActive).toBeLessThanOrEqual(2);
     const cachedClips = await storage.list(`jobs/${jobId}/tts-clips`);
     expect(cachedClips).toHaveLength(3);

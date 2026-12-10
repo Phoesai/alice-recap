@@ -213,7 +213,7 @@ export async function POST(
       script: nextScript,
       progress: 100,
       stage: "render",
-    });
+    }, undefined, nextScript.activeRunToken);
 
     return NextResponse.json(
       { ok: true, status: "DONE", renderPath, bytes: verified.bytes, sha256: verified.sha256 },

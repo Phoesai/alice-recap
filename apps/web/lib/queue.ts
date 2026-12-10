@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fsSync from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,7 @@ import {
   type RecoverStalledInlineJobResult,
 } from "@alice/pipeline";
 import { env } from "@/lib/env";
+import { prisma } from "@alice/db";
 
 function findRepoRoot(): string {
   let dir = process.cwd();
@@ -53,8 +55,17 @@ export function assertByokQueueConfiguration(
 export async function enqueuePipelineStart(
   jobId: string,
   stage: PipelineStage = "probe",
-  opts?: { syncInTest?: boolean; forceNewJobId?: boolean; forceInline?: boolean; ephemeralKeys?: EphemeralUserKeys },
+  opts?: { syncInTest?: boolean; forceNewJobId?: boolean; forceInline?: boolean; ephemeralKeys?: EphemeralUserKeys; runToken?: string },
 ): Promise<{ driver: "bullmq" | "inline" }> {
+  const runToken = opts?.runToken ?? randomUUID();
+  const activeJob = await prisma.job.findUnique({ where: { id: jobId } });
+  if (activeJob) {
+    const script = (activeJob.script as Record<string, unknown> | null) ?? {};
+    await prisma.job.update({
+      where: { id: jobId },
+      data: { script: { ...script, activeRunToken: runToken } as object },
+    });
+  }
   const redisUrl = env().REDIS_URL;
 
   if (redisUrl && !opts?.forceInline && !isInlineQueueMode(process.env)) {
@@ -79,7 +90,7 @@ export async function enqueuePipelineStart(
             : `${stage}:${jobId}`;
           await queue.add(
             stage,
-            { jobId, ...(byokEnvelope ? { byokEnvelope } : {}) },
+            { jobId, ...(byokEnvelope ? { byokEnvelope } : {}), runToken },
             {
               attempts: stage === "probe" ? 1 : 3,
               backoff: { type: "exponential", delay: 5_000 },
@@ -102,9 +113,9 @@ export async function enqueuePipelineStart(
   }
 
   if (opts?.syncInTest) {
-    await runJobPipeline(jobId, { startStage: stage, retryDelayMs: 0 });
+    await runJobPipeline(jobId, { startStage: stage, retryDelayMs: 0, runToken });
   } else if (process.env.NODE_ENV !== "test") {
-    void runJobPipeline(jobId, { startStage: stage }).catch((err) => {
+    void runJobPipeline(jobId, { startStage: stage, runToken }).catch((err) => {
       console.error("[pipeline:inline]", jobId, err instanceof Error ? err.message : err);
     });
   }

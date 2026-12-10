@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
@@ -5,6 +6,7 @@ import { checkJobAdmission, creditsForJob, isUnlimitedAdmin } from "@alice/core/
 import { ApiError } from "@alice/core/errors";
 import { assertValidTransition } from "@alice/core/pipeline";
 import {
+  abortRunningJob,
   cumulativeProgress,
   registerEphemeralJobKeys,
   resolveCheckpointResumeStage,
@@ -67,6 +69,7 @@ export async function POST(
       throw new ApiError("JOB_NOT_READY", "This job cannot be resumed from its current state.");
     }
 
+    const runToken = randomUUID();
     const plan = await resolveCheckpointResumeStage(job, storage);
     const stageProgress = cumulativeProgress(plan.startStage, 0);
 
@@ -182,6 +185,7 @@ export async function POST(
       const nextScript: JobScriptData = {
         ...prevScript,
         userPausedAt: undefined,
+        activeRunToken: runToken,
         heartbeatAt: new Date().toISOString(),
       };
 
@@ -223,7 +227,8 @@ export async function POST(
       return nextRow;
     });
 
-    await enqueuePipelineStart(updated.id, plan.startStage, { forceNewJobId: true, forceInline: process.env.RENDER === "true" });
+    abortRunningJob(updated.id);
+    await enqueuePipelineStart(updated.id, plan.startStage, { forceNewJobId: true, forceInline: process.env.RENDER === "true", runToken });
 
     return NextResponse.json(
       {

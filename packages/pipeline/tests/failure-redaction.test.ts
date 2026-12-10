@@ -4,10 +4,51 @@ vi.mock("@alice/db", () => ({ prisma: {} }));
 
 import { ApiError } from "@alice/core/errors";
 import { createGeminiTtsAdapter } from "../../ai/src/tts/gemini";
-import { clearEphemeralJobKeys, getEphemeralJobKeys, isNonRetryableError, settleJobFailure } from "../src/runner";
+import { abortRunningJob, clearEphemeralJobKeys, clearJobAbort, getEphemeralJobKeys, isNonRetryableError, registerJobAbort, settleJobFailure } from "../src/runner";
 import { BYOK_TRANSFER_TTL_MS, encryptEphemeralKeysForQueue, hydrateEphemeralKeysFromQueue, withQueueEphemeralKeys } from "../src/byok-transfer";
 
 describe("pipeline failure safety", () => {
+  it("silently ignores an aborted runner whose resume token has been superseded", async () => {
+    const job = {
+      id: "job-resumed",
+      status: "RUNNING",
+      creditsHeld: 5,
+      userId: "u1",
+      script: { activeRunToken: "new-run-token" },
+    };
+    const updateMany = vi.fn();
+    const createEvent = vi.fn();
+    const tx = {
+      job: { findUnique: vi.fn().mockResolvedValue(job), updateMany },
+      jobEvent: { create: createEvent },
+    };
+    const db = {
+      $transaction: async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+      job: { findUnique: vi.fn().mockResolvedValue(job) },
+    };
+
+    await settleJobFailure(
+      job.id,
+      "tts",
+      new DOMException("Cancelled", "AbortError"),
+      { db } as never,
+      "cancelled-old-run-token",
+    );
+
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(createEvent).not.toHaveBeenCalled();
+  });
+  it("keeps a resumed run's abort controller isolated from stale runner cleanup", () => {
+    const jobId = "job-run-token-isolation";
+    const oldController = registerJobAbort(jobId);
+    const resumedController = registerJobAbort(jobId);
+
+    expect(oldController.signal.aborted).toBe(true);
+    clearJobAbort(jobId, oldController);
+    expect(abortRunningJob(jobId)).toBe(true);
+    expect(resumedController.signal.aborted).toBe(true);
+  });
+
   it("redacts raw and URL-encoded provider secrets before persisting job errors and events", async () => {
     const values: Record<string, unknown>[] = [];
     const job = { id: "job-redact", status: "RUNNING", creditsHeld: 0, userId: "u1", script: null };
