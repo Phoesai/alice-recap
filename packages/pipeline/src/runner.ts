@@ -292,7 +292,9 @@ export function getEphemeralJobKeys(jobId: string): EphemeralUserKeys | undefine
   return entry.keys;
 }
 
-export function clearEphemeralJobKeys(jobId: string): void {
+export function clearEphemeralJobKeys(jobId: string, expectedKeys?: EphemeralUserKeys): void {
+  const entry = ephemeralJobKeys.get(jobId);
+  if (expectedKeys && entry?.keys !== expectedKeys) return;
   ephemeralJobKeys.delete(jobId);
 }
 
@@ -550,7 +552,8 @@ export function registerJobAbort(jobId: string): AbortController {
   return controller;
 }
 
-export function clearJobAbort(jobId: string): void {
+export function clearJobAbort(jobId: string, controller?: AbortController): void {
+  if (controller && activeControllers.get(jobId) !== controller) return;
   activeControllers.delete(jobId);
 }
 
@@ -671,6 +674,8 @@ export type JobScriptData = {
   heartbeatAt?: string;
   lastRecoveredAt?: string;
   recoveryCount?: number;
+  userPausedAt?: string;
+  preferredRenderEngine?: "auto" | "webcodecs" | "wasm" | "server";
 };
 
 function applyLexiconToSegments(
@@ -1494,6 +1499,7 @@ export async function settleJobFailure(
     if (!job) return;
     if (
       job.status === "CANCELLED" ||
+      job.status === "PAUSED" ||
       job.status === "FAILED" ||
       job.status === "DONE" ||
       job.status === "EXPIRED"
@@ -1501,7 +1507,9 @@ export async function settleJobFailure(
       return;
     }
 
-    const targetStatus: JobStatus = code === "JOB_CANCELLED" ? "CANCELLED" : "FAILED";
+    const jobScript = (job.script as JobScriptData | null) ?? {};
+    const userPaused = code === "JOB_CANCELLED" && Boolean(jobScript.userPausedAt);
+    const targetStatus: JobStatus = userPaused ? "PAUSED" : code === "JOB_CANCELLED" ? "CANCELLED" : "FAILED";
     assertValidTransition(job.status, targetStatus);
 
     const claimed = await tx.job.updateMany({
@@ -1512,15 +1520,15 @@ export async function settleJobFailure(
       data: {
         status: targetStatus,
         stage,
-        errorCode: code,
-        errorMessage: message.slice(0, 500),
-        creditsHeld: 0,
-        finishedAt: new Date(),
+        errorCode: userPaused ? null : code,
+        errorMessage: userPaused ? null : message.slice(0, 500),
+        creditsHeld: userPaused ? job.creditsHeld : 0,
+        finishedAt: userPaused ? null : new Date(),
       },
     });
     if (claimed.count === 0) return;
 
-    if (job.creditsHeld > 0) {
+    if (!userPaused && job.creditsHeld > 0) {
       const idemKey = await nextSettleIdempotencyKey(tx as unknown as typeof defaultPrisma, job.id);
       const updatedUser = await tx.user.update({
         where: { id: job.userId },
@@ -1544,9 +1552,11 @@ export async function settleJobFailure(
         jobId: job.id,
         stage,
         status: targetStatus,
-        level: "error",
-        message: redactSecrets(`[error] ${message}`).slice(0, 500),
-        meta: { code },
+        level: userPaused ? "warn" : "error",
+        message: userPaused
+          ? `Paused by user at stage ${stage}; completed artifacts retained.`
+          : redactSecrets(`[error] ${message}`).slice(0, 500),
+        meta: { code: userPaused ? "USER_PAUSED" : code },
       },
     });
   });
@@ -3460,6 +3470,17 @@ export async function runJobPipeline(
   },
 ): Promise<{ status: JobStatus }> {
   const controller = registerJobAbort(jobId);
+  const executionEphemeralKeys = getEphemeralJobKeys(jobId);
+  const db = opts?.deps?.db ?? defaultPrisma;
+  const pauseMonitor = setInterval(() => {
+    if (controller.signal.aborted) return;
+    void db.job.findUnique({ where: { id: jobId } }).then((latest: { status?: string } | null) => {
+      if (latest?.status === "PAUSED") {
+        controller.abort(new DOMException("Paused by user", "AbortError"));
+      }
+    }).catch(() => {});
+  }, 1_000);
+  pauseMonitor.unref?.();
   const retryDelay = opts?.retryDelayMs ?? 1500;
   let currentStage: PipelineStage | null = opts?.startStage ?? "probe";
   let lastStatus: JobStatus = "QUEUED";
@@ -3519,8 +3540,9 @@ export async function runJobPipeline(
     }
     return { status: "FAILED" };
   } finally {
-    clearJobAbort(jobId);
-    clearEphemeralJobKeys(jobId);
+    clearInterval(pauseMonitor);
+    clearJobAbort(jobId, controller);
+    if (executionEphemeralKeys) clearEphemeralJobKeys(jobId, executionEphemeralKeys);
   }
 }
 

@@ -12,6 +12,7 @@ import {
   abortRunningJob,
   RECOVERABLE_STALLED_STATUSES,
   type JobScriptData,
+  type PipelineStage,
 } from "@alice/pipeline";
 import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
@@ -25,7 +26,7 @@ import {
   toPublicLocalSoloJob,
   type LocalSoloJobRecord,
 } from "@/lib/local-solo-jobs";
-import { recoverStalledJobIfInline } from "@/lib/queue";
+import { kickInlineJobRunner, recoverStalledJobIfInline } from "@/lib/queue";
 import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -137,7 +138,24 @@ export async function GET(
       }
     }
 
-    const script = (job.script as JobScriptData | null) ?? null;
+    const currentScript = (job.script as JobScriptData | null) ?? null;
+    if (job.status === "QUEUED") {
+      const heartbeatMs = Date.parse(currentScript?.heartbeatAt ?? "");
+      const lastTouchMs = Math.max(
+        Number.isFinite(heartbeatMs) ? heartbeatMs : 0,
+        job.updatedAt?.getTime() ?? 0,
+        job.createdAt.getTime(),
+      );
+      if (Date.now() - lastTouchMs > 3_000) {
+        const validStages: PipelineStage[] = ["probe", "extract", "transcribe", "translate", "recap-script", "tts", "captions", "render"];
+        const startStage = validStages.includes(job.stage as PipelineStage) ? job.stage as PipelineStage : "probe";
+        void kickInlineJobRunner(job.id, startStage).catch((err) => {
+          console.error("[pipeline:queued-job-kick]", job.id, err instanceof Error ? err.message : err);
+        });
+      }
+    }
+
+    const script = currentScript;
     const segments: TranscriptSegment[] = Array.isArray(script?.segments) ? script.segments : [];
     const parsedLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
     const prosody = resolveVoiceProsody({

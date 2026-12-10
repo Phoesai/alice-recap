@@ -53,6 +53,44 @@ describe("pipeline failure safety", () => {
     }
   });
 
+  it("settles a user pause without refunding held credits or marking the job failed", async () => {
+    const updates: Record<string, unknown>[] = [];
+    const events: Record<string, unknown>[] = [];
+    const job = {
+      id: "job-paused",
+      status: "RUNNING",
+      stage: "render",
+      creditsHeld: 4,
+      userId: "u1",
+      script: { userPausedAt: new Date().toISOString() },
+    };
+    const tx = {
+      job: {
+        findUnique: vi.fn().mockResolvedValue(job),
+        updateMany: vi.fn(async (input: { data: Record<string, unknown> }) => {
+          updates.push(input.data);
+          return { count: 1 };
+        }),
+      },
+      jobEvent: {
+        create: vi.fn(async (input: { data: Record<string, unknown> }) => {
+          events.push(input.data);
+          return {};
+        }),
+      },
+    };
+    const db = {
+      $transaction: async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+      job: { findUnique: vi.fn().mockResolvedValue({ ...job, status: "PAUSED" }) },
+    };
+
+    await settleJobFailure("job-paused", "render", new DOMException("Paused by user", "AbortError"), { db } as never);
+
+    expect(updates[0]).toMatchObject({ status: "PAUSED", creditsHeld: 4, finishedAt: null, errorCode: null });
+    expect(events[0]).toMatchObject({ status: "PAUSED", level: "warn" });
+    expect(JSON.stringify(events[0])).toContain("completed artifacts retained");
+  });
+
   it.each([401, 403])("makes Gemini TTS HTTP %i non-retryable", async (status) => {
     const adapter = createGeminiTtsAdapter({
       apiKey: "AIzaTestKey123456789012345",

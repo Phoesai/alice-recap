@@ -28,6 +28,7 @@ const resumeBodySchema = z.object({
 const RESUMABLE_STATUSES = new Set([
   "FAILED",
   "CANCELLED",
+  "PAUSED",
   "QUEUED",
   "RUNNING",
   "AWAITING_TRANSLATION",
@@ -98,7 +99,7 @@ export async function POST(
         throw new ApiError("JOB_NOT_READY", "This job cannot be resumed from its current state.");
       }
 
-      const wasTerminal = freshJob.status === "FAILED" || freshJob.status === "CANCELLED";
+      const wasTerminal = freshJob.status === "FAILED" || freshJob.status === "CANCELLED" || freshJob.status === "PAUSED";
       const nextStatus =
         wasTerminal || freshJob.status === "QUEUED" ? "QUEUED" : "RUNNING";
 
@@ -179,6 +180,7 @@ export async function POST(
       const prevScript = (freshJob.script as JobScriptData | null) ?? {};
       const nextScript: JobScriptData = {
         ...prevScript,
+        userPausedAt: undefined,
         heartbeatAt: new Date().toISOString(),
       };
 

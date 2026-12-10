@@ -112,6 +112,23 @@ export async function enqueuePipelineStart(
   return { driver: "inline" };
 }
 
+const inlineRunnerKicks = new Map<string, Promise<void>>();
+const inlineRunnerKickAt = new Map<string, number>();
+
+/** Re-checks the queue and starts the standard runner once per process/job. */
+export function kickInlineJobRunner(jobId: string, stage: PipelineStage = "probe"): Promise<void> {
+  const existing = inlineRunnerKicks.get(jobId);
+  if (existing) return existing;
+  const kickedAt = inlineRunnerKickAt.get(jobId) ?? 0;
+  if (Date.now() - kickedAt < 10_000) return Promise.resolve();
+  inlineRunnerKickAt.set(jobId, Date.now());
+  const kick = enqueuePipelineStart(jobId, stage).then(() => undefined).finally(() => {
+    inlineRunnerKicks.delete(jobId);
+  });
+  inlineRunnerKicks.set(jobId, kick);
+  return kick;
+}
+
 export async function recoverStalledJobIfInline(
   jobId: string,
   opts?: RecoverStalledInlineJobOptions,

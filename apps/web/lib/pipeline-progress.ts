@@ -138,7 +138,7 @@ export function computePipelineEta(opts: {
   if (st === "FAILED" || st === "CANCELLED" || st === "EXPIRED") {
     return { remainingSeconds: null, statusKind: "error", formattedMmSs: "--:--" };
   }
-  if (st === "AWAITING_REVIEW" || st === "AWAITING_TRANSLATION") {
+  if (st === "AWAITING_REVIEW" || st === "AWAITING_TRANSLATION" || st === "PAUSED") {
     return { remainingSeconds: 0, statusKind: "paused", formattedMmSs: "00:00" };
   }
   const hasMeaningfulProgress = pct >= 10;
@@ -189,7 +189,7 @@ export function resolveFiveStageStates(opts: {
       if (st === "FAILED" || st === "CANCELLED" || st === "EXPIRED") {
         return { ...meta, state: "error" };
       }
-      if (st === "AWAITING_REVIEW" || st === "AWAITING_TRANSLATION") {
+      if (st === "AWAITING_REVIEW" || st === "AWAITING_TRANSLATION" || st === "PAUSED") {
         return { ...meta, state: "paused" };
       }
       return { ...meta, state: "active" };

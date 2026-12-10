@@ -494,6 +494,8 @@ export function StudioWizard({
 
   const abortRef = useRef<AbortController | null>(null);
   const renderingJobsRef = useRef<Set<string>>(new Set());
+  const renderAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const sourcePrepInFlightRef = useRef<Set<string>>(new Set());
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
   const draftHydratedRef = useRef(false);
   const didRestoreDraftRef = useRef(false);
@@ -1052,7 +1054,9 @@ export function StudioWizard({
     ) => {
       const effectiveEngine = prepEngine ?? aiProvider;
       const key = `${srcId}:${prepMode}:${prepLang}:${effectiveEngine}:${narrativePov}`;
+      if (activeJobId || sourcePrepInFlightRef.current.has(srcId)) return;
       if (!retry && lastPrepKeyRef.current === key) return;
+      sourcePrepInFlightRef.current.add(srcId);
       lastPrepKeyRef.current = key;
       const currentLocalByok = accountMode === "byok" || prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
       appendClientProgressLog("prepare", `POST /api/sources/${srcId}/prepare started: mode=${prepMode}, lang=${prepLang}, retry=${retry}.`);
@@ -1070,7 +1074,7 @@ export function StudioWizard({
             ...(currentLocalByok ? { localByokKeys: currentLocalByok } : {}),
           }),
         },
-      );
+      ).finally(() => sourcePrepInFlightRef.current.delete(srcId));
       if (res.ok && res.data.prep) {
         appendClientProgressLog("prepare", `Preparation ${res.data.prep.status}: stage=${res.data.prep.stage}, progress=${res.data.prep.progressPct ?? 0}%.`, res.data.prep.status === "FAILED" ? "error" : "info");
         if (res.data.prep.status === "FAILED") {
@@ -1109,7 +1113,7 @@ export function StudioWizard({
         }
       }
     },
-    [accountMode, aiProvider, appendClientProgressLog, narrativePov, recoverFromStaleDraftSource],
+    [accountMode, activeJobId, aiProvider, appendClientProgressLog, narrativePov, recoverFromStaleDraftSource],
   );
 
   // Step 2/3 automatic background preparation once Step 1 source is READY
@@ -1381,6 +1385,8 @@ export function StudioWizard({
         !renderingJobsRef.current.has(job.id)
       ) {
         renderingJobsRef.current.add(job.id);
+        const renderController = new AbortController();
+        renderAbortControllersRef.current.set(job.id, renderController);
         void (async () => {
           try {
             const csrf = await ensureCsrfToken();
@@ -1395,6 +1401,7 @@ export function StudioWizard({
               isLinkIngested,
               preferServer: renderOverride === "server",
               preferredEngine: renderOverride,
+              signal: renderController.signal,
               onStatus: (msg, pct) => {
                 setRenderStatusByJob((prev) => ({
                   ...prev,
@@ -1408,6 +1415,7 @@ export function StudioWizard({
               },
             });
           } catch (err) {
+            if (renderController.signal.aborted) return;
             const errMsg = err instanceof Error ? err.message : "Render fallback triggered";
             setRenderStatusByJob((prev) => ({
               ...prev,
@@ -1418,13 +1426,15 @@ export function StudioWizard({
             }));
             appendClientProgressLog("render", errMsg, "warn");
           } finally {
+            renderAbortControllersRef.current.delete(job.id);
+            renderingJobsRef.current.delete(job.id);
             await loadJobs();
             await loadEvents(job.id);
           }
         })();
       }
     }
-  }, [appendClientProgressLog, jobs, loadEvents, loadJobs, openReviewModal]);
+  }, [appendClientProgressLog, jobs, loadEvents, loadJobs, openReviewModal, renderOverride]);
 
   const reviewProsody = useMemo(() => {
     const jobLook =
@@ -3359,8 +3369,48 @@ export function StudioWizard({
     }
   }
 
-  async function handleResumeJob(job: JobItem) {
-    if (busyJobIds[job.id]) return;
+  async function postJobControl(job: JobItem, action: "pause" | "switch_engine", renderEngine?: "auto" | "webcodecs" | "wasm" | "server") {
+    return apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(job.id)}/control`, {
+      method: "POST",
+      body: JSON.stringify({ action, ...(renderEngine ? { renderEngine } : {}) }),
+    });
+  }
+
+  async function handlePipelinePause(job: JobItem) {
+    setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
+    try {
+      const res = await postJobControl(job, "pause");
+      if (!res.ok) { setErrorText(formatApiError(res.error.code, res.error.error)); return; }
+      renderAbortControllersRef.current.get(job.id)?.abort();
+      setJobs((prev) => prev.map((item) => item.id === job.id ? res.data.job : item));
+      await loadJobs();
+      await loadEvents(job.id);
+    } finally { setBusyJobIds((prev) => ({ ...prev, [job.id]: false })); }
+  }
+
+  async function handleEngineSwitch(job: JobItem, engine: "auto" | "webcodecs" | "wasm" | "server") {
+    setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
+    try {
+      const res = await postJobControl(job, "switch_engine", engine);
+      if (!res.ok) { setErrorText(formatApiError(res.error.code, res.error.error)); return; }
+      setRenderOverride(engine);
+      if (job.status === "AWAITING_BROWSER_RENDER") {
+        renderAbortControllersRef.current.get(job.id)?.abort();
+        await loadJobs();
+        return;
+      }
+      // Pause and resume through the checkpoint planner so ready TTS is reused.
+      const paused = job.status === "PAUSED"
+        ? { ok: true as const, data: { job } }
+        : await postJobControl(job, "pause");
+      if (!paused.ok) { setErrorText(formatApiError(paused.error.code, paused.error.error)); return; }
+      setJobs((prev) => prev.map((item) => item.id === job.id ? paused.data.job : item));
+      await handleResumeJob(paused.data.job, true);
+    } finally { setBusyJobIds((prev) => ({ ...prev, [job.id]: false })); }
+  }
+
+  async function handleResumeJob(job: JobItem, bypassBusy = false) {
+    if (busyJobIds[job.id] && !bypassBusy) return;
     setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
     setErrorText(null);
     setInfoText(null);
@@ -6295,6 +6345,10 @@ export function StudioWizard({
             setClientProgressLogs([]);
           }}
           onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
+          onPause={trackedProgressJob ? () => void handlePipelinePause(trackedProgressJob) : undefined}
+          onSwitchEngine={trackedProgressJob && ["QUEUED", "RUNNING", "PAUSED", "AWAITING_BROWSER_RENDER"].includes(trackedProgressJob.status) ? (engine) => void handleEngineSwitch(trackedProgressJob, engine) : undefined}
+          renderEngine={trackedProgressJob?.engine ?? trackedProgressJob?.renderPath ?? renderOverride}
+          controlBusy={Boolean(trackedProgressJob && busyJobIds[trackedProgressJob.id])}
         />
       ) : null}
 
