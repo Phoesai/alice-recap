@@ -270,15 +270,15 @@ const MODES = STUDIO_WORKFLOW_MODES;
 
 export function StudioWizard({
   locale,
+  initialStep,
   initialSourceTab = "file",
 }: {
   locale: Locale;
-  /** @deprecated Kept for compatibility; new Studio sessions always begin on Upload & Mode. */
   initialStep?: StudioStep;
   initialSourceTab?: "file" | "link";
 }) {
   const t = dictionary(locale);
-  const [step, setStep] = useState<StudioStep>(1);
+  const [step, setStep] = useState<StudioStep>(initialStep ?? 1);
   const [quickModesOpen, setQuickModesOpen] = useState(false);
   const [isLocalHost, setIsLocalHost] = useState(false);
   useEffect(() => {
