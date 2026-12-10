@@ -12,7 +12,7 @@ import { StudioPreviewStage } from "../components/StudioPreviewStage";
 import { UnifiedNav } from "../components/UnifiedNav";
 import { translate } from "../lib/i18n";
 import { clampLogoPositionPct } from "../lib/look-preview";
-import { HERO_AUDIO_SYNC_SECONDS, HERO_STATIC_ART_SRC, HERO_VIDEO_FALLBACK_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "../lib/hero-video";
+import { HERO_STATIC_ART_SRC, HERO_VIDEO_FALLBACK_SRC, heroVideoSourceForTheme, nextHeroVideoFallback } from "../lib/hero-video";
 
 const root = path.resolve(__dirname, "..");
 
@@ -61,7 +61,8 @@ describe("Quick Modes drawer and Alice hero playback", () => {
     expect(markup).toContain('poster="/demo/alice-mascot-static.svg"');
     expect(markup).toContain('data-testid="hero-static-alice"');
     expect(markup).toContain('src="/demo/alice-welcome-night.mp4"');
-    expect(markup).toContain('src="/demo/alice-welcome.mp3"');
+    expect(markup).not.toContain("<audio");
+    expect(markup).not.toContain("alice-welcome.mp3");
     expect(markup).toContain('playsInline=""');
     expect(markup).toContain("muted");
     expect(markup).toContain('preload="auto"');
@@ -119,10 +120,15 @@ describe("Quick Modes drawer and Alice hero playback", () => {
     expect(nextHeroVideoFallback("/demo/alice-welcome-day.mp4")).toBe(HERO_VIDEO_FALLBACK_SRC);
     expect(nextHeroVideoFallback(HERO_VIDEO_FALLBACK_SRC)).toBeNull();
     expect(HERO_STATIC_ART_SRC).toBe("/demo/alice-mascot-static.svg");
-    expect(HERO_AUDIO_SYNC_SECONDS).toBe(4.25);
     const source = fs.readFileSync(path.join(root, "components/HeroInteractive.tsx"), "utf8");
-    for (const attr of ["playsInline", "muted", 'preload="auto"', 'src="/demo/alice-welcome.mp3"']) expect(source).toContain(attr);
+    for (const attr of ["playsInline", "muted={!audioEnabled}", 'preload="auto"']) expect(source).toContain(attr);
+    expect(source).toContain("video.currentTime = 0;");
+    expect(source).toContain("video.muted = false;");
+    expect(source).toContain("video.loop = false;");
+    expect(source).toContain("onEnded={handleVideoEnded}");
     expect(source).toContain("onError={handleVideoError}");
+    expect(source).not.toContain("<audio");
+    expect(source).not.toContain(".mp3");
     expect(source).toContain("onLoadedData={() => setVideoHasData(true)}");
     expect(source).toContain("setVideoFailed(true)");
     expect(source).toContain("data-testid=\"hero-video-retry\"");
