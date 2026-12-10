@@ -143,8 +143,7 @@ export async function GET(
       const heartbeatMs = Date.parse(currentScript?.heartbeatAt ?? "");
       const lastTouchMs = Math.max(
         Number.isFinite(heartbeatMs) ? heartbeatMs : 0,
-        job.updatedAt?.getTime() ?? 0,
-        job.createdAt.getTime(),
+        new Date(job.startedAt ?? job.createdAt).getTime(),
       );
       if (Date.now() - lastTouchMs > 3_000) {
         const validStages: PipelineStage[] = ["probe", "extract", "transcribe", "translate", "recap-script", "tts", "captions", "render"];
