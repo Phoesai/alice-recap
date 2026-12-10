@@ -558,6 +558,31 @@ export function LookEditor({
               <label className="space-y-1 text-xs sm:col-span-2"><span className="text-brand-muted">{t["look.collageSeriesTitle"]}</span><input className="studio-input !py-1.5" value={fb.seriesTitle} onChange={(e) => patchFbPoster({ seriesTitle: e.target.value })} maxLength={60} /></label>
             </div>
           ) : null}
+          {isPosterBg || isCollage3Stack ? (
+            <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              <label className="block space-y-1 text-xs sm:col-span-2">
+                <span className="text-brand-muted">Hook Font Size ({fb.hookFontSize}px)</span>
+                <input type="range" min={14} max={42} step={1} value={fb.hookFontSize} onChange={(e) => patchFbPoster({ hookFontSize: Number(e.target.value) })} className="w-full accent-rose-500" />
+              </label>
+              <label className="block space-y-1 text-xs sm:col-span-2">
+                <span className="text-brand-muted">Hook Vertical Position ({fb.hookYPercent}%)</span>
+                <input type="range" min={0} max={70} step={1} value={fb.hookYPercent} onChange={(e) => patchFbPoster({ hookYPercent: Number(e.target.value) })} className="w-full accent-rose-500" />
+              </label>
+              <label className="block space-y-1 text-xs">
+                <span className="text-brand-muted">Hook Line 1 Color</span>
+                <input type="color" value={fb.hookLine1Color} onChange={(e) => patchFbPoster({ hookLine1Color: e.target.value.toUpperCase() })} className="h-9 w-full rounded border border-white/15 bg-black" />
+              </label>
+              <label className="block space-y-1 text-xs">
+                <span className="text-brand-muted">Hook Line 2 Color</span>
+                <input type="color" value={fb.hookLine2Color} onChange={(e) => patchFbPoster({ hookLine2Color: e.target.value.toUpperCase() })} className="h-9 w-full rounded border border-white/15 bg-black" />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
+                <input type="checkbox" checked={fb.hookBackdrop} onChange={(e) => patchFbPoster({ hookBackdrop: e.target.checked })} />
+                Dark hook badge backdrop
+              </label>
+            </div>
+          ) : null}
+
           {!isPosterBg && !isCollage3Stack ? (
             <div className="space-y-3 border-t border-white/10 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

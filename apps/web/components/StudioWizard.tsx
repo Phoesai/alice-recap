@@ -379,6 +379,7 @@ export function StudioWizard({
   const [cookieBusy, setCookieBusy] = useState(false);
   const [preparedSource, setPreparedSource] = useState<PreparedSource | null>(null);
   const [sourcePrep, setSourcePrep] = useState<SourcePrepState | null>(null);
+  const [preparingSourceId, setPreparingSourceId] = useState<string | null>(null);
   const lastPrepKeyRef = useRef<string | null>(null);
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING">("SUBTITLE");
@@ -496,6 +497,7 @@ export function StudioWizard({
   const renderingJobsRef = useRef<Set<string>>(new Set());
   const renderAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const sourcePrepInFlightRef = useRef<Set<string>>(new Set());
+  const sourcePrepControllersRef = useRef<Map<string, AbortController>>(new Map());
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
   const draftHydratedRef = useRef(false);
   const didRestoreDraftRef = useRef(false);
@@ -1043,6 +1045,13 @@ export function StudioWizard({
     }
   }, [linkLogs, linkLogsOpen]);
 
+  function abortPendingSourcePrepRequests() {
+    for (const controller of sourcePrepControllersRef.current.values()) controller.abort();
+    sourcePrepControllersRef.current.clear();
+    sourcePrepInFlightRef.current.clear();
+    setPreparingSourceId(null);
+  }
+
   const triggerSourcePrep = useCallback(
     async (
       srcId: string,
@@ -1058,6 +1067,10 @@ export function StudioWizard({
       if (!retry && lastPrepKeyRef.current === key) return;
       sourcePrepInFlightRef.current.add(srcId);
       lastPrepKeyRef.current = key;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      sourcePrepControllersRef.current.set(srcId, controller);
+      setPreparingSourceId(srcId);
       const currentLocalByok = accountMode === "byok" || prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
       appendClientProgressLog("prepare", `POST /api/sources/${srcId}/prepare started: mode=${prepMode}, lang=${prepLang}, retry=${retry}.`);
       const res = await apiFetch<{ prep: SourcePrepState | null }>(
@@ -1073,8 +1086,16 @@ export function StudioWizard({
             ...(titleHint?.trim() ? { movieTitle: titleHint.trim() } : {}),
             ...(currentLocalByok ? { localByokKeys: currentLocalByok } : {}),
           }),
+          signal: controller.signal,
         },
-      ).finally(() => sourcePrepInFlightRef.current.delete(srcId));
+      ).finally(() => {
+        clearTimeout(timeout);
+        sourcePrepInFlightRef.current.delete(srcId);
+        if (sourcePrepControllersRef.current.get(srcId) === controller) {
+          sourcePrepControllersRef.current.delete(srcId);
+        }
+        setPreparingSourceId((current) => current === srcId ? null : current);
+      });
       if (res.ok && res.data.prep) {
         appendClientProgressLog("prepare", `Preparation ${res.data.prep.status}: stage=${res.data.prep.stage}, progress=${res.data.prep.progressPct ?? 0}%.`, res.data.prep.status === "FAILED" ? "error" : "info");
         if (res.data.prep.status === "FAILED") {
@@ -2911,6 +2932,8 @@ export function StudioWizard({
   }
 
   async function submitPreparedJob(src: PreparedSource) {
+    // Source preparation is an optional preview/cache path; the job pipeline owns probe and can proceed now.
+    abortPendingSourcePrepRequests();
     if (!(await ensureStudioSubmitAccess())) return;
     setErrorText(null);
     setInfoText(null);
@@ -3376,7 +3399,12 @@ export function StudioWizard({
     });
   }
 
-  async function handlePipelinePause(job: JobItem) {
+  async function handlePipelinePause(job?: JobItem) {
+    abortPendingSourcePrepRequests();
+    if (!job) {
+      abortRef.current?.abort();
+      return;
+    }
     setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
     try {
       const res = await postJobControl(job, "pause");
@@ -3388,21 +3416,24 @@ export function StudioWizard({
     } finally { setBusyJobIds((prev) => ({ ...prev, [job.id]: false })); }
   }
 
-  async function handleEngineSwitch(job: JobItem, engine: "auto" | "webcodecs" | "wasm" | "server") {
+  async function handleEngineSwitch(engine: "auto" | "webcodecs" | "wasm" | "server", job?: JobItem) {
+    setRenderOverride(engine);
+    if (!job) return;
     setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
     try {
       const res = await postJobControl(job, "switch_engine", engine);
       if (!res.ok) { setErrorText(formatApiError(res.error.code, res.error.error)); return; }
-      setRenderOverride(engine);
       if (job.status === "AWAITING_BROWSER_RENDER") {
         renderAbortControllersRef.current.get(job.id)?.abort();
         await loadJobs();
         return;
       }
       // Pause and resume through the checkpoint planner so ready TTS is reused.
-      const paused = job.status === "PAUSED"
-        ? { ok: true as const, data: { job } }
-        : await postJobControl(job, "pause");
+      if (["PAUSED", "FAILED", "CANCELLED"].includes(job.status)) {
+        await handleResumeJob(job, true);
+        return;
+      }
+      const paused = await postJobControl(job, "pause");
       if (!paused.ok) { setErrorText(formatApiError(paused.error.code, paused.error.error)); return; }
       setJobs((prev) => prev.map((item) => item.id === job.id ? paused.data.job : item));
       await handleResumeJob(paused.data.job, true);
@@ -3577,7 +3608,7 @@ export function StudioWizard({
   }, [clientProgressLogs, eventsByJob, trackedProgressJob]);
 
   const showPipelineProgressPanel = Boolean(
-    step === 3 || submitting || uploading || extracting || trackedProgressJob || pipelinePanelError,
+    step === 3 || submitting || uploading || extracting || preparingSourceId || sourcePrep?.status === "RUNNING" || trackedProgressJob || pipelinePanelError,
   );
 
   const persistentPreviewUrl = useMemo(() => {
@@ -6308,7 +6339,7 @@ export function StudioWizard({
             file?.name ??
             (linkUrl.trim() || null)
           }
-          status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status}
+          status={pipelinePanelError ? "FAILED" : trackedProgressJob?.status ?? (preparingSourceId || sourcePrep?.status === "RUNNING" ? "RUNNING" : submitting ? "QUEUED" : undefined)}
           stage={trackedProgressJob?.stage}
           progress={trackedProgressJob?.progress}
           sourceSeconds={
@@ -6324,6 +6355,8 @@ export function StudioWizard({
             trackedProgressJob ? renderStatusByJob[trackedProgressJob.id]?.pct : null
           }
           submitting={submitting}
+          preparing={Boolean(preparingSourceId || sourcePrep?.status === "RUNNING")}
+          processingActive={Boolean(submitting || uploading || extracting || preparingSourceId || sourcePrep?.status === "RUNNING" || pipelinePanelError || (trackedProgressJob && ["QUEUED", "RUNNING", "PAUSED", "FAILED", "CANCELLED", "AWAITING_BROWSER_RENDER"].includes(trackedProgressJob.status)))}
           uploading={uploading}
           extracting={extracting}
           isStalled={trackedProgressJob?.isStalled}
@@ -6345,8 +6378,8 @@ export function StudioWizard({
             setClientProgressLogs([]);
           }}
           onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
-          onPause={trackedProgressJob ? () => void handlePipelinePause(trackedProgressJob) : undefined}
-          onSwitchEngine={trackedProgressJob && ["QUEUED", "RUNNING", "PAUSED", "AWAITING_BROWSER_RENDER"].includes(trackedProgressJob.status) ? (engine) => void handleEngineSwitch(trackedProgressJob, engine) : undefined}
+          onPause={() => void handlePipelinePause(trackedProgressJob ?? undefined)}
+          onSwitchEngine={(engine) => void handleEngineSwitch(engine, trackedProgressJob ?? undefined)}
           renderEngine={trackedProgressJob?.engine ?? trackedProgressJob?.renderPath ?? renderOverride}
           controlBusy={Boolean(trackedProgressJob && busyJobIds[trackedProgressJob.id])}
         />

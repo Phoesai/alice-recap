@@ -25,6 +25,8 @@ export type PipelineProgressPanelProps = {
   browserRenderLabel?: string | null;
   browserRenderPct?: number | null;
   submitting?: boolean;
+  preparing?: boolean;
+  processingActive?: boolean;
   uploading?: boolean;
   extracting?: boolean;
   isStalled?: boolean;
@@ -52,6 +54,8 @@ export function PipelineProgressPanel({
   browserRenderLabel,
   browserRenderPct,
   submitting = false,
+  preparing = false,
+  processingActive = false,
   uploading = false,
   extracting = false,
   isStalled = false,
@@ -134,9 +138,9 @@ export function PipelineProgressPanel({
 
   const effectiveStage = useMemo(() => {
     if (stage) return stage;
-    if (uploading || extracting || submitting) return "upload";
+    if (uploading || extracting || submitting || preparing) return "upload";
     return null;
-  }, [stage, uploading, extracting, submitting]);
+  }, [stage, uploading, extracting, submitting, preparing]);
 
   const progressSampleKey = jobId ?? jobTitle ?? "pipeline";
   useEffect(() => {
@@ -165,9 +169,9 @@ export function PipelineProgressPanel({
     () =>
       resolveFiveStageStates({
         stage: effectiveStage,
-        status: status ?? (submitting || uploading || extracting ? "RUNNING" : undefined),
+        status: status ?? (submitting || uploading || extracting || preparing ? "RUNNING" : undefined),
       }),
-    [effectiveStage, status, submitting, uploading, extracting],
+    [effectiveStage, status, submitting, uploading, extracting, preparing],
   );
 
   const eta = useMemo(
@@ -176,10 +180,10 @@ export function PipelineProgressPanel({
         progressPct,
         elapsedSec: effectiveElapsedSec,
         sourceSeconds,
-        status: status ?? (submitting || uploading || extracting ? "RUNNING" : undefined),
+        status: status ?? (submitting || uploading || extracting || preparing ? "RUNNING" : undefined),
         progressTransitions: observedProgressTransitions,
       }),
-    [progressPct, effectiveElapsedSec, sourceSeconds, status, submitting, uploading, extracting, observedProgressTransitions],
+    [progressPct, effectiveElapsedSec, sourceSeconds, status, submitting, uploading, extracting, preparing, observedProgressTransitions],
   );
 
   useEffect(() => {
@@ -192,6 +196,7 @@ export function PipelineProgressPanel({
     if (browserRenderLabel && normalizedStatus === "AWAITING_BROWSER_RENDER") {
       return browserRenderLabel;
     }
+    if (preparing) return "Preparing source…";
     if (effectiveStage) {
       const key = `studio.stage.${effectiveStage}` as keyof typeof t;
       const val = t[key];
@@ -208,6 +213,7 @@ export function PipelineProgressPanel({
     effectiveStage,
     extracting,
     normalizedStatus,
+    preparing,
     submitting,
     t,
     uploading,
@@ -344,27 +350,28 @@ export function PipelineProgressPanel({
             </button>
           ) : null}
         </div>
-        {(onPause || onResume || onSwitchEngine) && (
-          <div className="flex w-full flex-wrap items-center gap-2 border-t border-white/10 pt-3">
-            {onPause && ["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"].includes(normalizedStatus) ? (
-              <button type="button" disabled={controlBusy} onClick={onPause} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:opacity-50">
-                Pause / Stop
-              </button>
-            ) : null}
-            {onResume && (normalizedStatus === "PAUSED" || isStalled || ["FAILED", "CANCELLED"].includes(normalizedStatus)) ? (
-              <button type="button" disabled={controlBusy} onClick={onResume} className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:opacity-50">
-                Restart / Resume
-              </button>
-            ) : null}
-            {onSwitchEngine ? (
-              <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-brand-muted">Render: {renderEngine || "auto"}</span>
-                <select aria-label="Render engine" value={selectedEngine} onChange={(event) => setSelectedEngine(event.target.value as typeof selectedEngine)} className="rounded-lg border border-white/15 bg-black/50 px-2 py-1.5 text-brand-foreground">
-                  <option value="auto">Auto</option><option value="webcodecs">WebCodecs</option><option value="wasm">WASM</option><option value="server">Server</option>
-                </select>
-                <button type="button" disabled={controlBusy} onClick={() => onSwitchEngine(selectedEngine)} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:opacity-50">Switch &amp; Retry Render</button>
-              </div>
-            ) : null}
+        {(processingActive || ["QUEUED", "RUNNING", "PAUSED", "FAILED", "CANCELLED", "AWAITING_BROWSER_RENDER"].includes(normalizedStatus)) && (
+          <div data-testid="pipeline-header-controls" className="flex w-full flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+            <button
+              type="button"
+              disabled={!onPause || controlBusy || isDone || ["PAUSED", "FAILED", "CANCELLED", "EXPIRED"].includes(normalizedStatus)}
+              onClick={onPause}
+              className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            >Pause / Stop</button>
+            <button
+              type="button"
+              disabled={!onResume || controlBusy || !(["PAUSED", "FAILED", "CANCELLED"].includes(normalizedStatus) || isStalled)}
+              onClick={onResume}
+              className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            >Restart / Resume</button>
+            <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-brand-muted">Live Render Engine</span>
+              <span className="text-brand-muted">{renderEngine || "auto"}</span>
+              <select aria-label="Render engine" value={selectedEngine} onChange={(event) => setSelectedEngine(event.target.value as typeof selectedEngine)} className="rounded-lg border border-white/15 bg-black/50 px-2 py-1.5 text-brand-foreground">
+                <option value="auto">Auto</option><option value="webcodecs">WebCodecs</option><option value="wasm">Browser WASM</option><option value="server">Server FFmpeg</option>
+              </select>
+              <button type="button" disabled={!onSwitchEngine || controlBusy} onClick={() => onSwitchEngine?.(selectedEngine)} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50">Switch &amp; Retry Render</button>
+            </div>
           </div>
         )}
       </div>
@@ -476,12 +483,10 @@ export function PipelineProgressPanel({
         open={isErrorState}
         className="overflow-hidden rounded-xl border border-white/10 bg-black/55"
       >
-        <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-brand-muted">{t["studio.events"]} ({logs.length}) · Activity log</summary>
+        <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-brand-muted">Activity log ({logs.length})</summary>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-[11px]">
           <div className="inline-flex items-center gap-1.5 font-medium text-brand-muted" aria-live="polite">
             <IconChevronDown className="h-3.5 w-3.5 rotate-180" />
-            <span>{t["studio.events"]} ({logs.length})</span>
-
           </div>
 
           <button

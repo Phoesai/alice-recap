@@ -133,6 +133,7 @@ function drawVideoFrameWithLook(
   look: Look,
   collageTopImage: HTMLImageElement | null = null,
   collageBottomImage: HTMLImageElement | null = null,
+  posterBackgroundImage: HTMLImageElement | null = null,
 ) {
   const vw = video.videoWidth || width;
   const vh = video.videoHeight || height;
@@ -186,6 +187,28 @@ function drawVideoFrameWithLook(
     ctx.restore();
   };
 
+  const hookFontSize = Math.round((width / 720) * look.fbPoster.hookFontSize);
+  const hookStartY = (height * Math.max(0, Math.min(80, look.fbPoster.hookYPercent))) / 100 + hookFontSize;
+  const drawHookLine = (text: string, color: string, baselineY: number) => {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = `800 ${hookFontSize}px "${resolveFontFamily(look.fontId)}", "Noto Sans Myanmar", sans-serif`;
+    const textWidth = Math.min(width - 48, ctx.measureText(cleanText).width);
+    if (look.fbPoster.hookBackdrop) {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.66)";
+      ctx.fillRect((width - textWidth - 24) / 2, baselineY - hookFontSize * 1.12, textWidth + 24, hookFontSize * 1.45);
+    }
+    ctx.lineWidth = Math.max(2, hookFontSize * 0.1);
+    ctx.strokeStyle = "#000000";
+    ctx.fillStyle = color;
+    ctx.strokeText(cleanText, width / 2, baselineY, width - 48);
+    ctx.fillText(cleanText, width / 2, baselineY, width - 48);
+    ctx.restore();
+  };
+
   if (look.layout === "collage_3stack") {
     const topH = Math.round(height * 0.28);
     const midH = Math.round(height * 0.38);
@@ -213,17 +236,16 @@ function drawVideoFrameWithLook(
       look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage.naturalHeight : vh, bottomY, height - bottomY,
       look.fbPoster.bottomFill !== "upload" || !collageBottomImage ? "blur" : "none");
     ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.fillRect(0, bottomY, width, height - bottomY);
-    const fontFamily = resolveFontFamily(look.fontId);
-    ctx.save();
-    ctx.textAlign = "center";
-    ctx.font = `800 ${Math.max(18, Math.round(width * 0.05))}px "${fontFamily}", sans-serif`;
-    ctx.fillStyle = look.fbPoster.accentColor;
-    if (look.fbPoster.hookLine1) ctx.fillText(look.fbPoster.hookLine1, width / 2, topH * .44, width - 32);
-    ctx.fillStyle = "#fff";
-    ctx.font = `700 ${Math.max(14, Math.round(width * .035))}px "${fontFamily}", sans-serif`;
-    if (look.fbPoster.hookLine2) ctx.fillText(look.fbPoster.hookLine2, width / 2, topH * .75, width - 32);
-    if (look.fbPoster.seriesTitle) { ctx.textAlign = "left"; ctx.font = `700 ${Math.max(10, Math.round(width * .025))}px sans-serif`; ctx.fillText(look.fbPoster.seriesTitle, 12, height - 12, width - 24); }
-    ctx.restore();
+    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, hookStartY);
+    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, hookStartY + hookFontSize * 1.45);
+    if (look.fbPoster.seriesTitle.trim()) {
+      ctx.save();
+      ctx.textAlign = "left";
+      ctx.font = `700 ${Math.max(10, Math.round(width * 0.025))}px sans-serif`;
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(look.fbPoster.seriesTitle.trim(), 12, height - 12, width - 24);
+      ctx.restore();
+    }
     return;
   }
 
@@ -235,7 +257,15 @@ function drawVideoFrameWithLook(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
-    if (look.fbPoster.bgMode === "auto_blur") {
+    if (look.fbPoster.bgMode !== "auto_blur" && posterBackgroundImage) {
+      ctx.save();
+      const bgScale = Math.max(width / posterBackgroundImage.naturalWidth, height / posterBackgroundImage.naturalHeight);
+      const bw = posterBackgroundImage.naturalWidth * bgScale;
+      const bh = posterBackgroundImage.naturalHeight * bgScale;
+      ctx.filter = `blur(${Math.max(0, Math.min(40, look.fbPoster.bgBlur))}px) brightness(${Math.max(0.15, 1 - look.fbPoster.bgDim)})`;
+      ctx.drawImage(posterBackgroundImage, (width - bw) / 2, (height - bh) / 2, bw, bh);
+      ctx.restore();
+    } else if (look.fbPoster.bgMode === "auto_blur") {
       ctx.save();
       const bgScale = Math.max(width / vw, height / vh);
       const bw = vw * bgScale;
@@ -258,35 +288,14 @@ function drawVideoFrameWithLook(
     });
     applyBottomSubBlur({ x: 0, y: stripY, width, height: stripH });
 
-    const fontFamily = resolveFontFamily(look.fontId);
-    if (look.fbPoster.hookLine1.trim()) {
-      const hSize = Math.max(24, Math.round((width / 720) * 38));
-      ctx.save();
-      ctx.font = `800 ${hSize}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
-      ctx.textAlign = "center";
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = "#000000";
-      ctx.fillStyle = "#FACC15";
-      ctx.strokeText(look.fbPoster.hookLine1.trim(), width / 2, height * 0.12, width - 56);
-      ctx.fillText(look.fbPoster.hookLine1.trim(), width / 2, height * 0.12, width - 56);
-      ctx.restore();
-    }
-    if (look.fbPoster.hookLine2.trim()) {
-      const pSize = Math.max(24, Math.round((width / 720) * 36));
-      ctx.save();
-      ctx.font = `800 ${pSize}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
-      ctx.textAlign = "center";
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.fillStyle = "#EF4444";
-      ctx.strokeText(look.fbPoster.hookLine2.trim(), width / 2, height * 0.21, width - 56);
-      ctx.fillText(look.fbPoster.hookLine2.trim(), width / 2, height * 0.21, width - 56);
-      ctx.restore();
-    }
+    const hookY1 = hookStartY;
+    const hookY2 = hookStartY + hookFontSize * 1.45;
+    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, hookY1);
+    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, hookY2);
     if (look.fbPoster.titleTag.trim()) {
       const tSize = Math.max(18, Math.round((width / 720) * 24));
       ctx.save();
-      ctx.font = `700 ${tSize}px "${fontFamily}", "Noto Sans Myanmar", sans-serif`;
+      ctx.font = `700 ${tSize}px "${resolveFontFamily(look.fontId)}", "Noto Sans Myanmar", sans-serif`;
       ctx.textAlign = "center";
       ctx.lineWidth = 4;
       ctx.strokeStyle = "#000000";
@@ -765,6 +774,7 @@ export async function renderWithBrowserWebCodecs(
   };
   const collageTopImage = input.look.layout === "collage_3stack" && input.look.fbPoster.topFill === "upload" ? await loadCollageImage(input.look.fbPoster.topImagePath) : null;
   const collageBottomImage = input.look.layout === "collage_3stack" && input.look.fbPoster.bottomFill === "upload" ? await loadCollageImage(input.look.fbPoster.bottomImagePath) : null;
+  const posterBackgroundImage = input.look.layout === "fb_poster_bg" && input.look.fbPoster.bgMode !== "auto_blur" ? await loadCollageImage(input.look.fbPoster.bgImagePath) : null;
   let thumbBase64 = "";
 
   try {
@@ -787,7 +797,7 @@ export async function renderWithBrowserWebCodecs(
         }
       }
 
-      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look, collageTopImage, collageBottomImage);
+      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look, collageTopImage, collageBottomImage, posterBackgroundImage);
 
       const activeSeg = input.segments.find((s) => outTimeSec >= s.start && outTimeSec <= s.end);
       const caption = activeSeg ? activeSeg.translated ?? activeSeg.text : "";
