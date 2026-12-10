@@ -122,14 +122,18 @@ const NON_RETRYABLE_CODES = new Set([
   "JOB_NOT_READY",
 ]);
 
+export const TTS_SEGMENT_TIMEOUT_MS = 25_000;
+export const TTS_SEGMENT_CONCURRENCY = 2;
+export const TTS_SEGMENT_TIMEOUT_RETRIES = 1;
+
 export const STAGE_TIMEOUT_MS = {
   probe: 90_000,
   extract: 120_000,
   storage: 30_000,
   stt: 60_000,
   translate: 180_000,
-  tts: 60_000,
-  render: 120_000,
+  tts: 240_000,
+  render: 300_000,
 } as const;
 
 export async function withStageTimeout<T>(
@@ -471,6 +475,13 @@ export async function resolveCheckpointResumeStage(
     completed.push("recapScript");
   }
 
+  // A failed TTS/render stage must keep its generated script and translated
+  // segments. Re-enter TTS directly; its per-segment disk cache reuses completed
+  // narration requests and avoids repeating translate/recap-script.
+  if ((job.stage === "tts" || job.stage === "render") && hasRecap && hasTranslations) {
+    return { startStage: "tts", completedCheckpoints: completed };
+  }
+
   if (!hasRecap) {
     if (job.mode === "AI" && !hasTranslations) {
       return { startStage: "translate", completedCheckpoints: completed };
@@ -803,6 +814,32 @@ async function uploadSplitPartsIfRemote(
   }
 }
 
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  let failed = false;
+  let firstError: unknown;
+  const workers = Array.from({ length: Math.min(items.length, Math.max(1, concurrency)) }, async () => {
+    while (!failed) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await mapper(items[index]!, index);
+      } catch (error) {
+        if (!failed) firstError = error;
+        failed = true;
+      }
+    }
+  });
+  await Promise.all(workers);
+  if (failed) throw firstError;
+  return results;
+}
+
 export async function synthesizeJobNarration(params: {
   jobId: string;
   mode: string;
@@ -871,10 +908,37 @@ export async function synthesizeJobNarration(params: {
     const cached = await readTtsClip(jobId, index, cacheKey, store);
     const estimatedSeconds = Math.max(1, Number((cacheKey.text.length / (13 * Math.max(0.5, cacheKey.speed))).toFixed(2)));
     if (cached) {
+      console.info(`[pipeline:tts] Reused cached segment ${index + 1} for job ${jobId}`);
       return { audio: cached, seconds: estimatedSeconds, provider, cacheHit: true };
     }
-    const result = await ai.synthesizeTts({ ...input, modelId: model }, { signal });
-    await writeTtsClip(jobId, index, cacheKey, result.audio, store);
+    let result: Awaited<ReturnType<AiRegistry["synthesizeTts"]>> | undefined;
+    for (let attempt = 0; attempt <= TTS_SEGMENT_TIMEOUT_RETRIES; attempt += 1) {
+      try {
+        result = await withStageTimeout(
+          (segmentSignal) => ai.synthesizeTts({ ...input, modelId: model }, { signal: segmentSignal }),
+          TTS_SEGMENT_TIMEOUT_MS,
+          `TTS segment ${index + 1}`,
+          signal,
+        );
+        break;
+      } catch (error) {
+        if (signal?.aborted || attempt >= TTS_SEGMENT_TIMEOUT_RETRIES ||
+          !(error instanceof ApiError && error.message.includes(`timed out after ${Math.round(TTS_SEGMENT_TIMEOUT_MS / 1000)}s`))) {
+          throw error;
+        }
+        console.warn(`[pipeline:tts] Segment ${index + 1} timed out; retrying with provider failover available`);
+      }
+    }
+    if (!result) throw new ApiError("TTS_FAILED", `TTS segment ${index + 1} returned no audio.`);
+    const actualProviderKey = result.provider === provider
+      ? cacheKey
+      : { ...cacheKey, provider: result.provider };
+    await writeTtsClip(jobId, index, actualProviderKey, result.audio, store);
+    if (actualProviderKey !== cacheKey) {
+      // Keep a lookup alias for the requested provider while preserving the
+      // actual provider identity in its own deterministic cache key as well.
+      await writeTtsClip(jobId, index, cacheKey, result.audio, store);
+    }
     return result;
   };
 
@@ -906,43 +970,45 @@ export async function synthesizeJobNarration(params: {
     let provider = "edge";
     let fallbackNotice: { from: string; to: string; reason: string } | undefined;
 
-    for (const cue of rawCues) {
-      const castSlot = cue.castVoiceId
-        ? findCastVoiceSlot(look.castVoices, cue.castVoiceId, defaultCastGenderForSpeaker(cue.speaker))
-        : undefined;
-      const targetVoiceId = castSlot
-        ? castVoiceModelForLanguage(castSlot, lang)
-        : cue.speaker === "FEMALE"
-          ? dubbingVoices.femaleVoiceId
-          : cue.speaker === "NARRATOR"
-            ? dubbingVoices.narratorVoiceId || dubbingVoices.femaleVoiceId || voice.id
-            : dubbingVoices.maleVoiceId;
+    const synthesizedCues = await mapWithConcurrency(
+      rawCues,
+      TTS_SEGMENT_CONCURRENCY,
+      async (cue) => {
+        const castSlot = cue.castVoiceId
+          ? findCastVoiceSlot(look.castVoices, cue.castVoiceId, defaultCastGenderForSpeaker(cue.speaker))
+          : undefined;
+        const targetVoiceId = castSlot
+          ? castVoiceModelForLanguage(castSlot, lang)
+          : cue.speaker === "FEMALE"
+            ? dubbingVoices.femaleVoiceId
+            : cue.speaker === "NARRATOR"
+              ? dubbingVoices.narratorVoiceId || dubbingVoices.femaleVoiceId || voice.id
+              : dubbingVoices.maleVoiceId;
 
-      const cueProsody = resolveVoiceProsody({
-        voiceGenre: look.voiceGenre,
-        speechRate: (script.partSpeechRates?.[String(cue.index)] ?? look.speechRate) + (castSlot?.rateOffset ?? 0),
-        movieTone: script.movieContext?.suggestedTone,
-        preserveExactRate: false,
-        lang,
-        voiceId: targetVoiceId,
-      });
-
-      const res = await synthesizeCachedClip(
-        cue.index,
-        {
-          text:
-            shapeTtsTextForProsody(
-              cue.translatedText.trim() || cue.originalText.trim() || "...",
-              lang,
-            ) || "...",
+        const cueProsody = resolveVoiceProsody({
+          voiceGenre: look.voiceGenre,
+          speechRate: (script.partSpeechRates?.[String(cue.index)] ?? look.speechRate) + (castSlot?.rateOffset ?? 0),
+          movieTone: script.movieContext?.suggestedTone,
+          preserveExactRate: false,
+          lang,
+          voiceId: targetVoiceId,
+        });
+        const res = await synthesizeCachedClip(cue.index, {
+          text: shapeTtsTextForProsody(
+            cue.translatedText.trim() || cue.originalText.trim() || "...",
+            lang,
+          ) || "...",
           voiceId: targetVoiceId,
           lang,
           userVoiceProfiles,
           rate: cueProsody.effectiveRate,
           pitch: lang === "my" ? 0 : Math.max(-12, Math.min(12, cueProsody.pitchHz + (castSlot?.pitchOffset ?? 0))),
           genre: cueProsody.resolvedGenre,
-        },
-      );
+        });
+        return { cue, res };
+      },
+    );
+    for (const { cue, res } of synthesizedCues) {
       provider = res.provider;
       if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
       synthCues.push({
@@ -1008,42 +1074,47 @@ export async function synthesizeJobNarration(params: {
       orderedEntries.every((entry) => Boolean(entry.clip.narration?.trim()));
 
     if (hasBeatNarrations && media.syncBeatAudioClips) {
-      const beats: Array<{ audio: Buffer; minDurationSec: number; estimatedSec: number }> = [];
       let provider = "edge";
       let fallbackNotice: { from: string; to: string; reason: string } | undefined;
 
-      for (const entry of orderedEntries) {
-        const beatRate = script.partSpeechRates?.[String(entry.keepIdx)] ?? look.speechRate;
-        const beatProsody = resolveVoiceProsody({
-          voiceGenre: look.voiceGenre,
-          speechRate: beatRate,
-          movieTone: script.movieContext?.suggestedTone,
-          preserveExactRate: false,
-          lang,
-          voiceId: voice.id,
-        });
-        const res = await synthesizeCachedClip(
-          entry.keepIdx,
-          {
-            text:
-              shapeTtsTextForProsody(entry.clip.narration!.trim(), lang) ||
-              entry.clip.narration!.trim(),
+      const synthesizedBeats = await mapWithConcurrency(
+        orderedEntries,
+        TTS_SEGMENT_CONCURRENCY,
+        async (entry) => {
+          const beatRate = script.partSpeechRates?.[String(entry.keepIdx)] ?? look.speechRate;
+          const beatProsody = resolveVoiceProsody({
+            voiceGenre: look.voiceGenre,
+            speechRate: beatRate,
+            movieTone: script.movieContext?.suggestedTone,
+            preserveExactRate: false,
+            lang,
+            voiceId: voice.id,
+          });
+          const res = await synthesizeCachedClip(entry.keepIdx, {
+            text: shapeTtsTextForProsody(entry.clip.narration!.trim(), lang) || entry.clip.narration!.trim(),
             voiceId: voice.id,
             lang,
             userVoiceProfiles,
             rate: beatProsody.effectiveRate,
             pitch: beatProsody.pitchHz,
             genre: beatProsody.resolvedGenre,
-          },
-        );
+          });
+          return {
+            entry,
+            res,
+            beat: {
+              audio: res.audio,
+              minDurationSec: Math.max(2, Number((entry.clip.end - entry.clip.start).toFixed(2))),
+              estimatedSec: res.seconds,
+            },
+          };
+        },
+      );
+      const beats = synthesizedBeats.map(({ res, beat }) => {
         provider = res.provider;
         if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
-        beats.push({
-          audio: res.audio,
-          minDurationSec: Math.max(2, Number((entry.clip.end - entry.clip.start).toFixed(2))),
-          estimatedSec: res.seconds,
-        });
-      }
+        return beat;
+      });
 
       const work = store.driver === "r2" ? await createScopedTempDir("alice-beats-") : null;
       let synced: Awaited<ReturnType<NonNullable<MediaTools["syncBeatAudioClips"]>>>;
@@ -1140,19 +1211,20 @@ export async function synthesizeJobNarration(params: {
       let provider = "edge";
       let fallbackNotice: { from: string; to: string; reason: string } | undefined;
 
-      for (const cue of grouped) {
-        const shaped = shapeTtsTextForProsody(cue.text, lang) || cue.text;
-        const cueProsody = resolveVoiceProsody({
-          voiceGenre: look.voiceGenre,
-          speechRate: cue.speechRate,
-          movieTone: script.movieContext?.suggestedTone,
-          preserveExactRate: false,
-          lang,
-          voiceId: voice.id,
-        });
-        const res = await synthesizeCachedClip(
-          cue.index,
-          {
+      const synthesizedGroups = await mapWithConcurrency(
+        grouped,
+        TTS_SEGMENT_CONCURRENCY,
+        async (cue) => {
+          const shaped = shapeTtsTextForProsody(cue.text, lang) || cue.text;
+          const cueProsody = resolveVoiceProsody({
+            voiceGenre: look.voiceGenre,
+            speechRate: cue.speechRate,
+            movieTone: script.movieContext?.suggestedTone,
+            preserveExactRate: false,
+            lang,
+            voiceId: voice.id,
+          });
+          const res = await synthesizeCachedClip(cue.index, {
             text: shaped,
             voiceId: voice.id,
             lang,
@@ -1160,8 +1232,11 @@ export async function synthesizeJobNarration(params: {
             rate: cueProsody.effectiveRate,
             pitch: cueProsody.pitchHz,
             genre: cueProsody.resolvedGenre,
-          },
-        );
+          });
+          return { cue, res };
+        },
+      );
+      for (const { cue, res } of synthesizedGroups) {
         provider = res.provider;
         if (res.fallback && !fallbackNotice) fallbackNotice = res.fallback;
         synthCues.push({

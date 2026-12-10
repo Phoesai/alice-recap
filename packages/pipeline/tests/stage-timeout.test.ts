@@ -63,10 +63,12 @@ describe("probe fast-path and completion guards", () => {
     vi.restoreAllMocks();
   });
 
-  it("allows the configured long-running extract and translation stages", () => {
+  it("allows the configured long-running extraction, translation, TTS, and render stages", () => {
     expect(STAGE_TIMEOUT_MS.probe).toBeGreaterThanOrEqual(90_000);
     expect(STAGE_TIMEOUT_MS.extract).toBe(120_000);
     expect(STAGE_TIMEOUT_MS.translate).toBe(180_000);
+    expect(STAGE_TIMEOUT_MS.tts).toBeGreaterThanOrEqual(240_000);
+    expect(STAGE_TIMEOUT_MS.render).toBeGreaterThanOrEqual(300_000);
   });
 
   function preparedProbeDeps(caller?: AbortController) {
