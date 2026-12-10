@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 on:
   push:
@@ -33,11 +33,11 @@ jobs:
       AI_MOCK: "true"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: pnpm/action-setup@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
@@ -69,5 +69,5 @@ jobs:
       - name: Ledger invariant (I1)
         run: pnpm ledger:audit
 
-      - name: Secret scan (plan §15.3 #8)
+      - name: Secret scan (plan Â§15.3 #8)
         run: pnpm secret:scan
