@@ -4,11 +4,17 @@ import {
   shouldUseBrowserRender,
   type RenderJobMode,
 } from "@alice/core/render";
-import { renderWithBrowserWebCodecs } from "./browser-hw";
+import { renderInBrowserCanvas } from "./browser-hw";
 import { renderWithBrowserWasm } from "./browser-wasm";
 import type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
 export type RenderPathName = "browser-hw" | "browser-wasm" | "server";
+
+export function isSupportedBrowserVideoFile(file: File | null | undefined): file is File {
+  if (!file) return false;
+  const name = file.name.toLowerCase();
+  return file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/i.test(name);
+}
 
 export type RenderLadderOutcome = {
   path: RenderPathName;
@@ -196,13 +202,14 @@ export async function runRenderLadder(opts: {
   transport?: LadderTransport;
 }): Promise<RenderLadderOutcome> {
   const transport = opts.transport ?? createBrowserLadderTransport();
+  const localVideoFile = isSupportedBrowserVideoFile(opts.localFile) ? opts.localFile : null;
   const attempts: RenderLadderOutcome["attempts"] = [];
   const forceServer = Boolean(opts.preferServer || opts.preferredEngine === "server");
 
   const preRouting = shouldUseBrowserRender({
     mode: opts.mode,
     isLinkIngested: opts.isLinkIngested,
-    hasLocalFile: Boolean(opts.localFile),
+    hasLocalFile: Boolean(localVideoFile),
     forceServer,
     browserRenderEnabled: isBrowserRenderEnabled(),
   });
@@ -227,7 +234,7 @@ export async function runRenderLadder(opts: {
     return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
   }
 
-  const tryHw = transport.tryBrowserHw ?? renderWithBrowserWebCodecs;
+  const tryHw = transport.tryBrowserHw ?? renderInBrowserCanvas;
   const tryWasm = transport.tryBrowserWasm ?? renderWithBrowserWasm;
 
   const bundle = await transport.fetchSourceBundle(opts.jobId, opts.signal);
@@ -239,7 +246,7 @@ export async function runRenderLadder(opts: {
   const postRouting = shouldUseBrowserRender({
     mode: bundle.mode ?? opts.mode,
     isLinkIngested: opts.isLinkIngested || bundle.sourceKind === "LINK",
-    hasLocalFile: Boolean(opts.localFile),
+    hasLocalFile: Boolean(localVideoFile),
     forceServer,
     browserRenderEnabled: isBrowserRenderEnabled(),
   });
@@ -258,8 +265,8 @@ export async function runRenderLadder(opts: {
   }
 
   let localObjectUrl: string | null = null;
-  if (opts.localFile && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-    localObjectUrl = URL.createObjectURL(opts.localFile);
+  if (localVideoFile && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    localObjectUrl = URL.createObjectURL(localVideoFile);
   }
 
   try {
@@ -302,25 +309,15 @@ export async function runRenderLadder(opts: {
         height: bundle.dimensions.height,
         durationSeconds: effectiveOutputDuration,
         sourceVideoSeconds: bundle.sourceSeconds ?? bundle.durationSeconds,
-        sourceSize: opts.localFile?.size ?? bundle.sourceSize ?? null,
+        sourceSize: localVideoFile?.size ?? bundle.sourceSize ?? null,
         hasSourceAudio: bundle.hasSourceAudio ?? undefined,
         onProgress: (pct, detail) => opts.onStatus?.(detail, pct),
         signal: opts.signal,
       };
 
-      // Canvas/WebCodecs cannot load custom TTF/OTF assets or reproduce FFmpeg's
-      // preset-BGM/source sidechain mix. Route those jobs to wasm so browser output
-      // preserves the selected Look; server FFmpeg remains the normal final fallback.
-      const requiresFfmpegFeatures = Boolean(
-        renderLook.customFontAssetPath ||
-        renderLook.layout === "collage_3stack" ||
-        renderLook.frameBorder.enabled ||
-        renderLook.logo.enabled ||
-        (renderLook.blurSourceSubs && renderLook.captionStyle.subOverBlur) ||
-        (renderLook.bgm.preset !== "none" && renderLook.bgm.volume > 0) ||
-        (bundle.audioUrl && renderLook.originalAudio === "duck"),
-      );
-      if (opts.preferredEngine !== "wasm" && !requiresFfmpegFeatures) {
+      // Prefer the direct Canvas/WebCodecs compositor for local video files and
+      // Auto/Hardware selections; the WASM tier is only a fallback when requested.
+      if (opts.preferredEngine !== "wasm") {
         try {
           opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
           clientResult = await tryHw(renderInput);
@@ -335,7 +332,7 @@ export async function runRenderLadder(opts: {
       }
 
       // Path 2: browser-wasm (self-hosted single-thread ffmpeg.wasm)
-      if (!clientResult) {
+      if (!clientResult && opts.preferredEngine !== "webcodecs") {
         try {
           opts.onStatus?.("Path 2/3: Trying browser WASM renderer...", 25);
           clientResult = await tryWasm(renderInput);
@@ -380,9 +377,9 @@ export async function runRenderLadder(opts: {
         return { path: clientResult.engine, status: "DONE", attempts };
       }
 
-      if (!bundle.videoUrl && opts.localFile && transport.uploadFallbackVideo) {
+      if (!bundle.videoUrl && localVideoFile && transport.uploadFallbackVideo) {
         await transport
-          .uploadFallbackVideo(opts.jobId, opts.localFile, opts.csrfToken, opts.signal)
+          .uploadFallbackVideo(opts.jobId, localVideoFile, opts.csrfToken, opts.signal)
           .catch(() => {});
       }
 
@@ -396,10 +393,10 @@ export async function runRenderLadder(opts: {
 
     // Path 3: Server fallback — if only audio was uploaded earlier and local video exists,
     // send local video to server only as a last resort before server FFmpeg runs.
-    if (!bundle.videoUrl && opts.localFile && transport.uploadFallbackVideo) {
+    if (!bundle.videoUrl && localVideoFile && transport.uploadFallbackVideo) {
       opts.onStatus?.("Uploading local video for server fallback...", 84);
       await transport
-        .uploadFallbackVideo(opts.jobId, opts.localFile, opts.csrfToken, opts.signal)
+        .uploadFallbackVideo(opts.jobId, localVideoFile, opts.csrfToken, opts.signal)
         .catch(() => {});
     }
 

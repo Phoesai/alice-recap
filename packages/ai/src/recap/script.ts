@@ -280,6 +280,7 @@ export function createGeminiRecapAdapter(opts: {
       const maxAttempts = isPro ? 2 : 1;
       let validationAttempts = 0;
       let transientRetries = 0;
+      const transientBackoffMs = [1500, 3000, 5000] as const;
       let lastError: unknown = null;
 
       while (validationAttempts < maxAttempts) {
@@ -304,8 +305,8 @@ export function createGeminiRecapAdapter(opts: {
 
           if (!res.ok) {
             const detail = redactSecrets((await res.text().catch(() => "")).slice(0, 400));
-            if ([429, 502, 503].includes(res.status) && transientRetries < 2) {
-              await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** transientRetries));
+            if ([429, 503].includes(res.status) && transientRetries < transientBackoffMs.length) {
+              await new Promise((resolve) => setTimeout(resolve, transientBackoffMs[transientRetries]!));
               transientRetries += 1;
               continue;
             }
@@ -358,8 +359,8 @@ export function createGeminiRecapAdapter(opts: {
           const status = err instanceof ApiError && typeof err.details?.httpStatus === "number"
             ? err.details.httpStatus
             : undefined;
-          if ([429, 502, 503].includes(status ?? 0) && transientRetries < 2) {
-            await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** transientRetries));
+          if ([429, 503].includes(status ?? 0) && transientRetries < transientBackoffMs.length) {
+            await new Promise((resolve) => setTimeout(resolve, transientBackoffMs[transientRetries]!));
             transientRetries += 1;
             continue;
           }

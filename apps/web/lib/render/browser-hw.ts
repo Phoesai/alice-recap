@@ -868,3 +868,10 @@ export async function renderWithBrowserWebCodecs(
     engine: "browser-hw",
   };
 }
+
+/** Direct Canvas + WebCodecs renderer; intentionally independent of ffmpeg.wasm assets. */
+export async function renderInBrowserCanvas(
+  input: BrowserRenderInput,
+): Promise<BrowserRenderResult> {
+  return renderWithBrowserWebCodecs(input);
+}

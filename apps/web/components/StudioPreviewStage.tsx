@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import type { Locale } from "@alice/core/i18n";
 import type { Look } from "@alice/core/look";
 import {
@@ -97,6 +97,11 @@ export function StudioPreviewStage({
   const [dragMode, setDragMode] = useState<DragMode>(null);
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [logsOpen, setLogsOpen] = useState(false);
+
+  const seekPreviewToFirstPaint = (event: SyntheticEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    if (video.currentTime === 0 && video.duration > 0.2) video.currentTime = 0.1;
+  };
 
   const isPosterBg = look.layout === "fb_poster_bg";
   const isCollage = look.layout === "collage_3stack";
@@ -352,6 +357,7 @@ export function StudioPreviewStage({
                 />
               ) : shouldBlurBackground && activePreviewVideoSrc ? (
                 <video
+                  onLoadedMetadata={seekPreviewToFirstPaint}
                   ref={backgroundVideoRef}
                   src={activePreviewVideoSrc}
                   muted
@@ -394,6 +400,7 @@ export function StudioPreviewStage({
                 <div className="absolute inset-x-0 top-1/2 aspect-video w-full -translate-y-1/2 overflow-hidden border-y border-white/20 bg-black/25">
                   {activePreviewVideoSrc ? (
                     <video
+                      onLoadedMetadata={seekPreviewToFirstPaint}
                       ref={foregroundVideoRef}
                       src={activePreviewVideoSrc}
                       controls
@@ -423,6 +430,7 @@ export function StudioPreviewStage({
             </div>
           ) : previewClipUrl ? (
             <video
+              onLoadedMetadata={seekPreviewToFirstPaint}
               src={previewClipUrl}
               controls
               autoPlay
@@ -431,6 +439,7 @@ export function StudioPreviewStage({
             />
           ) : filePreviewUrl ? (
             <video
+              onLoadedMetadata={seekPreviewToFirstPaint}
               src={filePreviewUrl}
               poster={previewThumbUrl ?? undefined}
               controls

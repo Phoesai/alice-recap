@@ -525,8 +525,8 @@ export async function renderServerVideo(opts: {
       computedClipDuration,
     );
 
-    const applyLowMemArgs = (rawArgs: string[], forceLowMem: boolean): string[] => {
-      if ((!isLowMem && !forceLowMem) || rawArgs.length < 2) return rawArgs;
+    const applyLowMemArgs = (rawArgs: string[], _forceLowMem: boolean): string[] => {
+      if (rawArgs.length < 2) return rawArgs;
       const out = [...rawArgs];
       const outFile = out.pop()!;
       const tIdx = out.indexOf("-threads");
@@ -542,8 +542,13 @@ export async function renderServerVideo(opts: {
       if (!out.includes("-x264-params")) {
         out.push("-x264-params", "rc-lookahead=8:sync-lookahead=0:threads=1");
       }
-      if (!out.includes("-max_muxing_queue_size")) {
-        out.push("-max_muxing_queue_size", "1024");
+      const crfIdx = out.indexOf("-crf");
+      if (crfIdx >= 0 && crfIdx + 1 < out.length) out[crfIdx + 1] = "26";
+      const maxQueueIdx = out.indexOf("-max_muxing_queue_size");
+      if (maxQueueIdx >= 0 && maxQueueIdx + 1 < out.length) {
+        out[maxQueueIdx + 1] = "512";
+      } else {
+        out.push("-max_muxing_queue_size", "512");
       }
       out.push(outFile);
       return out;

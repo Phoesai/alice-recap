@@ -182,7 +182,9 @@ describe("@alice/core/render", () => {
       hasSourceAudio: false,
     });
     expect(autoBlurFilter.videoFilter).toContain("split=2[vsrc_bg][vsrc_fg]");
-    expect(autoBlurFilter.videoFilter).toContain("gblur=sigma=10");
+    expect(autoBlurFilter.videoFilter).toContain("scale=270:480");
+    expect(autoBlurFilter.videoFilter).toContain("boxblur=6:1");
+    expect(autoBlurFilter.videoFilter).toContain("scale=1080:1920:flags=bilinear");
 
     const concatArgs = buildFinalConcatFfmpegArgs({
       concatListAbsPath: "/tmp/concat.txt",
@@ -196,6 +198,10 @@ describe("@alice/core/render", () => {
       preset: "veryfast",
     });
     expect(concatArgs).toContain("/tmp/poster.jpg");
+    expect(concatArgs.slice(concatArgs.indexOf("-threads"), concatArgs.indexOf("-threads") + 2)).toEqual(["-threads", "1"]);
+    expect(concatArgs.slice(concatArgs.indexOf("-preset"), concatArgs.indexOf("-preset") + 2)).toEqual(["-preset", "ultrafast"]);
+    expect(concatArgs.slice(concatArgs.indexOf("-crf"), concatArgs.indexOf("-crf") + 2)).toEqual(["-crf", "26"]);
+    expect(concatArgs.slice(concatArgs.indexOf("-max_muxing_queue_size"), concatArgs.indexOf("-max_muxing_queue_size") + 2)).toEqual(["-max_muxing_queue_size", "512"]);
     const fc = concatArgs[concatArgs.indexOf("-filter_complex") + 1]!;
     expect(fc).toContain("overlay=(W-w)/2:(H-h)/2:shortest=1");
   });
@@ -645,6 +651,14 @@ describe("@alice/core/render", () => {
     expect(server.videoFilter).toContain("[2:v]scale=720:");
     expect(server.videoFilter).toContain("[stack_mid_src]scale=720:");
     expect(server.videoFilter).not.toContain("split=3[stack_mid_src][stack_top_src][stack_bottom_src]");
+    const autoBlurServer = buildServerFfmpegFilter({
+      look: { ...DEFAULT_LOOK, layout: "collage_3stack", fbPoster: { ...DEFAULT_LOOK.fbPoster, topFill: "blur_video", bottomFill: "blur_video" } },
+      dims,
+      assPathEscaped: "/tmp/captions.ass",
+      hasNarration: false,
+    });
+    expect(autoBlurServer.videoFilter).toContain("scale=180:90");
+    expect(autoBlurServer.videoFilter.match(/boxblur=6:1/g)).toHaveLength(2);
 
     const finalArgs = buildFinalConcatFfmpegArgs({ concatListAbsPath: "/tmp/list.txt", narrationAbsPath: null, assPathEscaped: "/tmp/captions.ass", outVideoAbsPath: "/tmp/out.mp4", look, dims, collageTopAbsPath: "/tmp/top.png", collageBottomAbsPath: "/tmp/bottom.webp", hasConcatAudio: false, preset: "ultrafast" });
     expect(finalArgs).toContain("/tmp/top.png");

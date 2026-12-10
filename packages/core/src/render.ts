@@ -972,13 +972,12 @@ function buildPosterCompositeVideoFilter(params: {
     ].join(";");
   }
 
-  const autoBlurSigma = Math.max(4, rawBlur);
   const bgW = Math.max(180, Math.round(dims.width / 4) & ~1);
   const bgH = Math.max(180, Math.round(dims.height / 4) & ~1);
   const bgSteps = [
     `scale=${bgW}:${bgH}:force_original_aspect_ratio=increase`,
     `crop=${bgW}:${bgH}`,
-    `gblur=sigma=${autoBlurSigma}`,
+    "boxblur=6:1",
     `eq=brightness=${bgBrightness}`,
     `scale=${dims.width}:${dims.height}:flags=bilinear`,
     ...(speedFilter ? [speedFilter] : []),
@@ -1078,7 +1077,9 @@ export function buildServerFfmpegFilter(params: {
     const collageSource = look.blurSourceSubs ? "[collage_clean]" : "[0:v]";
     const bgPanel = (fill: string, idx: number | null, src: string, h: number, label: string) => {
       if (fill === "upload" && idx !== null) return `[${idx}:v]scale=${dims.width}:${h}:force_original_aspect_ratio=increase,crop=${dims.width}:${h},fps=30,setsar=1[${label}]`;
-      return `${src}scale=${dims.width}:${h}:force_original_aspect_ratio=increase,crop=${dims.width}:${h},boxblur=14:4,eq=brightness=-0.18,fps=30,setsar=1[${label}]`;
+      const blurW = Math.max(180, Math.round(dims.width / 4) & ~1);
+      const blurH = Math.max(90, Math.round(h / 4) & ~1);
+      return `${src}scale=${blurW}:${blurH}:force_original_aspect_ratio=increase,crop=${blurW}:${blurH},boxblur=6:1,scale=${dims.width}:${h}:flags=bilinear,eq=brightness=-0.18,fps=30,setsar=1[${label}]`;
     };
     const topFill = look.fbPoster.topFill ?? "blur_video";
     const bottomFill = look.fbPoster.bottomFill ?? "blur_video";
@@ -1272,13 +1273,17 @@ export function buildClipExtractFfmpegArgs(params: {
   args.push("-t", targetDur.toFixed(3));
   args.push(
     "-threads",
-    "2",
+    "1",
+    "-filter_complex_threads",
+    "1",
     "-c:v",
     "libx264",
     "-preset",
     "ultrafast",
     "-crf",
-    look.quality === "720p" ? "24" : "21",
+    "26",
+    "-max_muxing_queue_size",
+    "512",
     "-pix_fmt",
     "yuv420p",
   );
@@ -1356,7 +1361,6 @@ export function buildFinalConcatFfmpegArgs(params: {
     collageTopAbsPath = null,
     collageBottomAbsPath = null,
     hasConcatAudio,
-    preset,
     skipSpeedScale = true,
     bgmInputSpec = null,
     enableKeyframeSplit = true,
@@ -1489,7 +1493,7 @@ export function buildFinalConcatFfmpegArgs(params: {
     args.push("-an");
   }
 
-  args.push("-threads", "2", "-c:v", "libx264", "-preset", preset, "-crf", resolveEncodeCrf(look.quality));
+  args.push("-threads", "1", "-filter_complex_threads", "1", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-max_muxing_queue_size", "512");
   const resolvedSplitSec = splitSegmentSeconds ?? resolveLookSplitSeconds(look);
   if (enableKeyframeSplit && resolvedSplitSec > 0) {
     args.push("-force_key_frames", `expr:gte(t,n_forced*${resolvedSplitSec})`);
