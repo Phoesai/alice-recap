@@ -59,7 +59,7 @@ export function AliceLogo({
             style={{ color: foreground }}
           >
             ALICE
-          </span>
+          </span>{" "}
           <span
             className="text-xs font-semibold uppercase tracking-widest"
             style={{ color: isWatermark ? "rgba(255,255,255,0.82)" : "var(--alice-muted)" }}
