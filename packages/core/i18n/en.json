@@ -223,7 +223,7 @@
   "studio.progressElapsedLabel": "Elapsed",
   "studio.progressEtaLabel": "ETA",
   "studio.progressEtaPaused": "Paused (awaiting review)",
-  "studio.progressEtaDone": "Completed",
+  "studio.progressEtaDone": "Completed — Output ready for download",
   "studio.progressEtaUnavailable": "ETA --:--",
   "studio.progressShowLogs": "Expand logs",
   "studio.progressHideLogs": "Collapse logs",

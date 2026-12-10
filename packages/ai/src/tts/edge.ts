@@ -8,7 +8,8 @@ import { resolveVoiceConfig, shapeTtsTextForProsody } from "@alice/core/render";
 import type { TtsAdapter } from "../types";
 
 const execFileAsync = promisify(execFile);
-export const EDGE_TTS_TIMEOUT_MS = 15_000;
+export const EDGE_TTS_TIMEOUT_MS = 30_000;
+export const EDGE_TTS_RETRIES = 2;
 
 export function buildEdgeTtsArgs(params: {
   voiceId?: string | null;
@@ -82,36 +83,50 @@ export function createEdgeTtsAdapter(opts?: {
       });
 
       try {
-        if (opts?.execImpl) {
-          await opts.execImpl(
-            built.edgeVoice,
-            built.shapedText || text,
-            tmpFile,
-            input.rate,
-            built.pitchHz,
-            callOpts?.signal,
-          );
-        } else {
-          await execFileAsync("edge-tts", built.args, {
-            timeout: EDGE_TTS_TIMEOUT_MS,
-            signal: callOpts?.signal,
-          });
+        let audio: Buffer | null = null;
+        let lastError: unknown;
+        for (let attempt = 0; attempt <= EDGE_TTS_RETRIES; attempt += 1) {
+          if (callOpts?.signal?.aborted) {
+            throw callOpts.signal.reason ?? new DOMException("Aborted", "AbortError");
+          }
+          if (attempt > 0) await fs.rm(tmpFile, { force: true }).catch(() => {});
+          try {
+            if (opts?.execImpl) {
+              await opts.execImpl(
+                built.edgeVoice,
+                built.shapedText || text,
+                tmpFile,
+                input.rate,
+                built.pitchHz,
+                callOpts?.signal,
+              );
+            } else {
+              await execFileAsync("edge-tts", built.args, {
+                timeout: EDGE_TTS_TIMEOUT_MS,
+                signal: callOpts?.signal,
+              });
+            }
+            audio = await fs.readFile(tmpFile);
+            if (audio.byteLength === 0) throw new ApiError("TTS_FAILED", "Edge TTS produced empty audio");
+            break;
+          } catch (err) {
+            if (callOpts?.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err;
+            lastError = err;
+            if (attempt < EDGE_TTS_RETRIES) {
+              console.warn(`[tts:edge] ${built.edgeVoice} attempt ${attempt + 1} failed; retrying`);
+            }
+          }
         }
-
-        const audio = await fs.readFile(tmpFile);
-        if (audio.byteLength === 0) {
-          throw new ApiError("TTS_FAILED", "Edge TTS produced empty audio");
+        if (!audio?.byteLength) {
+          throw new ApiError(
+            "TTS_FAILED",
+            lastError instanceof Error ? `Edge TTS failed after ${EDGE_TTS_RETRIES + 1} attempts: ${lastError.message}` : "Edge TTS failed after retries",
+          );
         }
         const safeRate = Math.max(0.5, Math.min(2, input.rate ?? 1));
         const estSeconds = Math.max(1, Number((text.length / (13 * safeRate)).toFixed(2)));
+        console.info(`[tts:edge] provider=edge voice=${built.edgeVoice}`);
         return { audio, seconds: estSeconds };
-      } catch (err) {
-        if (err instanceof ApiError) throw err;
-        if (err instanceof DOMException && err.name === "AbortError") throw err;
-        throw new ApiError(
-          "TTS_FAILED",
-          err instanceof Error ? `Edge TTS failed: ${err.message}` : "Edge TTS failed",
-        );
       } finally {
         await fs.rm(tmpFile, { force: true }).catch(() => {});
       }
@@ -119,32 +134,72 @@ export function createEdgeTtsAdapter(opts?: {
   };
 }
 
-/** HTTP fallback used when the Edge subprocess stalls or its service is unavailable. */
-export function createHttpFallbackTtsAdapter(fetchImpl: typeof fetch = fetch, configuredApiKey?: string) {
+/** OpenAI's neural speech endpoint, retaining the selected narrator gender. */
+export function createOpenAiTtsAdapter(fetchImpl: typeof fetch = fetch, configuredApiKey?: string): TtsAdapter {
   return {
-    id: "http" as const,
-    async synthesize(input: { text: string; voiceId: string; rate?: number; pitch?: number }, opts?: { signal?: AbortSignal }) {
+    id: "openai",
+    async synthesize(input, opts) {
+      const key = configuredApiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
+      if (!key) throw new ApiError("TTS_FAILED", "OpenAI TTS API key is not configured");
+      const gender = resolveVoiceConfig(input.voiceId).gender;
+      const voice = gender === "male" ? "onyx" : "nova";
+      const response = await fetchImpl("https://api.openai.com/v1/audio/speech", {
+        method: "POST",
+        signal: opts?.signal,
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "tts-1",
+          voice,
+          input: input.text.trim(),
+          response_format: "mp3",
+          speed: Math.max(0.25, Math.min(4, input.rate ?? 1)),
+        }),
+      });
+      if (!response.ok) throw new ApiError("TTS_FAILED", `OpenAI TTS failed (${response.status})`);
+      const audio = Buffer.from(await response.arrayBuffer());
+      if (!audio.byteLength) throw new ApiError("TTS_FAILED", "OpenAI TTS returned empty audio");
+      const rate = Math.max(0.5, Math.min(2, input.rate ?? 1));
+      console.info(`[tts:openai] voice=${voice} narrator=${gender}`);
+      return { audio, seconds: Math.max(1, Number((input.text.trim().length / (13 * rate)).toFixed(2))) };
+    },
+  };
+}
+
+/** Last-resort HTTP speech endpoint; only used after Edge and neural providers fail. */
+export function createGoogleTranslateTtsAdapter(fetchImpl: typeof fetch = fetch): TtsAdapter {
+  return {
+    id: "http",
+    async synthesize(input, opts) {
       const text = input.text.trim();
       if (!text) throw new ApiError("TTS_FAILED", "Empty narration text");
-      const key = configuredApiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
-      let response: Response;
-      if (key) {
-        response = await fetchImpl("https://api.openai.com/v1/audio/speech", {
-          method: "POST", signal: opts?.signal,
-          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "tts-1", voice: "alloy", input: text, response_format: "mp3", speed: Math.max(0.25, Math.min(4, input.rate ?? 1)) }),
-        });
-      } else {
-        const lang = resolveVoiceConfig(input.voiceId).lang;
-        if (lang !== "my" && lang !== "en") throw new ApiError("TTS_FAILED", "HTTP fallback supports only Burmese and English without an OpenAI key");
-        const url = new URL("https://translate.google.com/translate_tts");
-        url.search = new URLSearchParams({ ie: "UTF-8", q: text.slice(0, 200), tl: lang, client: "tw-ob" }).toString();
-        response = await fetchImpl(url, { signal: opts?.signal, headers: { "User-Agent": "Mozilla/5.0" } });
+      const lang = resolveVoiceConfig(input.voiceId).lang;
+      if (lang !== "my" && lang !== "en") {
+        throw new ApiError("TTS_FAILED", "Google Translate fallback supports only Burmese and English");
       }
-      if (!response.ok) throw new ApiError("TTS_FAILED", `HTTP TTS failed (${response.status})`);
+      const url = new URL("https://translate.google.com/translate_tts");
+      url.search = new URLSearchParams({ ie: "UTF-8", q: text.slice(0, 200), tl: lang, client: "tw-ob" }).toString();
+      const response = await fetchImpl(url, {
+        signal: opts?.signal,
+        headers: { "User-Agent": "Mozilla/5.0" },
+      });
+      if (!response.ok) throw new ApiError("TTS_FAILED", `Google Translate TTS failed (${response.status})`);
       const audio = Buffer.from(await response.arrayBuffer());
-      if (!audio.byteLength) throw new ApiError("TTS_FAILED", "HTTP TTS returned empty audio");
-      return { audio, seconds: Math.max(1, Number((text.length / (13 * Math.max(0.5, input.rate ?? 1))).toFixed(2))) };
+      if (!audio.byteLength) throw new ApiError("TTS_FAILED", "Google Translate TTS returned empty audio");
+      console.warn(`[tts:google-translate] fallback voice=Google Translate default lang=${lang}`);
+      const rate = Math.max(0.5, Math.min(2, input.rate ?? 1));
+      return { audio, seconds: Math.max(1, Number((text.length / (13 * rate)).toFixed(2))) };
+    },
+  };
+}
+
+/** Backward-compatible helper preserving the quality-first OpenAI then Google order. */
+export function createHttpFallbackTtsAdapter(fetchImpl: typeof fetch = fetch, configuredApiKey?: string): TtsAdapter {
+  return {
+    id: "http",
+    async synthesize(input, opts) {
+      const key = configuredApiKey?.trim() || process.env.OPENAI_API_KEY?.trim();
+      if (key) return createOpenAiTtsAdapter(fetchImpl, key).synthesize(input, opts);
+      return createGoogleTranslateTtsAdapter(fetchImpl).synthesize(input, opts);
     },
   };
 }

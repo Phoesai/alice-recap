@@ -62,7 +62,7 @@ import { createGeminiTranslateAdapter } from "./translate/gemini";
 import { createGroqTranslateAdapter } from "./translate/groq";
 import { createOpenAiTranslateAdapter } from "./translate/openai";
 import { createOpenRouterTranslateAdapter } from "./translate/openrouter";
-import { createEdgeTtsAdapter, createHttpFallbackTtsAdapter } from "./tts/edge";
+import { createEdgeTtsAdapter, createGoogleTranslateTtsAdapter, createOpenAiTtsAdapter } from "./tts/edge";
 import { createGeminiTtsAdapter } from "./tts/gemini";
 import {
   createTtsProviderRegistry,
@@ -1018,7 +1018,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
     const isPro = input.mode === "PRO";
     const hasVisualFrames = isPro && Boolean(input.keyframes && input.keyframes.length > 0);
-    const geminiModelId = isPro || hasVisualFrames ? "gemini-2.5-flash" : "gemini-2.5-flash-lite";
+    const geminiModelId = "gemini-2.5-flash";
     const groqModelId = sanitizeEnvValue(process.env.GROQ_MODEL) ?? "llama-3.3-70b-versatile";
     const openrouterModelId =
       sanitizeEnvValue(process.env.OPENROUTER_MODEL) ?? "google/gemini-2.0-flash-001";
@@ -1110,16 +1110,34 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
               }).plan(input, opts),
           });
         } else if (provider === "openrouter") {
-          planOut = await createOpenAiCompatibleRecapAdapter({
-            id: "openrouter",
-            url: "https://openrouter.ai/api/v1/chat/completions",
-            apiKey: opts?.userKeys?.openrouter || openrouterKey,
-            model: openrouterModelId,
-            extraHeaders: { "X-Title": "ALICE Recap Studio" },
-            supportsVision: true,
-            fetchImpl: registryFetch,
-            throwOnHttpError: true,
-          }).plan(input, opts);
+          const openrouterModels = [...new Set([
+            openrouterModelId,
+            "google/gemini-2.0-flash-001",
+            "meta-llama/llama-3.3-70b-instruct:free",
+          ])];
+          let lastOpenrouterError: unknown;
+          for (const model of openrouterModels) {
+            try {
+              planOut = await createOpenAiCompatibleRecapAdapter({
+                id: "openrouter",
+                url: "https://openrouter.ai/api/v1/chat/completions",
+                apiKey: opts?.userKeys?.openrouter || openrouterKey,
+                model,
+                extraHeaders: { "X-Title": "ALICE Recap Studio" },
+                supportsVision: true,
+                fetchImpl: registryFetch,
+                throwOnHttpError: true,
+              }).plan(input, opts);
+              break;
+            } catch (modelErr) {
+              lastOpenrouterError = modelErr;
+              const status = modelErr instanceof ApiError && typeof modelErr.details?.httpStatus === "number"
+                ? modelErr.details.httpStatus
+                : undefined;
+              if (![400, 404, 429, 502, 503].includes(status ?? 0)) throw modelErr;
+            }
+          }
+          if (!planOut && lastOpenrouterError) throw lastOpenrouterError;
         } else if (provider === "openai") {
           const useUserKey = Boolean(opts?.userKeys?.openai || opts?.userKeys?.openaiBaseUrl);
           const baseUrl = normalizeOpenAiCompatBaseUrl(useUserKey ? opts?.userKeys?.openaiBaseUrl : openaiBaseUrl);
@@ -1419,8 +1437,9 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
         ? [mockTtsAdapter]
         : [
             createEdgeTtsAdapter(),
-            createHttpFallbackTtsAdapter(config?.fetchImpl, config?.openaiApiKey),
             ...(geminiPool.size > 0 ? [createPoolBackedGeminiTtsAdapter()] : []),
+            ...(openaiKey ? [createOpenAiTtsAdapter(registryFetch, openaiKey)] : []),
+            createGoogleTranslateTtsAdapter(registryFetch),
           ];
 
     let firstFailure: { id: string; err: unknown } | null = null;

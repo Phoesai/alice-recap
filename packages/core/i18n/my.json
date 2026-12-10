@@ -223,7 +223,7 @@
   "studio.progressElapsedLabel": "ကြာချိန်",
   "studio.progressEtaLabel": "ခန့်မှန်းကျန်ချိန်",
   "studio.progressEtaPaused": "စစ်ဆေးအတည်ပြုမှု စောင့်ဆိုင်းနေသည်",
-  "studio.progressEtaDone": "ပြီးဆုံးပါပြီ",
+  "studio.progressEtaDone": "ပြီးဆုံးပါပြီ — ဒေါင်းလုဒ်ဆွဲရန် အသင့်ဖြစ်ပါပြီ",
   "studio.progressEtaUnavailable": "ခန့်မှန်းချိန် --:--",
   "studio.progressShowLogs": "မှတ်တမ်းဖွင့်ကြည့်မည်",
   "studio.progressHideLogs": "မှတ်တမ်းပိတ်မည်",

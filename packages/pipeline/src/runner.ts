@@ -123,9 +123,9 @@ const NON_RETRYABLE_CODES = new Set([
   "JOB_NOT_READY",
 ]);
 
-export const TTS_SEGMENT_TIMEOUT_MS = 25_000;
+export const TTS_SEGMENT_TIMEOUT_MS = 95_000;
 export const TTS_SEGMENT_CONCURRENCY = 2;
-export const TTS_SEGMENT_TIMEOUT_RETRIES = 1;
+export const TTS_SEGMENT_TIMEOUT_RETRIES = 0;
 
 export const STAGE_TIMEOUT_MS = {
   probe: 90_000,
@@ -995,7 +995,7 @@ export async function synthesizeJobNarration(params: {
       }
     }
     if (!result) throw new ApiError("TTS_FAILED", `TTS segment ${index + 1} returned no audio.`);
-    console.info(`[pipeline:tts] Synthesized job=${jobId} clip=${index + 1} provider=${result.provider}`);
+    console.info(`[pipeline:tts] Synthesized job=${jobId} clip=${index + 1} provider=${result.provider} voice=${voiceRef}`);
     const actualProviderKey = result.provider === provider
       ? cacheKey
       : { ...cacheKey, provider: result.provider };

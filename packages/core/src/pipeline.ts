@@ -931,8 +931,8 @@ export function remapSegmentsToRecapTimeline(
 
 /**
  * Deterministic fallback recap intervals (plan §11.5):
- * samples from first 40%, middle 30%, and last 30%, capped <= 60% of source
- * (and <= 240s / 4 min for long 10+ min films).
+ * samples the complete timeline for long sources (8–12 clips), capped at the
+ * selected target duration and <= 60% of source; shorter sources use three beats.
  */
 export function buildFallbackRecapPlan(
   sourceSeconds: number,
@@ -953,6 +953,20 @@ export function buildFallbackRecapPlan(
       title,
       hook: title,
     };
+  }
+
+  if (safeDur >= 600) {
+    const clipCount = Math.max(8, Math.min(12, Math.ceil(safeDur / 90)));
+    const clipDuration = Math.min(safeDur, budget) / clipCount;
+    const maxStart = Math.max(0, safeDur - clipDuration);
+    const keep: RecapKeepRange[] = Array.from({ length: clipCount }, (_, index) => {
+      const start = clipCount === 1 ? 0 : (maxStart * index) / (clipCount - 1);
+      return {
+        start: Number(start.toFixed(2)),
+        end: Number(Math.min(safeDur, start + clipDuration).toFixed(2)),
+      };
+    });
+    return { keep, order: keep.map((_, index) => index), title, hook: title };
   }
 
   const s1Dur = Math.max(2, Number((budget * 0.4).toFixed(2)));

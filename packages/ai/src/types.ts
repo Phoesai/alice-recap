@@ -55,7 +55,7 @@ export interface TranslateAdapter {
 }
 
 export interface TtsAdapter {
-  id: "edge" | "http" | "gemini" | "mock";
+  id: "edge" | "http" | "gemini" | "openai" | "mock";
   synthesize(
     input: {
       text: string;
