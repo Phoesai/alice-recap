@@ -16,6 +16,24 @@ afterEach(async () => {
 });
 
 describe("incremental TTS segment disk caching", () => {
+  it("does not use standalone translated subtitle arrays as a recap script", async () => {
+    const ai = { synthesizeTts: vi.fn() } as unknown as AiRegistry;
+    const voice = resolveVoiceConfig(null, "my");
+    await expect(synthesizeJobNarration({
+      jobId: "tts_missing_recap_script",
+      mode: "AI",
+      lang: "my",
+      voiceId: voice.id,
+      look: DEFAULT_LOOK,
+      script: { translatedSegments: [{ text: "subtitle only", translated: "စာတန်းထိုးသာ" }] } as JobScriptData,
+      ai,
+      media: {} as MediaTools,
+      store: storage,
+      aiMock: true,
+    })).rejects.toThrow("Approved recap narration is required");
+    expect(ai.synthesizeTts).not.toHaveBeenCalled();
+  });
+
   it("synthesizes only approved AI recap narration clips and reuses durable clips on retry", async () => {
     const jobId = `tts_segments_${randomUUID().replaceAll("-", "")}`;
     jobIds.push(jobId);
