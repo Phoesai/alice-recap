@@ -1,12 +1,7 @@
-import { execFile } from "node:child_process";
-import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
 import { buildNarrationMasteringFilter } from "@alice/core/render";
-
-const execFileAsync = promisify(execFile);
 
 type ParsedWav = { format: Buffer; data: Buffer };
 
@@ -30,8 +25,8 @@ function parsePcmWav(buffer: Buffer): ParsedWav | null {
   }
 
   if (!format || format.length < 16 || !data) return null;
-  // The fast path is intentionally restricted to uncompressed PCM with matching headers.
-  if (format.readUInt16LE(0) !== 1) return null;
+  // The fast path is intentionally restricted to uncompressed 16-bit PCM with matching headers.
+  if (format.readUInt16LE(0) !== 1 || format.readUInt16LE(14) !== 16) return null;
   return { format, data };
 }
 
@@ -63,6 +58,72 @@ export function concatenatePcmWavChunks(chunks: readonly Buffer[]): Buffer | nul
   return output;
 }
 
+function stripMp3Tags(chunk: Buffer): Buffer | null {
+  let start = 0;
+  let end = chunk.length;
+  if (chunk.length >= 10 && chunk.subarray(0, 3).toString("ascii") === "ID3") {
+    const size =
+      ((chunk[6]! & 0x7f) << 21) |
+      ((chunk[7]! & 0x7f) << 14) |
+      ((chunk[8]! & 0x7f) << 7) |
+      (chunk[9]! & 0x7f);
+    start = 10 + size + ((chunk[5]! & 0x10) !== 0 ? 10 : 0);
+  }
+  if (end >= 128 && chunk.subarray(end - 128, end - 125).toString("ascii") === "TAG") {
+    end -= 128;
+  }
+  if (start >= end) return null;
+  const audio = chunk.subarray(start, end);
+  // Reject non-MP3 payloads rather than silently creating a corrupt output file.
+  let hasFrameSync = false;
+  for (let i = 0; i + 1 < Math.min(audio.length, 4096); i += 1) {
+    if (audio[i] === 0xff && (audio[i + 1]! & 0xe0) === 0xe0) {
+      hasFrameSync = true;
+      break;
+    }
+  }
+  return hasFrameSync ? audio : null;
+}
+
+export function concatenateMp3Frames(chunks: readonly Buffer[]): Buffer | null {
+  if (chunks.length === 0) return null;
+  const frames = chunks.map(stripMp3Tags);
+  if (frames.some((frame) => frame === null)) return null;
+  return Buffer.concat(frames as Buffer[]);
+}
+
+function isCloudflareWorkerRuntime(): boolean {
+  return (
+    typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+    (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
+    process.env.CF_PAGES === "1" ||
+    process.env.CLOUDFLARE === "1"
+  );
+}
+
+function isEnoent(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && (err as { code?: string }).code === "ENOENT";
+}
+
+async function hasFfmpegBinary(): Promise<boolean> {
+  if (isCloudflareWorkerRuntime()) return false;
+  try {
+    const { execFile } = await import("node:child_process");
+    await promisify(execFile)("ffmpeg", ["-version"], { timeout: 5_000 });
+    return true;
+  } catch (err) {
+    return !isEnoent(err);
+  }
+}
+
+function concatenateNativeAudio(chunks: readonly Buffer[]): MasteredVoiceover | null {
+  const wav = concatenatePcmWavChunks(chunks);
+  if (wav) return { audio: wav, contentType: "audio/wav", extension: "wav" };
+  const mp3 = concatenateMp3Frames(chunks);
+  if (mp3) return { audio: mp3, contentType: "audio/mpeg", extension: "mp3" };
+  return null;
+}
+
 function ffconcatPath(absPath: string): string {
   return absPath.replace(/'/g, "'\\''");
 }
@@ -83,12 +144,23 @@ export async function concatenateAndMasterVoiceover(opts: {
     throw new ApiError("TTS_FAILED", "No voiceover audio chunks were produced.");
   }
 
-  const isAllWav = opts.chunks.every((chunk) => parsePcmWav(chunk) !== null);
-  if (opts.aiMock && isAllWav) {
-    const audio = concatenatePcmWavChunks(opts.chunks);
-    if (audio) return { audio, contentType: "audio/wav", extension: "wav" };
+  const nativeFallback = concatenateNativeAudio(opts.chunks);
+  if (opts.aiMock && nativeFallback) return nativeFallback;
+
+  if (!(await hasFfmpegBinary())) {
+    if (nativeFallback) return nativeFallback;
+    throw new ApiError(
+      "TTS_FAILED",
+      "FFmpeg is unavailable and these audio chunks cannot be concatenated without conversion.",
+    );
   }
 
+  const [{ default: fs }, os] = await Promise.all([
+    import("node:fs/promises"),
+    import("node:os"),
+  ]);
+  const { execFile } = await import("node:child_process");
+  const execFileAsync = promisify(execFile);
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-voiceover-"));
   try {
     const chunkPaths: string[] = [];
@@ -109,26 +181,9 @@ export async function concatenateAndMasterVoiceover(opts: {
     await execFileAsync(
       "ffmpeg",
       [
-        "-y",
-        "-v",
-        "error",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        concatListPath,
-        "-af",
-        buildNarrationMasteringFilter(),
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        "128k",
-        "-ar",
-        "44100",
-        "-ac",
-        "1",
-        outPath,
+        "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concatListPath,
+        "-af", buildNarrationMasteringFilter(), "-c:a", "libmp3lame", "-b:a", "128k",
+        "-ar", "44100", "-ac", "1", outPath,
       ],
       { timeout: 300_000, signal: opts.signal, maxBuffer: 2 * 1024 * 1024 },
     );
@@ -139,11 +194,7 @@ export async function concatenateAndMasterVoiceover(opts: {
     if (opts.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
       throw new DOMException("Aborted", "AbortError");
     }
-    // AI_MOCK uses deterministic PCM WAV chunks, so local previews work without FFmpeg.
-    if (opts.aiMock && isAllWav) {
-      const audio = concatenatePcmWavChunks(opts.chunks);
-      if (audio) return { audio, contentType: "audio/wav", extension: "wav" };
-    }
+    if (nativeFallback && isEnoent(err)) return nativeFallback;
     throw new ApiError(
       "TTS_FAILED",
       "Audio mastering failed. Confirm FFmpeg is installed and try again.",

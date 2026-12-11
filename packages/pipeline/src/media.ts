@@ -38,6 +38,101 @@ export type ProbeResult = {
   format: string;
 };
 
+function readMp4DurationSeconds(bytes: Buffer): number | null {
+  const marker = Buffer.from("mvhd", "ascii");
+  const typeOffset = bytes.indexOf(marker);
+  if (typeOffset < 0 || typeOffset + 24 > bytes.length) return null;
+  const version = bytes[typeOffset + 4];
+  if (version === 1) {
+    if (typeOffset + 36 > bytes.length) return null;
+    const timescale = bytes.readUInt32BE(typeOffset + 24);
+    const duration = Number(bytes.readBigUInt64BE(typeOffset + 28));
+    return timescale > 0 && duration > 0 ? duration / timescale : null;
+  }
+  const timescale = bytes.readUInt32BE(typeOffset + 16);
+  const duration = bytes.readUInt32BE(typeOffset + 20);
+  return timescale > 0 && duration > 0 ? duration / timescale : null;
+}
+
+function readMp3DurationSeconds(bytes: Buffer, totalBytes: number): number | null {
+  const bitrateTables: Record<string, number[]> = {
+    "1-1": [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+    "1-2": [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+    "1-3": [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+    "2-1": [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+    "2-2": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+    "2-3": [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+  };
+  for (let i = 0; i + 4 <= Math.min(bytes.length, 4096); i += 1) {
+    const a = bytes[i]!;
+    const b = bytes[i + 1]!;
+    if (a !== 0xff || (b & 0xe0) !== 0xe0) continue;
+    const versionId = (b >> 3) & 0x03;
+    const layerId = (b >> 1) & 0x03;
+    const bitrateIndex = (bytes[i + 2]! >> 4) & 0x0f;
+    if (versionId === 1 || layerId === 0 || bitrateIndex === 0 || bitrateIndex === 15) continue;
+    const version = versionId === 3 ? 1 : 2;
+    const layer = 4 - layerId;
+    const bitrate = bitrateTables[`${version}-${layer}`]?.[bitrateIndex] ?? 0;
+    return bitrate > 0 ? (totalBytes * 8) / (bitrate * 1000) : null;
+  }
+  return null;
+}
+
+/** Inspect media headers without ffprobe; durationHintSec is trusted sourceSeconds metadata. */
+export function inspectMediaHeader(
+  bytesLike: Uint8Array,
+  sourceKind: "VIDEO" | "AUDIO",
+  durationHintSec?: number | null,
+  totalBytes?: number,
+): ProbeResult | null {
+  const bytes = Buffer.from(bytesLike.buffer, bytesLike.byteOffset, bytesLike.byteLength);
+  const format = detectMediaFormat(bytes, sourceKind) ?? detectMediaFormat(bytes, "AUDIO");
+  if (!format) return null;
+
+  const hint = typeof durationHintSec === "number" && Number.isFinite(durationHintSec) && durationHintSec > 0
+    ? durationHintSec
+    : null;
+  let hasAudio = sourceKind === "AUDIO";
+  let hasVideo = sourceKind === "VIDEO";
+  let headerDuration: number | null = null;
+
+  if (format === "wav" && bytes.length >= 44) {
+    let offset = 12;
+    let byteRate = 0;
+    let dataSize: number | null = null;
+    while (offset + 8 <= bytes.length) {
+      const chunkName = bytes.toString("ascii", offset, offset + 4);
+      const size = bytes.readUInt32LE(offset + 4);
+      const start = offset + 8;
+      if (chunkName === "fmt " && size >= 16 && start + 16 <= bytes.length) {
+        byteRate = bytes.readUInt32LE(start + 8);
+      }
+      if (chunkName === "data") {
+        dataSize = size;
+        break;
+      }
+      if (start + size > bytes.length) break;
+      offset = start + size + (size % 2);
+    }
+    hasAudio = true;
+    hasVideo = false;
+    if (byteRate > 0 && dataSize !== null) headerDuration = dataSize / byteRate;
+  } else if (format === "mp4" || format === "mov") {
+    headerDuration = readMp4DurationSeconds(bytes);
+    hasAudio = bytes.indexOf(Buffer.from("soun", "ascii")) >= 0 || sourceKind === "AUDIO";
+    hasVideo = bytes.indexOf(Buffer.from("vide", "ascii")) >= 0 || sourceKind === "VIDEO";
+  } else if (format === "mp3" || format === "aac" || format === "ogg") {
+    hasAudio = true;
+    hasVideo = false;
+    headerDuration = format === "mp3" ? readMp3DurationSeconds(bytes, totalBytes ?? bytes.length) : null;
+  }
+
+  const durationSeconds = hint ?? headerDuration;
+  if (!durationSeconds || !Number.isFinite(durationSeconds) || durationSeconds <= 0) return null;
+  return { durationSeconds, hasAudio, hasVideo, format };
+}
+
 export type ExtractedKeyframe = {
   timestampSec: number;
   mimeType: "image/jpeg";
@@ -249,6 +344,24 @@ function isEnoent(err: unknown): boolean {
     "code" in err &&
     (err as { code?: string }).code === "ENOENT"
   );
+}
+
+function isCloudflareWorkerRuntime(): boolean {
+  return (
+    typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+    (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
+    process.env.CF_PAGES === "1" ||
+    process.env.CLOUDFLARE === "1"
+  );
+}
+
+function formatFromPath(absPath: string, sourceKind: "VIDEO" | "AUDIO"): string {
+  const ext = path.extname(absPath).toLowerCase();
+  const formats: Record<string, string> = {
+    ".mp4": "mp4", ".m4v": "mp4", ".mov": "mov", ".m4a": "mp4", ".wav": "wav",
+    ".mp3": "mp3", ".ogg": "ogg", ".webm": "webm", ".mkv": "matroska",
+  };
+  return formats[ext] ?? (sourceKind === "AUDIO" ? "audio" : "video");
 }
 
 function buildSilentWavStub(durationSec = 10): Buffer {
@@ -2974,17 +3087,31 @@ export async function tryRedNoteFallbackDownload(opts: {
 
 export const defaultMediaTools: MediaTools = {
   async probe({ absPath, sourceKind, durationHintSec, maxLenMin, aiMock, signal }) {
-    const head = Buffer.alloc(64);
+    const head = Buffer.alloc(1024 * 1024);
     const fh = await fs.open(absPath, "r").catch(() => null);
     if (!fh) {
+      const metadataDuration =
+        typeof durationHintSec === "number" && Number.isFinite(durationHintSec) && durationHintSec > 0
+          ? durationHintSec
+          : null;
+      if (isCloudflareWorkerRuntime() && metadataDuration) {
+        return {
+          durationSeconds: metadataDuration,
+          hasAudio: true,
+          hasVideo: sourceKind === "VIDEO",
+          format: formatFromPath(absPath, sourceKind),
+        };
+      }
       throw new ApiError(
         "UPLOAD_INCOMPLETE",
         "Uploaded media file was not found on server — please re-upload.",
       );
     }
     let bytesRead = 0;
+    let totalBytes = 0;
     try {
-      ({ bytesRead } = await fh.read(head, 0, 64, 0));
+      totalBytes = (await fh.stat()).size;
+      ({ bytesRead } = await fh.read(head, 0, head.length, 0));
     } finally {
       await fh.close();
     }
@@ -3062,12 +3189,22 @@ export const defaultMediaTools: MediaTools = {
         throw new ApiError("INTERNAL", "ffprobe timed out after 20 seconds.");
       }
 
-      if (aiMock || isEnoent(err)) {
-        if (!aiMock && isEnoent(err)) {
-          throw new ApiError("INTERNAL", "ffprobe is not installed on this server.");
-        }
+      if (aiMock || isEnoent(err) || isCloudflareWorkerRuntime()) {
+        const portable = inspectMediaHeader(
+          head.subarray(0, bytesRead),
+          sourceKind,
+          durationHintSec,
+          totalBytes,
+        );
         const durationSeconds =
-          typeof durationHintSec === "number" && durationHintSec > 0 ? durationHintSec : 120;
+          portable?.durationSeconds ??
+          (typeof durationHintSec === "number" && durationHintSec > 0 ? durationHintSec : aiMock ? 120 : 0);
+        if (!durationSeconds) {
+          throw new ApiError("INTERNAL", "ffprobe is unavailable and media duration could not be inferred.");
+        }
+        if (portable?.hasAudio === false) {
+          throw new ApiError("SOURCE_NO_AUDIO", "This video has no audio to transcribe.");
+        }
         if (durationSeconds > maxLenMin * 60) {
           throw new ApiError("SOURCE_TOO_LONG", `Video exceeds ${maxLenMin} minute limit.`, {
             max: maxLenMin,
@@ -3075,9 +3212,9 @@ export const defaultMediaTools: MediaTools = {
         }
         return {
           durationSeconds,
-          hasAudio: true,
-          hasVideo: sourceKind === "VIDEO",
-          format: detected,
+          hasAudio: portable?.hasAudio ?? true,
+          hasVideo: portable?.hasVideo ?? (sourceKind === "VIDEO"),
+          format: portable?.format ?? detected,
         };
       }
 
@@ -3352,11 +3489,13 @@ export const defaultMediaTools: MediaTools = {
   async extractAudio({ sourceAbsPath, outAudioAbsPath, sourceKind, aiMock, signal }) {
     await fs.mkdir(path.dirname(outAudioAbsPath), { recursive: true });
 
+    if (sourceKind === "AUDIO") {
+      // Native audio containers are already accepted by STT providers; don't re-encode them.
+      await fs.copyFile(sourceAbsPath, outAudioAbsPath);
+      return;
+    }
+
     if (aiMock) {
-      if (sourceKind === "AUDIO") {
-        await fs.copyFile(sourceAbsPath, outAudioAbsPath);
-        return;
-      }
       await fs.writeFile(outAudioAbsPath, buildSilentWavStub(30));
       return;
     }
@@ -3414,19 +3553,36 @@ export const defaultMediaTools: MediaTools = {
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
 
-      if (sourceKind === "AUDIO") {
-        await fs.copyFile(sourceAbsPath, outAudioAbsPath);
-        return;
-      }
-
-      if (aiMock && isEnoent(err)) {
-        await fs.writeFile(outAudioAbsPath, buildSilentWavStub(30));
-        return;
-      }
-
       if (aiMock) {
         await fs.writeFile(outAudioAbsPath, buildSilentWavStub(30));
         return;
+      }
+
+      if (isEnoent(err) || isCloudflareWorkerRuntime()) {
+        try {
+          const sourceHead = Buffer.alloc(64);
+          const sourceHandle = await fs.open(sourceAbsPath, "r");
+          let sourceBytes = 0;
+          try {
+            ({ bytesRead: sourceBytes } = await sourceHandle.read(sourceHead, 0, sourceHead.length, 0));
+          } finally {
+            await sourceHandle.close();
+          }
+          const nativeAudioFormat = detectMediaFormat(sourceHead.subarray(0, sourceBytes), "AUDIO");
+          const isAudioOnlyContainer =
+            ["wav", "mp3", "ogg", "aac"].includes(nativeAudioFormat ?? "") ||
+            path.extname(sourceAbsPath).toLowerCase() === ".m4a";
+          if (isAudioOnlyContainer) {
+            await fs.copyFile(sourceAbsPath, outAudioAbsPath);
+            return;
+          }
+        } catch {
+          // A Worker may not expose a local filesystem; uploaded browser audio is handled by source prep.
+        }
+        throw new ApiError(
+          "INTERNAL",
+          "Server FFmpeg is unavailable. Upload a browser-extracted audio track or an audio-only media file.",
+        );
       }
 
       throw new ApiError("INTERNAL", "Audio extraction failed.");

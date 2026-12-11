@@ -1,26 +1,22 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
+import { Pool } from "pg";
 
-if (process.env.VERCEL && !process.env.PRISMA_QUERY_ENGINE_LIBRARY) {
-  const copiedEngineCandidates = [
-    path.join(
-      process.cwd(),
-      "node_modules/.prisma/client/libquery_engine-rhel-openssl-3.0.x.so.node",
-    ),
-    path.join(process.cwd(), ".prisma/client/libquery_engine-rhel-openssl-3.0.x.so.node"),
-  ];
-  const copiedEnginePath = copiedEngineCandidates.find((candidate) => existsSync(candidate));
-  if (copiedEnginePath) {
-    process.env.PRISMA_QUERY_ENGINE_LIBRARY = copiedEnginePath;
-  }
-}
+const isCloudflareWorkers =
+  typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+  (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
+  process.env.CF_PAGES === "1" ||
+  process.env.CLOUDFLARE === "1";
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+const workerAdapter = isCloudflareWorkers
+  ? new PrismaPg(new Pool({ connectionString: process.env.DATABASE_URL }))
+  : undefined;
 
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
+    ...(workerAdapter ? { adapter: workerAdapter } : {}),
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
   });
 

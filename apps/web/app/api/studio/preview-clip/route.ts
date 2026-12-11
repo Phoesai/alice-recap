@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,7 +12,19 @@ import { jsonError } from "@/lib/http";
 import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
 import { storage } from "@/lib/storage";
 
-const execFileAsync = promisify(execFile);
+function isCloudflareWorkers(): boolean {
+  return (
+    typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+    (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
+    process.env.CF_PAGES === "1" ||
+    process.env.CLOUDFLARE === "1"
+  );
+}
+
+function isEnoent(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error &&
+    (error as { code?: string }).code === "ENOENT";
+}
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +44,12 @@ export async function POST(request: NextRequest) {
       throw new ApiError("NOT_FOUND", "Staged source video not found.");
     }
     const { mediaRel } = getLinkSourceMediaAbsPath(ctx.user.id, body.sourceId);
+    if (isCloudflareWorkers()) {
+      return NextResponse.json(
+        { mode: "client-preview", reason: "SERVER_FFMPEG_UNAVAILABLE" },
+        { status: 200, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
 
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-preview-8s-"));
     const inputPath = path.join(tmpDir, "input.mp4");
@@ -45,8 +62,10 @@ export async function POST(request: NextRequest) {
       const maxHeight = process.env.RENDER ? 480 : 720;
       const vf = `scale=-2:'min(${maxHeight},ih)'`;
 
-      await execFileAsync(
-        "ffmpeg",
+      const { execFile } = await import("node:child_process");
+      try {
+        await promisify(execFile)(
+          "ffmpeg",
         [
           "-y",
           "-ss",
@@ -71,8 +90,17 @@ export async function POST(request: NextRequest) {
           "+faststart",
           outputPath,
         ],
-        { timeout: 20_000 },
-      );
+          { timeout: 20_000 },
+        );
+      } catch (error) {
+        if (isEnoent(error)) {
+          return NextResponse.json(
+            { mode: "client-preview", reason: "SERVER_FFMPEG_UNAVAILABLE" },
+            { status: 200, headers: { "Cache-Control": "private, no-store" } },
+          );
+        }
+        throw error;
+      }
 
       const outBytes = await fs.readFile(outputPath);
       return new NextResponse(new Uint8Array(outBytes), {
