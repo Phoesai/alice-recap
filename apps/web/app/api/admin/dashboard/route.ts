@@ -24,7 +24,10 @@ export async function GET(request: NextRequest) {
         prisma.job.count({ where: { status: "QUEUED" } }),
       ]);
 
-    const revenueMmk = approvedOrders.reduce((sum, o) => sum + (o.amountMmk ?? 0), 0);
+    const revenueMmk = approvedOrders.reduce(
+      (sum: number, o: { amountMmk?: number | null }) => sum + (o.amountMmk ?? 0),
+      0,
+    );
 
     return NextResponse.json(
       {
