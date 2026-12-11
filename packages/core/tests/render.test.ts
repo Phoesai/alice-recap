@@ -199,7 +199,7 @@ describe("@alice/core/render", () => {
     });
     expect(concatArgs).toContain("/tmp/poster.jpg");
     expect(concatArgs.slice(concatArgs.indexOf("-threads"), concatArgs.indexOf("-threads") + 2)).toEqual(["-threads", "1"]);
-    expect(concatArgs.slice(concatArgs.indexOf("-preset"), concatArgs.indexOf("-preset") + 2)).toEqual(["-preset", "ultrafast"]);
+    expect(concatArgs.slice(concatArgs.indexOf("-preset"), concatArgs.indexOf("-preset") + 2)).toEqual(["-preset", "veryfast"]);
     expect(concatArgs.slice(concatArgs.indexOf("-crf"), concatArgs.indexOf("-crf") + 2)).toEqual(["-crf", "26"]);
     expect(concatArgs.slice(concatArgs.indexOf("-max_muxing_queue_size"), concatArgs.indexOf("-max_muxing_queue_size") + 2)).toEqual(["-max_muxing_queue_size", "512"]);
     const fc = concatArgs[concatArgs.indexOf("-filter_complex") + 1]!;
