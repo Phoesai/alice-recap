@@ -35,11 +35,11 @@ export function buildContentSecurityPolicy(opts?: {
   if (opts?.nonce) {
     scriptSources.push(`'nonce-${opts.nonce}'`);
   }
-  scriptSources.push("'wasm-unsafe-eval'");
+  scriptSources.push("'wasm-unsafe-eval'", "https://unpkg.com");
   if (opts?.isDev) {
     scriptSources.push("'unsafe-eval'");
   }
-  const connectSources = ["'self'", "blob:", "data:", ...resolveR2ConnectOrigins()];
+  const connectSources = ["'self'", "blob:", "data:", ...resolveR2ConnectOrigins(), "https://unpkg.com"];
 
   return [
     "default-src 'self'",

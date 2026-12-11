@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "prisma generate --schema=../../packages/db/prisma/schema.prisma && node scripts/copy-prisma-assets.mjs && node scripts/copy-ffmpeg-assets.mjs && next build",
-    "build:cf": "prisma generate --schema=../../packages/db/prisma/schema.prisma && opennextjs-cloudflare build",
+    "build:cf": "prisma generate --schema=../../packages/db/prisma/schema.prisma && CLOUDFLARE=1 node scripts/copy-ffmpeg-assets.mjs && opennextjs-cloudflare build && node scripts/prune-cloudflare-assets.mjs",
     "deploy:cf": "opennextjs-cloudflare deploy",
     "start": "next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",

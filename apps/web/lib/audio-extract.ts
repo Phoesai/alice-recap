@@ -7,7 +7,7 @@ import { extractAudio16kMonoWithFfmpegWasm } from "./render/ffmpeg-wasm";
  *   1) Try self-hosted single-thread `ffmpeg.wasm` (`-vn -ac 1 -ar 16000 -f wav`)
  *      when available (`window.__ALICE_FFMPEG_WASM__` or `/vendor/ffmpeg/ffmpeg-core.js`).
  *   2) Fall back to native browser Web Audio (`AudioContext` + `OfflineAudioContext`)
- *      downsampling to 16 kHz mono 16-bit PCM WAV with zero external CDN downloads.
+ *      downsampling to 16 kHz mono 16-bit PCM WAV if both local and pinned CDN WASM fail.
  *   3) Return `null` cleanly if neither can decode (caller falls back to chunked video upload).
  */
 
