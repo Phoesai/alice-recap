@@ -353,6 +353,24 @@ describe("M1 auth & session flows", () => {
     expect(session).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("allows public PWA metadata and static assets through middleware without auth cookies", async () => {
+    for (const path of [
+      "/manifest.webmanifest",
+      "/icon.svg",
+      "/favicon.ico",
+      "/apple-touch-icon.png",
+      "/robots.txt",
+      "/sitemap.xml",
+      "/vendor/ffmpeg/ffmpeg-core.js",
+      "/_next/static/chunks/app.js",
+    ]) {
+      const response = await middleware(new NextRequest(`http://localhost:3000${path}`));
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("location"), path).toBeNull();
+      expect(response.headers.get("set-cookie"), path).toBeNull();
+    }
+  });
+
   it("enforces auth rate limit (10/min) in middleware with Retry-After", async () => {
     for (let i = 0; i < 10; i += 1) {
       const res = await middleware(
