@@ -3,10 +3,12 @@ import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 
 if (process.env.VERCEL && !process.env.PRISMA_QUERY_ENGINE_LIBRARY) {
-  const engineFilename = "libquery_engine-rhel-openssl-3.0.x.so.node";
   const copiedEngineCandidates = [
-    path.resolve(process.cwd(), ".prisma/client", engineFilename),
-    path.resolve(process.cwd(), "node_modules/.prisma/client", engineFilename),
+    path.join(
+      process.cwd(),
+      "node_modules/.prisma/client/libquery_engine-rhel-openssl-3.0.x.so.node",
+    ),
+    path.join(process.cwd(), ".prisma/client/libquery_engine-rhel-openssl-3.0.x.so.node"),
   ];
   const copiedEnginePath = copiedEngineCandidates.find((candidate) => existsSync(candidate));
   if (copiedEnginePath) {
