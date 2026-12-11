@@ -25,32 +25,11 @@ if (!fs.existsSync(webEnvPath) && fs.existsSync(rootEnvPath)) {
 
 const requireFromDb = createRequire(path.resolve(__dirname, "../../packages/db/package.json"));
 const prismaClientEntry = requireFromDb.resolve("@prisma/client");
-const prismaTracingIncludes = [
-  "../../node_modules/.prisma/client/libquery_engine-*",
-  "../../node_modules/.prisma/client/schema.prisma",
-  "../../packages/db/prisma/schema.prisma",
-];
-
-const tracingExcludes = [
-  "../../.git/**",
-  "../../.storage/**",
-  "../../tests/**",
-  "../../node_modules/typescript/**",
-  "../../node_modules/vitest/**",
-  "../../node_modules/@swc/**",
-  "../../node_modules/esbuild/**",
-  "../../node_modules/@ffmpeg/**",
-];
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
-  outputFileTracingRoot: path.join(__dirname, "../../"),
   outputFileTracingIncludes: {
-    "*": prismaTracingIncludes,
-  },
-  outputFileTracingExcludes: {
-    "*": tracingExcludes,
+    "*": ["./.prisma/client/**/*", "./node_modules/.prisma/client/**/*"],
   },
   reactStrictMode: true,
   // Workspace packages ship TypeScript sources; Next compiles them.
