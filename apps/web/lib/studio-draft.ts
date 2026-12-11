@@ -3,7 +3,7 @@ import type { AiEnginePreference } from "@alice/core/ai-gateway";
 export const STUDIO_DRAFT_STORAGE_KEY = "alice_studio_draft_v1";
 
 export type StudioStep = 1 | 2 | 3;
-export type RenderOverrideMode = "auto" | "webcodecs" | "wasm" | "server";
+export type RenderOverrideMode = "auto" | "webcodecs" | "wasm";
 export type AiEngineChoice = AiEnginePreference;
 
 export function normalizeAiEngineChoice(raw: unknown): AiEngineChoice {
@@ -15,10 +15,11 @@ export function normalizeAiEngineChoice(raw: unknown): AiEngineChoice {
 }
 
 export function normalizeRenderOverrideMode(raw: unknown): RenderOverrideMode {
-  if (raw === "webcodecs" || raw === "wasm" || raw === "server" || raw === "auto") {
+  if (raw === "webcodecs" || raw === "wasm" || raw === "auto") {
     return raw;
   }
   if (raw === "browser") return "webcodecs";
+  // Older drafts may persist the removed server choice; recover to browser-first.
   return "auto";
 }
 

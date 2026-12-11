@@ -37,7 +37,7 @@ export type PipelineProgressPanelProps = {
   onDismiss?: () => void;
   onResume?: () => void;
   onPause?: () => void;
-  onSwitchEngine?: (engine: "auto" | "webcodecs" | "wasm" | "server") => void;
+  onSwitchEngine?: (engine: "auto" | "webcodecs" | "wasm") => void;
   renderEngine?: string | null;
   controlBusy?: boolean;
 };
@@ -72,11 +72,11 @@ export function PipelineProgressPanel({
 }: PipelineProgressPanelProps) {
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
-  const [selectedEngine, setSelectedEngine] = useState<"auto" | "webcodecs" | "wasm" | "server">("auto");
+  const [selectedEngine, setSelectedEngine] = useState<"auto" | "webcodecs" | "wasm">("auto");
   const activeRenderEngine = (renderEngine || selectedEngine).toLowerCase();
   useEffect(() => {
     const actualEngine = (renderEngine ?? "").toLowerCase();
-    if (["auto", "webcodecs", "wasm", "server"].includes(actualEngine)) {
+    if (["auto", "webcodecs", "wasm"].includes(actualEngine)) {
       setSelectedEngine(actualEngine as typeof selectedEngine);
     } else if (actualEngine.includes("wasm")) {
       setSelectedEngine("wasm");
@@ -368,7 +368,7 @@ export function PipelineProgressPanel({
             <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
               <span className="text-brand-muted">Render: {activeRenderEngine}</span>
               <select aria-label="Render engine" value={selectedEngine} onChange={(event) => setSelectedEngine(event.target.value as typeof selectedEngine)} className="rounded-lg border border-white/15 bg-black/50 px-2 py-1.5 text-brand-foreground">
-                <option value="auto">Auto</option><option value="webcodecs">WebCodecs</option><option value="wasm">Browser WASM</option><option value="server">Server FFmpeg</option>
+                <option value="auto">Auto (Browser GPU First)</option><option value="webcodecs">Browser Hardware (WebCodecs)</option><option value="wasm">Browser WASM</option>
               </select>
               <button type="button" disabled={!onSwitchEngine || controlBusy} onClick={() => onSwitchEngine?.(selectedEngine)} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50">Switch &amp; Retry Render</button>
             </div>

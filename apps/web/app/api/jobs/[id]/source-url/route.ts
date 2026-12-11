@@ -68,20 +68,37 @@ export async function GET(
         : null;
 
     const hasServerVideo = Boolean(job.sourcePath && job.sourceKind !== "AUDIO");
+    const [signedVideoUrl, signedAudioUrl, signedAssUrl, signedSrtUrl] =
+      storage.driver === "r2"
+        ? await Promise.all([
+            hasServerVideo && job.sourcePath
+              ? storage.getSignedDownloadUrl(job.sourcePath, { expiresInSeconds: ttlSeconds }).catch(() => null)
+              : Promise.resolve(null),
+            hasNarration
+              ? storage.getSignedDownloadUrl(`jobs/${job.id}/narration.wav`, { expiresInSeconds: ttlSeconds }).catch(() => null)
+              : Promise.resolve(null),
+            hasAss
+              ? storage.getSignedDownloadUrl(`jobs/${job.id}/captions.ass`, { expiresInSeconds: ttlSeconds }).catch(() => null)
+              : Promise.resolve(null),
+            job.srtPath
+              ? storage.getSignedDownloadUrl(job.srtPath, { expiresInSeconds: ttlSeconds }).catch(() => null)
+              : Promise.resolve(null),
+          ])
+        : [null, null, null, null];
 
     return NextResponse.json(
       {
         videoUrl: hasServerVideo
-          ? `${base}?kind=source&token=${encodeURIComponent(sourceToken.token)}`
+          ? signedVideoUrl ?? `${base}?kind=source&token=${encodeURIComponent(sourceToken.token)}`
           : null,
         audioUrl: narrationToken
-          ? `${base}?kind=narration&token=${encodeURIComponent(narrationToken.token)}`
+          ? signedAudioUrl ?? `${base}?kind=narration&token=${encodeURIComponent(narrationToken.token)}`
           : null,
         assUrl: assToken
-          ? `${base}?kind=ass&token=${encodeURIComponent(assToken.token)}`
+          ? signedAssUrl ?? `${base}?kind=ass&token=${encodeURIComponent(assToken.token)}`
           : null,
         srtUrl: srtToken
-          ? `${base}?kind=srt&token=${encodeURIComponent(srtToken.token)}`
+          ? signedSrtUrl ?? `${base}?kind=srt&token=${encodeURIComponent(srtToken.token)}`
           : null,
         mode: job.mode,
         sourceKind: job.sourceKind,
