@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { type Locale } from "@alice/core/i18n";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
-import { IconAlert, IconSparkles } from "./Icons";
+import { AliceLogo } from "./AliceLogo";
+import { IconAlert } from "./Icons";
 
 type Props = {
   mode: "login" | "register";
@@ -94,9 +95,7 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
     <div className="mx-auto max-w-md py-4">
       <div className="studio-card space-y-5 p-7">
         <div className="space-y-2 text-center">
-          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 via-rose-600 to-fuchsia-600 text-brand-foreground shadow-lg shadow-rose-500/25">
-            <IconSparkles className="h-5 w-5" />
-          </span>
+          <AliceLogo size={44} showWordmark={false} className="mx-auto" />
           <h1 className="text-2xl font-bold tracking-tight">
             {mode === "login" ? t["auth.signin"] : t["auth.signup"]}
           </h1>
@@ -119,7 +118,7 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
               className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-lg shadow-black/25 transition hover:bg-white/90 active:scale-[0.99]"
             >
               <GoogleMark />
-              <span>{mode === "register" ? t["auth.signupGoogle"] : t["auth.continueGoogle"]}</span>
+              <span>{t["auth.continueGoogle"]}</span>
             </a>
           ) : (
             <p

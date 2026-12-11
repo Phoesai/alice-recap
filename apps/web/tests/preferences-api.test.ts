@@ -7,6 +7,7 @@ import { getLocalPreferencesFilePath } from "@/lib/preferences-store";
 
 const dbState = vi.hoisted(() => ({
   sessionUser: null as Record<string, unknown> | null,
+  sessionError: null as Error | null,
   lastUserUpdate: null as Record<string, unknown> | null,
 }));
 
@@ -14,6 +15,7 @@ vi.mock("@alice/db", () => ({
   prisma: {
     session: {
       findUnique: vi.fn(async () => {
+        if (dbState.sessionError) throw dbState.sessionError;
         if (!dbState.sessionUser) return null;
         return {
           id: "sess_preferences_123456789012345678901234",
@@ -103,6 +105,7 @@ describe("Preference API endpoints", () => {
     await fs.rm(prefsFile, { force: true });
     process.env.LOCAL_SOLO_MODE = "false";
     dbState.sessionUser = null;
+    dbState.sessionError = null;
     dbState.lastUserUpdate = null;
   });
 
@@ -123,6 +126,30 @@ describe("Preference API endpoints", () => {
     const body = await res.json();
     expect(body.source).toBe("anonymous");
     expect(body.preferences).toEqual(DEFAULT_APP_PREFERENCES);
+  });
+
+  it("returns default preferences instead of failing when Prisma is uninitialized", async () => {
+    dbState.sessionError = Object.assign(
+      new Error("Prisma Client could not locate the Query Engine"),
+      { name: "PrismaClientInitializationError" },
+    );
+
+    const testEnv = process.env as Record<string, string | undefined>;
+    const previousNodeEnv = testEnv.NODE_ENV;
+    testEnv.NODE_ENV = "production";
+    let res: Response;
+    try {
+      res = await GET(makeRequest("GET", undefined, "sess_preferences_123456789012345678901234"));
+    } finally {
+      if (previousNodeEnv === undefined) delete testEnv.NODE_ENV;
+      else testEnv.NODE_ENV = previousNodeEnv;
+    }
+    expect(res!.status).toBe(200);
+    expect(await res!.json()).toMatchObject({
+      preferences: DEFAULT_APP_PREFERENCES,
+      source: "anonymous",
+      persisted: false,
+    });
   });
 
   it("reads and persists LOCAL_SOLO_MODE preferences in .storage/local-preferences.json", async () => {

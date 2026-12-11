@@ -3,6 +3,7 @@ import {
   ADMIN_RESTORE_COOKIE,
   getAuthContext,
   getSystemFlags,
+  isPrismaConnectivityError,
   readCookie,
   verifyAdminRestoreCookie,
 } from "@/lib/auth";
@@ -46,6 +47,16 @@ export async function GET(request: NextRequest) {
 
     return response;
   } catch (err) {
+    if (isPrismaConnectivityError(err)) {
+      console.error("[auth:me] Prisma unavailable");
+      return NextResponse.json(
+        {
+          error: "Authentication is temporarily unavailable. Please try again shortly.",
+          code: "AUTH_SERVICE_UNAVAILABLE",
+        },
+        { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "3" } },
+      );
+    }
     return jsonError(err);
   }
 }

@@ -19,7 +19,7 @@ import { GET as googleStartGET } from "@/app/api/auth/google/start/route";
 import { GET as googleCallbackGET } from "@/app/api/auth/google/callback/route";
 import { middleware } from "@/middleware";
 import { __resetRateLimits } from "@/lib/rate-limit";
-import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
+import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE, sessionCookieOptions } from "@/lib/session";
 
 const CSRF = "0123456789abcdef0123456789abcdef";
 
@@ -110,6 +110,15 @@ describe("M1 auth & session flows", () => {
     );
     expect(setCookieHeader).toContain("HttpOnly");
     expect(setCookieHeader?.toLowerCase()).toContain("samesite=lax");
+    expect(setCookieHeader).toContain("Path=/");
+    expect(setCookieHeader?.toLowerCase()).toContain("max-age=2592000");
+    expect(sessionCookieOptions(true)).toEqual({
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 30,
+    });
 
     const dup = await registerPOST(
       makeJsonReq(

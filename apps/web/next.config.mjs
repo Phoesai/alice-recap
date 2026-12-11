@@ -1,4 +1,4 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,11 +25,20 @@ if (!fs.existsSync(webEnvPath) && fs.existsSync(rootEnvPath)) {
 
 const requireFromDb = createRequire(path.resolve(__dirname, "../../packages/db/package.json"));
 const prismaClientEntry = requireFromDb.resolve("@prisma/client");
+const prismaTracingIncludes = [
+  "../../node_modules/.prisma/client/**/*",
+  "../../packages/db/node_modules/.prisma/client/**/*",
+  "../../packages/db/prisma/**/*",
+  "../../node_modules/@prisma/client/**/*",
+];
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   outputFileTracingIncludes: {
+    "/api/**": prismaTracingIncludes,
+    // The root redirect validates the persistent session before routing to Studio.
+    "/": prismaTracingIncludes,
     "/api/admin/audit-report": ["../../docs/CRITICAL_HONEST_AUDIT_REPORT.md"],
   },
   reactStrictMode: true,

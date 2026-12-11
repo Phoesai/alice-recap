@@ -4,7 +4,13 @@ import { prisma } from "@alice/db";
 import { isAdminEmail } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { hashPassword, needsRehash, verifyPassword } from "@alice/core/passwords";
-import { attachAuthCookies, createSessionAndRotate, recordAuthLog, toPublicUser } from "@/lib/auth";
+import {
+  attachAuthCookies,
+  createSessionAndRotate,
+  isPrismaConnectivityError,
+  recordAuthLog,
+  toPublicUser,
+} from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
@@ -114,6 +120,16 @@ export async function POST(request: NextRequest) {
     );
     return attachAuthCookies(response, sessionId, csrfToken, request);
   } catch (err) {
+    if (isPrismaConnectivityError(err)) {
+      console.error("[auth:login] Prisma unavailable");
+      return NextResponse.json(
+        {
+          error: "Authentication is temporarily unavailable. Please try again shortly.",
+          code: "AUTH_SERVICE_UNAVAILABLE",
+        },
+        { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "3" } },
+      );
+    }
     return jsonError(err);
   }
 }
