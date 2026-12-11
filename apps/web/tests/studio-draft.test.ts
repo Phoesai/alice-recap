@@ -98,7 +98,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(normalizeRenderOverrideMode("browser")).toBe("webcodecs");
     expect(normalizeRenderOverrideMode("webcodecs")).toBe("webcodecs");
     expect(normalizeRenderOverrideMode("wasm")).toBe("wasm");
-    expect(normalizeRenderOverrideMode("server")).toBe("server");
+    expect(normalizeRenderOverrideMode("server")).toBe("auto");
     expect(normalizeRenderOverrideMode("auto")).toBe("auto");
     expect(normalizeRenderOverrideMode("unknown")).toBe("auto");
 
@@ -220,7 +220,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
   it("renders a decluttered 3-step Cloud-First happy path with Advanced / Link & Cookies collapsed by default", () => {
     const htmlEn = renderToStaticMarkup(React.createElement(StudioWizard, { locale: "en" }));
     expect(htmlEn).toContain("studio-workbench-actionbar");
-    expect(htmlEn).toContain("Cloud Audio Fast-Path");
+    expect(htmlEn).toContain("Browser Audio Fast-Path");
     expect(htmlEn).toContain('data-testid="studio-preview-stage"');
     expect(htmlEn).toContain("မြန်မာစာတန်းထိုး နမူနာ");
     expect(htmlEn).not.toContain("နေရာကို ဆွဲရွှေ့နိုင်ပါသည်");
@@ -282,7 +282,7 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     expect(htmlStep3).not.toContain('data-testid="advanced-export-toggle"');
     expect(htmlStep3).not.toContain("Burmese Lexicon");
 
-    // Dedicated RenderEnginePicker renders all 4 engine options cleanly
+    // Dedicated RenderEnginePicker renders the browser-first engine options cleanly
     const htmlPicker = renderToStaticMarkup(
       React.createElement(RenderEnginePicker, {
         locale: "en",
@@ -290,10 +290,10 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
         onChange: () => {},
       }),
     );
-    expect(htmlPicker).toContain("Auto (3-Tier Ladder)");
+    expect(htmlPicker).toContain("Auto (Browser GPU First)");
     expect(htmlPicker).toContain("Browser Hardware (WebCodecs)");
     expect(htmlPicker).toContain("Browser WASM (ffmpeg.wasm)");
-    expect(htmlPicker).toContain("Server FFmpeg");
+    expect(htmlPicker).not.toContain("Server FFmpeg");
 
     // Dedicated ByokLocalDrawer renders localStorage-only note & Credit fallback prompt cleanly
     const htmlByok = renderToStaticMarkup(

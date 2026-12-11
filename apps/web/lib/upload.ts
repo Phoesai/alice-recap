@@ -843,7 +843,12 @@ export async function uploadSourcePrepared(params: {
   }
 
   let source = initJson.source;
-  const chunkSize = params.chunkSize ?? initJson.chunkSize ?? FAST_UPLOAD_CHUNK_SIZE;
+  // Keep the legacy app-proxied fallback below Vercel's 4.5 MB body ceiling.
+  // R2 remains the preferred path above; this is the maximum binary chunk size.
+  const chunkSize = Math.min(
+    params.chunkSize ?? initJson.chunkSize ?? FAST_UPLOAD_CHUNK_SIZE,
+    3_670_016,
+  );
   const concurrency = Math.max(
     1,
     params.concurrency ?? (params.fetchImpl ? 1 : FAST_UPLOAD_CONCURRENCY),

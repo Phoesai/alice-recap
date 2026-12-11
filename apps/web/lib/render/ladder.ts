@@ -57,6 +57,20 @@ export type LadderTransport = {
   fetchSourceBundle: (jobId: string, signal?: AbortSignal) => Promise<SourceBundlePayload>;
   tryBrowserHw?: (input: BrowserRenderInput) => Promise<BrowserRenderResult>;
   tryBrowserWasm?: (input: BrowserRenderInput) => Promise<BrowserRenderResult>;
+  presignBrowserOutput?: (
+    jobId: string,
+    csrfToken: string,
+    signal?: AbortSignal,
+  ) => Promise<
+    | { directUpload: true; uploadUrl: string; objectKey: string; headers?: Record<string, string> }
+    | { directUpload: false; fallbackUploadUrl: string }
+  >;
+  uploadPresignedBrowserOutput?: (
+    uploadUrl: string,
+    blob: Blob,
+    headers?: Record<string, string>,
+    signal?: AbortSignal,
+  ) => Promise<void>;
   uploadBrowserOutput: (
     jobId: string,
     blob: Blob,
@@ -68,6 +82,7 @@ export type LadderTransport = {
     payload: {
       bytes: number;
       sha256: string;
+      objectKey?: string;
       engine: "browser-hw" | "browser-wasm";
       durationSeconds: number;
       thumbBase64?: string;
@@ -99,6 +114,32 @@ export function createBrowserLadderTransport(fetchImpl: typeof fetch = fetch): L
       });
       if (!res.ok) throw new Error(`source-url failed (${res.status})`);
       return res.json();
+    },
+
+    async presignBrowserOutput(jobId, csrfToken, signal) {
+      const res = await fetchImpl(`/api/jobs/${encodeURIComponent(jobId)}/browser-render/presign`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "x-csrf-token": csrfToken,
+        },
+        body: JSON.stringify({}),
+        signal,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error ?? `presign failed (${res.status})`);
+      return json;
+    },
+
+    async uploadPresignedBrowserOutput(uploadUrl, blob, headers, signal) {
+      const res = await fetchImpl(uploadUrl, {
+        method: "PUT",
+        headers: headers ?? { "Content-Type": "video/mp4" },
+        body: blob,
+        signal,
+      });
+      if (!res.ok) throw new Error(`Direct R2 upload failed (${res.status})`);
     },
 
     async uploadBrowserOutput(jobId, blob, csrfToken, signal) {
@@ -366,18 +407,41 @@ export async function runRenderLadder(opts: {
       opts.onStatus?.("Uploading rendered MP4...", 92);
       const arrayBuf = await clientResult.blob.arrayBuffer();
       const clientSha = await computeSha256Hex(arrayBuf);
-      const uploaded = await transport.uploadBrowserOutput(
+      const uploadPlan = await transport.presignBrowserOutput?.(
         opts.jobId,
-        clientResult.blob,
         opts.csrfToken,
         opts.signal,
       );
+      let uploaded: { bytes: number; sha256: string };
+      let objectKey: string | undefined;
+
+      if (uploadPlan?.directUpload) {
+        if (!transport.uploadPresignedBrowserOutput) {
+          throw new Error("Direct browser upload is not supported by this transport.");
+        }
+        await transport.uploadPresignedBrowserOutput(
+          uploadPlan.uploadUrl,
+          clientResult.blob,
+          uploadPlan.headers,
+          opts.signal,
+        );
+        objectKey = uploadPlan.objectKey;
+        uploaded = { bytes: clientResult.blob.size, sha256: clientSha };
+      } else {
+        uploaded = await transport.uploadBrowserOutput(
+          opts.jobId,
+          clientResult.blob,
+          opts.csrfToken,
+          opts.signal,
+        );
+      }
 
       const completed = await transport.completeBrowserRender(
         opts.jobId,
         {
           bytes: uploaded.bytes,
           sha256: uploaded.sha256 || clientSha,
+          ...(objectKey ? { objectKey } : {}),
           engine: clientResult.engine,
           durationSeconds: clientResult.durationSeconds,
           thumbBase64: clientResult.thumbBase64 || undefined,

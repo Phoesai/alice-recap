@@ -28,6 +28,7 @@ export const dynamic = "force-dynamic";
 const completeSchema = z.object({
   bytes: z.number().int().positive(),
   sha256: z.string().regex(/^[0-9a-fA-F]{64}$/),
+  objectKey: z.string().trim().min(1).max(512).optional(),
   engine: z.enum(["browser-hw", "browser-wasm"]).default("browser-hw"),
   durationSeconds: z.number().positive().max(36000).optional(),
   thumbBase64: z.string().max(2_800_000).optional(),
@@ -58,6 +59,21 @@ export async function POST(
     }
     if (job.status !== "AWAITING_BROWSER_RENDER") {
       throw new ApiError("JOB_NOT_READY", "Job is not awaiting browser render completion.");
+    }
+
+    if (body.objectKey) {
+      const expectedObjectKey = `jobs/${job.id}/output.mp4`;
+      if (storage.driver !== "r2" || body.objectKey !== expectedObjectKey) {
+        throw new ApiError("VALIDATION_FAILED", "Invalid direct browser-render object key.");
+      }
+      const uploadedObject = await storage.stat(expectedObjectKey);
+      if (!uploadedObject || uploadedObject.size !== body.bytes) {
+        throw new ApiError("UPLOAD_INCOMPLETE", "The direct browser-render upload is missing or has an unexpected size.");
+      }
+
+      // Reuse the existing verification and post-render pipeline (thumbnail, splitting,
+      // and metadata) after materializing the canonical R2 object in the legacy temp key.
+      await storage.copy(expectedObjectKey, `jobs/${job.id}/output.browser.mp4`);
     }
 
     const browserRel = `jobs/${job.id}/output.browser.mp4`;

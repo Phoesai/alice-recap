@@ -130,15 +130,6 @@ import {
   saveBatchQueue,
   type BatchQueueItem,
 } from "@/lib/batch-queue";
-import {
-  loadComputeTarget,
-  loadLocalWorkerUrl,
-  probeLocalWorker,
-  saveComputeTarget,
-  saveLocalWorkerUrl,
-  type ComputeTarget,
-  type LocalWorkerProbeResult,
-} from "@/lib/local-worker-client";
 import { BatchQueuePanel } from "./BatchQueuePanel";
 import { StudioPreviewStage } from "./StudioPreviewStage";
 
@@ -268,7 +259,8 @@ type SourcePrepState = {
 
 const ACTIVE_POLL_STATUSES = new Set(["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"]);
 const RECENT_JOBS_HIDDEN_STATUSES = new Set([
-  "QUEUED", "RUNNING", "PAUSED", "AWAITING_REVIEW", "AWAITING_BROWSER_RENDER",
+  "AWAITING_VIDEO", "QUEUED", "RUNNING", "PAUSED", "AWAITING_TRANSLATION",
+  "AWAITING_REVIEW", "AWAITING_BROWSER_RENDER",
 ]);
 const MODES = STUDIO_WORKFLOW_MODES;
 
@@ -284,10 +276,6 @@ export function StudioWizard({
   const t = dictionary(locale);
   const [step, setStep] = useState<StudioStep>(initialStep ?? 1);
   const [quickModesOpen, setQuickModesOpen] = useState(false);
-  const [isLocalHost, setIsLocalHost] = useState(false);
-  useEffect(() => {
-    setIsLocalHost(["localhost", "127.0.0.1"].includes(window.location.hostname));
-  }, []);
   const [advancedSourceOpen, setAdvancedSourceOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
   );
@@ -303,11 +291,6 @@ export function StudioWizard({
   const parsedKeepNames = useMemo(() => parseKeepNamesGlossary(keepNamesText), [keepNamesText]);
   const [sourceTab, setSourceTab] = useState<"file" | "link">(initialSourceTab);
   const [sourceEntryMode, setSourceEntryMode] = useState<"single" | "batch">("single");
-  const [computeTarget, setComputeTarget] = useState<ComputeTarget>("cloud");
-  const [localWorkerUrl, setLocalWorkerUrl] = useState("http://localhost:3000");
-  const [workerProbe, setWorkerProbe] = useState<LocalWorkerProbeResult | null>(null);
-  const [workerProbing, setWorkerProbing] = useState(false);
-  const [showLocalWorkerCard, setShowLocalWorkerCard] = useState(false);
   const [batchItems, setBatchItems] = useState<BatchQueueItem[]>([]);
   const [batchRunning, setBatchRunning] = useState(false);
   const [batchPaused, setBatchPaused] = useState(false);
@@ -340,13 +323,6 @@ export function StudioWizard({
   const extLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [ytDlpCopied, setYtDlpCopied] = useState(false);
   const ytDlpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [bridgeUrl, setBridgeUrl] = useState("http://localhost:3000");
-  const [bridgeSending, setBridgeSending] = useState(false);
-  const [bridgeResult, setBridgeResult] = useState<{
-    studioUrl: string;
-    sourceId: string;
-  } | null>(null);
-  const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [clientProgressLogs, setClientProgressLogs] = useState<PipelineLogLine[]>([]);
   const [activeElapsedSec, setActiveElapsedSec] = useState(0);
   const activeStartMsRef = useRef<number | null>(null);
@@ -562,7 +538,7 @@ export function StudioWizard({
       state.active = true;
       appendClientProgressLog(
         "poll",
-        `[WARN] [poll] Server busy (HTTP ${status}) — backing off polling automatically...`,
+        "[WARN] [poll] Server busy — backing off polling automatically...",
         "warn",
       );
     }
@@ -584,12 +560,18 @@ export function StudioWizard({
   const loadJobs = useCallback(async () => {
     const res = await apiFetch<{ items: JobItem[] }>("/api/jobs?limit=20");
     if (res.ok) {
+      notePollingRecovery("jobs");
       setJobs(res.data.items);
       setPipelinePanelError((prev) =>
         prev?.code === "POLL_ERROR" ? null : prev,
       );
       return;
     }
+    if ([429, 502, 503].includes(res.status)) {
+      notePollingFailure("jobs", res.status, res.error.retryAfterMs);
+      return;
+    }
+    notePollingRecovery("jobs");
     if (activeJobIdRef.current) {
       const diag = `HTTP ${res.status} (${res.error.code}): ${res.error.error}`;
       setPipelinePanelError({
@@ -598,7 +580,7 @@ export function StudioWizard({
         message: diag,
       });
     }
-  }, []);
+  }, [notePollingFailure, notePollingRecovery]);
 
   const loadJobDetail = useCallback(async (jobId: string) => {
     if (statusPollInFlightRef.current.has(jobId)) return;
@@ -1497,7 +1479,6 @@ export function StudioWizard({
               localFile,
               mode: job.mode as RenderJobMode,
               isLinkIngested,
-              preferServer: renderOverride === "server",
               preferredEngine: renderOverride,
               signal: renderController.signal,
               onStatus: (msg, pct) => {
@@ -2417,64 +2398,11 @@ export function StudioWizard({
     }
   }
 
-  async function handleSendToLocalBridge() {
-    const rawUrl = linkUrl.trim();
-    if (!rawUrl) {
-      setBridgeError("Paste a video link first.");
-      return;
-    }
-    const targetBase = bridgeUrl.trim().replace(/\/+$/, "") || "http://localhost:3000";
-    try {
-      window.localStorage.setItem("alice_local_bridge_url", targetBase);
-    } catch {
-      // ignore storage errors
-    }
-    setBridgeSending(true);
-    setBridgeError(null);
-    setBridgeResult(null);
-    try {
-      const res = await fetch(`${targetBase}/api/sources/bridge`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: rawUrl, mode, lang }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        sourceId?: string;
-        studioUrl?: string;
-        error?: string;
-      };
-      if (!res.ok || !json.ok || !json.sourceId) {
-        setBridgeError(
-          json.error ?? `Local PC Bridge returned HTTP ${res.status}. Make sure your local server is running.`,
-        );
-        return;
-      }
-      setBridgeResult({
-        sourceId: json.sourceId,
-        studioUrl:
-          json.studioUrl ??
-          `${targetBase}/studio?sourceTab=link&url=${encodeURIComponent(rawUrl)}`,
-      });
-    } catch (err) {
-      setBridgeError(
-        err instanceof Error
-          ? `Could not reach Local PC Bridge at ${targetBase}: ${err.message}`
-          : `Could not reach Local PC Bridge at ${targetBase}.`,
-      );
-    } finally {
-      setBridgeSending(false);
-    }
-  }
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      const savedBridge = window.localStorage.getItem("alice_local_bridge_url");
-      if (savedBridge) setBridgeUrl(savedBridge);
       setBatchItems(loadBatchQueue());
-      setComputeTarget(loadComputeTarget());
-      setLocalWorkerUrl(loadLocalWorkerUrl());
     } catch {
       // ignore
     }
@@ -2482,7 +2410,6 @@ export function StudioWizard({
     const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1";
     if (!isLocalHost) {
       setPreferAudio(true);
-      setRenderOverride((prev) => (prev === "auto" ? "webcodecs" : prev));
     }
     const params = new URLSearchParams(window.location.search);
     const qMode = params.get("mode")?.toUpperCase();
@@ -2512,16 +2439,6 @@ export function StudioWizard({
     };
   }, []);
 
-  async function handleTestLocalWorker() {
-    setWorkerProbing(true);
-    saveLocalWorkerUrl(localWorkerUrl);
-    try {
-      const res = await probeLocalWorker(localWorkerUrl);
-      setWorkerProbe(res);
-    } finally {
-      setWorkerProbing(false);
-    }
-  }
 
   function updateBatchItems(updater: (prev: BatchQueueItem[]) => BatchQueueItem[]) {
     setBatchItems((prev) => {
@@ -3049,7 +2966,7 @@ export function StudioWizard({
 
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const localKeys = accountMode === "byok" || mode === "MANUAL" ? readLocalByokKeys() : undefined;
-    appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO", preparedSourceId: src.sourceId, sourceBytes: src.bytes, hasLocalBrowserFile, preferServer: renderOverride === "server", lang, aiProvider, sourceSeconds: src.durationSeconds ?? probedDuration })}`);
+    appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO", preparedSourceId: src.sourceId, sourceBytes: src.bytes, hasLocalBrowserFile, lang, aiProvider, sourceSeconds: src.durationSeconds ?? probedDuration })}`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -3058,7 +2975,6 @@ export function StudioWizard({
         sourceKind: src.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
         preparedSourceId: src.sourceId,
         hasLocalBrowserFile,
-        ...(renderOverride === "server" ? { preferServer: true } : {}),
         ...(cleanLexicon.length > 0 ? { burmeseLexicon: cleanLexicon } : {}),
         ...(parsedKeepNames.length > 0 ? { keepNames: parsedKeepNames } : {}),
         ...(localKeys ? { localByokKeys: localKeys } : {}),
@@ -3228,7 +3144,7 @@ export function StudioWizard({
             : undefined;
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
     const localKeys = accountMode === "byok" || mode === "MANUAL" ? readLocalByokKeys() : undefined;
-    appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: "LINK", sourceUrl: cleanUrl, sourceName: cleanUrl, lang, aiProvider, preferServer: renderOverride === "server" })}`);
+    appendClientProgressLog("submit", `POST /api/jobs request payload summary: ${JSON.stringify({ mode, sourceKind: "LINK", sourceUrl: cleanUrl, sourceName: cleanUrl, lang, aiProvider })}`);
     const res = await apiFetch<{ job: JobItem }>("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
@@ -3237,7 +3153,6 @@ export function StudioWizard({
         sourceKind: "LINK",
         sourceUrl: cleanUrl,
         sourceName: cleanUrl,
-        ...(renderOverride === "server" ? { preferServer: true } : {}),
         ...(cleanLexicon.length > 0 ? { burmeseLexicon: cleanLexicon } : {}),
         ...(parsedKeepNames.length > 0 ? { keepNames: parsedKeepNames } : {}),
         ...(localKeys ? { localByokKeys: localKeys } : {}),
@@ -3468,7 +3383,7 @@ export function StudioWizard({
     }
   }
 
-  async function postJobControl(job: JobItem, action: "pause" | "switch_engine" | "restart", renderEngine?: "auto" | "webcodecs" | "wasm" | "server") {
+  async function postJobControl(job: JobItem, action: "pause" | "switch_engine" | "restart", renderEngine?: "auto" | "webcodecs" | "wasm") {
     const localKeys = readLocalByokKeys();
     return apiFetch<{ job: JobItem }>(`/api/jobs/${encodeURIComponent(job.id)}/control`, {
       method: "POST",
@@ -3494,7 +3409,7 @@ export function StudioWizard({
     } finally { setBusyJobIds((prev) => ({ ...prev, [job.id]: false })); }
   }
 
-  async function handleEngineSwitch(engine: "auto" | "webcodecs" | "wasm" | "server", job?: JobItem) {
+  async function handleEngineSwitch(engine: "auto" | "webcodecs" | "wasm", job?: JobItem) {
     setRenderOverride(engine);
     if (!job) return;
     setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
@@ -3567,18 +3482,6 @@ export function StudioWizard({
     }
   }
 
-  async function handleForceServerRender(id: string) {
-    renderingJobsRef.current.add(id);
-    const res = await apiFetch<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(id)}/render/fallback`, {
-      method: "POST",
-      body: JSON.stringify({ reason: "USER_REQUESTED_SERVER", failedPath: "unknown" }),
-    });
-    if (!res.ok) {
-      setErrorText(formatApiError(res.error.code, res.error.error, res.error.details));
-    }
-    await loadJobs();
-    await loadEvents(id);
-  }
 
   async function handleDownloadArtifact(
     id: string,
@@ -4042,7 +3945,7 @@ export function StudioWizard({
         <div className="min-w-0">
           <h1 className="truncate text-base font-semibold text-brand-foreground">{persistentPreviewTitle || t["studio.title"]}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-brand-muted">
-            <span className="studio-workbench-engine">{isLocalHost ? "Local PC" : "Cloud Audio Fast-Path"}</span>
+            <span className="studio-workbench-engine">Browser Audio Fast-Path</span>
             {uploading || extracting ? <span>{extracting ? "Extracting 16 kHz audio…" : `${displayUploadPct}% uploaded`}</span> : null}
           </div>
         </div>
@@ -4293,156 +4196,6 @@ export function StudioWizard({
                   Batch Queue (Up to 5)
                 </button>
               </div>
-            </div>
-
-            {/* Optional Collapsible Card: Local PC Worker (Hidden by default for normal users) */}
-            <div className="rounded-xl border border-white/10 bg-black/25 p-2.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-brand-foreground">
-                    Local PC Worker
-                  </span>
-                  <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-brand-muted">
-                    {computeTarget === "local_pc" ? "Active (PC)" : "Optional · Cloud Default"}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowLocalWorkerCard((prev) => !prev)}
-                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-brand-muted hover:text-brand-foreground"
-                >
-                  {showLocalWorkerCard ? "Hide" : "Show"}
-                </button>
-              </div>
-
-              {showLocalWorkerCard ? (
-                <div className="mt-2.5 space-y-2.5 border-t border-white/10 pt-2.5">
-                  <div className="rounded-lg border border-white/10 bg-black/35 p-2.5 text-[11px] leading-relaxed text-brand-muted">
-                    <p className="font-semibold text-brand-foreground">
-                      အလွယ်တကူ အသုံးပြုနည်း (PC စက်စွမ်းအား တွဲသုံးလိုသူများအတွက်သာ)
-                    </p>
-                    <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-                      <li>
-                        သာမန်အသုံးပြုသူများ ဘာမှပြောင်းရန်မလိုပါ — <strong>Cloud Lightweight</strong> ဖြင့် အလိုအလျောက် အလုပ်လုပ်ပါသည်။
-                      </li>
-                      <li>
-                        ကိုယ်ပိုင် Windows PC သုံးလိုပါက Project ဖိုဒါထဲတွင်{" "}
-                        <code className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-brand-foreground">
-                          .\scripts\start-local-worker.ps1
-                        </code>{" "}
-                        ကို Run ပါ။
-                      </li>
-                      <li>
-                        အောက်တွင် <strong>Local PC Worker</strong> ကို ရွေးပြီး{" "}
-                        <strong>Test Connection</strong> နှိပ်ပါ (အပြင်မှ ဖုန်းဖြင့် သုံးလိုပါက{" "}
-                        <code className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-brand-foreground">
-                          cloudflared tunnel --url http://localhost:3000
-                        </code>{" "}
-                        URL ထည့်ပါ)။
-                      </li>
-                    </ol>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] text-brand-muted">Compute Mode</span>
-                    <div className="inline-flex rounded-lg border border-white/15 bg-black/45 p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setComputeTarget("cloud");
-                          saveComputeTarget("cloud");
-                        }}
-                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                          computeTarget === "cloud"
-                            ? "bg-[var(--alice-primary)]/20 text-brand-foreground"
-                            : "text-brand-muted hover:text-brand-foreground"
-                        }`}
-                      >
-                        Cloud Lightweight (Default)
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="compute-target-local-btn"
-                        onClick={() => {
-                          setComputeTarget("local_pc");
-                          saveComputeTarget("local_pc");
-                        }}
-                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                          computeTarget === "local_pc"
-                            ? "bg-[var(--alice-primary)]/20 text-brand-foreground"
-                            : "text-brand-muted hover:text-brand-foreground"
-                        }`}
-                      >
-                        Local PC Worker
-                      </button>
-                    </div>
-                  </div>
-
-                  {computeTarget === "local_pc" ? (
-                    <div className="space-y-2">
-                      <div className="flex flex-col gap-2 sm:flex-row">
-                        <input
-                          type="url"
-                          value={localWorkerUrl}
-                          onChange={(e) => setLocalWorkerUrl(e.target.value)}
-                          placeholder="http://localhost:3000"
-                          aria-label="Local Worker URL"
-                          className="studio-input flex-1 !py-1.5 text-xs"
-                        />
-                        <button
-                          type="button"
-                          data-testid="test-local-worker-btn"
-                          disabled={workerProbing}
-                          onClick={() => void handleTestLocalWorker()}
-                          className="studio-btn-secondary shrink-0 !px-3 !py-1.5 !text-xs"
-                        >
-                          {workerProbing ? "Testing…" : "Test Connection"}
-                        </button>
-                      </div>
-
-                      {workerProbe ? (
-                        workerProbe.reachable && workerProbe.capabilities ? (
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-emerald-300">
-                            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5">
-                              Connected ({workerProbe.latencyMs}ms)
-                            </span>
-                            {workerProbe.capabilities.hasYtDlp ? (
-                              <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-brand-foreground">
-                                yt-dlp
-                              </span>
-                            ) : null}
-                            {workerProbe.capabilities.hasFfmpeg ? (
-                              <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-brand-foreground">
-                                FFmpeg
-                              </span>
-                            ) : null}
-                            {workerProbe.capabilities.hasGpuNvenc ? (
-                              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
-                                NVENC
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
-                            <span>Offline — Fallback to Cloud Fast-Path</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setComputeTarget("cloud");
-                                saveComputeTarget("cloud");
-                                setPreferAudio(true);
-                              }}
-                              className="rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100"
-                            >
-                              Switch to Cloud Audio Fast-Path
-                            </button>
-                          </div>
-                        )
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
             </div>
 
             {sourceEntryMode === "batch" ? (
@@ -5066,53 +4819,6 @@ export function StudioWizard({
 
                   <div className="rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 font-mono text-[11px] text-[var(--alice-link)] break-all">
                     {buildLocalYtDlpCommand(linkUrl)}
-                  </div>
-
-                  {/* Local PC Bridge handoff */}
-                  <div className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-brand-foreground">
-                        Local PC Bridge Handoff
-                      </span>
-                      <span className="text-[10px] text-brand-muted">
-                        Send this link to your local PC&apos;s Alice server
-                      </span>
-                    </div>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <input
-                        type="url"
-                        value={bridgeUrl}
-                        onChange={(e) => setBridgeUrl(e.target.value)}
-                        placeholder="http://localhost:3000"
-                        aria-label="Local PC Bridge URL"
-                        className="studio-input flex-1 !py-1.5 text-xs"
-                      />
-                      <button
-                        type="button"
-                        data-testid="send-to-local-bridge-btn"
-                        disabled={bridgeSending || !linkUrl.trim()}
-                        onClick={() => void handleSendToLocalBridge()}
-                        className="studio-btn-secondary shrink-0 !border-[var(--alice-primary)]/40 !px-3 !py-1.5 !text-xs !text-[var(--alice-link)] disabled:opacity-50"
-                      >
-                        {bridgeSending ? "Sending…" : "Send to Local PC Bridge"}
-                      </button>
-                    </div>
-                    {bridgeError ? (
-                      <p className="text-[11px] text-rose-400">{bridgeError}</p>
-                    ) : null}
-                    {bridgeResult ? (
-                      <p className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-400">
-                        <span>✓ Sent to Local PC Bridge ({bridgeResult.sourceId}).</span>
-                        <a
-                          href={bridgeResult.studioUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline"
-                        >
-                          Open Local Studio →
-                        </a>
-                      </p>
-                    ) : null}
                   </div>
 
                   <p className="text-[11px] text-[var(--alice-link)]">
@@ -6969,15 +6675,7 @@ export function StudioWizard({
                         {t["studio.openJob"]}
                       </button>
 
-                      {job.status === "AWAITING_BROWSER_RENDER" ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleForceServerRender(job.id)}
-                          className="rounded-lg border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-2.5 py-1 text-xs text-[var(--alice-link)] hover:bg-[var(--alice-accent)]/20"
-                        >
-                          {t["studio.renderOnServer"]}
-                        </button>
-                      ) : null}
+
 
                       {job.status === "FAILED" || job.status === "CANCELLED" || job.isStalled ? (
                         <button

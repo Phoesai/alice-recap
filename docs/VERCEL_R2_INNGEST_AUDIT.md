@@ -250,3 +250,11 @@ This audit found no need to alter unrelated routes, visual themes, or UI compone
 - Confirm direct R2 CORS policy, signed URL method/content-type constraints and maximum object/multipart sizes; the client and completion route must agree on canonical key and checksum semantics.
 - Confirm which media assets are expected to survive job retention (source, clip cache, output, parts, thumb, prep cache, analyzer projects, fonts/covers) and whether existing retention behavior exactly matches product expectations.
 - Search all imports of Node-only `@alice/pipeline` in App Router routes/components before choosing Edge vs Node runtime. Current pipeline/storage code is Node-only; browser render modules are separate client code.
+
+## Phase 1 implementation update (2026-12)
+
+- Browser-render uploads now request an authenticated, owner-checked presigned PUT for `jobs/<jobId>/output.mp4`, upload the MP4 Blob directly to R2, and submit byte count, SHA-256, duration, engine, and canonical object key to completion. Completion verifies the R2 object exists and its size matches, then reuses the existing byte/hash verification and post-render processing. When R2 signing is unavailable, the existing buffered upload endpoint remains the compatibility fallback.
+- `/api/jobs/[id]/source-url` now returns short-lived signed R2 GET URLs for available source video, narration, ASS, and SRT objects, retaining tokenized same-origin proxy URLs when signing is unavailable. Ensure the bucket CORS policy in `docs/CLOUDFLARE-R2-CORS.md` includes browser PUT and media GET/range access for the Studio origin.
+- Source uploads keep their direct R2 presigned path as primary. App-proxied fallback chunks are capped at 3,670,016 bytes (3.5 MiB), below Vercel's 4.5 MB request-body ceiling.
+- Configure Vercel `DATABASE_URL` with the **pooled** Neon connection string and `?sslmode=require` (use `&sslmode=require` if the URL already contains query parameters). The Prisma schema intentionally requires only `DATABASE_URL`; do not add `DIRECT_URL` as a mandatory schema variable.
+- Cloudflare R2 runtime configuration uses `STORAGE_DRIVER=auto` (or `r2`), `R2_BUCKET`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_REGION=auto`; `R2_KEY_PREFIX` and `R2_PUBLIC_URL` are optional. Keep credentials server-side. See `.env.example` and the CORS setup guide.

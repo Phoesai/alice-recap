@@ -40,12 +40,6 @@ const ENGINE_OPTIONS: readonly EngineOption[] = [
     descKey: "studio.renderEngineWasmDesc",
     pillKey: "studio.renderEnginePillCompatible",
   },
-  {
-    id: "server",
-    labelKey: "studio.renderEngineServerTitle",
-    descKey: "studio.renderEngineServerDesc",
-    pillKey: "studio.renderEnginePillReliable",
-  },
 ];
 
 export function RenderEnginePicker({
@@ -99,18 +93,16 @@ export function RenderEnginePicker({
       <div
         role="radiogroup"
         aria-label={t["studio.renderEngineTitle"]}
-        className={`grid gap-2 ${compact ? "sm:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-4"}`}
+        className={`grid gap-2 ${compact ? "sm:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-3"}`}
       >
         {ENGINE_OPTIONS.map((opt) => {
           const active = value === opt.id;
-          const disabledByLink = isLinkSource && (opt.id === "webcodecs" || opt.id === "wasm");
           return (
             <button
               key={opt.id}
               type="button"
               role="radio"
               aria-checked={active}
-              disabled={disabledByLink}
               onClick={() => onChange(opt.id)}
               className={`group flex flex-col justify-between rounded-xl border p-3 text-left transition ${
                 active
@@ -143,6 +135,11 @@ export function RenderEnginePicker({
           );
         })}
       </div>
+      {hasWebCodecs === false ? (
+        <p className="rounded-lg border border-[var(--alice-accent)]/40 bg-[var(--alice-accent)]/10 px-3 py-2 text-[11px] text-brand-muted">
+          {t["studio.renderEngineFastExportHint"]}
+        </p>
+      ) : null}
     </div>
   );
 }
