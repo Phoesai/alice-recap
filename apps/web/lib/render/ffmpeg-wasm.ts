@@ -32,6 +32,8 @@ declare global {
 
 const VENDOR_CORE_JS = "/vendor/ffmpeg/ffmpeg-core.js";
 const VENDOR_CORE_WASM = "/vendor/ffmpeg/ffmpeg-core.wasm";
+const CDN_CORE_JS = "https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.js";
+const CDN_CORE_WASM = "https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm";
 const BURMESE_FONT_URL = "/vendor/fonts/PT16_Burmese-Bold.ttf";
 const MAX_WASM_SOURCE_BYTES = 128 * 1024 * 1024;
 const MAX_WASM_SOURCE_SECONDS = 10 * 60;
@@ -83,14 +85,48 @@ function isMissingAudioStreamError(error: unknown): boolean {
   return /(?:stream map .*0:a(?::\d+)?['\"]? matches no streams|does not contain any stream|matches no streams)/i.test(message);
 }
 
+type FfmpegCoreAssetUrls = { js: string; wasm: string };
+
+const LOCAL_CORE_ASSETS: FfmpegCoreAssetUrls = { js: VENDOR_CORE_JS, wasm: VENDOR_CORE_WASM };
+const CDN_CORE_ASSETS: FfmpegCoreAssetUrls = { js: CDN_CORE_JS, wasm: CDN_CORE_WASM };
+
 let coreAvailablePromise: Promise<boolean> | null = null;
+let coreAssetCandidatesPromise: Promise<FfmpegCoreAssetUrls[]> | null = null;
 let loadedCorePromise: Promise<{
   exec: (args: string[], files: Record<string, Uint8Array>, outputName: string) => Promise<Uint8Array>;
 } | null> | null = null;
 
 export function resetFfmpegWasmProbeCacheForTests(): void {
   coreAvailablePromise = null;
+  coreAssetCandidatesPromise = null;
   loadedCorePromise = null;
+}
+
+async function isAssetAvailable(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, {
+      method: "HEAD",
+      credentials: url.startsWith("/") ? "same-origin" : "omit",
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function getFfmpegCoreAssetCandidates(): Promise<FfmpegCoreAssetUrls[]> {
+  if (!coreAssetCandidatesPromise) {
+    coreAssetCandidatesPromise = (async () => {
+      const [localJsPresent, localWasmPresent] = await Promise.all([
+        isAssetAvailable(VENDOR_CORE_JS),
+        isAssetAvailable(VENDOR_CORE_WASM),
+      ]);
+      return localJsPresent && localWasmPresent
+        ? [LOCAL_CORE_ASSETS, CDN_CORE_ASSETS]
+        : [CDN_CORE_ASSETS];
+    })();
+  }
+  return coreAssetCandidatesPromise;
 }
 
 export async function isSelfHostedFfmpegCorePresent(): Promise<boolean> {
@@ -100,15 +136,11 @@ export async function isSelfHostedFfmpegCorePresent(): Promise<boolean> {
 
   if (!coreAvailablePromise) {
     coreAvailablePromise = (async () => {
-      try {
-        const res = await fetch(VENDOR_CORE_JS, {
-          method: "HEAD",
-          credentials: "same-origin",
-        });
-        return res.ok;
-      } catch {
-        return false;
-      }
+      // If the worker asset was omitted from the deployment, the pinned CDN pair
+      // remains the browser-WASM fallback. Actual load errors are handled by the
+      // caller and cleanly continue to the next render path.
+      await getFfmpegCoreAssetCandidates();
+      return true;
     })();
   }
   return coreAvailablePromise;
@@ -123,6 +155,7 @@ async function loadScriptOnce(src: string): Promise<void> {
     const s = document.createElement("script");
     s.src = src;
     s.async = true;
+    if (src.startsWith("https://")) s.crossOrigin = "anonymous";
     s.dataset.aliceFfmpeg = src;
     s.onload = () => resolve();
     s.onerror = () => reject(new Error(`Failed to load ${src}`));
@@ -154,58 +187,63 @@ async function getSelfHostedCoreRunner(): Promise<{
       const present = await isSelfHostedFfmpegCorePresent();
       if (!present) return null;
 
-      try {
-        if (typeof window.createFFmpegCore !== "function") {
-          await loadScriptOnce(VENDOR_CORE_JS);
-        }
-        if (typeof window.createFFmpegCore !== "function") {
-          return null;
-        }
-        const ffmpegDiagnostics: string[] = [];
-        const core = await window.createFFmpegCore({
-          mainScriptUrlOrBlob: VENDOR_CORE_JS,
-          locateFile: (p: string) => (p.endsWith(".wasm") ? VENDOR_CORE_WASM : VENDOR_CORE_JS),
-          logger: (event: { type?: string; message?: string }) => {
-            if (event.type === "stderr" && event.message) ffmpegDiagnostics.push(event.message);
-          },
-        });
-        return {
-          async exec(args, files, outputName) {
-            const written: string[] = [];
-            try {
-              for (const [name, data] of Object.entries(files)) {
-                core.FS.writeFile(name, data);
-                written.push(name);
-              }
-              ffmpegDiagnostics.length = 0;
-              const exitCode =
-                typeof core.exec === "function"
-                  ? await core.exec(args)
-                  : typeof core.callMain === "function"
-                    ? core.callMain(args)
-                    : 1;
-              if (exitCode !== 0) {
-                const diagnostic = ffmpegDiagnostics.slice(-12).join(" ").slice(-1_000);
-                throw new Error(`ffmpeg.wasm exited with code ${exitCode}${diagnostic ? `: ${diagnostic}` : ""}`);
-              }
-              const out = core.FS.readFile(outputName);
-              const copy = new Uint8Array(out.byteLength);
-              copy.set(out);
-              return copy;
-            } finally {
-              for (const name of [...written, outputName]) {
-                try {
-                  core.FS.unlink(name);
-                } catch {
-                  // ignore cleanup failures
+      const candidates = await getFfmpegCoreAssetCandidates();
+      for (const assets of candidates) {
+        try {
+          if (typeof window.createFFmpegCore !== "function" || assets.js !== VENDOR_CORE_JS) {
+            await loadScriptOnce(assets.js);
+          }
+          if (typeof window.createFFmpegCore !== "function") continue;
+
+          const ffmpegDiagnostics: string[] = [];
+          const core = await window.createFFmpegCore({
+            mainScriptUrlOrBlob: assets.js,
+            locateFile: (file: string) => (file.endsWith(".wasm") ? assets.wasm : assets.js),
+            logger: (event: { type?: string; message?: string }) => {
+              if (event.type === "stderr" && event.message) ffmpegDiagnostics.push(event.message);
+            },
+          });
+          return {
+            async exec(args, files, outputName) {
+              const written: string[] = [];
+              try {
+                for (const [name, data] of Object.entries(files)) {
+                  core.FS.writeFile(name, data);
+                  written.push(name);
+                }
+                ffmpegDiagnostics.length = 0;
+                const exitCode =
+                  typeof core.exec === "function"
+                    ? await core.exec(args)
+                    : typeof core.callMain === "function"
+                      ? core.callMain(args)
+                      : 1;
+                if (exitCode !== 0) {
+                  const diagnostic = ffmpegDiagnostics.slice(-12).join(" ").slice(-1_000);
+                  throw new Error(`ffmpeg.wasm exited with code ${exitCode}${diagnostic ? `: ${diagnostic}` : ""}`);
+                }
+                const out = core.FS.readFile(outputName);
+                const copy = new Uint8Array(out.byteLength);
+                copy.set(out);
+                return copy;
+              } finally {
+                for (const name of [...written, outputName]) {
+                  try {
+                    core.FS.unlink(name);
+                  } catch {
+                    // ignore cleanup failures
+                  }
                 }
               }
-            }
-          },
-        };
-      } catch {
-        return null;
+            },
+          };
+        } catch {
+          // A local script/WASM fetch can fail after its HEAD probe. Retry with
+          // the pinned CDN pair before giving up to the next renderer.
+          window.createFFmpegCore = undefined;
+        }
       }
+      return null;
     })();
   }
   return loadedCorePromise;
