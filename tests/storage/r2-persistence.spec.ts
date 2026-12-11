@@ -797,21 +797,26 @@ describe("Cloudflare R2 / S3 Object Storage Persistence & Disk-Wipe Survival", (
       audioUrl: string;
     };
 
-    const srcMediaRange = await sourceMediaGET(
-      new NextRequest(`http://localhost:3000${videoUrl}`, {
-        headers: { ...headers, Range: "bytes=0-31" },
-      }),
-      { params: Promise.resolve({ id: job.id }) },
-    );
+    const sourceRangeHeaders = { Range: "bytes=0-31" };
+    const srcMediaRange = /^https?:\/\//i.test(videoUrl)
+      ? await fetch(videoUrl, { headers: sourceRangeHeaders })
+      : await sourceMediaGET(
+          new NextRequest(new URL(videoUrl, "http://localhost:3000"), {
+            headers: { ...headers, ...sourceRangeHeaders },
+          }),
+          { params: Promise.resolve({ id: job.id }) },
+        );
     expect(srcMediaRange.status).toBe(206);
     expect(Buffer.from(await srcMediaRange.arrayBuffer()).equals(mp4Bytes.subarray(0, 32))).toBe(
       true,
     );
 
-    const narRes = await sourceMediaGET(
-      new NextRequest(`http://localhost:3000${audioUrl}`, { headers }),
-      { params: Promise.resolve({ id: job.id }) },
-    );
+    const narRes = /^https?:\/\//i.test(audioUrl)
+      ? await fetch(audioUrl)
+      : await sourceMediaGET(
+          new NextRequest(new URL(audioUrl, "http://localhost:3000"), { headers }),
+          { params: Promise.resolve({ id: job.id }) },
+        );
     expect(narRes.status).toBe(200);
     expect((await narRes.arrayBuffer()).byteLength).toBeGreaterThan(0);
 
