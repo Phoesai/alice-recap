@@ -68,9 +68,11 @@ async function readRequestPreferences(request: NextRequest): Promise<{
       rawPrefs,
     };
   } catch (err) {
-    // Preferences are cosmetic and must remain usable during a temporary DB outage.
-    if (isPrismaConnectivityError(err)) {
-      return { preferences: { ...DEFAULT_APP_PREFERENCES }, source: "anonymous" };
+    // Preferences are cosmetic and must remain usable during a temporary DB outage
+    // or when the serverless Prisma client cannot initialize. Keep the API response
+    // successful with defaults, but leave a low-noise breadcrumb for unexpected faults.
+    if (!isPrismaConnectivityError(err)) {
+      console.warn("[preferences] Read failed; falling back to default preferences.");
     }
     return { preferences: { ...DEFAULT_APP_PREFERENCES }, source: "anonymous" };
   }
