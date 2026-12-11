@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import { ApiError, toApiErrorBody } from "@alice/core/errors";
 
-export function jsonError(err: unknown, requestId?: string): NextResponse {
+export function jsonError(
+  err: unknown,
+  requestId?: string,
+  opts?: { includeSafeDetail?: boolean },
+): NextResponse {
   if (err instanceof ZodError) {
     const apiErr = new ApiError("VALIDATION_FAILED", "Please check the information you entered.", {
       issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
@@ -14,14 +18,30 @@ export function jsonError(err: unknown, requestId?: string): NextResponse {
   }
 
   const { body, status } = toApiErrorBody(err);
+  const message = err instanceof Error ? err.message : String(err ?? "unknown");
   if (status >= 500) {
     console.error("[api:error]", {
       requestId: requestId ?? null,
       code: body.code,
-      message: err instanceof Error ? err.message : "unknown",
+      name: err instanceof Error ? err.name : "UnknownError",
+      message,
+      stack: err instanceof Error ? err.stack : undefined,
     });
   }
-  return NextResponse.json(body, {
+
+  const responseBody =
+    opts?.includeSafeDetail && status === 500 && body.code === "INTERNAL"
+      ? {
+          ...body,
+          detail: `${err instanceof Error ? err.name : "UnknownError"}: ${message}`
+            .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[database-url]")
+            .replace(/((?:password|secret|token)\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
+            .replace(/Bearer\s+[^\s,;]+/gi, "Bearer [redacted]")
+            .slice(0, 300),
+        }
+      : body;
+
+  return NextResponse.json(responseBody, {
     status,
     headers: { "Cache-Control": "no-store" },
   });

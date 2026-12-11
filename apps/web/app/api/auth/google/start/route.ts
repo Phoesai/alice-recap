@@ -63,6 +63,6 @@ export async function GET(request: NextRequest) {
       message: err instanceof Error ? err.message : String(err),
       stack: err instanceof Error ? err.stack : undefined,
     });
-    return jsonError(err);
+    return jsonError(err, undefined, { includeSafeDetail: true });
   }
 }

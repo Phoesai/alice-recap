@@ -80,6 +80,7 @@ describe("checkJobAdmission", () => {
     expect(r).toEqual({ ok: true });
     expect(isAdminEmail("Starex9848@gmail.com")).toBe(true);
     expect(isAdminEmail("phoesai999@gmail.com")).toBe(true);
+    expect(isAdminEmail(" Admin@Example.com ", "admin@example.com;other@example.com")).toBe(true);
     expect(isAdminEmail("random@example.com")).toBe(false);
     expect(isUnlimitedAdmin({ role: "ADMIN" })).toBe(true);
     expect(isUnlimitedAdmin({ role: "USER" })).toBe(false);

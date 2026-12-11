@@ -3,9 +3,21 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@alice/db", () => ({ prisma: {} }));
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: () => ({
+    env: {
+      DATABASE_URL: "postgresql://worker.example/db",
+      SESSION_SECRET: "worker-session-secret-0123456789abcdef",
+      ADMIN_EMAILS: "CloudAdmin@example.com",
+      GOOGLE_CLIENT_ID: "worker-client-id",
+      GOOGLE_CLIENT_SECRET: "worker-client-secret",
+      APP_URL: "https://worker.example///",
+    },
+  }),
+}));
 
 import { register } from "../instrumentation";
-import { DEV_SESSION_SECRET, env, validateProductionSecrets } from "../lib/env";
+import { DEV_SESSION_SECRET, env, runtimeEnv, validateProductionSecrets } from "../lib/env";
 import { getEncryptionSecret } from "../lib/keys";
 
 const VALID_PROD_SESSION = "prod-session-secret-0123456789abcdef-valid";
@@ -129,6 +141,31 @@ describe("production secret fail-fast validation", () => {
     expect(res.stderr).toContain("Fatal startup configuration error");
     expect(res.stderr).toContain("SESSION_SECRET");
     expect(res.stderr).toContain("ENCRYPTION_KEY");
+  });
+
+  it("falls back to OpenNext Cloudflare env values when Worker secrets are absent from process.env", () => {
+    const keys = ["NODE_ENV", "DATABASE_URL", "SESSION_SECRET", "ADMIN_EMAILS", "APP_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"];
+    const saved = new Map(keys.map((key) => [key, process.env[key]]));
+    try {
+      for (const key of keys) delete envMap[key];
+      envMap.NODE_ENV = "test";
+      vi.stubGlobal("WebSocketPair", class WebSocketPair {});
+
+      const cfg = env();
+      expect(cfg.DATABASE_URL).toBe("postgresql://worker.example/db");
+      expect(cfg.SESSION_SECRET).toBe("worker-session-secret-0123456789abcdef");
+      expect(cfg.ADMIN_EMAILS).toBe("CloudAdmin@example.com");
+      expect(cfg.GOOGLE_CLIENT_ID).toBe("worker-client-id");
+      expect(cfg.GOOGLE_CLIENT_SECRET).toBe("worker-client-secret");
+      expect(cfg.APP_URL).toBe("https://worker.example///");
+      expect(runtimeEnv().NODE_ENV).toBe("test");
+    } finally {
+      vi.unstubAllGlobals();
+      for (const [key, value] of saved) {
+        if (value === undefined) delete envMap[key];
+        else envMap[key] = value;
+      }
+    }
   });
 
   it("preserves local development and test defaults when NODE_ENV !== production", () => {

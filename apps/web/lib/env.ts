@@ -2,6 +2,7 @@
  * Runtime env access. Server-only — never import this from a client component.
  */
 import { z } from "zod";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 export const DEV_SESSION_SECRET = "dev-only-session-secret-change-me";
 export const INSECURE_DEFAULT_SECRETS = new Set([
@@ -11,10 +12,40 @@ export const INSECURE_DEFAULT_SECRETS = new Set([
   "change-me-32-bytes-base64-0123456789ab",
 ]);
 
+export function isCloudflareWorkerRuntime(): boolean {
+  return (
+    typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+    (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
+    process.env.CLOUDFLARE === "1" ||
+    process.env.CF_PAGES === "1"
+  );
+}
+
+/** Prefer process.env; fall back to OpenNext's request-bound Worker env. */
+export function runtimeEnv(): Record<string, string | undefined> {
+  let cloudflareEnv: Record<string, unknown> = {};
+  if (isCloudflareWorkerRuntime()) {
+    try {
+      cloudflareEnv = getCloudflareContext({ async: false }).env as Record<string, unknown>;
+    } catch {
+      // Local build/dev and non-request contexts use process.env only.
+    }
+  }
+
+  const merged: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(cloudflareEnv)) {
+    if (typeof value === "string" && value.trim()) merged[key] = value;
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === "string" && value.trim()) merged[key] = value;
+  }
+  return merged;
+}
+
 const emptyToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
 
 export function validateProductionSecrets(
-  rawEnv: Record<string, string | undefined> = process.env,
+  rawEnv: Record<string, string | undefined> = runtimeEnv(),
 ): void {
   if (rawEnv.NODE_ENV !== "production") return;
 
@@ -98,15 +129,16 @@ const envSchema = z.object({
 export type Env = z.infer<typeof envSchema>;
 
 export function isLocalSoloModeEnabled(
-  rawEnv: Record<string, string | undefined> = process.env,
+  rawEnv: Record<string, string | undefined> = runtimeEnv(),
 ): boolean {
   const val = rawEnv.LOCAL_SOLO_MODE?.trim().toLowerCase();
   return val === "true" || val === "1";
 }
 
 export function env(): Env {
-  validateProductionSecrets(process.env);
-  const parsed = envSchema.safeParse(process.env);
+  const rawEnv = runtimeEnv();
+  validateProductionSecrets(rawEnv);
+  const parsed = envSchema.safeParse(rawEnv);
   if (!parsed.success) {
     console.error("Invalid environment:", parsed.error.flatten().fieldErrors);
     throw new Error("Invalid environment configuration");

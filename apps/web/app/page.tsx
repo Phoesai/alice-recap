@@ -13,12 +13,16 @@ import {
 } from "@/components/Icons";
 import { BackToTopButton, MagneticButton, ScrollReveal, SpotlightCard } from "@/components/ui/MotionPrimitives";
 import { dictionary } from "@/lib/i18n";
+import { runtimeEnv } from "@/lib/env";
+
+export const dynamic = "force-dynamic";
 
 export default function HomePage() {
   // Keep the root page statically rendered; middleware redirects requests without alice_session.
   const locale = normaliseLocale(undefined);
   const t = dictionary(locale);
-  const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+  const runtime = runtimeEnv();
+  const googleEnabled = Boolean(runtime.GOOGLE_CLIENT_ID && runtime.GOOGLE_CLIENT_SECRET);
 
   const modeCards = [
     { id: "AI", badge: "1 credit / min", icon: IconSparkles, desc: t["studio.modeDesc.AI"] },
