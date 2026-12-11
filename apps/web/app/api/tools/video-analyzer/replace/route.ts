@@ -12,7 +12,7 @@ import {
 } from "@/lib/video-analyzer-store";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 const replaceSchema = z.object({
   projectId: z.string().trim().min(11).max(67),

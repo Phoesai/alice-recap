@@ -22,7 +22,7 @@ import {
 } from "@/lib/video-analyzer-store";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 const MAX_ANALYZER_UPLOAD_BYTES_LOCAL = 200 * 1024 * 1024;
 const MAX_ANALYZER_UPLOAD_BYTES_CLOUD = 32 * 1024 * 1024;
