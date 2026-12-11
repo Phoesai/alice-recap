@@ -1,7 +1,5 @@
 import { notFound, redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
 const TOOL_DESTINATIONS: Record<string, string> = {
   voice: "/tools/voice",
   analyzer: "/tools/analyzer",
@@ -9,6 +7,12 @@ const TOOL_DESTINATIONS: Record<string, string> = {
   story: "/creator?mode=story",
   content: "/creator?mode=social",
 };
+
+export const dynamicParams = false;
+
+export function generateStaticParams() {
+  return Object.keys(TOOL_DESTINATIONS).map((slug) => ({ slug }));
+}
 
 export default async function ToolAliasPage({
   params,

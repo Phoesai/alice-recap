@@ -1,8 +1,4 @@
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
-import { getAuthContext } from "@/lib/auth";
-import { SESSION_COOKIE } from "@/lib/session";
+import { normaliseLocale } from "@alice/core/i18n";
 import { FunnelPing } from "@/components/FunnelPing";
 import { HeroInteractive } from "@/components/HeroInteractive";
 import {
@@ -16,31 +12,13 @@ import {
   IconSparkles,
 } from "@/components/Icons";
 import { BackToTopButton, MagneticButton, ScrollReveal, SpotlightCard } from "@/components/ui/MotionPrimitives";
-import { env } from "@/lib/env";
 import { dictionary } from "@/lib/i18n";
 
-export const dynamic = "force-dynamic";
-
-export default async function HomePage() {
-  const cookieStore = await cookies();
-  const sessionId = cookieStore.get(SESSION_COOKIE)?.value;
-  const authRequest = new Request("http://localhost/", {
-    headers: {
-      cookie: sessionId ? `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}` : "",
-    },
-  });
-  let signedIn = false;
-  try {
-    signedIn = Boolean(await getAuthContext(authRequest));
-  } catch {
-    // An unavailable session store is not proof of an active login.
-  }
-  if (!signedIn) redirect("/login");
-
-  const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
+export default function HomePage() {
+  // Keep the root page statically rendered; middleware redirects requests without alice_session.
+  const locale = normaliseLocale(undefined);
   const t = dictionary(locale);
-  const cfg = env();
-  const googleEnabled = Boolean(cfg.GOOGLE_CLIENT_ID && cfg.GOOGLE_CLIENT_SECRET);
+  const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
   const modeCards = [
     { id: "AI", badge: "1 credit / min", icon: IconSparkles, desc: t["studio.modeDesc.AI"] },
