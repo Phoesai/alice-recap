@@ -387,7 +387,7 @@ export function sanitizeRedirectPath(raw: string | null | undefined): string {
 }
 
 export function resolveAppBaseUrl(request: NextRequest, configuredAppUrl: string): string {
-  const cleanConfigured = configuredAppUrl.replace(/\/$/, "");
+  const cleanConfigured = configuredAppUrl.replace(/\/+$/, "");
   if (
     cleanConfigured &&
     !cleanConfigured.includes("localhost") &&
@@ -395,7 +395,7 @@ export function resolveAppBaseUrl(request: NextRequest, configuredAppUrl: string
   ) {
     return cleanConfigured;
   }
-  const renderUrl = process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/$/, "");
+  const renderUrl = process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/+$/, "");
   if (renderUrl) return renderUrl;
 
   const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();

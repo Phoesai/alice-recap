@@ -16,8 +16,34 @@ export const config = {
   matcher: ["/((?!_next/static|_next/image|favicon.ico|icon-|apple-touch).*)"],
 };
 
+const PUBLIC_STATIC_PATHS = new Set([
+  "/manifest.webmanifest",
+  "/icon.svg",
+  "/favicon.ico",
+  "/apple-touch-icon.png",
+  "/robots.txt",
+  "/sitemap.xml",
+]);
+
+function isPublicStaticPath(pathname: string): boolean {
+  return (
+    PUBLIC_STATIC_PATHS.has(pathname) ||
+    pathname === "/vendor" ||
+    pathname.startsWith("/vendor/") ||
+    pathname === "/_next" ||
+    pathname.startsWith("/_next/")
+  );
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (isPublicStaticPath(pathname)) {
+    const response = NextResponse.next();
+    const staticHeaders = headersForPath(pathname, { isDev: process.env.NODE_ENV === "development" });
+    for (const [name, value] of Object.entries(staticHeaders)) response.headers.set(name, value);
+    return response;
+  }
+
   if (pathname === "/" && !request.cookies.get(SESSION_COOKIE)?.value) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
