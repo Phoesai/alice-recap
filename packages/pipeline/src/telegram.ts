@@ -102,7 +102,7 @@ export async function notifyTelegramJobStage(opts: {
   fetchImpl?: typeof fetch;
 }): Promise<void> {
   if (!opts.telegram?.chatId) return;
-  const appUrl = (opts.appUrl ?? getRuntimeEnvValue("APP_URL") ?? "http://localhost:3000").replace(/\/+$/, "");
+  const appUrl = (opts.appUrl ?? (await getRuntimeEnvValue("APP_URL")) ?? "http://localhost:3000").replace(/\/+$/, "");
   const label = escapeHtml(opts.title || opts.sourceName || opts.jobId);
 
   if (opts.status === "AWAITING_REVIEW") {

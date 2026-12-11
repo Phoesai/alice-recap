@@ -1,23 +1,27 @@
-import { PrismaNeon } from "@prisma/adapter-neon";
-import type { PrismaPg as PrismaPgAdapter } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { neonConfig } from "@neondatabase/serverless";
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import type { PrismaNeon as PrismaNeonAdapter } from "@prisma/adapter-neon";
+import type { PrismaPg as PrismaPgAdapter } from "@prisma/adapter-pg";
 
-const isCloudflareWorkers =
-  typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
-  (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
-  process.env.CLOUDFLARE === "1" ||
-  process.env.CF_PAGES === "1";
+export function isCloudflareWorkersRuntime(): boolean {
+  return (
+    typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+    (typeof globalThis.navigator !== "undefined" && globalThis.navigator?.userAgent === "Cloudflare-Workers") ||
+    process.env.CLOUDFLARE === "1" ||
+    process.env.CF_PAGES === "1"
+  );
+}
+
+const isCloudflareWorkers = isCloudflareWorkersRuntime();
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-export function getRuntimeEnvValue(name: string): string | undefined {
+export async function getRuntimeEnvValue(name: string): Promise<string | undefined> {
   const processValue = process.env[name]?.trim();
   if (processValue) return processValue;
   if (!isCloudflareWorkers) return undefined;
 
   try {
+    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
     const cloudflareEnv = getCloudflareContext({ async: false }).env as Record<string, unknown>;
     const contextValue = cloudflareEnv[name];
     if (typeof contextValue === "string" && contextValue.trim()) return contextValue.trim();
@@ -27,8 +31,8 @@ export function getRuntimeEnvValue(name: string): string | undefined {
   return undefined;
 }
 
-function resolveWorkerDatabaseUrl(): string {
-  const connectionString = getRuntimeEnvValue("DATABASE_URL");
+async function resolveWorkerDatabaseUrl(): Promise<string> {
+  const connectionString = await getRuntimeEnvValue("DATABASE_URL");
   if (connectionString) return connectionString;
   throw new Error("DATABASE_URL must be configured to access Prisma from Cloudflare Workers.");
 }
@@ -48,10 +52,14 @@ function isNeonConnectionString(connectionString: string): boolean {
  * close its one-connection pool immediately after the operation finishes.
  */
 async function withRequestScopedPrisma<T>(operation: (client: PrismaClient) => Promise<T>): Promise<T> {
-  const connectionString = resolveWorkerDatabaseUrl();
-  let adapter: PrismaNeon | PrismaPgAdapter;
+  const connectionString = await resolveWorkerDatabaseUrl();
+  let adapter: PrismaNeonAdapter | PrismaPgAdapter;
 
   if (isNeonConnectionString(connectionString)) {
+    const [{ PrismaNeon }, { neonConfig }] = await Promise.all([
+      import("@prisma/adapter-neon"),
+      import("@neondatabase/serverless"),
+    ]);
     const WebSocketConstructor = globalThis.WebSocket;
     if (!WebSocketConstructor) {
       throw new Error("WebSocket is unavailable in the Cloudflare Workers runtime.");
