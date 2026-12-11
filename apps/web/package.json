@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
-    "build": "prisma generate --schema=../../packages/db/prisma/schema.prisma && node scripts/copy-ffmpeg-assets.mjs && next build",
+    "build": "prisma generate --schema=../../packages/db/prisma/schema.prisma && node scripts/copy-ffmpeg-assets.mjs && NODE_OPTIONS=--max-old-space-size=4096 next build",
     "start": "next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",
     "typecheck": "tsc --noEmit -p tsconfig.json",
