@@ -1,2 +1,2 @@
-export { prisma } from "./client";
+export { getRuntimeEnvValue, prisma } from "./client";
 export * from "@prisma/client";

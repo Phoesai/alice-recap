@@ -49,7 +49,7 @@ import {
   type Segment,
   type UserVoiceProfileRef,
 } from "@alice/ai";
-import { prisma as defaultPrisma } from "@alice/db";
+import { getRuntimeEnvValue, prisma as defaultPrisma } from "@alice/db";
 import { defaultMediaTools, type MediaTools } from "./media";
 import { renderServerVideo, renderThumbnailJpeg, splitVideoIntoParts } from "./render-server";
 import {
@@ -1482,9 +1482,9 @@ export async function resolveUserKeysFromDb(
 
   const rows = await userKeyModel.findMany({ where: { userId } });
   const secret =
-    process.env.ENCRYPTION_KEY?.trim() ||
-    process.env.APP_SECRET?.trim() ||
-    process.env.SESSION_SECRET?.trim() ||
+    getRuntimeEnvValue("ENCRYPTION_KEY") ||
+    getRuntimeEnvValue("APP_SECRET") ||
+    getRuntimeEnvValue("SESSION_SECRET") ||
     "dev-only-encryption-key-change-me";
   const out: { groq?: string; assemblyai?: string; gemini?: string; openrouter?: string } = {};
 
@@ -2197,7 +2197,7 @@ async function executeStageBody(
         }
 
         let dbCookiesText: string | null = null;
-        const sessionSecret = process.env.SESSION_SECRET?.trim() ?? "";
+        const sessionSecret = getRuntimeEnvValue("SESSION_SECRET") ?? "";
         if (typeof db.userMediaCookie?.findMany === "function" && sessionSecret) {
           const rows = await db.userMediaCookie
             .findMany({ where: { userId: job.userId } })

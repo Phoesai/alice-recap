@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
 
     let activeUser = user;
     if (Object.keys(updates).length > 0) {
-      activeUser = await prisma.user.update({ where: { id: user.id }, data: updates }).catch(() => user);
+      activeUser = await prisma.user.update({ where: { id: user.id }, data: updates });
     }
 
     const { sessionId, csrfToken } = await createSessionAndRotate(request, activeUser.id);
@@ -121,7 +121,11 @@ export async function POST(request: NextRequest) {
     return attachAuthCookies(response, sessionId, csrfToken, request);
   } catch (err) {
     if (isPrismaConnectivityError(err)) {
-      console.error("[auth:login] Prisma unavailable");
+      console.error("[auth:login] Prisma unavailable", {
+        name: err instanceof Error ? err.name : "UnknownError",
+        message: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
       return NextResponse.json(
         {
           error: "Authentication is temporarily unavailable. Please try again shortly.",
@@ -130,6 +134,6 @@ export async function POST(request: NextRequest) {
         { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "3" } },
       );
     }
-    return jsonError(err);
+    return jsonError(err, undefined, { includeSafeDetail: true });
   }
 }

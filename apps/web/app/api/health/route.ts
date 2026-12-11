@@ -1,21 +1,32 @@
 import { NextResponse } from "next/server";
 import { getActiveStorageDriver, isInlineQueueMode } from "@alice/pipeline";
+import { runtimeEnv } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
-type DbState = "up" | "down" | "skipped";
+type DbState = "connected" | "error";
 type StorageDriverState = "r2" | "local" | "misconfigured";
 type QueueModeState = "redis" | "inline";
 
-async function checkDb(): Promise<DbState> {
-  if (!process.env.DATABASE_URL) return "skipped";
+function safeDbError(error: unknown): string {
+  const name = error instanceof Error ? error.name : "DatabaseError";
+  const message = error instanceof Error ? error.message : String(error);
+  return `${name}: ${message}`
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[database-url]")
+    .replace(/((?:password|secret|token)\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
+    .slice(0, 300);
+}
+
+async function checkDb(databaseUrl: string | undefined): Promise<{ db: DbState; dbError?: string }> {
+  if (!databaseUrl?.trim()) {
+    return { db: "error", dbError: "DATABASE_URL is not configured." };
+  }
   try {
     const { prisma } = await import("@alice/db");
-    if (typeof prisma?.$queryRaw !== "function") return "skipped";
     await prisma.$queryRaw`SELECT 1`;
-    return "up";
-  } catch {
-    return "down";
+    return { db: "connected" };
+  } catch (error) {
+    return { db: "error", dbError: safeDbError(error) };
   }
 }
 
@@ -29,20 +40,23 @@ function checkStorageDriver(): StorageDriverState {
 
 async function handleGet() {
   const startedAt = Date.now();
-  const [db, storageDriver] = await Promise.all([
-    checkDb(),
+  const rawEnv = runtimeEnv();
+  const [dbResult, storageDriver] = await Promise.all([
+    checkDb(rawEnv.DATABASE_URL),
     Promise.resolve(checkStorageDriver()),
   ]);
-
-  const queueMode: QueueModeState = isInlineQueueMode(process.env) ? "inline" : "redis";
+  const queueMode: QueueModeState = isInlineQueueMode(rawEnv) ? "inline" : "redis";
 
   return NextResponse.json(
     {
-      ok: db !== "down" && storageDriver !== "misconfigured",
+      ok: (!rawEnv.DATABASE_URL?.trim() || dbResult.db === "connected") && storageDriver !== "misconfigured",
       service: "alice-web",
       version: process.env.npm_package_version ?? "0.1.0",
-      db,
-      aiMock: process.env.AI_MOCK !== "false",
+      db: dbResult.db,
+      ...(dbResult.dbError ? { dbError: dbResult.dbError } : {}),
+      hasDatabaseUrl: Boolean(rawEnv.DATABASE_URL?.trim()),
+      hasAdminEmails: Boolean(rawEnv.ADMIN_EMAILS?.trim()),
+      aiMock: rawEnv.AI_MOCK !== "false",
       storageDriver,
       queueMode,
       uptimeSeconds: Math.round(process.uptime()),

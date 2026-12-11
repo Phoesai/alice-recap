@@ -15,7 +15,7 @@ export const ADMIN_UNLIMITED_MAX_LEN_MIN = 180;
 export function getAdminEmailList(extraCsv?: string): string[] {
   const out = new Set<string>(DEFAULT_ADMIN_EMAILS.map((e) => e.toLowerCase()));
   if (extraCsv) {
-    for (const part of extraCsv.split(",")) {
+    for (const part of extraCsv.split(/[,;]/)) {
       const cleaned = part.trim().toLowerCase();
       if (cleaned) out.add(cleaned);
     }

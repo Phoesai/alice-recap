@@ -18,6 +18,9 @@
   },
   "dependencies": {
     "@alice/core": "workspace:*",
+    "@opennextjs/cloudflare": "^1.20.20",
+    "@neondatabase/serverless": "^1.2.2",
+    "@prisma/adapter-neon": "^6.19.3",
     "@prisma/adapter-pg": "^6.19.3",
     "@prisma/client": "^6.1.0",
     "pg": "^8.23.1"

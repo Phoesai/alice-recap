@@ -1,6 +1,8 @@
-import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaNeon } from "@prisma/adapter-neon";
+import type { PrismaPg as PrismaPgAdapter } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { Pool } from "pg";
+import { neonConfig } from "@neondatabase/serverless";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 const isCloudflareWorkers =
   typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
@@ -10,25 +12,70 @@ const isCloudflareWorkers =
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
+export function getRuntimeEnvValue(name: string): string | undefined {
+  const processValue = process.env[name]?.trim();
+  if (processValue) return processValue;
+  if (!isCloudflareWorkers) return undefined;
+
+  try {
+    const cloudflareEnv = getCloudflareContext({ async: false }).env as Record<string, unknown>;
+    const contextValue = cloudflareEnv[name];
+    if (typeof contextValue === "string" && contextValue.trim()) return contextValue.trim();
+  } catch {
+    // Outside an OpenNext request context, only process.env is available.
+  }
+  return undefined;
+}
+
+function resolveWorkerDatabaseUrl(): string {
+  const connectionString = getRuntimeEnvValue("DATABASE_URL");
+  if (connectionString) return connectionString;
+  throw new Error("DATABASE_URL must be configured to access Prisma from Cloudflare Workers.");
+}
+
+function isNeonConnectionString(connectionString: string): boolean {
+  try {
+    const hostname = new URL(connectionString).hostname.toLowerCase();
+    return hostname.endsWith(".neon.tech") || hostname.endsWith(".neon.database.azure.com");
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Cloudflare's Worker request context is tied to socket I/O. Never retain a pg
- * Pool between requests: create a max-one-connection pool per operation (or
- * interactive transaction) and disconnect it as soon as that work completes.
+ * Cloudflare request context must not share sockets across requests. Build a
+ * fresh Prisma client/adapter for each query (or interactive transaction), and
+ * close its one-connection pool immediately after the operation finishes.
  */
 async function withRequestScopedPrisma<T>(operation: (client: PrismaClient) => Promise<T>): Promise<T> {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) {
-    throw new Error("DATABASE_URL must be configured to access Prisma from Cloudflare Workers.");
+  const connectionString = resolveWorkerDatabaseUrl();
+  let adapter: PrismaNeon | PrismaPgAdapter;
+
+  if (isNeonConnectionString(connectionString)) {
+    const WebSocketConstructor = globalThis.WebSocket;
+    if (!WebSocketConstructor) {
+      throw new Error("WebSocket is unavailable in the Cloudflare Workers runtime.");
+    }
+    neonConfig.webSocketConstructor = WebSocketConstructor;
+    adapter = new PrismaNeon({ connectionString, max: 1, idleTimeoutMillis: 0 });
+  } else {
+    const [{ PrismaPg }, { Pool }] = await Promise.all([
+      import("@prisma/adapter-pg"),
+      import("pg"),
+    ]);
+    adapter = new PrismaPg(
+      new Pool({
+        connectionString,
+        ssl: { rejectUnauthorized: false },
+        max: 1,
+        idleTimeoutMillis: 0,
+        connectionTimeoutMillis: 10_000,
+      }),
+    );
   }
 
-  const pool = new Pool({
-    connectionString,
-    max: 1,
-    idleTimeoutMillis: 0,
-    connectionTimeoutMillis: 10_000,
-  });
   const client = new PrismaClient({
-    adapter: new PrismaPg(pool),
+    adapter,
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
   });
 
