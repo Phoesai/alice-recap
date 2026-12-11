@@ -7,10 +7,10 @@ import {
   sanitizeDiagnosticText,
   type LinkDownloadLogEntry,
 } from "@alice/core/upload";
-import {
-  DEFAULT_BROWSER_USER_AGENT,
-  type ParsedYtDlpProgress,
-} from "@alice/pipeline";
+import type { ParsedYtDlpProgress } from "@alice/pipeline";
+
+const DEFAULT_BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const DEFAULT_RESOLVE_TIMEOUT_MS = 10_000;
@@ -21,7 +21,7 @@ export type PureHttpResolvedStream = {
   streamUrl: string;
   title: string | null;
   durationSeconds: number | null;
-  source: "relay" | "youtube-innertube";
+  source: "relay" | "youtube-innertube" | "cobalt";
   headers: Record<string, string>;
 };
 
@@ -608,6 +608,64 @@ export async function resolveYouTubeInnerTubeDirect(opts: {
   return null;
 }
 
+export async function resolveViaCobalt(opts: {
+  url: string;
+  apiUrl?: string | null;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  onLog?: (entry: LinkDownloadLogEntry) => void;
+}): Promise<PureHttpResolvedStream | null> {
+  const endpoint = (opts.apiUrl?.trim() || process.env.COBALT_API_URL?.trim() || "").replace(/\/$/, "");
+  if (!endpoint || !isSafeExternalHttpUrl(endpoint)) return null;
+  const fetchFn = opts.fetchImpl ?? fetch;
+  const timeoutSignal = AbortSignal.timeout(Math.max(1_000, Math.min(20_000, opts.timeoutMs ?? DEFAULT_RESOLVE_TIMEOUT_MS)));
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
+  let host = "Cobalt";
+  try {
+    host = new URL(endpoint).hostname;
+    opts.onLog?.({
+      ts: new Date().toISOString(),
+      level: "info",
+      step: "cobalt",
+      detail: `Trying Cobalt pure-HTTP resolver (${host})...`,
+    });
+    const response = await fetchFn(endpoint, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ url: opts.url, videoQuality: "720", downloadMode: "auto", audioFormat: "mp3" }),
+      signal,
+    });
+    if (!response.ok) {
+      opts.onLog?.({ ts: new Date().toISOString(), level: "warn", step: "cobalt", detail: `Cobalt returned HTTP ${response.status}.` });
+      return null;
+    }
+    const parsed = parseRelayResponsePayload(await response.json().catch(() => null));
+    if (!parsed.streamUrl || !isAllowedResolvedStreamUrl(parsed.streamUrl)) {
+      opts.onLog?.({
+        ts: new Date().toISOString(), level: "warn", step: "cobalt",
+        detail: parsed.errorMessage ? `Cobalt reported: ${sanitizeDiagnosticText(parsed.errorMessage)}` : "Cobalt returned no safe direct stream URL.",
+      });
+      return null;
+    }
+    opts.onLog?.({ ts: new Date().toISOString(), level: "ok", step: "cobalt", detail: "Resolved a direct stream with Cobalt." });
+    return {
+      streamUrl: parsed.streamUrl,
+      title: parsed.title,
+      durationSeconds: parsed.durationSeconds,
+      source: "cobalt",
+      headers: { "User-Agent": DEFAULT_BROWSER_USER_AGENT, Accept: "*/*" },
+    };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    opts.onLog?.({
+      ts: new Date().toISOString(), level: "warn", step: "cobalt",
+      detail: `Cobalt resolver request failed at ${host}; checking remaining resolver options.`,
+    });
+    return null;
+  }
+}
+
 export async function resolvePureHttpStream(opts: {
   url: string;
   platform?: string;
@@ -638,6 +696,15 @@ export async function resolvePureHttpStream(opts: {
     });
     if (viaRelay) return viaRelay;
   }
+
+  const viaCobalt = await resolveViaCobalt({
+    url: opts.url,
+    timeoutMs: opts.timeoutMs,
+    signal: opts.signal,
+    fetchImpl: opts.fetchImpl,
+    onLog: opts.onLog,
+  });
+  if (viaCobalt) return viaCobalt;
 
   const isYouTube =
     opts.platform === "YouTube" || Boolean(extractYouTubeVideoId(opts.url));
@@ -686,6 +753,7 @@ function formatEta(remainingSec: number): string {
 export async function downloadPureHttpStream(opts: {
   resolved: PureHttpResolvedStream;
   outAbsPath: string;
+  writeBytes?: (bytes: Uint8Array, contentType: string) => Promise<void>;
   maxBytes?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -706,8 +774,9 @@ export async function downloadPureHttpStream(opts: {
     ? AbortSignal.any([opts.signal, timeoutSignal])
     : timeoutSignal;
 
-  await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
-  const partPath = `${opts.outAbsPath}.http-part-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  if (!opts.writeBytes) await fs.mkdir(path.dirname(opts.outAbsPath), { recursive: true });
+  const partPath = opts.writeBytes ? null : `${opts.outAbsPath}.http-part-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const chunks: Uint8Array[] = [];
 
   const startedAtMs = Date.now();
   let receivedBytes = 0;
@@ -780,7 +849,7 @@ export async function downloadPureHttpStream(opts: {
       }
     }
 
-    const fh = await fs.open(partPath, "w");
+    const fh = partPath ? await fs.open(partPath, "w") : null;
     let headSample = Buffer.alloc(0);
     try {
       if (res.body && typeof res.body.getReader === "function") {
@@ -800,7 +869,8 @@ export async function downloadPureHttpStream(opts: {
               chunkBuf.subarray(0, 64 - headSample.length),
             ]);
           }
-          await fh.write(chunkBuf, 0, chunkBuf.length, receivedBytes);
+          if (fh) await fh.write(chunkBuf, 0, chunkBuf.length, receivedBytes);
+          else chunks.push(new Uint8Array(value));
           receivedBytes += chunkBuf.length;
           emitProgress(false);
         }
@@ -811,13 +881,14 @@ export async function downloadPureHttpStream(opts: {
         }
         headSample = buf.subarray(0, Math.min(64, buf.byteLength));
         if (buf.byteLength > 0) {
-          await fh.write(buf, 0, buf.byteLength, 0);
+          if (fh) await fh.write(buf, 0, buf.byteLength, 0);
+          else chunks.push(new Uint8Array(buf));
           receivedBytes += buf.byteLength;
           emitProgress(false);
         }
       }
     } finally {
-      await fh.close().catch(() => {});
+      await fh?.close().catch(() => {});
     }
 
     if (receivedBytes <= 512) {
@@ -837,7 +908,17 @@ export async function downloadPureHttpStream(opts: {
     }
 
     emitProgress(true);
-    await fs.rename(partPath, opts.outAbsPath);
+    if (opts.writeBytes) {
+      const bytes = new Uint8Array(receivedBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      await opts.writeBytes(bytes, `video/${format}`);
+    } else if (partPath) {
+      await fs.rename(partPath, opts.outAbsPath);
+    }
     return {
       ok: true,
       bytes: receivedBytes,
@@ -854,6 +935,6 @@ export async function downloadPureHttpStream(opts: {
     });
     return { ok: false, bytes: 0, format: null };
   } finally {
-    await fs.rm(partPath, { force: true }).catch(() => {});
+    if (partPath) await fs.rm(partPath, { force: true }).catch(() => {});
   }
 }

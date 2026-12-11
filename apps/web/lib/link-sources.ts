@@ -32,6 +32,15 @@ import { resolveEffectiveStreamResolverConfig } from "@/lib/stream-resolver-conf
 export const LINK_SOURCE_ID_RE = /^src_[A-Za-z0-9_-]{8,64}$/;
 const SAFE_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+function isCloudflareWorkerRuntime(): boolean {
+  return (
+    typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+    (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
+    process.env.CF_PAGES === "1" ||
+    process.env.CLOUDFLARE === "1"
+  );
+}
+
 export type LinkSourceStatus =
   | "UPLOADING"
   | "DOWNLOADING"
@@ -291,6 +300,11 @@ export async function readLinkSource(userId: string, sourceId: string): Promise<
     }
   }
   return parsed;
+}
+
+export function sourceAudioRelPath(userId: string, sourceId: string): string {
+  sourceRelPaths(userId, sourceId);
+  return path.posix.join("sources", userId, `${sourceId}.audio.wav`);
 }
 
 export function getLinkSourceMediaAbsPath(userId: string, sourceId: string): {
@@ -1549,7 +1563,7 @@ export async function startLinkSourceDownload(opts: {
       });
       await flushLogsSnapshot().catch(() => {});
 
-      if (isR2) {
+      if (isR2 && !isCloudflareWorkerRuntime()) {
         work = await createScopedTempDir("alice-link-dl-");
         dlOutAbs = path.join(work.dir, `${sourceId}.mp4`);
       }
@@ -1649,6 +1663,14 @@ export async function startLinkSourceDownload(opts: {
           const dl = await downloadPureHttpStream({
             resolved: pureStream,
             outAbsPath: dlOutAbs,
+            ...(isCloudflareWorkerRuntime()
+              ? {
+                  maxBytes: 120 * 1024 * 1024,
+                  writeBytes: async (bytes: Uint8Array, contentType: string) => {
+                    await storage.writeFile(mediaRel, bytes, { contentType });
+                  },
+                }
+              : {}),
             signal: controller.signal,
             onLog: onLiveLog,
             onProgress: onLiveProgress,
@@ -1689,6 +1711,27 @@ export async function startLinkSourceDownload(opts: {
         }
       }
 
+      // Workers cannot spawn yt-dlp. The pure HTTP relay, Cobalt, and YouTube InnerTube
+      // resolvers above were attempted first; stop with actionable configuration guidance.
+      if (!fastDirectResult?.ok && isCloudflareWorkerRuntime()) {
+        const configuredRelay = Boolean(streamResolverConfig.streamResolverUrl?.trim());
+        const configuredCobalt = Boolean(process.env.COBALT_API_URL?.trim());
+        const cookieHint = effectiveProbeCookies
+          ? " Platform cookies were supplied, but the configured resolver did not return a playable stream."
+          : " This platform may require cookies or a configured stream relay.";
+        const message = configuredRelay || configuredCobalt
+          ? `Cloudflare could not resolve this link through the configured pure-HTTP resolver.${cookieHint} Try a resolver with platform-cookie support or upload the media file.`
+          : `Cloudflare Workers cannot run yt-dlp. Configure STREAM_RESOLVER_URL or COBALT_API_URL${cookieHint} or upload the media file.`;
+        onLiveLog({
+          ts: new Date().toISOString(),
+          level: "error",
+          step: "resolver-required",
+          detail: message,
+        });
+        await flushLogsSnapshot().catch(() => {});
+        throw new ApiError("LINK_UNREACHABLE", message, { reason: "PURE_HTTP_RESOLVER_REQUIRED" });
+      }
+
       // Persist an explicit step before starting either network metadata probing
       // or yt-dlp. The polling endpoint reads this JSON snapshot, not live memory.
       if (!fastDirectResult?.ok) {
@@ -1703,6 +1746,19 @@ export async function startLinkSourceDownload(opts: {
 
       const [metaInfo, probeResult] = fastDirectResult?.ok
         ? await (async () => {
+            if (isCloudflareWorkerRuntime()) {
+              return [
+                {
+                  platform: currentPlatform,
+                  title: fastDirectResult.title,
+                  durationSeconds: fastDirectResult.durationSeconds,
+                },
+                {
+                  durationSeconds: fastDirectResult.durationSeconds ?? 60,
+                  format: fastDirectResult.format ?? "mp4",
+                },
+              ] as const;
+            }
             const probed = await defaultMediaTools.probe({
               absPath: dlOutAbs,
               sourceKind: "VIDEO",
@@ -1754,7 +1810,10 @@ export async function startLinkSourceDownload(opts: {
         throw new DOMException("Cancelled", "AbortError");
       }
 
-      const stat = await fs.stat(dlOutAbs);
+      const stat = isCloudflareWorkerRuntime()
+        ? await storage.stat(mediaRel)
+        : await fs.stat(dlOutAbs);
+      if (!stat) throw new Error("Resolved media was not persisted to storage.");
       if (work) {
         await storage.writeFileFromPath(mediaRel, dlOutAbs, { contentType: "video/mp4" });
       }

@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "prisma generate --schema=../../packages/db/prisma/schema.prisma && node scripts/copy-prisma-assets.mjs && node scripts/copy-ffmpeg-assets.mjs && next build",
+    "build:cf": "prisma generate --schema=../../packages/db/prisma/schema.prisma && opennextjs-cloudflare build",
+    "deploy:cf": "opennextjs-cloudflare deploy",
     "start": "next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -27,10 +29,12 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "^1.20.20",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
     "prisma": "^6.1.0",
-    "tailwindcss": "^4.0.0"
+    "tailwindcss": "^4.0.0",
+    "wrangler": "^4.172.1"
   }
 }

@@ -566,6 +566,7 @@ function computeMissingChunkParts(
 export async function uploadSourcePrepared(params: {
   sourceMeta: { name: string; size: number; lastModified: number };
   payload: Blob;
+  audioPayload?: Blob;
   sourceKind: "VIDEO" | "AUDIO";
   durationSeconds?: number;
   chunkSize?: number;
@@ -595,6 +596,34 @@ export async function uploadSourcePrepared(params: {
     const meRes = await fetchFn("/api/auth/me", { cache: "no-store" });
     const meJson = (await meRes.json().catch(() => ({}))) as { csrf?: string };
     return meJson.csrf ?? readCookieFromDocument(CSRF_COOKIE) ?? "";
+  };
+
+  const uploadAudioSidecar = async (source: PreparedUploadSource): Promise<PreparedUploadSource> => {
+    if (!params.audioPayload || source.sourceKind !== "VIDEO") return source;
+    const token = await csrfToken();
+    const sidecarRes = await fetchFn(`/api/sources/upload/${encodeURIComponent(source.sourceId)}/audio`, {
+      method: "POST",
+      signal: params.signal,
+      headers: { "Content-Type": "audio/wav", [CSRF_HEADER]: token },
+      body: params.audioPayload,
+    });
+    const sidecarJson = (await sidecarRes.json().catch(() => ({}))) as {
+      code?: string;
+      error?: string;
+    };
+    if (!sidecarRes.ok) {
+      throw new UploadClientError(
+        sidecarJson.code ?? "UPLOAD_INCOMPLETE",
+        sidecarJson.error ?? "Could not upload the browser-extracted audio track.",
+        sidecarRes.status,
+      );
+    }
+    params.onLifecycleLog?.({
+      stage: "audio-sidecar",
+      level: "ok",
+      message: `Uploaded browser-extracted audio (${params.audioPayload.size} bytes) for sourceId=${source.sourceId}.`,
+    });
+    return source;
   };
 
   const csrf = await csrfToken();
@@ -665,7 +694,7 @@ export async function uploadSourcePrepared(params: {
           total,
           percent: 100,
         });
-        return presignedSource;
+        return await uploadAudioSidecar(presignedSource);
       }
 
       if (presignJson.uploadUrl) {
@@ -791,7 +820,7 @@ export async function uploadSourcePrepared(params: {
             total,
             percent: 100,
           });
-          return completeJson.source;
+          return await uploadAudioSidecar(completeJson.source);
         }
 
         if (directTransportFailed) {
@@ -876,7 +905,7 @@ export async function uploadSourcePrepared(params: {
   emitProgress();
 
   if (source.status === "READY") {
-    return source;
+    return await uploadAudioSidecar(source);
   }
 
   const initialRanges =
@@ -1063,7 +1092,7 @@ export async function uploadSourcePrepared(params: {
   }
 
   if (readySource) {
-    return readySource;
+    return await uploadAudioSidecar(readySource);
   }
 
   // Final status fetch if last worker completed before source was attached
@@ -1073,7 +1102,7 @@ export async function uploadSourcePrepared(params: {
   );
   const finalJson = (await finalRes.json().catch(() => ({}))) as { source?: PreparedUploadSource };
   if (finalRes.ok && finalJson.source?.status === "READY") {
-    return finalJson.source;
+    return await uploadAudioSidecar(finalJson.source);
   }
   throw new UploadClientError("UPLOAD_INCOMPLETE", "Upload did not finalize cleanly.", 500);
 }

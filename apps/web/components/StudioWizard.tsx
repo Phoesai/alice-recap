@@ -1779,10 +1779,40 @@ export function StudioWizard({
         if (!res.ok) {
           throw new Error(`Preview failed (HTTP ${res.status})`);
         }
-        const blob = await res.blob();
-        revokePreviewClipUrl(previewClipUrl);
-        setPreviewClipUrl(URL.createObjectURL(blob));
-        setPreviewClipProgress(100);
+        const contentType = res.headers.get("content-type") ?? "";
+        if (contentType.includes("application/json")) {
+          const fallback = (await res.json().catch(() => ({}))) as {
+            mode?: string;
+            reason?: string;
+          };
+          if (fallback.mode !== "client-preview" || !preparedSource) {
+            throw new Error(fallback.reason ?? "Server preview was unavailable.");
+          }
+          const route = preparedSource.kind === "UPLOAD" ? "upload" : "link";
+          const sourceRes = await fetch(
+            `/api/sources/${route}/${encodeURIComponent(preparedSource.sourceId)}?preview=1`,
+            { cache: "no-store" },
+          );
+          if (!sourceRes.ok) throw new Error(`Could not load source for client preview (HTTP ${sourceRes.status}).`);
+          const sourceBlob = await sourceRes.blob();
+          const sourceFile = new File([sourceBlob], preparedSource.title ?? "source.mp4", {
+            type: sourceBlob.type || "video/mp4",
+          });
+          const clientPreview = await generateBrowserPreviewClip({
+            file: sourceFile,
+            look,
+            startSec: previewStartSec,
+            durationSec: 8,
+            onProgress: setPreviewClipProgress,
+          });
+          revokePreviewClipUrl(previewClipUrl);
+          setPreviewClipUrl(clientPreview.url);
+        } else {
+          const blob = await res.blob();
+          revokePreviewClipUrl(previewClipUrl);
+          setPreviewClipUrl(URL.createObjectURL(blob));
+          setPreviewClipProgress(100);
+        }
       }
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : "Failed to generate 8s preview.");
@@ -1810,17 +1840,21 @@ export function StudioWizard({
     setInfoText(null);
 
     try {
-      let payload: Blob = targetFile;
-      let sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
+      const payload: Blob = targetFile;
+      const sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
+      let audioPayload: Blob | undefined;
 
       if (useAudioOnly) {
         setExtracting(true);
-        const wav = await extractAudioOnlyWav(targetFile);
+        audioPayload = (await extractAudioOnlyWav(targetFile)) ?? undefined;
         setExtracting(false);
         if (controller.signal.aborted) return null;
-        if (wav) {
-          payload = wav;
-          sourceKind = "AUDIO";
+        if (!audioPayload) {
+          appendClientProgressLog(
+            "audio-extract",
+            "Browser audio extraction was unavailable; the prepared video will rely on the server media extractor.",
+            "warn",
+          );
         }
       }
 
@@ -1836,6 +1870,7 @@ export function StudioWizard({
           lastModified: targetFile.lastModified,
         },
         payload,
+        audioPayload,
         sourceKind,
         durationSeconds,
         signal: controller.signal,

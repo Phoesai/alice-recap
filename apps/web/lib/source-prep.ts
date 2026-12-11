@@ -25,7 +25,7 @@ import { defaultMediaTools, type JobScriptData } from "@alice/pipeline";
 import { isPrismaConnectivityError } from "@/lib/auth";
 import { env, isLocalSoloModeEnabled } from "@/lib/env";
 import { getDecryptedUserKeys, type UserApiKeys } from "@/lib/keys";
-import { getLinkSourceMediaAbsPath, readLinkSource } from "@/lib/link-sources";
+import { getLinkSourceMediaAbsPath, readLinkSource, sourceAudioRelPath } from "@/lib/link-sources";
 import { computePipelineEta } from "@/lib/pipeline-progress";
 import {
   createScopedTempDir,
@@ -33,6 +33,15 @@ import {
   resolveSafeStoragePath,
   storage,
 } from "@/lib/storage";
+
+function isCloudflareWorkerRuntime(): boolean {
+  return (
+    typeof (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair !== "undefined" ||
+    (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
+    process.env.CF_PAGES === "1" ||
+    process.env.CLOUDFLARE === "1"
+  );
+}
 
 export type SourcePrepMode = "MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING";
 export type SourcePrepStatus = "IDLE" | "RUNNING" | "READY" | "FAILED";
@@ -576,53 +585,72 @@ async function startSourcePrepInner(opts: {
       },
     });
 
+    let materializedMediaAbs: string | null = null;
     try {
       if (signal.aborted) return;
 
       // 1. Probe + Extract 16 kHz audio (reused across all modes/langs)
       const wavStat = await storage.stat(paths.wavRel).catch(() => null);
-      let materializedMediaAbs: string | null = null;
       if (!wavStat || wavStat.size <= 0) {
-        materializedMediaAbs = await ensureLocalInputFile(mediaRel);
-        if (typeof source.durationSeconds === "number" && Number.isFinite(source.durationSeconds) && source.durationSeconds > 0) {
-          // A completed upload/download already has a trusted duration; reuse it rather
-          // than synchronously probing a potentially very large source again.
-          state.durationSeconds = source.durationSeconds;
-          state.completedStages = ["probe"];
+        const sidecarRel = source.sourceKind === "VIDEO"
+          ? sourceAudioRelPath(opts.userId, opts.sourceId)
+          : null;
+        const sidecarStat = sidecarRel ? await storage.stat(sidecarRel).catch(() => null) : null;
+
+        if (sidecarStat && sidecarStat.size > 0) {
+          // Browser-extracted mono WAV avoids server-side FFmpeg on Cloudflare Workers.
+          await storage.copy(sidecarRel!, paths.wavRel);
+          state.durationSeconds = source.durationSeconds ?? state.durationSeconds ?? 60;
+          state.completedStages = ["probe", "extract"];
+          await saveProgress({ stage: "extract" });
+        } else if (source.sourceKind === "AUDIO") {
+          // Native audio containers can be sent to supported STT providers without transcoding.
+          await storage.copy(mediaRel, paths.wavRel);
+          state.durationSeconds = source.durationSeconds ?? state.durationSeconds ?? 60;
+          state.completedStages = ["probe", "extract"];
           await saveProgress({ stage: "extract" });
         } else {
-          const probeRes = await defaultMediaTools.probe({
-            absPath: materializedMediaAbs,
-            sourceKind: source.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
-            durationHintSec: source.durationSeconds,
-            maxLenMin: 240,
-            aiMock,
-            signal,
-          });
-          state.durationSeconds = probeRes.durationSeconds;
-          state.completedStages = ["probe"];
-          await saveProgress({ stage: "extract" });
-        }
-
-        const work = storage.driver === "r2" ? await createScopedTempDir("alice-prep-wav-") : null;
-        try {
-          const outAudioAbs = work
-            ? path.join(work.dir, `${opts.sourceId}.wav`)
-            : resolveSafeStoragePath(paths.wavRel);
-          await defaultMediaTools.extractAudio({
-            sourceAbsPath: materializedMediaAbs,
-            outAudioAbsPath: outAudioAbs,
-            sourceKind: source.sourceKind === "AUDIO" ? "AUDIO" : "VIDEO",
-            aiMock,
-            signal,
-          });
-          if (work) {
-            await storage.writeFileFromPath(paths.wavRel, outAudioAbs, {
-              contentType: "audio/wav",
+          materializedMediaAbs = await ensureLocalInputFile(mediaRel);
+          if (typeof source.durationSeconds === "number" && Number.isFinite(source.durationSeconds) && source.durationSeconds > 0) {
+            // A completed upload/download already has a trusted duration; reuse it rather
+            // than synchronously probing a potentially very large source again.
+            state.durationSeconds = source.durationSeconds;
+            state.completedStages = ["probe"];
+            await saveProgress({ stage: "extract" });
+          } else {
+            const probeRes = await defaultMediaTools.probe({
+              absPath: materializedMediaAbs,
+              sourceKind: "VIDEO",
+              durationHintSec: source.durationSeconds,
+              maxLenMin: 240,
+              aiMock,
+              signal,
             });
+            state.durationSeconds = probeRes.durationSeconds;
+            state.completedStages = ["probe"];
+            await saveProgress({ stage: "extract" });
           }
-        } finally {
-          await work?.cleanup();
+
+          const work = storage.driver === "r2" ? await createScopedTempDir("alice-prep-wav-") : null;
+          try {
+            const outAudioAbs = work
+              ? path.join(work.dir, `${opts.sourceId}.wav`)
+              : resolveSafeStoragePath(paths.wavRel);
+            await defaultMediaTools.extractAudio({
+              sourceAbsPath: materializedMediaAbs,
+              outAudioAbsPath: outAudioAbs,
+              sourceKind: "VIDEO",
+              aiMock,
+              signal,
+            });
+            if (work) {
+              await storage.writeFileFromPath(paths.wavRel, outAudioAbs, {
+                contentType: "audio/wav",
+              });
+            }
+          } finally {
+            await work?.cleanup();
+          }
         }
       }
       state.completedStages = ["probe", "extract"];
@@ -839,7 +867,12 @@ async function startSourcePrepInner(opts: {
 
         let keyframes: Awaited<ReturnType<NonNullable<typeof defaultMediaTools.extractKeyframes>>> =
           [];
-        if (isPro && source.sourceKind !== "AUDIO" && defaultMediaTools.extractKeyframes) {
+        if (
+          isPro &&
+          source.sourceKind !== "AUDIO" &&
+          defaultMediaTools.extractKeyframes &&
+          !isCloudflareWorkerRuntime()
+        ) {
           const kfMediaAbs = materializedMediaAbs ?? (await ensureLocalInputFile(mediaRel));
           keyframes = await defaultMediaTools
             .extractKeyframes({

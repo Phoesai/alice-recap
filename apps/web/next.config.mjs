@@ -29,6 +29,7 @@ const prismaClientEntry = requireFromDb.resolve("@prisma/client");
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   reactStrictMode: true,
+  images: { unoptimized: true },
   // Workspace packages ship TypeScript sources; Next compiles them.
   transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline"],
   // Keep Prisma native query engine out of the Next.js webpack bundle (pnpm monorepo fix).
