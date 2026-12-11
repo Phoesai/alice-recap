@@ -118,7 +118,7 @@ export function AuthForm({ mode, locale, googleEnabled, initialError }: Props) {
               className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-lg shadow-black/25 transition hover:bg-white/90 active:scale-[0.99]"
             >
               <GoogleMark />
-              <span>{mode === "register" ? t["auth.signupGoogle"] : t["auth.continueGoogle"]}</span>
+              <span>{t["auth.continueGoogle"]}</span>
             </a>
           ) : (
             <p
