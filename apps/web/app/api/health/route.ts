@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { getActiveStorageDriver, isInlineQueueMode } from "@alice/pipeline";
 
 export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
 
 type DbState = "up" | "down" | "skipped";
 type StorageDriverState = "r2" | "local" | "misconfigured";

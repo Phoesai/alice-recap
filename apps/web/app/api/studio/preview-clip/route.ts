@@ -16,7 +16,7 @@ import { storage } from "@/lib/storage";
 const execFileAsync = promisify(execFile);
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const previewRequestSchema = z.object({
   sourceId: z.string().min(1).max(128),

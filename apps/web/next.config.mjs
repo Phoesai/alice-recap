@@ -35,11 +35,13 @@ const prismaTracingIncludes = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
+  outputFileTracingRoot: path.join(__dirname, "../../"),
   outputFileTracingIncludes: {
-    "/api/**": prismaTracingIncludes,
-    // The root redirect validates the persistent session before routing to Studio.
-    "/": prismaTracingIncludes,
-    "/api/admin/audit-report": ["../../docs/CRITICAL_HONEST_AUDIT_REPORT.md"],
+    "*": [
+      ...prismaTracingIncludes,
+      "../../node_modules/.pnpm/**/libquery_engine-*",
+      "../../docs/CRITICAL_HONEST_AUDIT_REPORT.md",
+    ],
   },
   reactStrictMode: true,
   // Workspace packages ship TypeScript sources; Next compiles them.
