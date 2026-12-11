@@ -4,6 +4,7 @@ import { headersForPath } from "@/lib/security-headers";
 import { clientIpFromHeaders, rateLimitAsync, ruleIdForPath } from "@/lib/rate-limit";
 import {
   CSRF_COOKIE,
+  SESSION_COOKIE,
   csrfCookieOptions,
   isSecureRequest,
   randomNonce,
@@ -17,6 +18,12 @@ export const config = {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (pathname === "/" && !request.cookies.get(SESSION_COOKIE)?.value) {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    return NextResponse.redirect(loginUrl);
+  }
+
   const nonce = randomNonce(16);
   const isDev = process.env.NODE_ENV === "development";
   const securityHeaders = headersForPath(pathname, { nonce, isDev });

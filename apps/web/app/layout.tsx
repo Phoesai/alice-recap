@@ -1,10 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { cookies } from "next/headers";
-import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
-import {
-  BRAND_THEME_COOKIE,
-  normalizeAppPreferences,
-} from "@alice/core/theme";
+import { DEFAULT_APP_PREFERENCES } from "@alice/core/theme";
 import { Footer } from "@/components/Footer";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { UnifiedNav } from "@/components/UnifiedNav";
@@ -33,13 +28,10 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const cookieStore = await cookies();
-  const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
-  const initialPreferences = normalizeAppPreferences({
-    brandTheme: cookieStore.get(BRAND_THEME_COOKIE)?.value,
-    language: locale,
-  });
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // Keep the root layout statically renderable; ThemeProvider restores saved preferences client-side.
+  const initialPreferences = DEFAULT_APP_PREFERENCES;
+  const locale = initialPreferences.language;
 
   return (
     <html

@@ -11,7 +11,6 @@ import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
 
 const voiceIdSchema = z.custom<VoiceoverVoiceId>(
   (value) => typeof value === "string" && VOICEOVER_VOICES.some((voice) => voice.id === value),
