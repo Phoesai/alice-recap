@@ -36,7 +36,10 @@ import {
 } from "@alice/pipeline";
 import { createLocalSoloJob, deleteLocalSoloJob } from "@/lib/local-solo-jobs";
 
-vi.mock("@alice/db", () => ({ prisma: {} }));
+vi.mock("@alice/db", () => ({
+  prisma: {},
+  getRuntimeEnvValue: async (name: string) => process.env[name],
+}));
 
 describe("Audio Narration, Subtitle Readability, Bottom Blur, 3-Min Split & Local Solo Fix", () => {
   const createdLocalSoloCleanup: Array<{ userId: string; jobId: string }> = [];

@@ -7,7 +7,10 @@ import type { MockPrisma } from "../helpers/mock-db";
 
 vi.mock("@alice/db", async () => {
   const { createMockPrisma } = await import("../helpers/mock-db");
-  return { prisma: createMockPrisma() };
+  return {
+    prisma: createMockPrisma(),
+    getRuntimeEnvValue: async (name: string) => process.env[name],
+  };
 });
 
 import { prisma } from "@alice/db";

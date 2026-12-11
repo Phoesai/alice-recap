@@ -1482,9 +1482,9 @@ export async function resolveUserKeysFromDb(
 
   const rows = await userKeyModel.findMany({ where: { userId } });
   const secret =
-    getRuntimeEnvValue("ENCRYPTION_KEY") ||
-    getRuntimeEnvValue("APP_SECRET") ||
-    getRuntimeEnvValue("SESSION_SECRET") ||
+    (await getRuntimeEnvValue("ENCRYPTION_KEY")) ||
+    (await getRuntimeEnvValue("APP_SECRET")) ||
+    (await getRuntimeEnvValue("SESSION_SECRET")) ||
     "dev-only-encryption-key-change-me";
   const out: { groq?: string; assemblyai?: string; gemini?: string; openrouter?: string } = {};
 
@@ -2197,7 +2197,7 @@ async function executeStageBody(
         }
 
         let dbCookiesText: string | null = null;
-        const sessionSecret = getRuntimeEnvValue("SESSION_SECRET") ?? "";
+        const sessionSecret = (await getRuntimeEnvValue("SESSION_SECRET")) ?? "";
         if (typeof db.userMediaCookie?.findMany === "function" && sessionSecret) {
           const rows = await db.userMediaCookie
             .findMany({ where: { userId: job.userId } })
