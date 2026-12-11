@@ -329,7 +329,11 @@ export async function runRenderLadder(opts: {
     let lastReason = "BROWSER_UNAVAILABLE";
 
     const hasNarration = Boolean(bundle.audioUrl);
-    const hasSourceAudio = bundle.hasSourceAudio !== false;
+    // An AUDIO source without a local video has no video track to render. When a
+    // local browser video is attached, however, the local video is the render
+    // source; don't infer a source-audio sidechain requirement from the job's
+    // original AUDIO metadata unless the bundle explicitly reports source audio.
+    const hasSourceAudio = bundle.hasSourceAudio ?? bundle.sourceKind !== "AUDIO";
     const requiresFfmpegAudioProcessing =
       hasNarration &&
       ((hasSourceAudio && renderLook.originalAudio === "duck") ||
@@ -365,7 +369,7 @@ export async function runRenderLadder(opts: {
         durationSeconds: effectiveOutputDuration,
         sourceVideoSeconds: bundle.sourceSeconds ?? bundle.durationSeconds,
         sourceSize: localVideoFile?.size ?? bundle.sourceSize ?? null,
-        hasSourceAudio: bundle.hasSourceAudio ?? undefined,
+        hasSourceAudio: bundle.hasSourceAudio ?? (bundle.sourceKind === "AUDIO" ? false : undefined),
         onProgress: (pct, detail) => opts.onStatus?.(detail, pct),
         signal: opts.signal,
       };
