@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient as StandardPrismaClient } from "@prisma/client";
 import type { PrismaNeon as PrismaNeonAdapter } from "@prisma/adapter-neon";
 import type { PrismaPg as PrismaPgAdapter } from "@prisma/adapter-pg";
 
@@ -13,7 +13,19 @@ export function isCloudflareWorkersRuntime(): boolean {
 
 const isCloudflareWorkers = isCloudflareWorkersRuntime();
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+// Keep the Node Prisma runtime completely out of the Workers module evaluation
+// path. The edge client uses only the driver adapter and never scans for engines.
+const prismaRuntime = isCloudflareWorkers
+  ? await import("@prisma/client/edge")
+  : await import("@prisma/client");
+const PrismaClientConstructor = prismaRuntime.PrismaClient;
+
+// Preserve the DB package's generated-client exports while selecting the
+// matching runtime entrypoint for this platform.
+export const PrismaClient = PrismaClientConstructor;
+export const Prisma = prismaRuntime.Prisma;
+
+const globalForPrisma = globalThis as unknown as { prisma?: StandardPrismaClient };
 
 export async function getRuntimeEnvValue(name: string): Promise<string | undefined> {
   const processValue = process.env[name]?.trim();
@@ -51,7 +63,7 @@ function isNeonConnectionString(connectionString: string): boolean {
  * fresh Prisma client/adapter for each query (or interactive transaction), and
  * close its one-connection pool immediately after the operation finishes.
  */
-async function withRequestScopedPrisma<T>(operation: (client: PrismaClient) => Promise<T>): Promise<T> {
+async function withRequestScopedPrisma<T>(operation: (client: StandardPrismaClient) => Promise<T>): Promise<T> {
   const connectionString = await resolveWorkerDatabaseUrl();
   let adapter: PrismaNeonAdapter | PrismaPgAdapter;
 
@@ -82,10 +94,10 @@ async function withRequestScopedPrisma<T>(operation: (client: PrismaClient) => P
     );
   }
 
-  const client = new PrismaClient({
+  const client = new PrismaClientConstructor({
     adapter,
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-  });
+  }) as StandardPrismaClient;
 
   try {
     return await operation(client);
@@ -94,8 +106,8 @@ async function withRequestScopedPrisma<T>(operation: (client: PrismaClient) => P
   }
 }
 
-function createRequestScopedPrismaProxy(): PrismaClient {
-  return new Proxy({} as PrismaClient, {
+function createRequestScopedPrismaProxy(): StandardPrismaClient {
+  return new Proxy({} as StandardPrismaClient, {
     get(_target, property) {
       if (typeof property !== "string") return undefined;
 
@@ -135,9 +147,9 @@ const requestScopedPrisma = isCloudflareWorkers ? createRequestScopedPrismaProxy
 export const prisma =
   requestScopedPrisma ??
   globalForPrisma.prisma ??
-  new PrismaClient({
+  new PrismaClientConstructor({
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-  });
+  }) as StandardPrismaClient;
 
 if (!isCloudflareWorkers && process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
