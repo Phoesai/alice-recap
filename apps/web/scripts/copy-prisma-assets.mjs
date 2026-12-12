@@ -17,43 +17,24 @@ const sourceCandidates = [
 ];
 const enginePattern = /^(?:libquery_engine-|query_engine-)/;
 
-async function generatedAssetsIn(directory) {
+async function generatedEnginesIn(directory) {
   try {
     const entries = await readdir(directory, { withFileTypes: true });
     const hasSchema = entries.some((entry) => entry.isFile() && entry.name === "schema.prisma");
     const engines = entries.filter((entry) => entry.isFile() && enginePattern.test(entry.name));
-    const clientModules = entries.filter(
-      (entry) =>
-        entry.isFile() &&
-        (/^(?:default|edge|index|wasm)(?:\.d\.ts|\.js|\.mjs)$/.test(entry.name) ||
-          /^wasm-(?:worker|edge-light)-loader\.mjs$/.test(entry.name) ||
-          entry.name.endsWith(".wasm")),
-    );
-    return hasSchema && engines.length > 0
-      ? {
-          files: [
-            ...new Set([
-              ...engines.map((entry) => entry.name),
-              ...clientModules.map((entry) => entry.name),
-            ]),
-          ],
-          engineCount: engines.length,
-        }
-      : null;
+    return hasSchema && engines.length > 0 ? engines.map((entry) => entry.name) : null;
   } catch {
     return null;
   }
 }
 
 let sourceDir;
-let generatedFiles;
-let engineCount;
+let engineFiles;
 for (const candidate of [...new Set(sourceCandidates)]) {
-  const generated = await generatedAssetsIn(candidate);
-  if (generated) {
+  const engines = await generatedEnginesIn(candidate);
+  if (engines) {
     sourceDir = candidate;
-    generatedFiles = generated.files;
-    engineCount = generated.engineCount;
+    engineFiles = engines;
     break;
   }
 }
@@ -64,7 +45,7 @@ if (!sourceDir) {
   );
 }
 
-const assets = ["schema.prisma", ...generatedFiles];
+const assets = ["schema.prisma", ...engineFiles];
 const destinations = [
   path.join(webDir, ".prisma/client"),
   path.join(webDir, "node_modules/.prisma/client"),
@@ -90,4 +71,4 @@ for (const destinationDir of destinations) {
   }
 }
 
-console.log(`Copied Prisma schema, generated JS/WASM client entrypoints, and ${engineCount} query engine file(s) into apps/web/.prisma/client and apps/web/node_modules/.prisma/client`);
+console.log(`Copied Prisma schema and ${engineFiles.length} query engine file(s) into apps/web/.prisma/client and apps/web/node_modules/.prisma/client`);
