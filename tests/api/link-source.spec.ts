@@ -116,6 +116,20 @@ describe("Step 1 Video Link Inspection, Pre-Download, Preview & IDOR", () => {
     const { source } = (await dlRes.json()) as { source: { sourceId: string; status: string } };
     expect(source.sourceId).toMatch(/^src_/);
 
+    // A burst of immediate Node/Vitest polls must see the durable initial record,
+    // even while the background download may be refreshing its metadata.
+    const initialPolls = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        linkSourceGET(
+          new NextRequest(`http://localhost:3000/api/sources/link/${source.sourceId}`, {
+            headers: aHeaders,
+          }),
+          { params: Promise.resolve({ sourceId: source.sourceId }) },
+        ),
+      ),
+    );
+    expect(initialPolls.map((poll) => poll.status)).toEqual(Array(8).fill(200));
+
     // Wait briefly for async mock download to complete
     let readySource: { status: string; bytes: number | null; durationSeconds: number | null } | null = null;
     for (let i = 0; i < 30; i += 1) {

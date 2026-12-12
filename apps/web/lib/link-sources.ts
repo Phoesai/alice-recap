@@ -234,7 +234,24 @@ function sourceChunkPrefix(userId: string, sourceId: string): string {
 }
 
 async function writeMeta(metaRel: string, record: LinkSourceRecord): Promise<void> {
-  await storage.writeFile(metaRel, JSON.stringify(record), {
+  const serialized = JSON.stringify(record);
+  if (!isCloudflareWorkerRuntime() && storage.driver === "local") {
+    // A direct writeFile truncates the existing JSON before writing its replacement.
+    // A poll that lands during that window can mistake the partial record for a
+    // missing source (404). Rename a fully-written sibling into place instead.
+    const metaAbs = resolveSafeStoragePath(metaRel);
+    const tempAbs = `${metaAbs}.${randomToken(10)}.tmp`;
+    await fs.mkdir(path.dirname(metaAbs), { recursive: true });
+    try {
+      await fs.writeFile(tempAbs, serialized, "utf8");
+      await fs.rename(tempAbs, metaAbs);
+    } finally {
+      await fs.rm(tempAbs, { force: true }).catch(() => {});
+    }
+    return;
+  }
+
+  await storage.writeFile(metaRel, serialized, {
     contentType: "application/json; charset=utf-8",
   });
 }
