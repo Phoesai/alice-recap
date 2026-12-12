@@ -22,19 +22,37 @@ async function generatedAssetsIn(directory) {
     const entries = await readdir(directory, { withFileTypes: true });
     const hasSchema = entries.some((entry) => entry.isFile() && entry.name === "schema.prisma");
     const engines = entries.filter((entry) => entry.isFile() && enginePattern.test(entry.name));
-    return hasSchema && engines.length > 0 ? engines.map((entry) => entry.name) : null;
+    const clientModules = entries.filter(
+      (entry) =>
+        entry.isFile() &&
+        (/^(?:default|edge|index|wasm)(?:\.d\.ts|\.js|\.mjs)$/.test(entry.name) ||
+          entry.name.endsWith(".wasm")),
+    );
+    return hasSchema && engines.length > 0
+      ? {
+          files: [
+            ...new Set([
+              ...engines.map((entry) => entry.name),
+              ...clientModules.map((entry) => entry.name),
+            ]),
+          ],
+          engineCount: engines.length,
+        }
+      : null;
   } catch {
     return null;
   }
 }
 
 let sourceDir;
-let engineFiles;
+let generatedFiles;
+let engineCount;
 for (const candidate of [...new Set(sourceCandidates)]) {
-  const engines = await generatedAssetsIn(candidate);
-  if (engines) {
+  const generated = await generatedAssetsIn(candidate);
+  if (generated) {
     sourceDir = candidate;
-    engineFiles = engines;
+    generatedFiles = generated.files;
+    engineCount = generated.engineCount;
     break;
   }
 }
@@ -45,7 +63,7 @@ if (!sourceDir) {
   );
 }
 
-const assets = ["schema.prisma", ...engineFiles];
+const assets = ["schema.prisma", ...generatedFiles];
 const destinations = [
   path.join(webDir, ".prisma/client"),
   path.join(webDir, "node_modules/.prisma/client"),
@@ -71,4 +89,4 @@ for (const destinationDir of destinations) {
   }
 }
 
-console.log(`Copied Prisma schema and ${engineFiles.length} query engine file(s) into apps/web/.prisma/client and apps/web/node_modules/.prisma/client`);
+console.log(`Copied Prisma schema, generated JS/WASM client entrypoints, and ${engineCount} query engine file(s) into apps/web/.prisma/client and apps/web/node_modules/.prisma/client`);

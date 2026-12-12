@@ -51,6 +51,10 @@ function cloudflareEnvValue(env: Record<string, unknown>, name: string): string 
 
 /** Create one Wasm Prisma client for a Worker request; no Node runtime is loaded. */
 async function createWorkerPrismaClient(): Promise<StandardPrismaClient> {
+  // Keep this as a literal import for Next/Webpack bundling. Prisma Client 6.19.3's
+  // package export points the ESM condition at a missing wasm.mjs; next.config
+  // aliases it to the shipped CommonJS wasm.js dispatcher, which loads the
+  // generated .prisma/client/wasm client (not the Accelerate-only /edge client).
   const [wasmClientModule, neonAdapterModule, neonModule, openNextModule] = await Promise.all([
     import("@prisma/client/wasm"),
     import("@prisma/adapter-neon"),
