@@ -31,7 +31,7 @@ import { createQueue, jobOptionsFor, QUEUE_NAME } from "./queue";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 const rawConcurrency = Number(
-  process.env.WORKER_CONCURRENCY ?? process.env.CONCURRENCY ?? (process.env.RENDER ? 1 : 2),
+  process.env.WORKER_CONCURRENCY ?? process.env.CONCURRENCY ?? 1,
 );
 const CONCURRENCY =
   Number.isFinite(rawConcurrency) && rawConcurrency >= 1 ? Math.floor(rawConcurrency) : 1;
@@ -103,6 +103,13 @@ async function main() {
         const activeJob = await prisma.job.findUnique({ where: { id: jobId } });
         const activeScript = (activeJob?.script as { activeRunToken?: string } | null) ?? {};
         if (activeScript.activeRunToken !== runToken) return;
+      }
+      if (stage === "render" && process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() !== "true") {
+        const disabledError = new UnrecoverableError(
+          "Server FFmpeg is disabled. Enable ENABLE_SERVER_FFMPEG=true to permit this render job.",
+        );
+        await settleJobFailure(jobId, stage, disabledError, undefined, runToken);
+        throw disabledError;
       }
       const controller = registerJobAbort(jobId, runToken);
       if (controller.signal.aborted) return;

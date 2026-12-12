@@ -1251,9 +1251,21 @@ export function normalizeCookiesToNetscape(rawCookies: string, url: string): str
   return normalizeCookiePayloadForPlatform(rawCookies, url);
 }
 
+export const DEFAULT_MAX_LINK_DOWNLOAD_BYTES = 180 * 1024 * 1024;
+export const MAX_LINK_VIDEO_HEIGHT = 720;
+
+export function maxLinkDownloadBytes(
+  envMap: Record<string, string | undefined> = process.env,
+): number {
+  const raw = envMap.MAX_LINK_DOWNLOAD_BYTES?.trim();
+  if (!raw) return DEFAULT_MAX_LINK_DOWNLOAD_BYTES;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_LINK_DOWNLOAD_BYTES;
+}
+
 export const YOUTUBE_VIDEO_FORMAT_CASCADE =
-  "bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=720][vcodec^=avc1]+ba/bv*[height<=720]+ba/b[height<=720]/bv*+ba/b";
-export const YOUTUBE_RELAXED_FORMAT_SELECTOR = "bv*+ba/b";
+  "bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=720][vcodec^=avc1]+ba/bv*[height<=720]+ba/b[height<=720]";
+export const YOUTUBE_RELAXED_FORMAT_SELECTOR = "bv*[height<=720]+ba/b[height<=720]";
 
 export function resolveYtDlpBinary(
   envMap: Record<string, string | undefined> = process.env,
@@ -1387,7 +1399,7 @@ function isFormatUnavailableDiagnostic(diagnostic: string): boolean {
   );
 }
 
-export const TIKTOK_VIDEO_FORMAT_SELECTOR = "b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b";
+export const TIKTOK_VIDEO_FORMAT_SELECTOR = "b[ext=mp4][vcodec^=avc1][height<=720]/b[ext=mp4][height<=720]/b[height<=720]";
 export const DEFAULT_YTDLP_THROTTLE_MIN_KIB_PER_SEC = 35;
 export const DEFAULT_YTDLP_THROTTLE_WINDOW_MS = 15_000;
 
@@ -1423,7 +1435,7 @@ export function buildYtDlpAttempts(opts: {
         : ["-f", "bestaudio/best"]
       : platform === "Bilibili"
         ? opts.includeVideo
-          ? ["-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4"]
+          ? ["-f", "bv*[height<=720]+ba/b[height<=720]", "--merge-output-format", "mp4"]
           : ["-f", "bestaudio/best"]
         : platform === "TikTok"
           ? opts.includeVideo
@@ -1432,13 +1444,15 @@ export function buildYtDlpAttempts(opts: {
           : opts.includeVideo
             ? [
                 "-f",
-                "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/best",
+                "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[height<=720]",
                 "--merge-output-format",
                 "mp4",
               ]
             : ["-f", "bestaudio/best"];
 
   const sharedNetworkArgs = [
+    "--max-filesize",
+    `${maxLinkDownloadBytes()}B`,
     "--force-ipv4",
     "--no-check-certificates",
     "--geo-bypass",
@@ -2077,6 +2091,13 @@ export async function executeYtDlpWithCookieFallback(opts: {
             : "";
         const errIsThrottled = errCode === "ETHROTTLED";
         const diag = stderrText || (err instanceof Error ? err.message : "");
+        if (/max-filesize|file is larger than.*size|maximum file size/i.test(diag)) {
+          const limitMiB = Math.ceil(maxLinkDownloadBytes() / (1024 * 1024));
+          throw new ApiError(
+            "UPLOAD_SIZE_EXCEEDED",
+            `This video exceeds the ${limitMiB} MiB server download limit. Choose a lower-resolution link or upload a smaller file.`,
+          );
+        }
         const reason = classifyLinkErrorReason(diag, errIsEnoent);
         const lastLine =
           stderrText
@@ -3328,6 +3349,7 @@ export const defaultMediaTools: MediaTools = {
           url: effectiveUrl,
           outAbsPath,
           includeVideo,
+          maxBytes: maxLinkDownloadBytes(),
           cookiesText: resolvedCookies.cookiesText,
           proxyUrl: effectiveProxyUrl,
           signal,
@@ -3335,6 +3357,7 @@ export const defaultMediaTools: MediaTools = {
           verifyWithFfprobe: true,
         }).catch((err) => {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
+          if (err instanceof ApiError && err.code === "UPLOAD_SIZE_EXCEEDED") throw err;
           return false;
         });
       }
@@ -3346,6 +3369,7 @@ export const defaultMediaTools: MediaTools = {
           url: effectiveUrl,
           outAbsPath,
           includeVideo,
+          maxBytes: maxLinkDownloadBytes(),
           cookiesText: resolvedCookies.cookiesText,
           proxyUrl: effectiveProxyUrl,
           signal,
@@ -3353,6 +3377,7 @@ export const defaultMediaTools: MediaTools = {
           verifyWithFfprobe: true,
         }).catch((err) => {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
+          if (err instanceof ApiError && err.code === "UPLOAD_SIZE_EXCEEDED") throw err;
           return false;
         });
       }
@@ -3375,7 +3400,7 @@ export const defaultMediaTools: MediaTools = {
               },
               body: JSON.stringify({
                 url: effectiveUrl,
-                videoQuality: "1080",
+                videoQuality: "720",
                 downloadMode: includeVideo ? "auto" : "audio",
               }),
               signal: cobaltSignal,
@@ -3391,7 +3416,7 @@ export const defaultMediaTools: MediaTools = {
                     Accept: "*/*",
                   },
                   includeVideo,
-                  maxBytes: MAX_TIKTOK_FALLBACK_BYTES,
+                  maxBytes: maxLinkDownloadBytes(),
                   maxAttempts: 3,
                   label: "Cobalt stream",
                   validateStreamUrl: isSafeExternalHttpUrl,
@@ -3404,6 +3429,7 @@ export const defaultMediaTools: MediaTools = {
           }
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
+          if (err instanceof ApiError && err.code === "UPLOAD_SIZE_EXCEEDED") throw err;
           emitDownloadLog(
             onLog,
             "warn",
@@ -3427,6 +3453,16 @@ export const defaultMediaTools: MediaTools = {
             break;
           }
         }
+      }
+
+      const downloadedStat = await fs.stat(outAbsPath).catch(() => null);
+      if (downloadedStat && downloadedStat.size > maxLinkDownloadBytes()) {
+        await fs.rm(outAbsPath, { force: true }).catch(() => {});
+        const limitMiB = Math.ceil(maxLinkDownloadBytes() / (1024 * 1024));
+        throw new ApiError(
+          "UPLOAD_SIZE_EXCEEDED",
+          `This video exceeds the ${limitMiB} MiB server download limit. Choose a lower-resolution link or upload a smaller file.`,
+        );
       }
 
       emitDownloadLog(onLog, "info", "probe", "Verifying downloaded container, audio track, and duration via ffprobe...");

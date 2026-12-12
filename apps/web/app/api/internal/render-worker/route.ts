@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isAllowedSourceUrl } from "@alice/core/upload";
 import { enqueuePipelineStart } from "@/lib/queue";
-import { runtimeEnv } from "@/lib/env";
+import { isServerFfmpegEnabled, runtimeEnv } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { startLinkSourceDownload } from "@/lib/link-sources";
 import { getActiveStorageDriver } from "@/lib/storage";
@@ -20,6 +20,9 @@ export async function POST(request: NextRequest) {
     const body = await request.json() as Record<string, unknown>;
 
     if (body.task === "render") {
+      if (!isServerFfmpegEnabled(rawEnv)) {
+        return NextResponse.json({ error: "Server FFmpeg fallback is disabled" }, { status: 503 });
+      }
       if (typeof body.jobId !== "string" || !/^[A-Za-z0-9_-]{8,80}$/.test(body.jobId)) {
         return NextResponse.json({ error: "Invalid job id" }, { status: 400 });
       }

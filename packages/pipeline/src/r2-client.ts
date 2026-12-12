@@ -558,36 +558,55 @@ export class R2Client {
   ): Promise<number> {
     const st = await fs.stat(localAbsPath);
     const contentType = opts?.contentType ?? inferContentType(relPath);
-    if (st.size <= MULTIPART_THRESHOLD_BYTES) {
-      const buf = await fs.readFile(localAbsPath);
-      return this.putObject(relPath, buf, { contentType });
+    if (st.size === 0) {
+      return this.putObject(relPath, Buffer.alloc(0), { contentType });
     }
 
+    // Always stream file-backed uploads through multipart, including small files.
+    // The source is read in bounded chunks; never materialize an entire media file
+    // in a Buffer just to PUT it to R2.
     const key = this.toBucketKey(relPath);
     const uploadId = await this.createMultipartUpload(key, contentType);
     const parts: Array<{ partNumber: number; etag: string }> = [];
-    const fh = await fs.open(localAbsPath, "r");
+    const input = fsSync.createReadStream(localAbsPath, { highWaterMark: 1024 * 1024 });
+    let partNumber = 1;
+    let part = Buffer.allocUnsafe(Math.min(MULTIPART_PART_BYTES, st.size));
+    let partBytes = 0;
+    let totalBytes = 0;
     try {
-      let offset = 0;
-      let partNumber = 1;
-      const chunkBuf = Buffer.allocUnsafe(MULTIPART_PART_BYTES);
-      while (offset < st.size) {
-        const toRead = Math.min(MULTIPART_PART_BYTES, st.size - offset);
-        const { bytesRead } = await fh.read(chunkBuf, 0, toRead, offset);
-        if (bytesRead <= 0) break;
-        const partSlice = chunkBuf.subarray(0, bytesRead);
-        const etag = await this.uploadPart(key, uploadId, partNumber, partSlice);
+      for await (const rawChunk of input) {
+        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+        let chunkOffset = 0;
+        while (chunkOffset < chunk.length) {
+          const copied = Math.min(part.length - partBytes, chunk.length - chunkOffset);
+          chunk.copy(part, partBytes, chunkOffset, chunkOffset + copied);
+          partBytes += copied;
+          chunkOffset += copied;
+          totalBytes += copied;
+
+          if (partBytes === part.length) {
+            const etag = await this.uploadPart(key, uploadId, partNumber, part);
+            parts.push({ partNumber, etag });
+            partNumber += 1;
+            partBytes = 0;
+            const remaining = st.size - totalBytes;
+            if (remaining > 0) part = Buffer.allocUnsafe(Math.min(MULTIPART_PART_BYTES, remaining));
+          }
+        }
+      }
+      if (partBytes > 0) {
+        const etag = await this.uploadPart(key, uploadId, partNumber, part.subarray(0, partBytes));
         parts.push({ partNumber, etag });
-        offset += bytesRead;
-        partNumber += 1;
+      }
+      if (totalBytes !== st.size) {
+        throw new Error(`R2 source file changed during upload (${totalBytes}/${st.size} bytes).`);
       }
       await this.completeMultipartUpload(key, uploadId, parts);
-      return st.size;
+      return totalBytes;
     } catch (err) {
+      input.destroy();
       await this.abortMultipartUpload(key, uploadId).catch(() => {});
       throw err;
-    } finally {
-      await fh.close().catch(() => {});
     }
   }
 

@@ -72,13 +72,13 @@ export function buildWorkerEnv(baseEnv = process.env, storageRoot) {
   const concurrency =
     baseEnv.CONCURRENCY?.trim() || baseEnv.WORKER_CONCURRENCY?.trim() || "1";
 
-  let nodeOptions = baseEnv.NODE_OPTIONS?.trim() ?? "";
-  if (!nodeOptions) {
-    const customWorkerMb = baseEnv.NODE_WORKER_MAX_OLD_SPACE_MB?.trim();
-    const parsedMb = customWorkerMb ? Number.parseInt(customWorkerMb, 10) : Number.NaN;
-    const heapMb = Number.isFinite(parsedMb) && parsedMb >= 128 ? parsedMb : 256;
-    nodeOptions = `--max-old-space-size=${heapMb}`;
-  }
+  const inheritedNodeOptions = (baseEnv.NODE_OPTIONS?.trim() ?? "")
+    .split(/\s+/)
+    .filter((option) => option && !/^--max-old-space-size(?:=|$)/.test(option));
+  const customWorkerMb = baseEnv.NODE_WORKER_MAX_OLD_SPACE_MB?.trim();
+  const parsedMb = customWorkerMb ? Number.parseInt(customWorkerMb, 10) : Number.NaN;
+  const heapMb = Number.isFinite(parsedMb) && parsedMb >= 96 ? parsedMb : 128;
+  const nodeOptions = [...inheritedNodeOptions, `--max-old-space-size=${heapMb}`].join(" ");
 
   return {
     ...baseEnv,

@@ -98,25 +98,26 @@ describe("embedded Render worker supervisor & /api/health queueMode", () => {
     ).toEqual({ spawn: true, reason: "enabled" });
   });
 
-  it("defaults embedded worker env limits and preserves explicit overrides", () => {
+  it("defaults embedded worker heap below the web heap and applies the worker-specific override", () => {
     const defaults = buildWorkerEnv({ REDIS_URL: "redis://localhost:6379" }, "/data/storage");
     expect(defaults.STORAGE_ROOT).toBe("/data/storage");
     expect(defaults.CONCURRENCY).toBe("1");
     expect(defaults.WORKER_CONCURRENCY).toBe("1");
-    expect(defaults.NODE_OPTIONS).toBe("--max-old-space-size=256");
+    expect(defaults.NODE_OPTIONS).toBe("--max-old-space-size=128");
 
     const custom = buildWorkerEnv(
       {
         REDIS_URL: "redis://localhost:6379",
         CONCURRENCY: "3",
         WORKER_CONCURRENCY: "4",
-        NODE_OPTIONS: "--max-old-space-size=512",
+        NODE_OPTIONS: "--trace-gc --max-old-space-size=512",
+        NODE_WORKER_MAX_OLD_SPACE_MB: "192",
       },
       "/tmp/storage",
     );
     expect(custom.CONCURRENCY).toBe("3");
     expect(custom.WORKER_CONCURRENCY).toBe("4");
-    expect(custom.NODE_OPTIONS).toBe("--max-old-space-size=512");
+    expect(custom.NODE_OPTIONS).toBe("--trace-gc --max-old-space-size=192");
   });
 
   it("prefers compiled dist/index.mjs when present and falls back to tsx otherwise", () => {
@@ -175,7 +176,7 @@ describe("embedded Render worker supervisor & /api/health queueMode", () => {
     const workerEnv = spawned[1]!.options.env as Record<string, string>;
     expect(workerEnv.CONCURRENCY).toBe("1");
     expect(workerEnv.WORKER_CONCURRENCY).toBe("1");
-    expect(workerEnv.NODE_OPTIONS).toBe("--max-old-space-size=256");
+    expect(workerEnv.NODE_OPTIONS).toBe("--max-old-space-size=128");
 
     // Partial chunk + multi-line + EOF flush
     const stderrEnded = new Promise<void>((resolve) => {
