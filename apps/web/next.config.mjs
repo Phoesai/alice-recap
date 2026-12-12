@@ -28,9 +28,10 @@ const nextConfig = {
   reactStrictMode: true,
   images: { unoptimized: true },
   // Workspace packages ship TypeScript sources; Next compiles them.
-  transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline"],
-  // Keep Prisma native query engine out of the Next.js webpack bundle (pnpm monorepo fix).
-  serverExternalPackages: ["@prisma/client", "prisma"],
+  transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline", "@prisma/client"],
+  // Keep the Prisma CLI external; do not externalize @prisma/client because
+  // its /edge entry must be bundled into the Cloudflare Worker.
+  serverExternalPackages: ["prisma"],
   poweredByHeader: false,
   async headers() {
     return [
