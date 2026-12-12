@@ -1399,7 +1399,7 @@ function isFormatUnavailableDiagnostic(diagnostic: string): boolean {
   );
 }
 
-export const TIKTOK_VIDEO_FORMAT_SELECTOR = "b[ext=mp4][vcodec^=avc1][height<=720]/b[ext=mp4][height<=720]/b[height<=720]";
+export const TIKTOK_VIDEO_FORMAT_SELECTOR = "b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b";
 export const DEFAULT_YTDLP_THROTTLE_MIN_KIB_PER_SEC = 35;
 export const DEFAULT_YTDLP_THROTTLE_WINDOW_MS = 15_000;
 

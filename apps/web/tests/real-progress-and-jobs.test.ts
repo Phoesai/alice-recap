@@ -378,7 +378,9 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
             new NextRequest(`http://localhost:3000/api/jobs/${created.id}`),
             { params: Promise.resolve({ id: created.id }) },
           );
+          expect(detailRes.status).toBe(200);
           const detail = (await detailRes.json()) as typeof latest;
+          expect(detail.job).toBeDefined();
           latest.job = detail.job;
           if (latest.job.status === "FAILED" || latest.job.status === "DONE") break;
         }

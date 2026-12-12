@@ -36,10 +36,11 @@ const envMap = process.env as Record<string, string | undefined>;
 describe("production secret fail-fast validation", () => {
   const saved: Record<string, string | undefined> = {};
 
-  it("requires an explicit true opt-in before enabling server FFmpeg", () => {
-    expect(isServerFfmpegEnabled({})).toBe(false);
+  it("enables server FFmpeg by default and disables it only for an explicit false value", () => {
+    expect(isServerFfmpegEnabled({})).toBe(true);
     expect(isServerFfmpegEnabled({ ENABLE_SERVER_FFMPEG: "false" })).toBe(false);
-    expect(isServerFfmpegEnabled({ ENABLE_SERVER_FFMPEG: "TRUE" })).toBe(true);
+    expect(isServerFfmpegEnabled({ ENABLE_SERVER_FFMPEG: "FALSE" })).toBe(false);
+    expect(isServerFfmpegEnabled({ ENABLE_SERVER_FFMPEG: "true" })).toBe(true);
   });
 
   beforeEach(() => {

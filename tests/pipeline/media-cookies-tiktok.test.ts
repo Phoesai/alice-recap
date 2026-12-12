@@ -968,7 +968,7 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
   });
 
   it("uses compact H.264 selector, auto aria2c when on PATH, and aborts throttled <35 KiB/s >15s yt-dlp runs", async () => {
-    expect(TIKTOK_VIDEO_FORMAT_SELECTOR).toBe("b[ext=mp4][vcodec^=avc1][height<=720]/b[ext=mp4][height<=720]/b[height<=720]");
+    expect(TIKTOK_VIDEO_FORMAT_SELECTOR).toBe("b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b");
 
     const withoutAria = buildYtDlpAttempts({
       url: "https://www.tiktok.com/@creator/video/7400999",

@@ -22,25 +22,28 @@ export async function POST(
   try {
     verifyCsrf(request);
     const ctx = await requireAuth(request);
-    await requireNotMaintenance();
     const { id } = await context.params;
+
+    // Ownership is checked before feature flags or worker capability checks so
+    // another user's job always remains indistinguishable from a missing job.
+    const job = await prisma.job.findUnique({ where: { id } });
+    if (!job || job.userId !== ctx.user.id) {
+      throw new ApiError("JOB_NOT_FOUND", "Job not found.");
+    }
+
+    await requireNotMaintenance();
     const body = await parseJson(request, fallbackSchema);
     const rawEnv = runtimeEnv();
     if (!isServerFfmpegEnabled(rawEnv)) {
       throw new ApiError(
         "RENDER_UNSUPPORTED_BROWSER",
-        "Server FFmpeg fallback is disabled. Enable Browser WebCodecs rendering or explicitly set ENABLE_SERVER_FFMPEG=true.",
+        "Server FFmpeg fallback is disabled by ENABLE_SERVER_FFMPEG=false. Use Browser WebCodecs rendering or enable the server fallback explicitly.",
       );
     }
     const workerUrl = rawEnv.RENDER_WORKER_URL?.trim();
     const workerSecret = rawEnv.RENDER_WORKER_SECRET?.trim() || rawEnv.WORKER_SHARED_SECRET?.trim();
     if (isCloudflareWorkerRuntime() && (!workerUrl || !workerSecret)) {
       throw new ApiError("INTERNAL", "Server FFmpeg rendering requires RENDER_WORKER_URL and RENDER_WORKER_SECRET.");
-    }
-
-    const job = await prisma.job.findUnique({ where: { id } });
-    if (!job || job.userId !== ctx.user.id) {
-      throw new ApiError("JOB_NOT_FOUND", "Job not found.");
     }
 
     if (job.status === "DONE" || job.status === "CANCELLED" || job.status === "FAILED") {

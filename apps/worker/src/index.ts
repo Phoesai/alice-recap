@@ -104,7 +104,7 @@ async function main() {
         const activeScript = (activeJob?.script as { activeRunToken?: string } | null) ?? {};
         if (activeScript.activeRunToken !== runToken) return;
       }
-      if (stage === "render" && process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() !== "true") {
+      if (stage === "render" && process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() === "false") {
         const disabledError = new UnrecoverableError(
           "Server FFmpeg is disabled. Enable ENABLE_SERVER_FFMPEG=true to permit this render job.",
         );
