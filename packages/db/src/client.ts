@@ -1,6 +1,5 @@
+import { createRequire } from "node:module";
 import type { PrismaClient as StandardPrismaClient } from "@prisma/client";
-import type { PrismaNeon as PrismaNeonAdapter } from "@prisma/adapter-neon";
-import type { PrismaPg as PrismaPgAdapter } from "@prisma/adapter-pg";
 
 export function isCloudflareWorkersRuntime(): boolean {
   return (
@@ -12,93 +11,88 @@ export function isCloudflareWorkersRuntime(): boolean {
 }
 
 const isCloudflareWorkers = isCloudflareWorkersRuntime();
-
-// Keep the Node Prisma runtime completely out of the Workers module evaluation
-// path. The edge client uses only the driver adapter and never scans for engines.
-const prismaRuntime = isCloudflareWorkers
-  ? await import("@prisma/client/edge")
-  : await import("@prisma/client");
-const PrismaClientConstructor = prismaRuntime.PrismaClient;
-
-// Preserve the DB package's generated-client exports while selecting the
-// matching runtime entrypoint for this platform.
-export const PrismaClient = PrismaClientConstructor;
-export const Prisma = prismaRuntime.Prisma;
-
+let workerRuntimeEnv: Record<string, unknown> = {};
 const globalForPrisma = globalThis as unknown as { prisma?: StandardPrismaClient };
+
+/**
+ * Load the generated Node client synchronously and only when requested. This
+ * preserves CommonJS/tsx callers while keeping its library runtime out of the
+ * Cloudflare Worker module graph.
+ */
+export function getNodePrismaClient(): StandardPrismaClient {
+  if (isCloudflareWorkers) {
+    throw new Error("The Node Prisma client cannot be loaded in Cloudflare Workers.");
+  }
+  if (globalForPrisma.prisma) return globalForPrisma.prisma;
+
+  const requireFromHere = createRequire(
+    typeof __filename !== "undefined" ? __filename : import.meta.url,
+  );
+  const { PrismaClient } = requireFromHere("@prisma/client") as typeof import("@prisma/client");
+  const client = new PrismaClient({
+    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+  });
+  if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = client;
+  return client;
+}
 
 export async function getRuntimeEnvValue(name: string): Promise<string | undefined> {
   const processValue = process.env[name]?.trim();
   if (processValue) return processValue;
   if (!isCloudflareWorkers) return undefined;
 
+  return cloudflareEnvValue(workerRuntimeEnv, name);
+}
+
+function cloudflareEnvValue(env: Record<string, unknown>, name: string): string | undefined {
+  const value = env[name];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** Create one Edge Prisma client for a Worker request; no Node runtime is loaded. */
+async function createWorkerPrismaClient(): Promise<StandardPrismaClient> {
+  const [edgeClientModule, neonAdapterModule, neonModule, openNextModule] = await Promise.all([
+    import("@prisma/client/edge"),
+    import("@prisma/adapter-neon"),
+    import("@neondatabase/serverless"),
+    import("@opennextjs/cloudflare"),
+  ]);
+  const { getCloudflareContext } = openNextModule;
+  let cloudflareEnv: Record<string, unknown> = {};
   try {
-    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
-    const cloudflareEnv = getCloudflareContext({ async: false }).env as Record<string, unknown>;
-    const contextValue = cloudflareEnv[name];
-    if (typeof contextValue === "string" && contextValue.trim()) return contextValue.trim();
+    cloudflareEnv = getCloudflareContext({ async: false }).env as Record<string, unknown>;
   } catch {
-    // Outside an OpenNext request context, only process.env is available.
+    // Keep process.env as a fallback for local Worker emulation and tests.
   }
-  return undefined;
-}
+  workerRuntimeEnv = cloudflareEnv;
 
-async function resolveWorkerDatabaseUrl(): Promise<string> {
-  const connectionString = await getRuntimeEnvValue("DATABASE_URL");
-  if (connectionString) return connectionString;
-  throw new Error("DATABASE_URL must be configured to access Prisma from Cloudflare Workers.");
-}
-
-function isNeonConnectionString(connectionString: string): boolean {
-  try {
-    const hostname = new URL(connectionString).hostname.toLowerCase();
-    return hostname.endsWith(".neon.tech") || hostname.endsWith(".neon.database.azure.com");
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Cloudflare request context must not share sockets across requests. Build a
- * fresh Prisma client/adapter for each query (or interactive transaction), and
- * close its one-connection pool immediately after the operation finishes.
- */
-async function withRequestScopedPrisma<T>(operation: (client: StandardPrismaClient) => Promise<T>): Promise<T> {
-  const connectionString = await resolveWorkerDatabaseUrl();
-  let adapter: PrismaNeonAdapter | PrismaPgAdapter;
-
-  if (isNeonConnectionString(connectionString) || isCloudflareWorkers) {
-    const [{ PrismaNeon }, { neonConfig }] = await Promise.all([
-      import("@prisma/adapter-neon"),
-      import("@neondatabase/serverless"),
-    ]);
-    const WebSocketConstructor = globalThis.WebSocket;
-    if (!WebSocketConstructor) {
-      throw new Error("WebSocket is unavailable in the Cloudflare Workers runtime.");
-    }
-    neonConfig.webSocketConstructor = WebSocketConstructor;
-    adapter = new PrismaNeon({ connectionString, max: 1, idleTimeoutMillis: 0 });
-  } else {
-    const [{ PrismaPg }, { Pool }] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("pg"),
-    ]);
-    adapter = new PrismaPg(
-      new Pool({
-        connectionString,
-        ssl: { rejectUnauthorized: false },
-        max: 1,
-        idleTimeoutMillis: 0,
-        connectionTimeoutMillis: 10_000,
-      }),
-    );
+  const connectionString =
+    process.env.DATABASE_URL?.trim() || cloudflareEnvValue(cloudflareEnv, "DATABASE_URL");
+  if (!connectionString) {
+    throw new Error("DATABASE_URL must be configured to access Prisma from Cloudflare Workers.");
   }
 
-  const client = new PrismaClientConstructor({
+  const WebSocketConstructor = globalThis.WebSocket;
+  if (!WebSocketConstructor) {
+    throw new Error("WebSocket is unavailable in the Cloudflare Workers runtime.");
+  }
+  neonModule.neonConfig.webSocketConstructor = WebSocketConstructor;
+  const adapter = new neonAdapterModule.PrismaNeon({
+    connectionString,
+    max: 1,
+    idleTimeoutMillis: 0,
+  });
+  const client = new edgeClientModule.PrismaClient({
     adapter,
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-  }) as StandardPrismaClient;
+  });
+  return client as unknown as StandardPrismaClient;
+}
 
+async function withRequestScopedPrisma<T>(
+  client: StandardPrismaClient,
+  operation: (client: StandardPrismaClient) => Promise<T>,
+): Promise<T> {
   try {
     return await operation(client);
   } finally {
@@ -112,45 +106,42 @@ function createRequestScopedPrismaProxy(): StandardPrismaClient {
       if (typeof property !== "string") return undefined;
 
       if (property === "$transaction") {
-        return (...args: unknown[]) =>
-          withRequestScopedPrisma((client) => {
-            const transaction = Reflect.get(client, property) as (...callArgs: unknown[]) => Promise<unknown>;
-            return Reflect.apply(transaction, client, args) as Promise<unknown>;
+        return async (...args: unknown[]) => {
+          const client = await createWorkerPrismaClient();
+          return withRequestScopedPrisma(client, (workerClient) => {
+            const transaction = Reflect.get(workerClient, property) as (...callArgs: unknown[]) => Promise<unknown>;
+            return Reflect.apply(transaction, workerClient, args) as Promise<unknown>;
           });
+        };
       }
 
       if (property.startsWith("$")) {
-        return (...args: unknown[]) =>
-          withRequestScopedPrisma((client) => {
-            const method = Reflect.get(client, property) as (...callArgs: unknown[]) => Promise<unknown>;
-            return Reflect.apply(method, client, args) as Promise<unknown>;
+        return async (...args: unknown[]) => {
+          const client = await createWorkerPrismaClient();
+          return withRequestScopedPrisma(client, (workerClient) => {
+            const method = Reflect.get(workerClient, property) as (...callArgs: unknown[]) => Promise<unknown>;
+            return Reflect.apply(method, workerClient, args) as Promise<unknown>;
           });
+        };
       }
 
       return new Proxy({}, {
         get(_delegate, operation) {
           if (typeof operation !== "string") return undefined;
-          return (...args: unknown[]) =>
-            withRequestScopedPrisma((client) => {
-              const delegate = Reflect.get(client, property);
+          return async (...args: unknown[]) => {
+            const client = await createWorkerPrismaClient();
+            return withRequestScopedPrisma(client, (workerClient) => {
+              const delegate = Reflect.get(workerClient, property);
               const method = Reflect.get(delegate, operation) as (...callArgs: unknown[]) => Promise<unknown>;
               return Reflect.apply(method, delegate, args) as Promise<unknown>;
             });
+          };
         },
       });
     },
   });
 }
 
-const requestScopedPrisma = isCloudflareWorkers ? createRequestScopedPrismaProxy() : null;
-
-export const prisma =
-  requestScopedPrisma ??
-  globalForPrisma.prisma ??
-  new PrismaClientConstructor({
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-  }) as StandardPrismaClient;
-
-if (!isCloudflareWorkers && process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+export const prisma = isCloudflareWorkers
+  ? createRequestScopedPrismaProxy()
+  : getNodePrismaClient();
