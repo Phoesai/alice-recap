@@ -16,7 +16,7 @@ import {
 } from "@alice/pipeline";
 import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
-import { env } from "@/lib/env";
+import { cloudflareExecutionContext, env, isCloudflareWorkerRuntime } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { startLinkSourceDownload, toPublicSourceRecord } from "@/lib/link-sources";
 import {
@@ -122,13 +122,25 @@ export async function POST(request: NextRequest) {
     const maxLenMin = isUnlimitedAdmin(ctx.user)
       ? Math.max(ctx.wallet.maxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
       : ctx.wallet.maxLenMin;
-    const record = await startLinkSourceDownload({
-      userId: ctx.user.id,
-      url: canonicalUrl,
-      maxLenMin,
-      cookiesText: inlineCookies,
-      aiMock: e.AI_MOCK,
-    });
+    const workerUrl = e.RENDER_WORKER_URL?.trim();
+    const workerSecret = e.RENDER_WORKER_SECRET?.trim() || e.WORKER_SHARED_SECRET?.trim();
+    if (isCloudflareWorkerRuntime() && workerUrl && !workerSecret) {
+      throw new ApiError("INTERNAL", "RENDER_WORKER_SECRET must be configured to delegate media downloads.");
+    }
+    const record = workerUrl && workerSecret && isCloudflareWorkerRuntime()
+      ? await (async () => {
+          const response = await fetch(`${workerUrl.replace(/\/$/, "")}/api/internal/render-worker`, {
+            method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${workerSecret}` },
+            body: JSON.stringify({ task: "link", userId: ctx.user.id, url: canonicalUrl, maxLenMin, cookiesText: inlineCookies, aiMock: e.AI_MOCK }),
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (!response.ok) throw new ApiError("LINK_UNREACHABLE", "The Render media worker could not accept this link. Try again or upload the media file.");
+          return await response.json() as Awaited<ReturnType<typeof startLinkSourceDownload>>;
+        })()
+      : await startLinkSourceDownload({
+          userId: ctx.user.id, url: canonicalUrl, maxLenMin, cookiesText: inlineCookies, aiMock: e.AI_MOCK,
+          waitUntil: cloudflareExecutionContext()?.waitUntil,
+        });
     const initialLogs = record.logs ?? [
       {
         ts: new Date().toISOString(),

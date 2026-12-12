@@ -6,8 +6,8 @@ import {
   abortRunningJob,
   answerTelegramCallbackQuery,
   sendTelegramMessage,
-  storage,
 } from "@alice/pipeline";
+import { storage } from "@/lib/storage";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import { enqueuePipelineStart } from "@/lib/queue";

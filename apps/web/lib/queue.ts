@@ -5,14 +5,14 @@ import { pathToFileURL } from "node:url";
 import { encryptEphemeralKeysForQueue, type EphemeralUserKeys } from "@alice/pipeline";
 import { ApiError } from "@alice/core/errors";
 import {
-  isInlineQueueMode,
   recoverStalledInlineJob,
   runJobPipeline,
   type PipelineStage,
   type RecoverStalledInlineJobOptions,
   type RecoverStalledInlineJobResult,
 } from "@alice/pipeline";
-import { env } from "@/lib/env";
+import { isInlineQueueMode } from "@alice/pipeline/worker-safe";
+import { cloudflareExecutionContext, env, runtimeEnv } from "@/lib/env";
 import { prisma } from "@alice/db";
 
 function findRepoRoot(): string {
@@ -42,9 +42,9 @@ export function assertByokQueueConfiguration(
   keys?: EphemeralUserKeys | null,
   opts?: { forceInline?: boolean },
 ): void {
-  const distributed = Boolean(env().REDIS_URL && !opts?.forceInline && !isInlineQueueMode(process.env));
+  const distributed = Boolean(env().REDIS_URL && !opts?.forceInline && !isInlineQueueMode(runtimeEnv()));
   const hasKeys = Boolean(keys && Object.values(keys).some((value) => typeof value === "string" && value.trim()));
-  if (distributed && hasKeys && !(process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim())) {
+  if (distributed && hasKeys && !(runtimeEnv().ENCRYPTION_KEY?.trim() || runtimeEnv().APP_SECRET?.trim())) {
     throw new ApiError(
       "VALIDATION_FAILED",
       "Distributed BYOK jobs require ENCRYPTION_KEY or APP_SECRET. Save keys in Vault or run inline.",
@@ -68,7 +68,7 @@ export async function enqueuePipelineStart(
   }
   const redisUrl = env().REDIS_URL;
 
-  if (redisUrl && !opts?.forceInline && !isInlineQueueMode(process.env)) {
+  if (redisUrl && !opts?.forceInline && !isInlineQueueMode(runtimeEnv())) {
     try {
       const bullmqEsm = pathToFileURL(
         path.resolve(findRepoRoot(), "apps/worker/node_modules/bullmq/dist/esm/index.js"),
@@ -83,7 +83,7 @@ export async function enqueuePipelineStart(
           assertByokQueueConfiguration(opts?.ephemeralKeys, opts);
           const byokEnvelope = encryptEphemeralKeysForQueue(
             opts?.ephemeralKeys,
-            process.env.ENCRYPTION_KEY?.trim() || process.env.APP_SECRET?.trim() || "",
+            runtimeEnv().ENCRYPTION_KEY?.trim() || runtimeEnv().APP_SECRET?.trim() || "",
           );
           const bullJobId = opts?.forceNewJobId
             ? `${stage}:${jobId}:r${Date.now()}`
@@ -115,9 +115,11 @@ export async function enqueuePipelineStart(
   if (opts?.syncInTest) {
     await runJobPipeline(jobId, { startStage: stage, retryDelayMs: 0, runToken });
   } else if (process.env.NODE_ENV !== "test") {
-    void runJobPipeline(jobId, { startStage: stage, runToken }).catch((err) => {
+    const task = runJobPipeline(jobId, { startStage: stage, runToken }).catch((err) => {
       console.error("[pipeline:inline]", jobId, err instanceof Error ? err.message : err);
     });
+    const context = cloudflareExecutionContext();
+    if (context?.waitUntil) context.waitUntil(task);
   }
 
   return { driver: "inline" };

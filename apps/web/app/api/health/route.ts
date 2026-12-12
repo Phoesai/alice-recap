@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getActiveStorageDriver, isInlineQueueMode } from "@alice/pipeline";
+import { getActiveStorageDriver, isInlineQueueMode } from "@alice/pipeline/worker-safe";
 import { runtimeEnv } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +32,7 @@ async function checkDb(databaseUrl: string | undefined): Promise<{ db: DbState; 
 
 function checkStorageDriver(): StorageDriverState {
   try {
-    return getActiveStorageDriver();
+    return getActiveStorageDriver(runtimeEnv());
   } catch {
     return "misconfigured";
   }

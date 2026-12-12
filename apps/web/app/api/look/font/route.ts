@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ApiError } from "@alice/core/errors";
-import { storage } from "@alice/pipeline";
+import { storage } from "@/lib/storage";
 import { requireAuth } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { createAiRegistry } from "@alice/ai";
 import { movieContextSchema } from "@alice/core/pipeline";
-import { storage } from "@alice/pipeline";
+import { storage } from "@/lib/storage";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";

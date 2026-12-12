@@ -15,9 +15,25 @@ services:
       - key: NODE_ENV
         value: production
       - key: STORAGE_DRIVER
-        value: local
+        value: auto
       - key: STORAGE_ROOT
         value: /data/storage
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_REGION
+        value: auto
+      - key: R2_KEY_PREFIX
+        sync: false
+      - key: R2_PUBLIC_URL
+        sync: false
+      - key: RENDER_WORKER_SECRET
+        sync: false
       - key: INLINE_QUEUE
         value: "true"
       - key: AI_MOCK

@@ -46,8 +46,18 @@ function findWorkspaceRoot(): string {
   return process.cwd();
 }
 
+let storageEnvProvider: (() => Record<string, string | undefined>) | null = null;
+
+export function setStorageEnvProvider(provider: (() => Record<string, string | undefined>) | null): void {
+  storageEnvProvider = provider;
+}
+
+function storageEnv(): Record<string, string | undefined> {
+  return storageEnvProvider?.() ?? process.env;
+}
+
 export function resolveStorageRoot(): string {
-  const configured = process.env.STORAGE_ROOT?.trim();
+  const configured = storageEnv().STORAGE_ROOT?.trim();
   if (configured) return path.resolve(configured);
   return path.join(findWorkspaceRoot(), ".storage");
 }
@@ -73,7 +83,7 @@ export function resolveSafeStoragePath(relPath: string): string {
 }
 
 export function getStorageConfig(
-  rawEnv: Record<string, string | undefined> = process.env,
+  rawEnv: Record<string, string | undefined> = storageEnv(),
 ): StorageConfig {
   const root = resolveStorageRoot();
   const rawDriver = (rawEnv.STORAGE_DRIVER ?? "").trim().toLowerCase();
@@ -174,7 +184,7 @@ function getStorageRuntime(): { config: StorageConfig; r2: R2Client | null } {
 }
 
 export function resolveTempStorageRoot(): string {
-  const custom = process.env.STORAGE_TEMP_ROOT?.trim();
+  const custom = storageEnv().STORAGE_TEMP_ROOT?.trim();
   if (custom) return path.resolve(custom);
   const cfg = getStorageConfig();
   const scope = createHash("sha256")

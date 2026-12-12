@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { isCloudflareWorkerRuntime, runtimeEnv } from "@/lib/env";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
 import { enqueuePipelineStart } from "@/lib/queue";
@@ -24,6 +25,12 @@ export async function POST(
     await requireNotMaintenance();
     const { id } = await context.params;
     const body = await parseJson(request, fallbackSchema);
+    const rawEnv = runtimeEnv();
+    const workerUrl = rawEnv.RENDER_WORKER_URL?.trim();
+    const workerSecret = rawEnv.RENDER_WORKER_SECRET?.trim() || rawEnv.WORKER_SHARED_SECRET?.trim();
+    if (isCloudflareWorkerRuntime() && (!workerUrl || !workerSecret)) {
+      throw new ApiError("INTERNAL", "Server FFmpeg rendering requires RENDER_WORKER_URL and RENDER_WORKER_SECRET.");
+    }
 
     const job = await prisma.job.findUnique({ where: { id } });
     if (!job || job.userId !== ctx.user.id) {
@@ -59,7 +66,17 @@ export async function POST(
       data: { renderPath: "server", stage: "render" },
     });
 
-    const { driver } = await enqueuePipelineStart(job.id, "render");
+    let driver: "bullmq" | "inline" = "inline";
+    if (workerUrl && workerSecret) {
+      const response = await fetch(`${workerUrl.replace(/\/$/, "")}/api/internal/render-worker`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${workerSecret}` },
+        body: JSON.stringify({ task: "render", jobId: job.id }), signal: AbortSignal.timeout(8_000),
+      });
+      if (!response.ok) throw new ApiError("INTERNAL", "Render worker is unavailable; retry the server render.");
+      driver = "bullmq";
+    } else {
+      ({ driver } = await enqueuePipelineStart(job.id, "render"));
+    }
 
     return NextResponse.json(
       { ok: true, status: "QUEUED_SERVER_RENDER", renderPath: "server", driver },

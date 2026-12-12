@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,8 +22,6 @@ if (!fs.existsSync(webEnvPath) && fs.existsSync(rootEnvPath)) {
   }
 }
 
-const requireFromDb = createRequire(path.resolve(__dirname, "../../packages/db/package.json"));
-const prismaClientEntry = requireFromDb.resolve("@prisma/client");
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
@@ -47,21 +44,6 @@ const nextConfig = {
     // Long-running route handlers (upload chunks, render callbacks) need room beyond Next's 10MB default.
     serverActions: { bodySizeLimit: "20mb" },
     middlewareClientMaxBodySize: "20mb",
-  },
-  webpack: (config, { isServer }) => {
-    if (isServer) {
-      const prev = config.externals ?? [];
-      config.externals = [
-        ...(Array.isArray(prev) ? prev : [prev]),
-        ({ request }, callback) => {
-          if (request === "@prisma/client" || request === "@prisma/client/default") {
-            return callback(null, `commonjs ${prismaClientEntry}`);
-          }
-          callback();
-        },
-      ];
-    }
-    return config;
   },
 };
 

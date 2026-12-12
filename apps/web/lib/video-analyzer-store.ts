@@ -1,6 +1,6 @@
 import { ApiError } from "@alice/core/errors";
 import type { VideoAnalyzerResult } from "@alice/ai";
-import { storage } from "@alice/pipeline";
+import { storage } from "@/lib/storage";
 
 export type VideoAnalyzerProject = VideoAnalyzerResult & {
   id: string;
