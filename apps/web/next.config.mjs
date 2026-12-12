@@ -38,6 +38,10 @@ const nextConfig = {
   // its /wasm driver-adapter entry must be bundled into the Cloudflare Worker.
   serverExternalPackages: ["prisma"],
   webpack(config) {
+    config.experiments = {
+      ...(config.experiments ?? {}),
+      asyncWebAssembly: true,
+    };
     config.resolve.alias = {
       ...config.resolve.alias,
       "@prisma/client/wasm$": prismaWasmCommonJsEntry,
