@@ -1,8 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const requireFromDb = createRequire(path.resolve(__dirname, "../../packages/db/package.json"));
+// Prisma Client 6.19.3's ./wasm import condition points to wasm.mjs, which is
+// absent from the published package. Its require condition resolves to wasm.js.
+const prismaWasmCommonJsEntry = requireFromDb.resolve("@prisma/client/wasm");
 const webEnvPath = path.resolve(__dirname, ".env");
 const rootEnvPath = path.resolve(__dirname, "../../.env");
 
@@ -32,6 +37,13 @@ const nextConfig = {
   // Keep the Prisma CLI external; do not externalize @prisma/client because
   // its /wasm driver-adapter entry must be bundled into the Cloudflare Worker.
   serverExternalPackages: ["prisma"],
+  webpack(config) {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      "@prisma/client/wasm$": prismaWasmCommonJsEntry,
+    };
+    return config;
+  },
   poweredByHeader: false,
   async headers() {
     return [
