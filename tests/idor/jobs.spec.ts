@@ -102,9 +102,14 @@ describe("IDOR protection on /api/jobs/* (§15.3(3))", () => {
     );
     expect((await bList.json()).items).toHaveLength(0);
 
-    // Every single [id] route returns 404 JOB_NOT_FOUND to User B
+    // Every single [id] route returns 404 JOB_NOT_FOUND to User B even when
+    // server fallback is disabled; ownership must be checked before capability flags.
+    const previousServerFfmpegFlag = process.env.ENABLE_SERVER_FFMPEG;
+    process.env.ENABLE_SERVER_FFMPEG = "false";
     const params = Promise.resolve({ id: job.id });
-    for (const res of await Promise.all([
+    let idorResponses: Response[];
+    try {
+      idorResponses = await Promise.all([
       jobGET(new NextRequest(`http://localhost:3000/api/jobs/${job.id}`, { headers: bHeaders }), {
         params,
       }),
@@ -210,7 +215,12 @@ describe("IDOR protection on /api/jobs/* (§15.3(3))", () => {
         }),
         { params },
       ),
-    ])) {
+      ]);
+    } finally {
+      if (previousServerFfmpegFlag === undefined) delete process.env.ENABLE_SERVER_FFMPEG;
+      else process.env.ENABLE_SERVER_FFMPEG = previousServerFfmpegFlag;
+    }
+    for (const res of idorResponses) {
       expect(res.status).toBe(404);
       expect((await res.json()).code).toBe("JOB_NOT_FOUND");
     }
