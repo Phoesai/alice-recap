@@ -7,7 +7,9 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./media": "./src/media.ts"
+    "./media": "./src/media.ts",
+    "./worker-safe": "./src/worker-safe.ts",
+    "./storage": "./src/storage.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

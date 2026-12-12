@@ -22,6 +22,11 @@ export function isCloudflareWorkerRuntime(): boolean {
 }
 
 /** Prefer process.env; fall back to OpenNext's request-bound Worker env. */
+export function cloudflareExecutionContext(): { waitUntil?: (promise: Promise<unknown>) => void } | null {
+  if (!isCloudflareWorkerRuntime()) return null;
+  try { return getCloudflareContext({ async: false }).ctx; } catch { return null; }
+}
+
 export function runtimeEnv(): Record<string, string | undefined> {
   let cloudflareEnv: Record<string, unknown> = {};
   if (isCloudflareWorkerRuntime()) {
@@ -80,6 +85,9 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
   DATABASE_URL: z.preprocess(emptyToUndefined, z.string().optional()),
+  RENDER_WORKER_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  RENDER_WORKER_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
+  WORKER_SHARED_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
   REDIS_URL: z.preprocess(emptyToUndefined, z.string().optional()),
   INLINE_QUEUE: z.preprocess(emptyToUndefined, z.string().optional()),
   UPSTASH_REDIS_REST_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),

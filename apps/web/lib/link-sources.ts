@@ -1352,6 +1352,7 @@ export async function startLinkSourceDownload(opts: {
   aiMock: boolean;
   initWatchdogMs?: number;
   initialLogs?: LinkDownloadLogEntry[];
+  waitUntil?: (promise: Promise<unknown>) => void;
 }): Promise<LinkSourceRecord> {
   if (!isAllowedSourceUrl(opts.url)) {
     throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
@@ -2001,9 +2002,13 @@ export async function startLinkSourceDownload(opts: {
     }
   };
 
-  setImmediate(() => {
-    void runDownload();
-  });
+  const backgroundTask = Promise.resolve().then(runDownload);
+  if (opts.waitUntil) {
+    opts.waitUntil(backgroundTask);
+  } else {
+    // Node fallback for local/Render runtimes; Cloudflare callers must supply ctx.waitUntil.
+    queueMicrotask(() => { void backgroundTask; });
+  }
 
   return initial;
 }

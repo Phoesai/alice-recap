@@ -9,7 +9,7 @@ import {
 import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import { isAllowedSourceUrl } from "@alice/core/upload";
-import { storage } from "@alice/pipeline";
+import { storage } from "@/lib/storage";
 import { env } from "@/lib/env";
 import { ACTIVE_JOB_STATUSES, utcDayStart } from "@/lib/jobs";
 import { enqueuePipelineStart } from "@/lib/queue";

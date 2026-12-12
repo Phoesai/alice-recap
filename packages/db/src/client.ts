@@ -55,7 +55,7 @@ async function withRequestScopedPrisma<T>(operation: (client: PrismaClient) => P
   const connectionString = await resolveWorkerDatabaseUrl();
   let adapter: PrismaNeonAdapter | PrismaPgAdapter;
 
-  if (isNeonConnectionString(connectionString)) {
+  if (isNeonConnectionString(connectionString) || isCloudflareWorkers) {
     const [{ PrismaNeon }, { neonConfig }] = await Promise.all([
       import("@prisma/adapter-neon"),
       import("@neondatabase/serverless"),
