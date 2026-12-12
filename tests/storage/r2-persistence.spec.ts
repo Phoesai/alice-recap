@@ -570,6 +570,26 @@ describe("Cloudflare R2 / S3 Object Storage Persistence & Disk-Wipe Survival", (
     }
   });
 
+  it("streams file-backed R2 uploads through bounded multipart chunks", async () => {
+    const client = new R2Client({
+      bucket: TEST_BUCKET,
+      endpoint: mockR2.endpoint,
+      accessKeyId: TEST_ACCESS_KEY,
+      secretAccessKey: TEST_SECRET_KEY,
+      region: TEST_REGION,
+    });
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "alice-r2-stream-test-"));
+    const filePath = path.join(dir, "video.mp4");
+    const sample = buildFakeMp4(2 * 1024 * 1024, 31);
+    try {
+      await fs.writeFile(filePath, sample);
+      expect(await client.putFile("jobs/streamed/video.mp4", filePath, { contentType: "video/mp4" })).toBe(sample.byteLength);
+      expect(mockR2.objects.get("jobs/streamed/video.mp4")?.body.equals(sample)).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("supports AWS SigV4 presigned URLs, Range reads, CopyObject, and prefix cleanup via R2Client", async () => {
     const client = new R2Client({
       bucket: TEST_BUCKET,

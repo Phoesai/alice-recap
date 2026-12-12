@@ -15,6 +15,7 @@ import {
   detectLinkPlatform,
   defaultMediaTools,
   isAllowedTikTokStreamUrl,
+  maxLinkDownloadBytes,
   parseYtDlpProgressLine,
   probeLinkMeta,
   resolvePlatformEnvCookies,
@@ -160,6 +161,9 @@ export function toPublicSourceRecord(s: LinkSourceRecord): PublicSourceRecord {
 }
 
 const activeDownloadsByUser = new Map<string, number>();
+const MAX_QUEUED_LINK_DOWNLOADS = 4;
+let queuedLinkDownloads = 0;
+let linkDownloadTail: Promise<void> = Promise.resolve();
 const activeLinkControllers = new Map<
   string,
   { userId: string; controller: AbortController; markCancelled: () => void }
@@ -1375,6 +1379,13 @@ export async function startLinkSourceDownload(opts: {
     throw new ApiError("LINK_UNREACHABLE", "Could not read that link. Try uploading the file instead.");
   }
 
+  if (queuedLinkDownloads >= MAX_QUEUED_LINK_DOWNLOADS) {
+    throw new ApiError(
+      "TOO_MANY_JOBS",
+      "The media download queue is full. Please wait for a current link download to finish.",
+    );
+  }
+
   const currentActive = activeDownloadsByUser.get(opts.userId) ?? 0;
   if (currentActive >= 2) {
     throw new ApiError(
@@ -1442,8 +1453,16 @@ export async function startLinkSourceDownload(opts: {
     updatedAt: now,
   };
 
-  await writeMeta(metaRel, initial);
+  queuedLinkDownloads += 1;
   activeDownloadsByUser.set(opts.userId, currentActive + 1);
+  try {
+    await writeMeta(metaRel, initial);
+  } catch (err) {
+    queuedLinkDownloads = Math.max(0, queuedLinkDownloads - 1);
+    if (currentActive === 0) activeDownloadsByUser.delete(opts.userId);
+    else activeDownloadsByUser.set(opts.userId, currentActive);
+    throw err;
+  }
 
   const controller = new AbortController();
   let cancelledByUser = false;
@@ -1681,9 +1700,11 @@ export async function startLinkSourceDownload(opts: {
           const dl = await downloadPureHttpStream({
             resolved: pureStream,
             outAbsPath: dlOutAbs,
+            maxBytes: isCloudflareWorkerRuntime()
+              ? Math.min(maxLinkDownloadBytes(), 120 * 1024 * 1024)
+              : maxLinkDownloadBytes(),
             ...(isCloudflareWorkerRuntime()
               ? {
-                  maxBytes: 120 * 1024 * 1024,
                   writeBytes: async (bytes: Uint8Array, contentType: string) => {
                     await storage.writeFile(mediaRel, bytes, { contentType });
                   },
@@ -1715,6 +1736,7 @@ export async function startLinkSourceDownload(opts: {
           url: resolvedUrl,
           outAbsPath: dlOutAbs,
           concurrency: TIKTOK_PARALLEL_CHUNKS,
+          maxBytes: maxLinkDownloadBytes(),
           signal: controller.signal,
           onLog: onLiveLog,
           onProgress: onLiveProgress,
@@ -2007,7 +2029,12 @@ export async function startLinkSourceDownload(opts: {
         initWatchdogTimer = null;
       }
       activeLinkControllers.delete(sourceId);
-      await work?.cleanup();
+      queuedLinkDownloads = Math.max(0, queuedLinkDownloads - 1);
+      if (work) {
+        await fs.rm(dlOutAbs, { force: true }).catch(() => {});
+        await fs.rm(`${dlOutAbs}.part`, { force: true }).catch(() => {});
+        await work.cleanup();
+      }
       if (flushTimer) {
         clearTimeout(flushTimer);
         flushTimer = null;
@@ -2019,7 +2046,11 @@ export async function startLinkSourceDownload(opts: {
     }
   };
 
-  const backgroundTask = Promise.resolve().then(runDownload);
+  // Keep link extraction single-flight on the small Render web process. The
+  // metadata row is returned immediately; accepted downloads run FIFO so a burst
+  // cannot launch multiple yt-dlp/FFmpeg child processes at once.
+  const backgroundTask = linkDownloadTail.then(runDownload, runDownload);
+  linkDownloadTail = backgroundTask.then(() => undefined, () => undefined);
   if (opts.waitUntil) {
     opts.waitUntil(backgroundTask);
   } else {

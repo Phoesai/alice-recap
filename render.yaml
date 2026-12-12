@@ -3,14 +3,10 @@ services:
     name: alice-recap
     runtime: docker
     dockerfilePath: ./Dockerfile.render
-    # Standard tier (2 GB RAM / 1 CPU) required for Next.js + BullMQ worker + FFmpeg 1080p
-    plan: standard
+    # Free tier (512 MB RAM): keep server work bounded and persist media in R2.
+    plan: free
     region: singapore
     healthCheckPath: /api/health
-    disk:
-      name: alice-storage
-      mountPath: /data/storage
-      sizeGB: 10
     envVars:
       - key: NODE_ENV
         value: production
@@ -35,7 +31,21 @@ services:
       - key: RENDER_WORKER_SECRET
         sync: false
       - key: INLINE_QUEUE
-        value: "true"
+        value: "false"
+      - key: WORKER_CONCURRENCY
+        value: "1"
+      - key: CONCURRENCY
+        value: "1"
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=256"
+      - key: NODE_WEB_MAX_OLD_SPACE_MB
+        value: "256"
+      - key: NODE_WORKER_MAX_OLD_SPACE_MB
+        value: "128"
+      - key: MAX_LINK_DOWNLOAD_BYTES
+        value: "188743680"
+      - key: ENABLE_SERVER_FFMPEG
+        value: "false"
       - key: AI_MOCK
         value: "false"
       - key: PAYMENTS_MOCK

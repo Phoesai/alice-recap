@@ -17,7 +17,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
 }));
 
 import { register } from "../instrumentation";
-import { DEV_SESSION_SECRET, env, runtimeEnv, validateProductionSecrets } from "../lib/env";
+import { DEV_SESSION_SECRET, env, isServerFfmpegEnabled, runtimeEnv, validateProductionSecrets } from "../lib/env";
 import { getEncryptionSecret } from "../lib/keys";
 
 const VALID_PROD_SESSION = "prod-session-secret-0123456789abcdef-valid";
@@ -35,6 +35,12 @@ const envMap = process.env as Record<string, string | undefined>;
 
 describe("production secret fail-fast validation", () => {
   const saved: Record<string, string | undefined> = {};
+
+  it("requires an explicit true opt-in before enabling server FFmpeg", () => {
+    expect(isServerFfmpegEnabled({})).toBe(false);
+    expect(isServerFfmpegEnabled({ ENABLE_SERVER_FFMPEG: "false" })).toBe(false);
+    expect(isServerFfmpegEnabled({ ENABLE_SERVER_FFMPEG: "TRUE" })).toBe(true);
+  });
 
   beforeEach(() => {
     for (const key of TRACKED_KEYS) {

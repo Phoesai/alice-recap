@@ -14,7 +14,7 @@ import {
 } from "@alice/pipeline";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
-import { env } from "@/lib/env";
+import { env, isServerFfmpegEnabled } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
 import { enqueuePipelineStart } from "@/lib/queue";
 import {
@@ -93,6 +93,12 @@ export async function POST(
 
     if (!verified.ok) {
       await storage.remove(browserRel).catch(() => {});
+      if (!isServerFfmpegEnabled()) {
+        throw new ApiError(
+          "RENDER_UNSUPPORTED_BROWSER",
+          "Browser render verification failed and server FFmpeg fallback is disabled. Enable ENABLE_SERVER_FFMPEG=true to allow server rendering.",
+        );
+      }
 
       await prisma.jobEvent.create({
         data: {

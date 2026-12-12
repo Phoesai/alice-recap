@@ -47,6 +47,12 @@ export function runtimeEnv(): Record<string, string | undefined> {
   return merged;
 }
 
+export function isServerFfmpegEnabled(
+  rawEnv: Record<string, string | undefined> = runtimeEnv(),
+): boolean {
+  return rawEnv.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() === "true";
+}
+
 const emptyToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
 
 export function validateProductionSecrets(

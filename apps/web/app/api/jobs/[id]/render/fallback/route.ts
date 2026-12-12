@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { requireAuth, requireNotMaintenance } from "@/lib/auth";
-import { isCloudflareWorkerRuntime, runtimeEnv } from "@/lib/env";
+import { isCloudflareWorkerRuntime, isServerFfmpegEnabled, runtimeEnv } from "@/lib/env";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
 import { enqueuePipelineStart } from "@/lib/queue";
@@ -26,6 +26,12 @@ export async function POST(
     const { id } = await context.params;
     const body = await parseJson(request, fallbackSchema);
     const rawEnv = runtimeEnv();
+    if (!isServerFfmpegEnabled(rawEnv)) {
+      throw new ApiError(
+        "RENDER_UNSUPPORTED_BROWSER",
+        "Server FFmpeg fallback is disabled. Enable Browser WebCodecs rendering or explicitly set ENABLE_SERVER_FFMPEG=true.",
+      );
+    }
     const workerUrl = rawEnv.RENDER_WORKER_URL?.trim();
     const workerSecret = rawEnv.RENDER_WORKER_SECRET?.trim() || rawEnv.WORKER_SHARED_SECRET?.trim();
     if (isCloudflareWorkerRuntime() && (!workerUrl || !workerSecret)) {

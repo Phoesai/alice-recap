@@ -25,6 +25,7 @@ import {
   isAllowedTikTokStreamUrl,
   isRemoteComponentsFailure,
   isRestrictedYouTubeClient,
+  maxLinkDownloadBytes,
   parseYtDlpSpeedKibPerSec,
   replaceYtDlpFormatSelector,
   resolveEffectiveMediaCookies,
@@ -39,7 +40,7 @@ import {
   tryTikTokFallbackDownload,
   YOUTUBE_RELAXED_FORMAT_SELECTOR,
   YOUTUBE_VIDEO_FORMAT_CASCADE,
-} from "@alice/pipeline";
+} from "../../packages/pipeline/src/media";
 
 function fakeMp4Buffer(size = 2048): Buffer {
   const header = Buffer.from([
@@ -179,6 +180,26 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
     });
     expect(fromEnv.source).toBe("env");
     expect(fromEnv.cookiesText).toContain("env_tt_val");
+  });
+
+  it("defaults link downloads to a configurable 180 MiB cap and bounds yt-dlp video selection to 720p", () => {
+    expect(maxLinkDownloadBytes({})).toBe(180 * 1024 * 1024);
+    expect(maxLinkDownloadBytes({ MAX_LINK_DOWNLOAD_BYTES: "12345" })).toBe(12345);
+    expect(maxLinkDownloadBytes({ MAX_LINK_DOWNLOAD_BYTES: "not-a-number" })).toBe(180 * 1024 * 1024);
+
+    const attempts = buildYtDlpAttempts({
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      outAbsPath: "/tmp/yt-bounded.mp4",
+      includeVideo: true,
+    });
+    for (const args of attempts) {
+      expect(args).toContain("--max-filesize");
+      expect(args[args.indexOf("--max-filesize") + 1]).toBe(`${180 * 1024 * 1024}B`);
+      const selector = args[args.indexOf("-f") + 1]!;
+      expect(selector).toContain("height<=720");
+      expect(selector).not.toContain("bv*+ba/b");
+    }
+    expect(YOUTUBE_RELAXED_FORMAT_SELECTOR).toContain("height<=720");
   });
 
   it("builds TikTok yt-dlp attempts with --impersonate chrome, mobile API hostnames, --cookies & --proxy", () => {
@@ -575,7 +596,7 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
     expect(args).toContain("/tmp/bili-sessdata.txt");
     const fmtIdx = args.indexOf("-f");
     expect(fmtIdx).toBeGreaterThan(-1);
-    expect(args[fmtIdx + 1]).toBe("bv*[height<=720]+ba/b[height<=720]/b");
+    expect(args[fmtIdx + 1]).toBe("bv*[height<=720]+ba/b[height<=720]");
     expect(args).toContain("--merge-output-format");
     expect(args).toContain("mp4");
   });
@@ -844,7 +865,7 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
     expect(mwebCalls[3]).toContain("youtube:player_client=mweb,tv_embedded");
     expect(mwebCalls[3]).toContain("--cookies");
     expect(mwebCalls[3]![mwebCalls[3]!.indexOf("-f") + 1]).toBe(YOUTUBE_RELAXED_FORMAT_SELECTOR);
-    expect(mwebLogs.some((l) => l.detail.includes('with -f "bv*+ba/b"'))).toBe(true);
+    expect(mwebLogs.some((l) => l.detail.includes(`with -f "${YOUTUBE_RELAXED_FORMAT_SELECTOR}"`))).toBe(true);
   });
 
   it("resolves local ./bin/yt-dlp or ~/.local/bin/yt-dlp and prepends bin + node dirs to PATH", async () => {
@@ -947,7 +968,7 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
   });
 
   it("uses compact H.264 selector, auto aria2c when on PATH, and aborts throttled <35 KiB/s >15s yt-dlp runs", async () => {
-    expect(TIKTOK_VIDEO_FORMAT_SELECTOR).toBe("b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b");
+    expect(TIKTOK_VIDEO_FORMAT_SELECTOR).toBe("b[ext=mp4][vcodec^=avc1][height<=720]/b[ext=mp4][height<=720]/b[height<=720]");
 
     const withoutAria = buildYtDlpAttempts({
       url: "https://www.tiktok.com/@creator/video/7400999",
@@ -956,7 +977,7 @@ describe("Multi-platform cookie detection, Base64 env decoding, precedence & Tik
       aria2cAvailable: false,
     });
     for (const args of withoutAria) {
-      expect(args[args.indexOf("-f") + 1]).toBe("b[ext=mp4][vcodec^=avc1]/b[ext=mp4]/b");
+      expect(args[args.indexOf("-f") + 1]).toBe(TIKTOK_VIDEO_FORMAT_SELECTOR);
       expect(args).not.toContain("--downloader");
     }
 
