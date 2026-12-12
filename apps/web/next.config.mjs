@@ -30,7 +30,7 @@ const nextConfig = {
   // Workspace packages ship TypeScript sources; Next compiles them.
   transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline", "@prisma/client"],
   // Keep the Prisma CLI external; do not externalize @prisma/client because
-  // its /edge entry must be bundled into the Cloudflare Worker.
+  // its /wasm driver-adapter entry must be bundled into the Cloudflare Worker.
   serverExternalPackages: ["prisma"],
   poweredByHeader: false,
   async headers() {

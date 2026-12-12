@@ -49,10 +49,10 @@ function cloudflareEnvValue(env: Record<string, unknown>, name: string): string 
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-/** Create one Edge Prisma client for a Worker request; no Node runtime is loaded. */
+/** Create one Wasm Prisma client for a Worker request; no Node runtime is loaded. */
 async function createWorkerPrismaClient(): Promise<StandardPrismaClient> {
-  const [edgeClientModule, neonAdapterModule, neonModule, openNextModule] = await Promise.all([
-    import("@prisma/client/edge"),
+  const [wasmClientModule, neonAdapterModule, neonModule, openNextModule] = await Promise.all([
+    import("@prisma/client/wasm"),
     import("@prisma/adapter-neon"),
     import("@neondatabase/serverless"),
     import("@opennextjs/cloudflare"),
@@ -82,7 +82,7 @@ async function createWorkerPrismaClient(): Promise<StandardPrismaClient> {
     max: 1,
     idleTimeoutMillis: 0,
   });
-  const client = new edgeClientModule.PrismaClient({
+  const client = new wasmClientModule.PrismaClient({
     adapter,
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
   });

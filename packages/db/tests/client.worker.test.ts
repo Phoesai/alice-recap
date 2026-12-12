@@ -2,20 +2,20 @@ import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const workerMocks = vi.hoisted(() => ({
-  edgeOptions: [] as unknown[],
-  edgeQuery: vi.fn(async () => "edge-result"),
-  edgeDisconnect: vi.fn(async () => undefined),
+  wasmOptions: [] as unknown[],
+  wasmQuery: vi.fn(async () => "wasm-result"),
+  wasmDisconnect: vi.fn(async () => undefined),
   neonOptions: [] as unknown[],
   neonConfig: {} as Record<string, unknown>,
 }));
 
-vi.mock("@prisma/client/edge", () => ({
-  PrismaClient: class MockEdgePrismaClient {
+vi.mock("@prisma/client/wasm", () => ({
+  PrismaClient: class MockWasmPrismaClient {
     constructor(options: unknown) {
-      workerMocks.edgeOptions.push(options);
+      workerMocks.wasmOptions.push(options);
     }
-    $queryRaw = workerMocks.edgeQuery;
-    $disconnect = workerMocks.edgeDisconnect;
+    $queryRaw = workerMocks.wasmQuery;
+    $disconnect = workerMocks.wasmDisconnect;
   },
 }));
 
@@ -59,7 +59,7 @@ afterEach(async () => {
 });
 
 describe("Prisma client runtime selection", () => {
-  it("uses the edge client and PrismaNeon without scanning the filesystem on Workers", async () => {
+  it("uses the wasm client and PrismaNeon without scanning the filesystem on Workers", async () => {
     process.env.CLOUDFLARE = "1";
     process.env.DATABASE_URL = "postgres://worker-user:worker-pass@example.neon.tech/alice";
     class WorkerWebSocket {}
@@ -67,26 +67,26 @@ describe("Prisma client runtime selection", () => {
     globalThis.WebSocket = WorkerWebSocket as unknown as WebSocket;
     (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair = WorkerWebSocketPair;
 
-    workerMocks.edgeOptions.length = 0;
+    workerMocks.wasmOptions.length = 0;
     workerMocks.neonOptions.length = 0;
-    workerMocks.edgeQuery.mockClear();
-    workerMocks.edgeDisconnect.mockClear();
+    workerMocks.wasmQuery.mockClear();
+    workerMocks.wasmDisconnect.mockClear();
     const readdir = vi.spyOn(fs, "readdir");
     const readdirSync = vi.spyOn(fs, "readdirSync");
 
     const { prisma } = await import("../src/client");
     const result = await prisma.$queryRaw`SELECT 1`;
 
-    expect(result).toBe("edge-result");
+    expect(result).toBe("wasm-result");
     expect(workerMocks.neonOptions).toEqual([
       { connectionString: process.env.DATABASE_URL, max: 1, idleTimeoutMillis: 0 },
     ]);
-    expect(workerMocks.edgeOptions).toHaveLength(1);
-    expect((workerMocks.edgeOptions[0] as { adapter: unknown }).adapter).toBeInstanceOf(
+    expect(workerMocks.wasmOptions).toHaveLength(1);
+    expect((workerMocks.wasmOptions[0] as { adapter: unknown }).adapter).toBeInstanceOf(
       (await import("@prisma/adapter-neon")).PrismaNeon,
     );
     expect(workerMocks.neonConfig.webSocketConstructor).toBe(WorkerWebSocket);
-    expect(workerMocks.edgeDisconnect).toHaveBeenCalledOnce();
+    expect(workerMocks.wasmDisconnect).toHaveBeenCalledOnce();
     expect(readdir).not.toHaveBeenCalled();
     expect(readdirSync).not.toHaveBeenCalled();
   });
