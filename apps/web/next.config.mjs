@@ -8,6 +8,14 @@ const requireFromDb = createRequire(path.resolve(__dirname, "../../packages/db/p
 // Prisma Client 6.19.3's ./wasm import condition points to wasm.mjs, which is
 // absent from the published package. Its require condition resolves to wasm.js.
 const prismaWasmCommonJsEntry = requireFromDb.resolve("@prisma/client/wasm");
+// The generated Worker loader uses a bare .wasm import. Webpack's Node-targeted
+// async-WASM runtime reads that chunk with fs.readFile, which unenv does not support.
+// Prisma's edge-light loader uses the WebAssembly.Module form instead, avoiding the
+// Node fs runtime in both Next and OpenNext's workerd bundle.
+const prismaEdgeLightWasmLoader = path.resolve(
+  path.dirname(prismaWasmCommonJsEntry),
+  "../../.prisma/client/wasm-edge-light-loader.mjs",
+);
 const webEnvPath = path.resolve(__dirname, ".env");
 const rootEnvPath = path.resolve(__dirname, "../../.env");
 
@@ -45,6 +53,7 @@ const nextConfig = {
     config.resolve.alias = {
       ...config.resolve.alias,
       "@prisma/client/wasm$": prismaWasmCommonJsEntry,
+      "#wasm-engine-loader$": prismaEdgeLightWasmLoader,
     };
     return config;
   },
