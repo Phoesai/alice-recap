@@ -96,6 +96,26 @@ describe("embedded Render worker supervisor & /api/health queueMode", () => {
         DISABLE_EMBEDDED_WORKER: "false",
       }),
     ).toEqual({ spawn: true, reason: "enabled" });
+    expect(
+      shouldSpawnEmbeddedWorker({
+        REDIS_URL: "redis://localhost:6379",
+        INLINE_QUEUE: "true",
+      }),
+    ).toEqual({ spawn: false, reason: "inline_queue" });
+    expect(
+      shouldSpawnEmbeddedWorker({
+        REDIS_URL: "redis://localhost:6379",
+        INLINE_QUEUE: "false",
+      }),
+    ).toEqual({ spawn: true, reason: "enabled" });
+  });
+
+  it("keeps Render on its single-process queue default and preserves bounded worker safeguards", () => {
+    const renderConfig = fs.readFileSync(path.resolve(process.cwd(), "render.yaml"), "utf8");
+    expect(renderConfig).toContain('key: INLINE_QUEUE\n        value: "true"');
+    expect(renderConfig).toContain('key: WORKER_CONCURRENCY\n        value: "1"');
+    expect(renderConfig).toContain('key: NODE_OPTIONS\n        value: "--max-old-space-size=256"');
+    expect(renderConfig).toContain('key: NODE_WORKER_MAX_OLD_SPACE_MB\n        value: "128"');
   });
 
   it("defaults embedded worker heap below the web heap and applies the worker-specific override", () => {
@@ -199,7 +219,7 @@ describe("embedded Render worker supervisor & /api/health queueMode", () => {
     expect(logs.some((l) => l.includes("starting @alice/worker alongside web server"))).toBe(true);
   });
 
-  it("skips spawning worker and logs inline mode when REDIS_URL is unset or DISABLE_EMBEDDED_WORKER=true", () => {
+  it("skips spawning worker for no Redis, explicit disable, or inline queue mode", () => {
     const cases = [
       {
         env: { PORT: "3000" },
@@ -208,6 +228,10 @@ describe("embedded Render worker supervisor & /api/health queueMode", () => {
       {
         env: { PORT: "3000", REDIS_URL: "redis://localhost:6379", DISABLE_EMBEDDED_WORKER: "true" },
         expectedLog: "[render-start] DISABLE_EMBEDDED_WORKER=true — running web server only.",
+      },
+      {
+        env: { PORT: "3000", REDIS_URL: "redis://localhost:6379", INLINE_QUEUE: "true" },
+        expectedLog: "[render-start] INLINE_QUEUE=true — running single-process inline queue mode.",
       },
     ];
 

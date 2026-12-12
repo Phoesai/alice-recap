@@ -58,6 +58,9 @@ export function shouldSpawnEmbeddedWorker(env = process.env) {
   if (String(env.DISABLE_EMBEDDED_WORKER ?? "").trim().toLowerCase() === "true") {
     return { spawn: false, reason: "disabled" };
   }
+  if (["1", "true", "yes"].includes(String(env.INLINE_QUEUE ?? "").trim().toLowerCase())) {
+    return { spawn: false, reason: "inline_queue" };
+  }
   return { spawn: true, reason: "enabled" };
 }
 
@@ -375,6 +378,8 @@ export function createSupervisor({
       startWorker();
     } else if (workerMode.reason === "disabled") {
       logger.log("[render-start] DISABLE_EMBEDDED_WORKER=true — running web server only.");
+    } else if (workerMode.reason === "inline_queue") {
+      logger.log("[render-start] INLINE_QUEUE=true — running single-process inline queue mode.");
     } else {
       logger.log("[render-start] REDIS_URL not set — running web server only (inline queue mode).");
     }

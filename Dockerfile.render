@@ -33,6 +33,9 @@ COPY . .
 
 RUN node scripts/render-build.mjs --yt-dlp-only
 RUN pnpm db:generate
+# Next.js standalone tracing does not package the worker's runtime Prisma dependency.
+# Copy @prisma/client and its generated Linux engine/client into apps/worker/node_modules.
+RUN node apps/web/scripts/copy-prisma-assets.mjs
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @alice/web build

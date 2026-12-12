@@ -1,13 +1,14 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { copyFile, mkdir, readdir, realpath, stat } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, realpath, stat } from "node:fs/promises";
 
 const webDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const monorepoRoot = path.resolve(webDir, "../..");
+const workerDir = path.join(monorepoRoot, "apps/worker");
 const requireFromDb = createRequire(path.join(monorepoRoot, "packages/db/package.json"));
 const prismaClientEntry = requireFromDb.resolve("@prisma/client");
-const prismaPackageDir = path.dirname(prismaClientEntry);
+const prismaPackageDir = path.dirname(await realpath(prismaClientEntry));
 
 const sourceCandidates = [
   path.join(monorepoRoot, "node_modules/.prisma/client"),
@@ -52,6 +53,25 @@ const destinations = [
 ];
 const sourceRealPath = await realpath(sourceDir);
 
+// The worker bundle loads Prisma at runtime from its own module path. Package
+// the client and the complete generated client directory next to that bundle,
+// rather than relying on Next.js tracing to include these Node runtime assets.
+const workerNodeModules = path.join(workerDir, "node_modules");
+const workerPrismaPackage = path.join(workerNodeModules, "@prisma/client");
+await mkdir(path.dirname(workerPrismaPackage), { recursive: true });
+await cp(prismaPackageDir, workerPrismaPackage, {
+  recursive: true,
+  dereference: true,
+  force: true,
+});
+const workerGeneratedClient = path.join(workerNodeModules, ".prisma/client");
+await mkdir(path.dirname(workerGeneratedClient), { recursive: true });
+await cp(sourceDir, workerGeneratedClient, {
+  recursive: true,
+  dereference: true,
+  force: true,
+});
+
 for (const destinationDir of destinations) {
   await mkdir(destinationDir, { recursive: true });
   let destinationRealPath;
@@ -71,4 +91,6 @@ for (const destinationDir of destinations) {
   }
 }
 
-console.log(`Copied Prisma schema and ${engineFiles.length} query engine file(s) into apps/web/.prisma/client and apps/web/node_modules/.prisma/client`);
+console.log(
+  `Copied Prisma client and generated assets (${engineFiles.length} query engine file(s)) into apps/web and apps/worker runtime directories`,
+);
