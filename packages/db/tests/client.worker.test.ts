@@ -6,12 +6,10 @@ const workerMocks = vi.hoisted(() => ({
   edgeQuery: vi.fn(async () => "edge-result"),
   edgeDisconnect: vi.fn(async () => undefined),
   neonOptions: [] as unknown[],
-  nodeConstructor: vi.fn(),
   neonConfig: {} as Record<string, unknown>,
 }));
 
 vi.mock("@prisma/client/edge", () => ({
-  Prisma: { runtime: "edge" },
   PrismaClient: class MockEdgePrismaClient {
     constructor(options: unknown) {
       workerMocks.edgeOptions.push(options);
@@ -21,14 +19,9 @@ vi.mock("@prisma/client/edge", () => ({
   },
 }));
 
-vi.mock("@prisma/client", () => ({
-  Prisma: { runtime: "node" },
-  PrismaClient: class MockNodePrismaClient {
-    constructor(options: unknown) {
-      workerMocks.nodeConstructor(options);
-    }
-  },
-}));
+vi.mock("@prisma/client", () => {
+  throw new Error("The standard Node Prisma runtime must not load in a Worker.");
+});
 
 vi.mock("@prisma/adapter-neon", () => ({
   PrismaNeon: class MockPrismaNeon {
@@ -76,19 +69,15 @@ describe("Prisma client runtime selection", () => {
 
     workerMocks.edgeOptions.length = 0;
     workerMocks.neonOptions.length = 0;
-    workerMocks.nodeConstructor.mockClear();
     workerMocks.edgeQuery.mockClear();
     workerMocks.edgeDisconnect.mockClear();
     const readdir = vi.spyOn(fs, "readdir");
     const readdirSync = vi.spyOn(fs, "readdirSync");
 
-    const { Prisma, PrismaClient, prisma } = await import("../src/client");
+    const { prisma } = await import("../src/client");
     const result = await prisma.$queryRaw`SELECT 1`;
 
-    expect(Prisma).toEqual({ runtime: "edge" });
-    expect(PrismaClient.name).toBe("MockEdgePrismaClient");
     expect(result).toBe("edge-result");
-    expect(workerMocks.nodeConstructor).not.toHaveBeenCalled();
     expect(workerMocks.neonOptions).toEqual([
       { connectionString: process.env.DATABASE_URL, max: 1, idleTimeoutMillis: 0 },
     ]);
@@ -100,21 +89,5 @@ describe("Prisma client runtime selection", () => {
     expect(workerMocks.edgeDisconnect).toHaveBeenCalledOnce();
     expect(readdir).not.toHaveBeenCalled();
     expect(readdirSync).not.toHaveBeenCalled();
-  });
-
-  it("keeps using the standard Prisma client in Node.js", async () => {
-    clearEnv("CLOUDFLARE", undefined);
-    clearEnv("CF_PAGES", undefined);
-    delete (globalThis as typeof globalThis & { WebSocketPair?: unknown }).WebSocketPair;
-    workerMocks.edgeOptions.length = 0;
-    workerMocks.nodeConstructor.mockClear();
-
-    const { Prisma, PrismaClient, prisma } = await import("../src/client");
-
-    expect(Prisma).toEqual({ runtime: "node" });
-    expect(PrismaClient.name).toBe("MockNodePrismaClient");
-    expect(prisma).toBeDefined();
-    expect(workerMocks.nodeConstructor).toHaveBeenCalledOnce();
-    expect(workerMocks.edgeOptions).toHaveLength(0);
   });
 });
