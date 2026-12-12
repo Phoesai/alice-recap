@@ -26,6 +26,7 @@ async function generatedAssetsIn(directory) {
       (entry) =>
         entry.isFile() &&
         (/^(?:default|edge|index|wasm)(?:\.d\.ts|\.js|\.mjs)$/.test(entry.name) ||
+          /^wasm-(?:worker|edge-light)-loader\.mjs$/.test(entry.name) ||
           entry.name.endsWith(".wasm")),
     );
     return hasSchema && engines.length > 0
