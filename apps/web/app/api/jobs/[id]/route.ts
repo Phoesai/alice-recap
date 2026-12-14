@@ -74,6 +74,7 @@ async function buildLocalSoloJobDetail(local: LocalSoloJobRecord) {
       job: {
         ...toPublicLocalSoloJob(local),
         hasAudio: Boolean(await storage.stat(`jobs/${local.id}/narration.wav`).catch(() => null)),
+        hasScript: Boolean(await storage.stat(`jobs/${local.id}/script.txt`).catch(() => null)),
       },
       segments,
       recap: script?.recap ?? null,
@@ -196,6 +197,7 @@ export async function GET(
         job: {
           ...toPublicJob(job),
           hasAudio: Boolean(await storage.stat(`jobs/${job.id}/narration.wav`).catch(() => null)),
+          hasScript: Boolean(await storage.stat(`jobs/${job.id}/script.txt`).catch(() => null)),
         },
         segments,
         recap: script?.recap ?? null,

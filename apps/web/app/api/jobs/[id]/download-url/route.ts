@@ -11,7 +11,7 @@ import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_KINDS = new Set<string>(["srt", "video", "thumb", "postkit", "part", "narration"]);
+const ALLOWED_KINDS = new Set<string>(["srt", "video", "thumb", "postkit", "part", "narration", "script"]);
 
 export async function GET(
   request: NextRequest,
@@ -111,13 +111,14 @@ export async function GET(
     } else {
       const pathByKind: Partial<Record<DownloadKind, string | null>> = {
         narration: `jobs/${job.id}/narration.wav`,
+        script: `jobs/${job.id}/script.txt`,
         srt: job.srtPath,
         video: job.outputPath,
         thumb: job.thumbPath,
         postkit: job.postKitPath,
       };
       artifactRel = pathByKind[kindRaw] ?? null;
-      if (kindRaw === "narration" && artifactRel && !(await storage.stat(artifactRel).catch(() => null))) {
+      if ((kindRaw === "narration" || kindRaw === "script") && artifactRel && !(await storage.stat(artifactRel).catch(() => null))) {
         artifactRel = null;
       }
       if (!artifactRel) {
@@ -145,6 +146,7 @@ export async function GET(
       postkit: "txt",
       part: "mp4",
       narration: "wav",
+      script: "txt",
     };
     const baseName = (job.sourceName ?? job.id).replace(/[^a-zA-Z0-9._-]/g, "_");
     const signedUrl = artifactRel

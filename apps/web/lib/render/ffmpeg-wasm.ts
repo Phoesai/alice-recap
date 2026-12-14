@@ -25,7 +25,7 @@ declare global {
         unlink: (path: string) => void;
       };
       callMain?: (args: string[]) => number;
-      exec?: (args: string[]) => Promise<number> | number;
+      exec?: (...args: string[]) => Promise<number> | number;
     }>;
   }
 }
@@ -214,7 +214,7 @@ async function getSelfHostedCoreRunner(): Promise<{
                 ffmpegDiagnostics.length = 0;
                 const exitCode =
                   typeof core.exec === "function"
-                    ? await core.exec(args)
+                    ? await core.exec(...args)
                     : typeof core.callMain === "function"
                       ? core.callMain(args)
                       : 1;
@@ -250,9 +250,9 @@ async function getSelfHostedCoreRunner(): Promise<{
 }
 
 /**
- * Extracts lightweight 16 kHz mono PCM16 WAV in-browser using self-hosted `ffmpeg.wasm`
- * whenever available. Returns `null` when self-hosted WASM assets are unavailable so
- * callers seamlessly fall back to Web Audio (`AudioContext` + `OfflineAudioContext`).
+ * Extracts 16 kHz mono speech audio in-browser using self-hosted `ffmpeg.wasm`.
+ * Prefers 40 kbps Opus/WebM and falls back to PCM16 WAV when the build lacks libopus.
+ * Returns `null` when self-hosted WASM assets are unavailable so callers can use Web Audio.
  */
 export async function extractAudio16kMonoWithFfmpegWasm(
   file: File,
@@ -261,24 +261,57 @@ export async function extractAudio16kMonoWithFfmpegWasm(
   if (typeof window === "undefined") return null;
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
+  let customWavFallback: Blob | null = null;
   if (window.__ALICE_FFMPEG_WASM__?.extractAudio) {
     try {
-      return await window.__ALICE_FFMPEG_WASM__.extractAudio(file, signal);
+      const customAudio = await window.__ALICE_FFMPEG_WASM__.extractAudio(file, signal);
+      if (customAudio?.type.toLowerCase().startsWith("audio/webm") && customAudio.size > 0) return customAudio;
+      if (customAudio?.type.toLowerCase().startsWith("audio/wav") && customAudio.size > 44) customWavFallback = customAudio;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      return null;
     }
   }
 
   const runner = await getSelfHostedCoreRunner();
-  if (!runner) return null;
+  if (!runner) return customWavFallback;
 
   try {
     const ext = (file.name.split(".").pop() || "mp4").replace(/[^a-zA-Z0-9]/g, "") || "mp4";
     const inputName = `input.${ext}`;
-    const outputName = "audio16k.wav";
     const inputBytes = new Uint8Array(await file.arrayBuffer());
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+    // Opus at 40 kbps is roughly 3.3 MB for an eleven-minute source, while
+    // retaining the same mono 16 kHz signal for speech transcription.
+    try {
+      const webmBytes = await runner.exec(
+        [
+          "-y",
+          "-i",
+          inputName,
+          "-vn",
+          "-ac",
+          "1",
+          "-ar",
+          "16000",
+          "-c:a",
+          "libopus",
+          "-b:a",
+          "40k",
+          "-f",
+          "webm",
+          "audio16k.webm",
+        ],
+        { [inputName]: inputBytes },
+        "audio16k.webm",
+      );
+      const copy = new Uint8Array(webmBytes.byteLength);
+      copy.set(webmBytes);
+      return new Blob([copy.buffer], { type: "audio/webm;codecs=opus" });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      // Some self-hosted ffmpeg.wasm builds omit libopus. Keep the WAV fallback.
+    }
 
     const wavBytes = await runner.exec(
       [
@@ -294,10 +327,10 @@ export async function extractAudio16kMonoWithFfmpegWasm(
         "pcm_s16le",
         "-f",
         "wav",
-        outputName,
+        "audio16k.wav",
       ],
       { [inputName]: inputBytes },
-      outputName,
+      "audio16k.wav",
     );
     const copy = new Uint8Array(wavBytes.byteLength);
     copy.set(wavBytes);

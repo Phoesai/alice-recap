@@ -1,4 +1,4 @@
-﻿import { createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { hashPassword } from "@alice/core/passwords";
@@ -183,7 +183,7 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
     expect(await getLocalVideoFileForJob("job_demo_1")).toBeNull();
   });
 
-  it("extracts 16 kHz mono WAV and renders PRO/DUBBING via self-hosted ffmpeg.wasm bridge", async () => {
+  it("extracts compressed 16 kHz mono Opus audio and renders PRO/DUBBING via self-hosted ffmpeg.wasm bridge", async () => {
     const fakeWav = buildFakeWavBytes();
     const fakeMp4 = muxMp4({
       width: 720,
@@ -203,6 +203,11 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
       __ALICE_FFMPEG_WASM__: {
         exec: async (args: string[], files: Record<string, Uint8Array>) => {
           recordedCalls.push({ args, fileNames: Object.keys(files) });
+          if (args.includes("audio16k.webm")) {
+            const webm = new Uint8Array(64);
+            webm.set([0x1a, 0x45, 0xdf, 0xa3, 0x01]);
+            return { output: webm };
+          }
           if (args.includes("audio16k.wav")) {
             return { output: new Uint8Array(fakeWav) };
           }
@@ -226,8 +231,9 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
     const extracted = await extractAudioOnlyWavWithInfo(videoFile);
     expect(extracted?.engine).toBe("ffmpeg-wasm");
     expect(extracted?.blob.size).toBeGreaterThan(44);
+    expect(extracted?.blob.type).toBe("audio/webm;codecs=opus");
     expect(recordedCalls[0]?.args).toEqual(
-      expect.arrayContaining(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]),
+      expect.arrayContaining(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "40k"]),
     );
 
     const proRendered = await renderWithBrowserWasm({

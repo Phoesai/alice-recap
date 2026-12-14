@@ -17,6 +17,7 @@ const initUploadSchema = z.object({
   lastModified: z.number().nonnegative().optional(),
   sourceKind: z.enum(["VIDEO", "AUDIO"]).default("VIDEO"),
   durationSeconds: z.number().positive().max(86_400).optional(),
+  forceNewSession: z.boolean().optional().default(false),
 });
 
 export async function GET(request: NextRequest) {
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
       throw new ApiError("VALIDATION_FAILED", "Invalid upload metadata.");
     }
 
-    const { fileName, size, lastModified, sourceKind, durationSeconds } = parsed.data;
+    const { fileName, size, lastModified, sourceKind, durationSeconds, forceNewSession } = parsed.data;
     if (size > maxUploadBytes()) {
       throw new ApiError("UPLOAD_SIZE_EXCEEDED", "The file is larger than the limit.");
     }
@@ -64,6 +65,7 @@ export async function POST(request: NextRequest) {
       lastModified: lastModified ?? null,
       sourceKind,
       durationSeconds: durationSeconds ?? null,
+      forceNewSession,
     });
 
     return NextResponse.json(

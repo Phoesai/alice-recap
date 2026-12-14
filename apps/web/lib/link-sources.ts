@@ -407,8 +407,10 @@ export async function initUploadSource(opts: {
   lastModified?: number | null;
   sourceKind: "VIDEO" | "AUDIO";
   durationSeconds?: number | null;
+  /** Start a distinct chunk-upload session after a failed presigned PUT. */
+  forceNewSession?: boolean;
 }): Promise<LinkSourceRecord> {
-  const existing = await listUserSources(opts.userId);
+  const existing = opts.forceNewSession ? [] : await listUserSources(opts.userId);
   const match = existing.find(
     (s) =>
       s.kind === "UPLOAD" &&
@@ -616,7 +618,18 @@ export async function appendUploadSourceChunk(opts: {
 
     let finalFormat = detectedFormatFromHead ?? record.format;
     if (isR2 && isDone) {
-      const contentType = mediaKind === "AUDIO" ? "audio/wav" : "video/mp4";
+      const audioMimeByFormat: Record<string, string> = {
+        wav: "audio/wav",
+        mp3: "audio/mpeg",
+        aac: "audio/aac",
+        ogg: "audio/ogg",
+        webm: "audio/webm",
+        mp4: "audio/mp4",
+        mov: "audio/mp4",
+      };
+      const contentType = mediaKind === "AUDIO"
+        ? audioMimeByFormat[finalFormat ?? ""] ?? "application/octet-stream"
+        : "video/mp4";
       if (opts.offset === 0 && opts.chunk.length === total) {
         await storage.writeFile(mediaRel, opts.chunk, { contentType });
         await storage.removePrefix(sourceChunkPrefix(opts.userId, opts.sourceId)).catch(() => 0);

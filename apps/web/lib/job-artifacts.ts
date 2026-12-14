@@ -4,6 +4,7 @@ export type JobArtifactAvailability = {
   hasSrt: boolean;
   hasThumb: boolean;
   hasPostKit: boolean;
+  hasScript?: boolean;
   splitPartCount?: number;
 };
 
@@ -12,6 +13,7 @@ export function availableArtifactLabels(artifacts: JobArtifactAvailability): str
     artifacts.hasVideo ? "MP4" : null,
     artifacts.hasAudio ? "Narration WAV" : null,
     artifacts.hasSrt ? "SRT" : null,
+    artifacts.hasScript ? "Script TXT" : null,
     artifacts.hasThumb ? "Thumbnail" : null,
     artifacts.hasPostKit ? "PostKit" : null,
     artifacts.splitPartCount ? `${artifacts.splitPartCount} split part(s)` : null,

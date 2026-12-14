@@ -47,6 +47,7 @@ export function LookEditor({
   proClipCount,
   onActiveTabChange,
   advancedContent,
+  exportContent,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -59,11 +60,12 @@ export function LookEditor({
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
   proClipCount?: number | null;
-  onActiveTabChange?: (tab: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced") => void;
+  onActiveTabChange?: (tab: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced" | "Export") => void;
   advancedContent?: ReactNode;
+  exportContent?: ReactNode;
 }) {
   const t = dictionary(locale);
-  const [activeTab, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
+  const [activeTab, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced" | "Export">("Video & Frame");
   const setActiveTab = (tab: typeof activeTab) => { setActiveTabState(tab); onActiveTabChange?.(tab); };
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
@@ -429,6 +431,7 @@ export function LookEditor({
           "Video & Frame",
           "Subtitles",
           ...(!compact ? ["Overlay & Logo", "Advanced"] : []),
+          "Export",
         ].map((tab) => (
           <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} aria-controls={`look-${tab.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`} onClick={() => setActiveTab(tab as typeof activeTab)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-medium sm:text-xs ${activeTab === tab ? "bg-[var(--alice-primary)] text-[var(--alice-primary-contrast)]" : "text-brand-muted hover:bg-[var(--alice-surface-raised)] hover:text-brand-foreground"}`}>{tab}</button>
         ))}
@@ -1250,6 +1253,28 @@ export function LookEditor({
         </div>
 
         </> : null}
+        {activeTab === "Export" ? (
+          <div id="look-export" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 space-y-4 p-3.5">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1 text-xs sm:col-span-2">
+                <span className="text-brand-muted">{t["studio.exportModeLabel"]}</span>
+                <select className="studio-input" value={look.exportMode ?? "full_mp4"} onChange={(e) => onChange({ ...look, exportMode: e.target.value as Look["exportMode"] })}>
+                  <option value="full_mp4">{t["studio.exportModeFullMp4"]}</option>
+                  <option value="audio_srt">{t["studio.exportModeAudioSrt"]}</option>
+                  <option value="script_srt">{t["studio.exportModeScriptSrt"]}</option>
+                </select>
+              </label>
+              <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3 text-xs sm:col-span-2">
+                <div className="space-y-0.5"><span className="font-semibold text-brand-muted">{t["studio.splitPartsLabel"]}</span><p className="text-[11px] text-brand-muted">{look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</p></div>
+                <div className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--alice-border)] p-1 sm:w-auto">
+                  <button type="button" data-testid="split-mode-none" aria-pressed={(look.splitMode ?? "none") !== "3min"} onClick={() => onChange({ ...look, splitMode: "none", chunkSeconds: 0 })} className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${(look.splitMode ?? "none") !== "3min" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted"}`}>{t["studio.splitPartsOff"]}</button>
+                  <button type="button" data-testid="split-mode-3min" aria-pressed={look.splitMode === "3min"} onClick={() => onChange({ ...look, splitMode: "3min", chunkSeconds: 180 })} className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${look.splitMode === "3min" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted"}`}>{t["studio.splitParts3Min"]}</button>
+                </div>
+              </div>
+              {exportContent ? <div className="space-y-3 sm:col-span-2">{exportContent}</div> : null}
+            </div>
+          </div>
+        ) : null}
         {!compact ? (
           <>
             {activeTab === "Advanced" ? <div id="look-advanced" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -1316,25 +1341,10 @@ export function LookEditor({
                 <span className="text-brand-muted">Automatic retry limit ({look.maxAutoRetries})</span>
                 <input type="range" min={0} max={3} step={1} value={look.maxAutoRetries} onChange={(e) => onChange({ ...look, maxAutoRetries: Number(e.target.value) })} className="w-full accent-rose-500" />
               </label> : null}
-              <label className="block space-y-1 text-xs">
-                <span className="text-brand-muted">{t["studio.exportModeLabel"]}</span>
-                <select className="studio-input" value={look.exportMode ?? "full_mp4"} onChange={(e) => onChange({ ...look, exportMode: e.target.value as Look["exportMode"] })}>
-                  <option value="full_mp4">{t["studio.exportModeFullMp4"]}</option>
-                  <option value="audio_srt">{t["studio.exportModeAudioSrt"]}</option>
-                  <option value="script_srt">{t["studio.exportModeScriptSrt"]}</option>
-                </select>
-              </label>
               <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
                 <input type="checkbox" checked={look.skipSilentOrBgmSegments} onChange={(e) => onChange({ ...look, skipSilentOrBgmSegments: e.target.checked })} className="h-4 w-4 accent-rose-500" />
                 <span>{t["studio.skipBgmSegments"]}</span>
               </label>
-              <div className="studio-subcard flex flex-wrap items-center justify-between gap-3 p-3 text-xs sm:col-span-2 lg:col-span-4">
-                <div className="space-y-0.5"><span className="font-semibold text-brand-muted">{t["studio.splitPartsLabel"]}</span><p className="text-[11px] text-brand-muted">{look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</p></div>
-                <div className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--alice-border)] p-1 sm:w-auto">
-                  <button type="button" data-testid="split-mode-none" aria-pressed={(look.splitMode ?? "none") !== "3min"} onClick={() => onChange({ ...look, splitMode: "none", chunkSeconds: 0 })} className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${(look.splitMode ?? "none") !== "3min" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted"}`}>{t["studio.splitPartsOff"]}</button>
-                  <button type="button" data-testid="split-mode-3min" aria-pressed={look.splitMode === "3min"} onClick={() => onChange({ ...look, splitMode: "3min", chunkSeconds: 180 })} className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${look.splitMode === "3min" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted"}`}>{t["studio.splitParts3Min"]}</button>
-                </div>
-              </div>
               {advancedContent ? <div className="space-y-3 sm:col-span-2 lg:col-span-4">{advancedContent}</div> : null}
             </div> : null}
 

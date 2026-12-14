@@ -37,6 +37,9 @@ function detectAudioMime(buf: Buffer): string {
   if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF") {
     return "audio/wav";
   }
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return "audio/webm";
+  }
   if (buf.length >= 4 && buf.subarray(0, 4).toString("ascii") === "OggS") {
     return "audio/ogg";
   }
