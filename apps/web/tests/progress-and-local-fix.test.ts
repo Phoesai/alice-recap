@@ -358,9 +358,34 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       );
       expect(html).toContain("Restart / Resume");
       expect(html).toContain("Switch &amp; Retry Render");
+      expect(html).not.toContain('disabled="" class="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50">Switch &amp; Retry Render');
       expect(html).not.toContain("Render: wasm");
       expect(html).not.toContain('aria-label="Render engine"');
       expect(html.match(/· Activity log/g)).toHaveLength(1);
+    });
+
+    it("guards Switch & Retry Render until Stage 5 MP4 Render", () => {
+      const stageFourHtml = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, {
+          locale: "en",
+          status: "RUNNING",
+          stage: "tts",
+          onSwitchEngine: () => {},
+        }),
+      );
+      expect(stageFourHtml).toContain("Available during Stage 5 MP4 Render");
+      expect(stageFourHtml).toMatch(/<button[^>]*disabled=""[^>]*>Switch &amp; Retry Render<\/button>/);
+
+      const stageFiveHtml = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, {
+          locale: "en",
+          status: "AWAITING_BROWSER_RENDER",
+          stage: "render",
+          onSwitchEngine: () => {},
+        }),
+      );
+      expect(stageFiveHtml).not.toContain("Available during Stage 5 MP4 Render");
+      expect(stageFiveHtml).toMatch(/<button[^>]*>Switch &amp; Retry Render<\/button>/);
     });
 
     it("renders Burmese localization & clear error diagnostics in MY when stalled or failed", () => {

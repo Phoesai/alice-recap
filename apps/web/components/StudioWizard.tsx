@@ -88,6 +88,8 @@ import {
   type StudioStep,
 } from "@/lib/studio-draft";
 import {
+  abortAndResetUploadPipeline,
+  resolveAudioPayloadOrOriginal,
   UploadClientError,
   uploadSourcePrepared,
   type PreparedUploadSource,
@@ -1830,11 +1832,14 @@ export function StudioWizard({
     targetFile: File,
     durationSeconds: number,
     useAudioOnly: boolean,
+    providedController?: AbortController,
   ): Promise<PreparedUploadSource | null> {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
+    const ownsController = !providedController;
+    const controller = providedController ?? new AbortController();
+    if (ownsController) {
+      abortRef.current?.abort();
+      abortRef.current = controller;
+    }
     setUploading(true);
     setProgress(null);
     setErrorText(null);
@@ -1848,22 +1853,45 @@ export function StudioWizard({
 
       if (uploadAudioOnly) {
         setExtracting(true);
-        const audioPayload = await extractAudioOnlyWav(targetFile);
+        appendClientProgressLog("audio-extract", "[audio-extract] Extracting speech audio...");
+        let lastLoggedExtractionBucket = -1;
+        const resolvedAudio = await resolveAudioPayloadOrOriginal({
+          original: targetFile,
+          signal: controller.signal,
+          extract: (signal) => extractAudioOnlyWav(targetFile, {
+            signal,
+            timeoutMs: 15_000,
+            onProgress: ({ percent, message }) => {
+              if (controller.signal.aborted) return;
+              setProgress({
+                jobId: "audio-extraction",
+                received: percent,
+                total: 100,
+                // Reserve the early progress band for extraction; upload/network progress starts after this stage.
+                percent: 10 + Math.round((percent / 100) * 8),
+              });
+              const bucket = Math.floor(percent / 10);
+              if (bucket !== lastLoggedExtractionBucket || percent >= 95) {
+                lastLoggedExtractionBucket = bucket;
+                appendClientProgressLog("audio-extract", message);
+              }
+            },
+          }),
+          onFallback: (reason) => {
+            console.warn("[audio-extract] Falling back to original video upload:", reason);
+            appendClientProgressLog("audio-extract", `[audio-extract] ${reason}`, "warn");
+          },
+        });
         setExtracting(false);
+        setProgress(null);
         if (controller.signal.aborted) return null;
-        if (audioPayload) {
-          payload = audioPayload;
-          sourceKind = "AUDIO";
+        payload = resolvedAudio.payload;
+        sourceKind = resolvedAudio.sourceKind;
+        if (sourceKind === "AUDIO") {
           appendClientProgressLog(
             "audio-extract",
-            `Extracted audio-only upload (${audioPayload.size} bytes); original video (${targetFile.size} bytes) remains local for browser rendering.`,
+            `Extracted audio-only upload (${payload.size} bytes); original video (${targetFile.size} bytes) remains local for browser rendering.`,
             "ok",
-          );
-        } else {
-          appendClientProgressLog(
-            "audio-extract",
-            "Browser audio extraction was unavailable; falling back to a full-video upload.",
-            "warn",
           );
         }
       }
@@ -1932,6 +1960,10 @@ export function StudioWizard({
         setErrorText(t.errors.INTERNAL);
       }
       return null;
+    } finally {
+      if (ownsController && abortRef.current === controller) {
+        abortRef.current = null;
+      }
     }
   }
 
@@ -2947,7 +2979,7 @@ export function StudioWizard({
     setInfoText(t["studio.defaultsSaved"]);
   }
 
-  async function ensureStudioSubmitAccess(): Promise<boolean> {
+  async function ensureStudioSubmitAccess(signal?: AbortSignal): Promise<boolean> {
     if (accountMode === "byok") {
       const configured = hasPrimaryAiByokKey(readLocalByokKeys());
       setHasPrimaryByokKey(configured);
@@ -2957,7 +2989,7 @@ export function StudioWizard({
       }
       return configured;
     }
-    const latest = await apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me");
+    const latest = await apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me", { signal });
     if (latest.ok && latest.data.wallet) setWallet(latest.data.wallet);
     const currentWallet = latest.ok ? latest.data.wallet : wallet;
     const allowed = Boolean(currentWallet?.unlimited || (currentWallet && currentWallet.credits >= 1));
@@ -2968,25 +3000,17 @@ export function StudioWizard({
     return allowed;
   }
 
-  async function submitPreparedJob(src: PreparedSource) {
+  async function submitPreparedJob(src: PreparedSource, signal?: AbortSignal) {
     // Source preparation is an optional preview/cache path; the job pipeline owns probe and can proceed now.
     abortPendingSourcePrepRequests();
-    if (!(await ensureStudioSubmitAccess())) return;
+    if (!(await ensureStudioSubmitAccess(signal)) || signal?.aborted) return;
     setErrorText(null);
     setInfoText(null);
     setPipelinePanelError(null);
     setSubmitting(true);
     activeStartMsRef.current = Date.now();
     setActiveElapsedSec(0);
-    setClientProgressLogs([
-      {
-        id: `init-${Date.now()}`,
-        at: new Date().toISOString(),
-        stage: "upload",
-        level: "info",
-        message: "Submitting media job to pipeline…",
-      },
-    ]);
+    appendClientProgressLog("submit", "Submitting media job to pipeline…");
     const resolvedVoice =
       mode === "DUBBING"
         ? look.dubbingVoices.maleVoiceId
@@ -3006,6 +3030,7 @@ export function StudioWizard({
       src.kind === "UPLOAD"
         ? file ?? (await getLocalVideoFileForSource(src.sourceId))
         : null;
+    if (signal?.aborted) return;
     const hasLocalBrowserFile = Boolean(retainedLocalFile);
 
     const cleanLexicon = sanitizeBurmeseLexiconRules(burmeseLexicon);
@@ -3036,7 +3061,9 @@ export function StudioWizard({
         ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
         ...(movieContext ? { movieContext } : {}),
       }),
+      signal,
     });
+    if (signal?.aborted) return;
     appendClientProgressLog(
       res.ok ? "submit" : "submit-error",
       res.ok
@@ -3112,33 +3139,37 @@ export function StudioWizard({
   }
 
   async function handleStart() {
-    if (preparedSource?.status === "READY") {
-      await submitPreparedJob(preparedSource);
-      return;
-    }
-    if (file) {
-      activeStartMsRef.current = Date.now();
-      setActiveElapsedSec(0);
-      setClientProgressLogs([
-        {
-          id: `upl-${Date.now()}`,
-          at: new Date().toISOString(),
-          stage: "upload",
-          level: "info",
-          message: `Uploading ${file.name}…`,
-        },
-      ]);
-      const done = await startStep1FileUpload(
-        file,
-        probedDuration,
-        preferAudio,
-      );
-      if (done?.status === "READY") {
-        await submitPreparedJob({ ...done, errorCode: null, errorMessage: null });
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    activeStartMsRef.current = Date.now();
+    setActiveElapsedSec(0);
+    setErrorText(null);
+    setClientProgressLogs([{
+      id: `start-${Date.now()}`,
+      at: new Date().toISOString(),
+      stage: "start",
+      level: "info",
+      message: "[start] Starting pipeline...",
+    }]);
+    try {
+      if (preparedSource?.status === "READY") {
+        await submitPreparedJob(preparedSource, controller.signal);
+        return;
       }
-      return;
+      if (file) {
+        appendClientProgressLog("upload", `[upload] Preparing ${file.name} for upload...`);
+        const done = await startStep1FileUpload(file, probedDuration, preferAudio, controller);
+        if (!controller.signal.aborted && done?.status === "READY") {
+          await submitPreparedJob({ ...done, errorCode: null, errorMessage: null }, controller.signal);
+        }
+        return;
+      }
+      await handleSubmitLink(controller.signal);
+    } finally {
+      // Keep the controller available while the queued job is active so Stop can cancel its client work too.
+      if (controller.signal.aborted && abortRef.current === controller) abortRef.current = null;
     }
-    await handleSubmitLink();
   }
 
   function handleAddLexiconRule() {
@@ -3155,8 +3186,8 @@ export function StudioWizard({
     setBurmeseLexicon((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  async function handleSubmitLink() {
-    if (!(await ensureStudioSubmitAccess())) return;
+  async function handleSubmitLink(signal?: AbortSignal) {
+    if (!(await ensureStudioSubmitAccess(signal)) || signal?.aborted) return;
     if (preparedSource?.status === "READY") {
       await submitPreparedJob(preparedSource);
       return;
@@ -3169,15 +3200,7 @@ export function StudioWizard({
     setSubmitting(true);
     activeStartMsRef.current = Date.now();
     setActiveElapsedSec(0);
-    setClientProgressLogs([
-      {
-        id: `link-${Date.now()}`,
-        at: new Date().toISOString(),
-        stage: "upload",
-        level: "info",
-        message: "Starting link pipeline…",
-      },
-    ]);
+    appendClientProgressLog("upload", "[upload] Starting link pipeline...");
     const resolvedVoice =
       mode === "DUBBING"
         ? look.dubbingVoices.maleVoiceId
@@ -3211,7 +3234,9 @@ export function StudioWizard({
         ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
         ...(movieContext ? { movieContext } : {}),
       }),
+      signal,
     });
+    if (signal?.aborted) return;
     appendClientProgressLog(
       res.ok ? "submit" : "submit-error",
       res.ok
@@ -3438,15 +3463,35 @@ export function StudioWizard({
 
   async function handlePipelinePause(job?: JobItem) {
     abortPendingSourcePrepRequests();
-    if (!job) {
-      abortRef.current?.abort();
+    if (!job || extracting || uploading || submitting) {
+      const controller = abortRef.current;
+      abortAndResetUploadPipeline({
+        controller,
+        reset: () => {
+          if (abortRef.current === controller) abortRef.current = null;
+          setExtracting(false);
+          setUploading(false);
+          setSubmitting(false);
+          setProgress(null);
+          setActivePath(null);
+          setPipelinePanelError(null);
+          setErrorText(null);
+          setActiveElapsedSec(0);
+          activeStartMsRef.current = null;
+          if (preparedSource?.status !== "READY") setPreparedSource(null);
+          setStep(1);
+        },
+        onStopped: () => appendClientProgressLog("stopped", "[stopped] Cancelled by user.", "warn"),
+      });
       return;
     }
+    abortRef.current?.abort();
+    abortRef.current = null;
+    renderAbortControllersRef.current.get(job.id)?.abort();
     setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
     try {
       const res = await postJobControl(job, "pause");
       if (!res.ok) { setErrorText(formatApiError(res.error.code, res.error.error)); return; }
-      renderAbortControllersRef.current.get(job.id)?.abort();
       setJobs((prev) => prev.map((item) => item.id === job.id ? res.data.job : item));
       await loadJobs();
       await loadEvents(job.id);
@@ -3454,6 +3499,7 @@ export function StudioWizard({
   }
 
   async function handleEngineSwitch(engine: "auto" | "webcodecs" | "wasm", job?: JobItem) {
+    if (job && job.status !== "AWAITING_BROWSER_RENDER" && job.stage?.toLowerCase() !== "render") return;
     setRenderOverride(engine);
     if (!job) return;
     setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
@@ -3679,7 +3725,7 @@ export function StudioWizard({
   }, [clientProgressLogs, eventsByJob, trackedProgressJob]);
 
   const showPipelineProgressPanel = Boolean(
-    step === 3 || submitting || uploading || extracting || preparingSourceId || sourcePrep?.status === "RUNNING" || trackedProgressJob || pipelinePanelError,
+    step === 3 || submitting || uploading || extracting || preparingSourceId || sourcePrep?.status === "RUNNING" || trackedProgressJob || pipelinePanelError || clientProgressLogs.at(-1)?.stage === "stopped",
   );
 
   const persistentPreviewUrl = useMemo(() => {
@@ -4694,7 +4740,7 @@ export function StudioWizard({
                       <button
                         type="button"
                         disabled={submitting}
-                        onClick={() => void handleSubmitLink()}
+                        onClick={() => void handleStart()}
                         className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-[11px] text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15"
                       >
                         {t["studio.submitLink"]}

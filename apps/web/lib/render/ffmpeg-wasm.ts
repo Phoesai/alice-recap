@@ -257,9 +257,11 @@ async function getSelfHostedCoreRunner(): Promise<{
 export async function extractAudio16kMonoWithFfmpegWasm(
   file: File,
   signal?: AbortSignal,
+  onProgress?: (percent: number, message: string) => void,
 ): Promise<Blob | null> {
   if (typeof window === "undefined") return null;
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  onProgress?.(5, "Checking fast ffmpeg.wasm speech extraction...");
 
   let customWavFallback: Blob | null = null;
   if (window.__ALICE_FFMPEG_WASM__?.extractAudio) {
@@ -272,6 +274,7 @@ export async function extractAudio16kMonoWithFfmpegWasm(
     }
   }
 
+  onProgress?.(10, "Preparing fast ffmpeg.wasm extraction...");
   const runner = await getSelfHostedCoreRunner();
   if (!runner) return customWavFallback;
 
@@ -281,6 +284,8 @@ export async function extractAudio16kMonoWithFfmpegWasm(
     const inputBytes = new Uint8Array(await file.arrayBuffer());
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    onProgress?.(20, "Encoding mono 16 kHz Opus speech audio...");
     // Opus at 40 kbps is roughly 3.3 MB for an eleven-minute source, while
     // retaining the same mono 16 kHz signal for speech transcription.
     try {
@@ -305,14 +310,18 @@ export async function extractAudio16kMonoWithFfmpegWasm(
         { [inputName]: inputBytes },
         "audio16k.webm",
       );
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
       const copy = new Uint8Array(webmBytes.byteLength);
       copy.set(webmBytes);
+      onProgress?.(95, "Finalizing compressed speech audio...");
       return new Blob([copy.buffer], { type: "audio/webm;codecs=opus" });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
       // Some self-hosted ffmpeg.wasm builds omit libopus. Keep the WAV fallback.
     }
 
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    onProgress?.(80, "Using mono 16 kHz WAV codec fallback...");
     const wavBytes = await runner.exec(
       [
         "-y",
@@ -332,8 +341,10 @@ export async function extractAudio16kMonoWithFfmpegWasm(
       { [inputName]: inputBytes },
       "audio16k.wav",
     );
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const copy = new Uint8Array(wavBytes.byteLength);
     copy.set(wavBytes);
+    onProgress?.(95, "Finalizing extracted WAV audio...");
     return new Blob([copy.buffer], { type: "audio/wav" });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;

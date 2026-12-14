@@ -30,6 +30,38 @@ export class UploadClientError extends Error {
   }
 }
 
+export async function resolveAudioPayloadOrOriginal(params: {
+  original: File;
+  signal?: AbortSignal;
+  extract: (signal?: AbortSignal) => Promise<Blob | null>;
+  onFallback?: (reason: string) => void;
+}): Promise<{ payload: Blob; sourceKind: "AUDIO" | "VIDEO" }> {
+  if (params.signal?.aborted) throw new DOMException("Upload aborted", "AbortError");
+  try {
+    const audio = await params.extract(params.signal);
+    if (params.signal?.aborted) throw new DOMException("Upload aborted", "AbortError");
+    if (audio) return { payload: audio, sourceKind: "AUDIO" };
+    params.onFallback?.("Audio extraction is unavailable in this browser; uploading the original video instead.");
+  } catch (err) {
+    if (params.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+      throw new DOMException("Upload aborted", "AbortError");
+    }
+    const reason = err instanceof Error ? err.message : String(err);
+    params.onFallback?.(`Audio extraction failed (${reason}); uploading the original video instead.`);
+  }
+  return { payload: params.original, sourceKind: "VIDEO" };
+}
+
+export function abortAndResetUploadPipeline(params: {
+  controller: AbortController | null;
+  reset: () => void;
+  onStopped: () => void;
+}): void {
+  params.controller?.abort();
+  params.reset();
+  params.onStopped();
+}
+
 export function buildResumeKey(
   file: { name: string; size: number; lastModified: number },
   scope?: { mode?: string; sourceKind?: string; payloadSize?: number },
@@ -269,7 +301,8 @@ export async function uploadResumable(params: ResumableUploadParams): Promise<{
     if (params.getCsrfToken) return params.getCsrfToken();
     const existing = readCookieFromDocument(CSRF_COOKIE);
     if (existing && existing.length >= 16) return existing;
-    const meRes = await fetchFn("/api/auth/me", { cache: "no-store" });
+    if (params.signal?.aborted) throw new DOMException("Upload aborted", "AbortError");
+    const meRes = await fetchFn("/api/auth/me", { cache: "no-store", signal: params.signal });
     const meJson = (await meRes.json().catch(() => ({}))) as { csrf?: string };
     return meJson.csrf ?? readCookieFromDocument(CSRF_COOKIE) ?? "";
   };
@@ -604,10 +637,15 @@ export async function uploadSourcePrepared(params: {
   };
 
   const csrfToken = async (): Promise<string> => {
-    if (params.getCsrfToken) return params.getCsrfToken();
+    if (params.signal?.aborted) throw new DOMException("Upload aborted", "AbortError");
+    if (params.getCsrfToken) {
+      const token = await params.getCsrfToken();
+      if (params.signal?.aborted) throw new DOMException("Upload aborted", "AbortError");
+      return token;
+    }
     const existing = readCookieFromDocument(CSRF_COOKIE);
     if (existing && existing.length >= 16) return existing;
-    const meRes = await fetchFn("/api/auth/me", { cache: "no-store" });
+    const meRes = await fetchFn("/api/auth/me", { cache: "no-store", signal: params.signal });
     const meJson = (await meRes.json().catch(() => ({}))) as { csrf?: string };
     return meJson.csrf ?? readCookieFromDocument(CSRF_COOKIE) ?? "";
   };
@@ -618,7 +656,7 @@ export async function uploadSourcePrepared(params: {
     const sidecarRes = await fetchFn(`/api/sources/upload/${encodeURIComponent(source.sourceId)}/audio`, {
       method: "POST",
       signal: params.signal,
-      headers: { "Content-Type": "audio/wav", [CSRF_HEADER]: token },
+      headers: { "Content-Type": params.audioPayload.type || "audio/wav", [CSRF_HEADER]: token },
       body: params.audioPayload,
     });
     const sidecarJson = (await sidecarRes.json().catch(() => ({}))) as {

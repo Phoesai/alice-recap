@@ -174,9 +174,10 @@ export async function resampleAudioBufferTo16kHzMono(
  * Encodes 16kHz mono samples into compact ~24kbps mono audio/mp4 (AAC) using WebCodecs + mp4-muxer
  * so even a 4-minute song stays < 900 KB and encodes faster than real time.
  */
-async function tryEncodeCompactAacMp4(
+export async function encodeMono16kAacMp4(
   mono16k: Float32Array,
   sampleRate16k: number,
+  opts?: { signal?: AbortSignal; onProgress?: (percent: number) => void },
 ): Promise<Uint8Array | null> {
   if (typeof AudioEncoder !== "function" || typeof AudioData !== "function") {
     return null;
@@ -228,11 +229,21 @@ async function tryEncodeCompactAacMp4(
     },
   });
 
+  const abortEncoder = () => {
+    try {
+      if (encoder.state !== "closed") encoder.close();
+    } catch { /* already closed */ }
+  };
+  opts?.signal?.addEventListener("abort", abortEncoder, { once: true });
+
   try {
+    if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     encoder.configure(chosenCfg);
     const frameChunk = 4096;
     for (let offset = 0; offset < targetSamples.length; offset += frameChunk) {
+      if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
       if (encodeError) throw encodeError;
+      opts?.onProgress?.(Math.min(99, Math.round((offset / Math.max(1, targetSamples.length)) * 100)));
       const slice = new Float32Array(
         targetSamples.subarray(offset, Math.min(targetSamples.length, offset + frameChunk)),
       );
@@ -247,16 +258,23 @@ async function tryEncodeCompactAacMp4(
       encoder.encode(audioData);
       audioData.close();
       while (encoder.encodeQueueSize > 16) {
+        if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
         await new Promise((r) => setTimeout(r, 2));
+      }
+      if (offset % (frameChunk * 64) === 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
     }
     await encoder.flush();
+    if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if (encodeError) throw encodeError;
     muxer.finalize();
     return new Uint8Array(target.buffer);
-  } catch {
+  } catch (err) {
+    if (opts?.signal?.aborted || (err instanceof Error && err.name === "AbortError")) throw err;
     return null;
   } finally {
+    opts?.signal?.removeEventListener("abort", abortEncoder);
     try {
       if (encoder.state !== "closed") encoder.close();
     } catch {
@@ -296,7 +314,7 @@ export async function compressAudioForGemini(
   }
 
   // Longer tracks (e.g., 4-minute Hip-Hop track): fast WebCodecs 24 kbps mono AAC-MP4 (< 900 KB)
-  const aacBytes = await tryEncodeCompactAacMp4(mono16k, GEMINI_TARGET_SAMPLE_RATE);
+  const aacBytes = await encodeMono16kAacMp4(mono16k, GEMINI_TARGET_SAMPLE_RATE);
   if (aacBytes && aacBytes.byteLength > 0 && aacBytes.byteLength <= MAX_COMPRESSED_AUDIO_BYTES) {
     return {
       strategy: "aac-24k-mp4",
