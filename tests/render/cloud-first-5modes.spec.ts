@@ -228,7 +228,7 @@ describe("Cloud-First Blueprint v2 (5 modes, OPFS store, ffmpeg.wasm & source-vi
     const videoFile = new File([new Uint8Array(buildFakeMp4())], "source.mp4", {
       type: "video/mp4",
     });
-    const extracted = await extractAudioOnlyWavWithInfo(videoFile);
+    const extracted = await extractAudioOnlyWavWithInfo(videoFile, { preferWasm: true });
     expect(extracted?.engine).toBe("ffmpeg-wasm");
     expect(extracted?.blob.size).toBeGreaterThan(44);
     expect(extracted?.blob.type).toBe("audio/webm;codecs=opus");

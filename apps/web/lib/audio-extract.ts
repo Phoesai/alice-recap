@@ -1,14 +1,14 @@
 import { extractAudio16kMonoWithFfmpegWasm } from "./render/ffmpeg-wasm";
+import { encodeMono16kAacMp4 } from "./mv-audio-compress";
 
 /**
  * Browser-side audio-only extractor (Cloud-First Blueprint v2).
  *
  * Strategy:
- *   1) Try self-hosted single-thread `ffmpeg.wasm` (`-vn -ac 1 -ar 16000 -f wav`)
- *      when available (`window.__ALICE_FFMPEG_WASM__` or `/vendor/ffmpeg/ffmpeg-core.js`).
- *   2) Fall back to native browser Web Audio (`AudioContext` + `OfflineAudioContext`)
- *      downsampling to 16 kHz mono 16-bit PCM WAV if both local and pinned CDN WASM fail.
- *   3) Return `null` cleanly if neither can decode (caller falls back to chunked video upload).
+ *   1) Decode with Web Audio and resample through OfflineAudioContext (never real-time playback).
+ *   2) Encode mono speech using WebCodecs AAC/MP4, with PCM WAV only as a codec fallback.
+ *   3) Optional ffmpeg.wasm extraction is opt-in; Stage 1 avoids its synchronous main-thread core.
+ *   4) Return `null` when the browser cannot decode, allowing direct upload of the original file.
  */
 
 export function encodeWavPcm16(samples: Float32Array, sampleRate = 16_000): Uint8Array {
@@ -133,95 +133,63 @@ export async function captureVideoThumbnailDataUrl(file: File): Promise<string |
   });
 }
 
-async function recordMonoOpusWebm(
-  audioContext: AudioContext,
-  samples: Float32Array,
-  signal?: AbortSignal,
-): Promise<Blob | null> {
-  if (
-    typeof MediaRecorder === "undefined" ||
-    typeof MediaRecorder.isTypeSupported !== "function"
-  ) return null;
-  const mimeType = "audio/webm;codecs=opus";
-  if (!MediaRecorder.isTypeSupported(mimeType)) return null;
+export const AUDIO_EXTRACTION_TIMEOUT_MS = 15_000;
 
-  let recorder: MediaRecorder | null = null;
-  let source: AudioBufferSourceNode | null = null;
-  let destination: MediaStreamAudioDestinationNode | null = null;
-  const chunks: BlobPart[] = [];
-  try {
-    const buffer = audioContext.createBuffer(1, samples.length, 16_000);
-    const sampleCopy = new Float32Array(samples.length);
-    sampleCopy.set(samples);
-    buffer.copyToChannel(sampleCopy, 0);
-    destination = audioContext.createMediaStreamDestination();
-    source = audioContext.createBufferSource();
-    source.buffer = buffer;
-    source.connect(destination);
-    recorder = new MediaRecorder(destination.stream, { mimeType, audioBitsPerSecond: 40_000 });
-
-    const result = await new Promise<Blob | null>((resolve, reject) => {
-      let settled = false;
-      const cleanup = () => signal?.removeEventListener("abort", abort);
-      const finish = (blob: Blob | null) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(blob);
-      };
-      const abort = () => {
-        try { recorder?.stop(); } catch { /* recorder may not have started */ }
-        finish(null);
-      };
-      recorder!.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder!.onerror = () => finish(null);
-      recorder!.onstop = () => {
-        const blob = new Blob(chunks, { type: mimeType });
-        finish(blob.size > 0 ? blob : null);
-      };
-      source!.onended = () => {
-        if (recorder?.state === "recording") recorder.stop();
-      };
-      if (signal?.aborted) return abort();
-      signal?.addEventListener("abort", abort, { once: true });
-      try {
-        recorder!.start();
-        source!.start();
-      } catch (error) {
-        cleanup();
-        settled = true;
-        reject(error);
-      }
-    });
-    return result;
-  } catch {
-    return null;
-  } finally {
-    try { source?.stop(); } catch { /* already ended */ }
-    for (const track of destination?.stream.getTracks() ?? []) track.stop();
+export class AudioExtractionTimeoutError extends Error {
+  constructor(timeoutMs = AUDIO_EXTRACTION_TIMEOUT_MS) {
+    super(`Browser audio extraction exceeded its ${Math.round(timeoutMs / 1000)}-second limit.`);
+    this.name = "AudioExtractionTimeoutError";
   }
 }
 
-export async function extractAudioOnlyWavWithInfo(
-  file: File,
-  opts?: { signal?: AbortSignal; preferWasm?: boolean },
-): Promise<{ blob: Blob; engine: "ffmpeg-wasm" | "webaudio" } | null> {
-  if (typeof window === "undefined") return null;
-  if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+export type AudioExtractionProgress = {
+  percent: number;
+  message: string;
+};
 
+type AudioExtractionOptions = {
+  signal?: AbortSignal;
+  preferWasm?: boolean;
+  timeoutMs?: number;
+  onProgress?: (progress: AudioExtractionProgress) => void;
+};
+
+function audioAbortError(): DOMException {
+  return new DOMException("Audio extraction aborted", "AbortError");
+}
+
+async function extractAudioInternal(
+  file: File,
+  opts: AudioExtractionOptions,
+): Promise<{ blob: Blob; engine: "ffmpeg-wasm" | "webaudio" } | null> {
+  const signal = opts.signal;
+  const report = (percent: number, message: string) => {
+    if (signal?.aborted) return;
+    opts.onProgress?.({ percent: Math.max(0, Math.min(99, Math.round(percent))), message });
+  };
+  if (typeof window === "undefined") return null;
+  if (signal?.aborted) throw audioAbortError();
+
+  report(4, "[audio-extract] Checking fast browser audio codecs...");
   let wasmWavFallback: Blob | null = null;
-  if (opts?.preferWasm !== false) {
-    const wasmAudio = await extractAudio16kMonoWithFfmpegWasm(file, opts?.signal);
+  // Stage 1 uses the asynchronous Web Audio/WebCodecs path by default so a synchronous WASM core cannot freeze the UI.
+  if (opts.preferWasm === true) {
+    const wasmAudio = await extractAudio16kMonoWithFfmpegWasm(
+      file,
+      signal,
+      (percent, message) => report(5 + percent * 0.48, `[audio-extract] ${message}`),
+    );
+    if (signal?.aborted) throw audioAbortError();
     if (wasmAudio && wasmAudio.size > 44) {
-      if (wasmAudio.type.toLowerCase().startsWith("audio/webm")) {
+      if (wasmAudio.type.toLowerCase().startsWith("audio/webm") || wasmAudio.type.toLowerCase().startsWith("audio/mp4")) {
+        report(98, "[audio-extract] Compressed speech audio is ready.");
         return { blob: wasmAudio, engine: "ffmpeg-wasm" };
       }
       if (wasmAudio.type.toLowerCase().startsWith("audio/wav")) wasmWavFallback = wasmAudio;
     }
   }
 
+  if (signal?.aborted) throw audioAbortError();
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -229,16 +197,21 @@ export async function extractAudioOnlyWavWithInfo(
     return wasmWavFallback ? { blob: wasmWavFallback, engine: "ffmpeg-wasm" } : null;
   }
 
-  // Guard against allocating excessive ArrayBuffers when decoding full files via Web Audio
+  // Keep memory allocation bounded: unsupported/very large videos go directly to original-file upload.
   if (file.size > 350 * 1024 * 1024) {
     return wasmWavFallback ? { blob: wasmWavFallback, engine: "ffmpeg-wasm" } : null;
   }
 
   const ctx = new AudioCtx();
+  const closeOnAbort = () => { void ctx.close().catch(() => {}); };
+  signal?.addEventListener("abort", closeOnAbort, { once: true });
   try {
+    report(58, "[audio-extract] Decoding source audio without real-time playback...");
     const buf = await file.arrayBuffer();
-    if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (signal?.aborted) throw audioAbortError();
     const decoded = await ctx.decodeAudioData(buf);
+    if (signal?.aborted) throw audioAbortError();
+    report(66, "[audio-extract] Resampling to mono 16 kHz...");
     const targetRate = 16_000;
     const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
     const offline = new OfflineAudioContext(1, frameCount, targetRate);
@@ -247,28 +220,97 @@ export async function extractAudioOnlyWavWithInfo(
     src.connect(offline.destination);
     src.start(0);
     const rendered = await offline.startRendering();
+    if (signal?.aborted) throw audioAbortError();
     const monoSamples = rendered.getChannelData(0);
-    const compressed = await recordMonoOpusWebm(ctx, monoSamples, opts?.signal);
-    if (compressed) return { blob: compressed, engine: "webaudio" };
 
+    report(74, "[audio-extract] Encoding compressed mono speech audio...");
+    const compressedBytes = await encodeMono16kAacMp4(monoSamples, targetRate, {
+      signal,
+      onProgress: (percent) => report(74 + percent * 0.23, `[audio-extract] Encoding compressed speech audio (${percent}%)...`),
+    });
+    if (signal?.aborted) throw audioAbortError();
+    if (compressedBytes?.byteLength) {
+      const copy = new Uint8Array(compressedBytes.byteLength);
+      copy.set(compressedBytes);
+      report(98, "[audio-extract] Compressed speech audio is ready.");
+      return { blob: new Blob([copy.buffer], { type: "audio/mp4" }), engine: "webaudio" };
+    }
+
+    // WAV remains a codec fallback only after the browser successfully decoded and resampled the source.
+    report(94, "[audio-extract] AAC is unavailable; packaging the decoded mono WAV fallback...");
     const wavBytes = encodeWavPcm16(monoSamples, targetRate);
     const copy = new Uint8Array(wavBytes.byteLength);
     copy.set(wavBytes);
-    return {
-      blob: new Blob([copy.buffer], { type: "audio/wav" }),
-      engine: "webaudio",
-    };
+    return { blob: new Blob([copy.buffer], { type: "audio/wav" }), engine: "webaudio" };
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    return wasmWavFallback ? { blob: wasmWavFallback, engine: "ffmpeg-wasm" } : null;
+    if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) throw audioAbortError();
+    if (wasmWavFallback) return { blob: wasmWavFallback, engine: "ffmpeg-wasm" };
+    throw err;
   } finally {
-    await ctx.close().catch(() => {});
+    signal?.removeEventListener("abort", closeOnAbort);
+    if (ctx.state !== "closed") await ctx.close().catch(() => {});
+  }
+}
+
+/** Fast, non-real-time browser audio extraction with a hard wall-clock cutoff. */
+export async function extractAudioOnlyWavWithInfo(
+  file: File,
+  opts?: AudioExtractionOptions,
+): Promise<{ blob: Blob; engine: "ffmpeg-wasm" | "webaudio" } | null> {
+  const timeoutMs = opts?.timeoutMs ?? AUDIO_EXTRACTION_TIMEOUT_MS;
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let progressTimer: ReturnType<typeof setInterval> | undefined;
+  let rejectAbort: ((reason: unknown) => void) | undefined;
+  const report = (progress: AudioExtractionProgress) => {
+    try { opts?.onProgress?.(progress); } catch { /* UI telemetry must not break extraction */ }
+  };
+  if (opts?.signal?.aborted) throw audioAbortError();
+
+  const relayAbort = () => {
+    timeoutController.abort();
+    rejectAbort?.(audioAbortError());
+  };
+  opts?.signal?.addEventListener("abort", relayAbort, { once: true });
+  const abortPromise = new Promise<never>((_, reject) => { rejectAbort = reject; });
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+      reject(new AudioExtractionTimeoutError(timeoutMs));
+    }, timeoutMs);
+  });
+
+  const startedAt = Date.now();
+  report({ percent: 1, message: "[audio-extract] Extracting speech audio..." });
+  progressTimer = setInterval(() => {
+    const elapsed = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+    const percent = Math.min(88, 4 + Math.round((elapsed / Math.max(1, timeoutMs / 1000)) * 78));
+    report({ percent, message: `[audio-extract] Extracting speech audio... (${elapsed}s/${Math.round(timeoutMs / 1000)}s)` });
+  }, 750);
+
+  try {
+    const extraction = extractAudioInternal(file, {
+      ...opts,
+      signal: timeoutController.signal,
+      onProgress: report,
+    });
+    return await Promise.race([extraction, timeoutPromise, abortPromise]);
+  } catch (err) {
+    if (opts?.signal?.aborted) throw audioAbortError();
+    if (timedOut) throw new AudioExtractionTimeoutError(timeoutMs);
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (progressTimer) clearInterval(progressTimer);
+    opts?.signal?.removeEventListener("abort", relayAbort);
   }
 }
 
 export async function extractAudioOnlyWav(
   file: File,
-  opts?: { signal?: AbortSignal; preferWasm?: boolean },
+  opts?: AudioExtractionOptions,
 ): Promise<Blob | null> {
   const res = await extractAudioOnlyWavWithInfo(file, opts);
   return res ? res.blob : null;

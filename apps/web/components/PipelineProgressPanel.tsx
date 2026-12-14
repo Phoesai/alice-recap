@@ -86,6 +86,7 @@ export function PipelineProgressPanel({
     normalizedStatus === "EXPIRED" ||
     Boolean(isStalled);
   const isDone = normalizedStatus === "DONE";
+  const isStageFiveRender = normalizedStatus === "AWAITING_BROWSER_RENDER" || (stage ?? "").trim().toLowerCase() === "render";
   const isPaused =
     normalizedStatus === "AWAITING_REVIEW" ||
     normalizedStatus === "AWAITING_TRANSLATION" ||
@@ -357,7 +358,13 @@ export function PipelineProgressPanel({
               className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >Restart / Resume</button>
             <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
-              <button type="button" disabled={!onSwitchEngine || controlBusy} onClick={() => onSwitchEngine?.(retryEngine)} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50">Switch &amp; Retry Render</button>
+              <button
+                type="button"
+                disabled={!onSwitchEngine || controlBusy || !isStageFiveRender || isDone}
+                onClick={() => onSwitchEngine?.(retryEngine)}
+                className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >Switch &amp; Retry Render</button>
+              {!isStageFiveRender ? <span className="text-[11px] text-brand-muted">Available during Stage 5 MP4 Render</span> : null}
             </div>
           </div>
         )}
