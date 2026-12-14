@@ -280,7 +280,7 @@ export function StudioWizard({
   const [advancedSourceOpen, setAdvancedSourceOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
   );
-  const [activeLookTab, setActiveLookTab] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced" | "Export">("Video & Frame");
+  const [activeLookTab, setActiveLookTab] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
   const [reviewLexiconOpen, setReviewLexiconOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.reviewLexiconOpen,
   );
