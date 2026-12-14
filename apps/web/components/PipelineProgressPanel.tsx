@@ -72,18 +72,9 @@ export function PipelineProgressPanel({
 }: PipelineProgressPanelProps) {
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
-  const [selectedEngine, setSelectedEngine] = useState<"auto" | "webcodecs" | "wasm">("auto");
-  const activeRenderEngine = (renderEngine || selectedEngine).toLowerCase();
-  useEffect(() => {
-    const actualEngine = (renderEngine ?? "").toLowerCase();
-    if (["auto", "webcodecs", "wasm"].includes(actualEngine)) {
-      setSelectedEngine(actualEngine as typeof selectedEngine);
-    } else if (actualEngine.includes("wasm")) {
-      setSelectedEngine("wasm");
-    } else if (actualEngine.includes("webcodecs") || actualEngine.includes("browser-hw")) {
-      setSelectedEngine("webcodecs");
-    }
-  }, [renderEngine]);
+  const activeRenderEngine = (renderEngine || "auto").toLowerCase();
+  const retryEngine: "webcodecs" | "wasm" =
+    activeRenderEngine.includes("wasm") ? "webcodecs" : "wasm";
   const logViewportRef = useRef<HTMLDivElement | null>(null);
   const progressSamplesRef = useRef<{ key: string; lastPct: number; transitions: number } | null>(null);
   const [progressTransitions, setProgressTransitions] = useState(0);
@@ -366,11 +357,7 @@ export function PipelineProgressPanel({
               className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >Restart / Resume</button>
             <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-brand-muted">Render: {activeRenderEngine}</span>
-              <select aria-label="Render engine" value={selectedEngine} onChange={(event) => setSelectedEngine(event.target.value as typeof selectedEngine)} className="rounded-lg border border-white/15 bg-black/50 px-2 py-1.5 text-brand-foreground">
-                <option value="auto">Auto (Browser GPU First)</option><option value="webcodecs">Browser Hardware (WebCodecs)</option><option value="wasm">Browser WASM</option>
-              </select>
-              <button type="button" disabled={!onSwitchEngine || controlBusy} onClick={() => onSwitchEngine?.(selectedEngine)} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50">Switch &amp; Retry Render</button>
+              <button type="button" disabled={!onSwitchEngine || controlBusy} onClick={() => onSwitchEngine?.(retryEngine)} className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50">Switch &amp; Retry Render</button>
             </div>
           </div>
         )}

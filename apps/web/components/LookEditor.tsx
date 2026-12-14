@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { type Locale } from "@alice/core/i18n";
 import {
   CAPTION_POSITIONS,
@@ -46,6 +46,7 @@ export function LookEditor({
   movieContext,
   proClipCount,
   onActiveTabChange,
+  advancedContent,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -59,6 +60,7 @@ export function LookEditor({
   movieContext?: MovieContext | null;
   proClipCount?: number | null;
   onActiveTabChange?: (tab: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced") => void;
+  advancedContent?: ReactNode;
 }) {
   const t = dictionary(locale);
   const [activeTab, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
@@ -1314,6 +1316,14 @@ export function LookEditor({
                 <span className="text-brand-muted">Automatic retry limit ({look.maxAutoRetries})</span>
                 <input type="range" min={0} max={3} step={1} value={look.maxAutoRetries} onChange={(e) => onChange({ ...look, maxAutoRetries: Number(e.target.value) })} className="w-full accent-rose-500" />
               </label> : null}
+              <label className="block space-y-1 text-xs">
+                <span className="text-brand-muted">{t["studio.exportModeLabel"]}</span>
+                <select className="studio-input" value={look.exportMode ?? "full_mp4"} onChange={(e) => onChange({ ...look, exportMode: e.target.value as Look["exportMode"] })}>
+                  <option value="full_mp4">{t["studio.exportModeFullMp4"]}</option>
+                  <option value="audio_srt">{t["studio.exportModeAudioSrt"]}</option>
+                  <option value="script_srt">{t["studio.exportModeScriptSrt"]}</option>
+                </select>
+              </label>
               <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
                 <input type="checkbox" checked={look.skipSilentOrBgmSegments} onChange={(e) => onChange({ ...look, skipSilentOrBgmSegments: e.target.checked })} className="h-4 w-4 accent-rose-500" />
                 <span>{t["studio.skipBgmSegments"]}</span>
@@ -1325,6 +1335,7 @@ export function LookEditor({
                   <button type="button" data-testid="split-mode-3min" aria-pressed={look.splitMode === "3min"} onClick={() => onChange({ ...look, splitMode: "3min", chunkSeconds: 180 })} className={`min-h-10 flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:flex-none sm:px-3 ${look.splitMode === "3min" ? "bg-[var(--alice-primary)]/15 text-brand-foreground" : "text-brand-muted"}`}>{t["studio.splitParts3Min"]}</button>
                 </div>
               </div>
+              {advancedContent ? <div className="space-y-3 sm:col-span-2 lg:col-span-4">{advancedContent}</div> : null}
             </div> : null}
 
             {activeTab === "Voice & BGM" && mode !== "SUBTITLE" ? (

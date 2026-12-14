@@ -358,8 +358,8 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       );
       expect(html).toContain("Restart / Resume");
       expect(html).toContain("Switch &amp; Retry Render");
-      expect(html).toContain("Render: wasm");
-      expect(html).toContain('aria-label="Render engine"');
+      expect(html).not.toContain("Render: wasm");
+      expect(html).not.toContain('aria-label="Render engine"');
       expect(html.match(/· Activity log/g)).toHaveLength(1);
     });
 
