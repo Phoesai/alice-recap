@@ -28,8 +28,8 @@ const nextConfig = {
   reactStrictMode: true,
   images: { unoptimized: true },
   // Workspace packages ship TypeScript sources; Next compiles them.
-  transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline", "@prisma/client"],
-  serverExternalPackages: ["prisma"],
+  transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline"],
+  serverExternalPackages: ["prisma", "@prisma/client", ".prisma/client"],
   poweredByHeader: false,
   async headers() {
     return [
