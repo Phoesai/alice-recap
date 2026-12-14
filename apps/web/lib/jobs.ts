@@ -41,6 +41,7 @@ export type PublicJob = {
   hasAudio: boolean;
   hasThumb: boolean;
   hasPostKit: boolean;
+  hasScript?: boolean;
   isStalled?: boolean;
   expiresAt: Date | null;
   createdAt: Date;

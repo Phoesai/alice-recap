@@ -19,6 +19,9 @@ function sniffUploadAudio(buf: Buffer): { mime: string; filename: string } {
   ) {
     return { mime: "audio/mp3", filename: "audio.mp3" };
   }
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return { mime: "audio/webm", filename: "audio.webm" };
+  }
   if (buf.length >= 4 && buf.subarray(0, 4).toString("ascii") === "OggS") {
     return { mime: "audio/ogg", filename: "audio.ogg" };
   }

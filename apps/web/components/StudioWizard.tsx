@@ -185,6 +185,7 @@ type JobItem = {
   hasAudio: boolean;
   hasThumb: boolean;
   hasPostKit: boolean;
+  hasScript?: boolean;
   isStalled?: boolean;
   expiresAt: string | null;
   createdAt: string;
@@ -279,7 +280,7 @@ export function StudioWizard({
   const [advancedSourceOpen, setAdvancedSourceOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.advancedSourceOpen,
   );
-  const [activeLookTab, setActiveLookTab] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
+  const [activeLookTab, setActiveLookTab] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced" | "Export">("Video & Frame");
   const [reviewLexiconOpen, setReviewLexiconOpen] = useState(
     DEFAULT_STUDIO_UI_STATE.reviewLexiconOpen,
   );
@@ -3528,7 +3529,7 @@ export function StudioWizard({
 
   async function handleDownloadArtifact(
     id: string,
-    kind: "srt" | "video" | "thumb" | "postkit" | "part" | "narration",
+    kind: "srt" | "video" | "thumb" | "postkit" | "part" | "narration" | "script",
     part?: number,
   ) {
     const query =
@@ -4085,10 +4086,14 @@ export function StudioWizard({
                     {mode}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-[11px] text-brand-muted">
+                <div className="grid grid-cols-2 gap-2 text-[11px] text-brand-muted sm:grid-cols-4">
                   <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
                     <span className="block text-[10px] uppercase tracking-wide">Export</span>
-                    <strong className="text-brand-foreground">{look.exportMode ?? "full_mp4"}</strong>
+                    <strong className="text-brand-foreground">{look.exportMode === "audio_srt" ? t["studio.exportModeAudioSrt"] : look.exportMode === "script_srt" ? t["studio.exportModeScriptSrt"] : t["studio.exportModeFullMp4"]}</strong>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
+                    <span className="block text-[10px] uppercase tracking-wide">Parts</span>
+                    <strong className="text-brand-foreground">{look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</strong>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
                     <span className="block text-[10px] uppercase tracking-wide">Sync</span>
@@ -5801,12 +5806,10 @@ export function StudioWizard({
               <div className="space-y-2.5 p-4 text-xs">
                 <h3 className="font-semibold text-brand-foreground">{t["studio.keepNamesTitle"]}</h3>
                   <label className="block space-y-1">
-                    <span className="font-medium text-brand-muted">
-                      {t["studio.keepNamesTitle"]}
-                    </span>
                     <p className="text-[11px] text-brand-muted">{t["studio.keepNamesHint"]}</p>
                     <input
                       type="text"
+                      aria-label={t["studio.keepNamesTitle"]}
                       data-testid="studio-keep-names-input"
                       value={keepNamesText}
                       onChange={(e) => setKeepNamesText(e.target.value)}
@@ -5845,7 +5848,6 @@ export function StudioWizard({
                         </label>
                       ) : null}
                     </section>
-                    <RenderEnginePicker locale={locale} value={renderOverride} onChange={setRenderOverride} isLinkSource={sourceTab === "link" || preparedSource?.kind === "LINK"} />
                     <section className="space-y-3 border-t border-white/10 pt-3">
                       <div>
                         <h3 className="font-semibold text-brand-foreground">{t["studio.burmeseLexiconTitle"]}</h3>
@@ -5872,6 +5874,14 @@ export function StudioWizard({
                         </div>
                       </div>
                     ) : null}
+                    exportContent={
+                      <RenderEnginePicker
+                        locale={locale}
+                        value={renderOverride}
+                        onChange={setRenderOverride}
+                        isLinkSource={sourceTab === "link" || preparedSource?.kind === "LINK"}
+                      />
+                    }
                   />
             </div>
           </div>
@@ -6599,6 +6609,9 @@ export function StudioWizard({
 
                       {job.hasAudio ? (
                         <button type="button" onClick={() => void handleDownloadArtifact(job.id, "narration")} className="studio-btn-secondary !px-2.5 !py-1 !text-xs">Download Narration WAV</button>
+                      ) : null}
+                      {job.status === "DONE" && job.hasScript ? (
+                        <button type="button" onClick={() => void handleDownloadArtifact(job.id, "script")} className="studio-btn-secondary !px-2.5 !py-1 !text-xs">Download Script TXT</button>
                       ) : null}
                       {job.status === "DONE" && job.hasAudio && job.hasSrt ? (
                         <>

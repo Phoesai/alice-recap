@@ -16,6 +16,7 @@ export const dynamic = "force-dynamic";
 const MIME_BY_KIND: Partial<Record<DownloadKind, { mime: string; ext: string }>> = {
   srt: { mime: "application/x-subrip; charset=utf-8", ext: "srt" },
   narration: { mime: "audio/wav", ext: "wav" },
+  script: { mime: "text/plain; charset=utf-8", ext: "txt" },
   video: { mime: "video/mp4", ext: "mp4" },
   thumb: { mime: "image/jpeg", ext: "jpg" },
   postkit: { mime: "text/plain; charset=utf-8", ext: "txt" },
@@ -122,6 +123,7 @@ export async function GET(
     } else {
       const pathByKind: Partial<Record<DownloadKind, string | null>> = {
         narration: `jobs/${job.id}/narration.wav`,
+        script: `jobs/${job.id}/script.txt`,
         srt: job.srtPath,
         video: job.outputPath,
         thumb: job.thumbPath,

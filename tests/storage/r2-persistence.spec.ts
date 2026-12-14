@@ -806,6 +806,7 @@ describe("Cloudflare R2 / S3 Object Storage Persistence & Disk-Wipe Survival", (
     expect(mockR2.objects.has(`jobs/${job.id}/subtitles.srt`)).toBe(true);
     expect(mockR2.objects.has(`jobs/${job.id}/captions.ass`)).toBe(true);
     expect(mockR2.objects.has(`jobs/${job.id}/postkit.txt`)).toBe(true);
+    await storage.writeFile(`jobs/${job.id}/script.txt`, "A test script artifact", { contentType: "text/plain; charset=utf-8" });
 
     // WIPE LOCAL DISK #3 — prove ALL playback, source-media, signed downloads & parts survive in R2!
     await wipeContainerLocalDisk();
@@ -843,7 +844,7 @@ describe("Cloudflare R2 / S3 Object Storage Persistence & Disk-Wipe Survival", (
     expect(narRes.status).toBe(200);
     expect((await narRes.arrayBuffer()).byteLength).toBeGreaterThan(0);
 
-    for (const kind of ["video", "srt", "thumb", "postkit"] as const) {
+    for (const kind of ["video", "srt", "thumb", "postkit", "script"] as const) {
       const urlRes = await downloadUrlGET(
         new NextRequest(`http://localhost:3000/api/jobs/${job.id}/download-url?kind=${kind}`, { headers }),
         { params: Promise.resolve({ id: job.id }) },
@@ -863,8 +864,12 @@ describe("Cloudflare R2 / S3 Object Storage Persistence & Disk-Wipe Survival", (
         { params: Promise.resolve({ id: job.id }) },
       );
       expect(dlRes.status).toBe(200);
+      if (kind === "script") {
+        expect(dlRes.headers.get("content-type")).toContain("text/plain");
+      }
       const proxiedBuf = Buffer.from(await dlRes.arrayBuffer());
       expect(proxiedBuf.byteLength).toBeGreaterThan(0);
+      if (kind === "script") expect(proxiedBuf.toString("utf8")).toBe("A test script artifact");
 
       const directRes = await fetch(signedUrl!);
       expect(directRes.status).toBe(200);

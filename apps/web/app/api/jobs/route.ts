@@ -148,6 +148,7 @@ export async function GET(request: NextRequest) {
     const artifactAware = await Promise.all(merged.map(async (job) => ({
       ...job,
       hasAudio: Boolean(await storage.stat(`jobs/${job.id}/narration.wav`).catch(() => null)),
+      hasScript: Boolean(await storage.stat(`jobs/${job.id}/script.txt`).catch(() => null)),
     })));
 
     return NextResponse.json(
@@ -164,6 +165,7 @@ export async function GET(request: NextRequest) {
       const artifactAware = await Promise.all(localRes.items.map(async (job) => ({
         ...job,
         hasAudio: Boolean(await storage.stat(`jobs/${job.id}/narration.wav`).catch(() => null)),
+        hasScript: Boolean(await storage.stat(`jobs/${job.id}/script.txt`).catch(() => null)),
       })));
       return NextResponse.json(
         { items: artifactAware, total: localRes.total, offlineDbFallback: true },

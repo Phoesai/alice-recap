@@ -9,7 +9,8 @@ describe("completion artifact attribution", () => {
       hasSrt: true,
       hasThumb: false,
       hasPostKit: true,
-    })).toEqual(["SRT", "PostKit"]);
+      hasScript: true,
+    })).toEqual(["SRT", "Script TXT", "PostKit"]);
   });
 
   it("includes narration and split parts when available, and names the renderer", () => {

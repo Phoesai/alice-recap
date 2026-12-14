@@ -3606,7 +3606,7 @@ export const defaultMediaTools: MediaTools = {
           }
           const nativeAudioFormat = detectMediaFormat(sourceHead.subarray(0, sourceBytes), "AUDIO");
           const isAudioOnlyContainer =
-            ["wav", "mp3", "ogg", "aac"].includes(nativeAudioFormat ?? "") ||
+            ["wav", "mp3", "ogg", "aac", "webm"].includes(nativeAudioFormat ?? "") ||
             path.extname(sourceAbsPath).toLowerCase() === ".m4a";
           if (isAudioOnlyContainer) {
             await fs.copyFile(sourceAbsPath, outAudioAbsPath);

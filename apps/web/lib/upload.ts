@@ -82,6 +82,16 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 const CHUNK_TIMEOUT_MS = 90_000;
 const DIRECT_PUT_TIMEOUT_MS = 30 * 60_000;
 
+function audioUploadExtension(contentType: string): string {
+  const mime = contentType.split(";")[0]?.trim().toLowerCase();
+  if (mime === "audio/webm") return ".webm";
+  if (mime === "audio/mp4" || mime === "audio/x-m4a") return ".m4a";
+  if (mime === "audio/mpeg" || mime === "audio/mp3") return ".mp3";
+  if (mime === "audio/ogg") return ".ogg";
+  if (mime === "audio/aac") return ".aac";
+  return ".wav";
+}
+
 function inferUploadContentType(
   fileName: string,
   payloadType: string | undefined,
@@ -636,9 +646,13 @@ export async function uploadSourcePrepared(params: {
     params.payload.type,
     params.sourceKind,
   );
+  const uploadName = params.sourceKind === "AUDIO"
+    ? `${params.sourceMeta.name.replace(/\.[^.]*$/, "")}${audioUploadExtension(contentType)}`
+    : params.sourceMeta.name;
 
   // Try direct browser-to-R2 presigned PUT first when R2 is enabled.
   // Falls back cleanly to chunked server upload when STORAGE_DRIVER !== "r2" or direct R2 PUT is unavailable.
+  let forceNewChunkSession = false;
   const presignRes = await fetchFn("/api/sources/upload/presign", {
     method: "POST",
     signal: params.signal,
@@ -647,7 +661,7 @@ export async function uploadSourcePrepared(params: {
       [CSRF_HEADER]: csrf,
     },
     body: JSON.stringify({
-      fileName: params.sourceMeta.name,
+      fileName: uploadName,
       size: total,
       contentType,
       lastModified: params.sourceMeta.lastModified,
@@ -838,6 +852,7 @@ export async function uploadSourcePrepared(params: {
         }
 
         if (directTransportFailed) {
+          forceNewChunkSession = true;
           const diagnostic = {
             status: putNetworkErrSafeStatus(directFailureDetail),
             detail: directFailureDetail,
@@ -858,7 +873,7 @@ export async function uploadSourcePrepared(params: {
     }
   }
 
-  params.onLifecycleLog?.({ stage: "upload-init", level: "info", message: `POST /api/sources/upload started: name=${params.sourceMeta.name}, totalBytes=${total}.` });
+  params.onLifecycleLog?.({ stage: "upload-init", level: "info", message: `POST /api/sources/upload started: name=${uploadName}, totalBytes=${total}.` });
   const initRes = await fetchFn("/api/sources/upload", {
     method: "POST",
     signal: params.signal,
@@ -867,11 +882,12 @@ export async function uploadSourcePrepared(params: {
       [CSRF_HEADER]: csrf,
     },
     body: JSON.stringify({
-      fileName: params.sourceMeta.name,
+      fileName: uploadName,
       size: total,
       lastModified: params.sourceMeta.lastModified,
       sourceKind: params.sourceKind,
       durationSeconds: params.durationSeconds,
+      forceNewSession: forceNewChunkSession,
     }),
   });
 

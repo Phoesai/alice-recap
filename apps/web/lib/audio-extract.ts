@@ -133,6 +133,77 @@ export async function captureVideoThumbnailDataUrl(file: File): Promise<string |
   });
 }
 
+async function recordMonoOpusWebm(
+  audioContext: AudioContext,
+  samples: Float32Array,
+  signal?: AbortSignal,
+): Promise<Blob | null> {
+  if (
+    typeof MediaRecorder === "undefined" ||
+    typeof MediaRecorder.isTypeSupported !== "function"
+  ) return null;
+  const mimeType = "audio/webm;codecs=opus";
+  if (!MediaRecorder.isTypeSupported(mimeType)) return null;
+
+  let recorder: MediaRecorder | null = null;
+  let source: AudioBufferSourceNode | null = null;
+  let destination: MediaStreamAudioDestinationNode | null = null;
+  const chunks: BlobPart[] = [];
+  try {
+    const buffer = audioContext.createBuffer(1, samples.length, 16_000);
+    const sampleCopy = new Float32Array(samples.length);
+    sampleCopy.set(samples);
+    buffer.copyToChannel(sampleCopy, 0);
+    destination = audioContext.createMediaStreamDestination();
+    source = audioContext.createBufferSource();
+    source.buffer = buffer;
+    source.connect(destination);
+    recorder = new MediaRecorder(destination.stream, { mimeType, audioBitsPerSecond: 40_000 });
+
+    const result = await new Promise<Blob | null>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => signal?.removeEventListener("abort", abort);
+      const finish = (blob: Blob | null) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(blob);
+      };
+      const abort = () => {
+        try { recorder?.stop(); } catch { /* recorder may not have started */ }
+        finish(null);
+      };
+      recorder!.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder!.onerror = () => finish(null);
+      recorder!.onstop = () => {
+        const blob = new Blob(chunks, { type: mimeType });
+        finish(blob.size > 0 ? blob : null);
+      };
+      source!.onended = () => {
+        if (recorder?.state === "recording") recorder.stop();
+      };
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      try {
+        recorder!.start();
+        source!.start();
+      } catch (error) {
+        cleanup();
+        settled = true;
+        reject(error);
+      }
+    });
+    return result;
+  } catch {
+    return null;
+  } finally {
+    try { source?.stop(); } catch { /* already ended */ }
+    for (const track of destination?.stream.getTracks() ?? []) track.stop();
+  }
+}
+
 export async function extractAudioOnlyWavWithInfo(
   file: File,
   opts?: { signal?: AbortSignal; preferWasm?: boolean },
@@ -140,20 +211,28 @@ export async function extractAudioOnlyWavWithInfo(
   if (typeof window === "undefined") return null;
   if (opts?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
+  let wasmWavFallback: Blob | null = null;
   if (opts?.preferWasm !== false) {
-    const wasmWav = await extractAudio16kMonoWithFfmpegWasm(file, opts?.signal);
-    if (wasmWav && wasmWav.size > 44) {
-      return { blob: wasmWav, engine: "ffmpeg-wasm" };
+    const wasmAudio = await extractAudio16kMonoWithFfmpegWasm(file, opts?.signal);
+    if (wasmAudio && wasmAudio.size > 44) {
+      if (wasmAudio.type.toLowerCase().startsWith("audio/webm")) {
+        return { blob: wasmAudio, engine: "ffmpeg-wasm" };
+      }
+      if (wasmAudio.type.toLowerCase().startsWith("audio/wav")) wasmWavFallback = wasmAudio;
     }
   }
 
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx || typeof OfflineAudioContext === "undefined") return null;
+  if (!AudioCtx || typeof OfflineAudioContext === "undefined") {
+    return wasmWavFallback ? { blob: wasmWavFallback, engine: "ffmpeg-wasm" } : null;
+  }
 
   // Guard against allocating excessive ArrayBuffers when decoding full files via Web Audio
-  if (file.size > 350 * 1024 * 1024) return null;
+  if (file.size > 350 * 1024 * 1024) {
+    return wasmWavFallback ? { blob: wasmWavFallback, engine: "ffmpeg-wasm" } : null;
+  }
 
   const ctx = new AudioCtx();
   try {
@@ -168,7 +247,11 @@ export async function extractAudioOnlyWavWithInfo(
     src.connect(offline.destination);
     src.start(0);
     const rendered = await offline.startRendering();
-    const wavBytes = encodeWavPcm16(rendered.getChannelData(0), targetRate);
+    const monoSamples = rendered.getChannelData(0);
+    const compressed = await recordMonoOpusWebm(ctx, monoSamples, opts?.signal);
+    if (compressed) return { blob: compressed, engine: "webaudio" };
+
+    const wavBytes = encodeWavPcm16(monoSamples, targetRate);
     const copy = new Uint8Array(wavBytes.byteLength);
     copy.set(wavBytes);
     return {
@@ -177,7 +260,7 @@ export async function extractAudioOnlyWavWithInfo(
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    return null;
+    return wasmWavFallback ? { blob: wasmWavFallback, engine: "ffmpeg-wasm" } : null;
   } finally {
     await ctx.close().catch(() => {});
   }

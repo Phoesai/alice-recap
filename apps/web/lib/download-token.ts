@@ -9,6 +9,7 @@ export type DownloadKind =
   | "part"
   | "source"
   | "narration"
+  | "script"
   | "ass";
 
 export type DownloadTokenPayload = {
