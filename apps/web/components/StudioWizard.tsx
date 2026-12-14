@@ -1840,19 +1840,28 @@ export function StudioWizard({
     setInfoText(null);
 
     try {
-      const payload: Blob = targetFile;
-      const sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
-      let audioPayload: Blob | undefined;
+      let payload: Blob = targetFile;
+      let sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
+      const browserFirstRender = renderOverride === "auto" || renderOverride === "webcodecs";
+      const uploadAudioOnly = useAudioOnly || browserFirstRender;
 
-      if (useAudioOnly) {
+      if (uploadAudioOnly) {
         setExtracting(true);
-        audioPayload = (await extractAudioOnlyWav(targetFile)) ?? undefined;
+        const audioPayload = await extractAudioOnlyWav(targetFile);
         setExtracting(false);
         if (controller.signal.aborted) return null;
-        if (!audioPayload) {
+        if (audioPayload) {
+          payload = audioPayload;
+          sourceKind = "AUDIO";
           appendClientProgressLog(
             "audio-extract",
-            "Browser audio extraction was unavailable; the prepared video will rely on the server media extractor.",
+            `Extracted audio-only upload (${audioPayload.size} bytes); original video (${targetFile.size} bytes) remains local for browser rendering.`,
+            "ok",
+          );
+        } else {
+          appendClientProgressLog(
+            "audio-extract",
+            "Browser audio extraction was unavailable; falling back to a full-video upload.",
             "warn",
           );
         }
@@ -1870,7 +1879,6 @@ export function StudioWizard({
           lastModified: targetFile.lastModified,
         },
         payload,
-        audioPayload,
         sourceKind,
         durationSeconds,
         signal: controller.signal,
@@ -4945,7 +4953,7 @@ export function StudioWizard({
                         <span>{t["studio.preferAudio"]}</span>
                       </label>
                       <p className="pl-6 text-xs text-brand-muted">
-                        {preferAudio ? t["upload.audioOnly"] : t["upload.fullVideo"]}
+                        {preferAudio || renderOverride === "auto" || renderOverride === "webcodecs" ? t["upload.audioOnly"] : t["upload.fullVideo"]}
                       </p>
                       <p className="pl-6 text-[11px] text-[var(--alice-link)]">
                         {t["studio.renderPathCloudFirst"]}
@@ -5778,17 +5786,18 @@ export function StudioWizard({
                       mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
                     }
                     onActiveTabChange={setActiveLookTab}
-                  />
-                  {activeLookTab === "Advanced" ? <div>
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveDefaults()}
-                      className="studio-btn-secondary !text-xs"
-                    >
-                      {t["studio.saveDefaults"]}
-                    </button>
-                  </div> : null}
-            {activeLookTab === "Advanced" ? <div className="studio-subcard overflow-hidden border-white/10">
+                    advancedContent={activeLookTab === "Advanced" ? (
+                      <div className="space-y-3">
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveDefaults()}
+                            className="studio-btn-secondary !text-xs"
+                          >
+                            {t["studio.saveDefaults"]}
+                          </button>
+                        </div>
+                        <div className="studio-subcard overflow-hidden border-white/10">
               <div className="space-y-2.5 p-4 text-xs">
                 <h3 className="font-semibold text-brand-foreground">{t["studio.keepNamesTitle"]}</h3>
                   <label className="block space-y-1">
@@ -5822,14 +5831,6 @@ export function StudioWizard({
                   <div className="space-y-4 border-t border-white/10 pt-4">
                     <section className="space-y-2.5">
                       <h3 className="font-semibold text-brand-foreground">{t["studio.advancedExportToggle"]}</h3>
-                      <label className="block space-y-1">
-                        <span className="text-brand-muted">{t["studio.exportModeLabel"]}</span>
-                        <select className="studio-input" value={look.exportMode ?? "full_mp4"} onChange={(e) => setLook((prev) => ({ ...prev, exportMode: e.target.value as Look["exportMode"] }))}>
-                          <option value="full_mp4">{t["studio.exportModeFullMp4"]}</option>
-                          <option value="audio_srt">{t["studio.exportModeAudioSrt"]}</option>
-                          <option value="script_srt">{t["studio.exportModeScriptSrt"]}</option>
-                        </select>
-                      </label>
                       <label className="block space-y-1">
                         <span className="text-brand-muted">{t["studio.syncModeLabel"]}</span>
                         <select className="studio-input" value={look.syncMode ?? "freeze"} onChange={(e) => setLook((prev) => ({ ...prev, syncMode: e.target.value as Look["syncMode"] }))}>
@@ -5868,7 +5869,10 @@ export function StudioWizard({
                     </section>
                   </div>
                 </div>
-            </div> : null}
+                        </div>
+                      </div>
+                    ) : null}
+                  />
             </div>
           </div>
           </div>

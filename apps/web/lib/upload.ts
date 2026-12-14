@@ -588,6 +588,10 @@ export async function uploadSourcePrepared(params: {
   const fetchFn = params.fetchImpl ?? fetch;
   const sleep = params.sleepImpl ?? defaultSleep;
   const total = params.payload.size;
+  const putNetworkErrSafeStatus = (detail: string): number | null => {
+    const match = detail.match(/\bHTTP\s+(\d{3})\b/i);
+    return match ? Number(match[1]) : null;
+  };
 
   const csrfToken = async (): Promise<string> => {
     if (params.getCsrfToken) return params.getCsrfToken();
@@ -708,8 +712,10 @@ export async function uploadSourcePrepared(params: {
         const putContentType = presignJson.headers?.["Content-Type"] ?? contentType;
         let putSucceeded = false;
         let directTransportFailed = false;
+        let directFailureDetail = "unknown direct PUT failure";
 
-        for (let attempt = 0; attempt <= 3; attempt += 1) {
+        // Direct transfer should fail over promptly; a network/CORS error is not helped by retries.
+        for (let attempt = 0; attempt <= 1; attempt += 1) {
           if (params.signal?.aborted) {
             throw new DOMException("Upload aborted", "AbortError");
           }
@@ -725,6 +731,10 @@ export async function uploadSourcePrepared(params: {
                 body: params.payload,
               });
               putStatus = putRes.status;
+              if (!putRes.ok) {
+                const responseDetail = await putRes.text().catch(() => "");
+                directFailureDetail = `HTTP ${putRes.status} ${putRes.statusText}${responseDetail ? `: ${responseDetail.slice(0, 240)}` : ""}`;
+              }
               if (putRes.ok) {
                 params.onProgress?.({
                   sourceId: presignedSource.sourceId,
@@ -750,11 +760,15 @@ export async function uploadSourcePrepared(params: {
                 },
               });
               putStatus = xhrRes.status;
+              if (putStatus < 200 || putStatus >= 300) {
+                directFailureDetail = `HTTP ${putStatus || "unavailable"}; XHR direct PUT returned a non-success status`;
+              }
             }
           } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") throw err;
             if (err instanceof Error && err.name === "AbortError") throw err;
             putNetworkErr = err;
+            directFailureDetail = `network/CORS error: ${err instanceof Error ? err.message : String(err)}`;
           }
 
           if (putNetworkErr === null && putStatus >= 200 && putStatus < 300) {
@@ -764,7 +778,7 @@ export async function uploadSourcePrepared(params: {
 
           const transientPut =
             putNetworkErr === null && (putStatus >= 500 || putStatus === 408 || putStatus === 429);
-          if (transientPut && attempt < 3) {
+          if (transientPut && attempt < 1) {
             params.onProgress?.({
               sourceId: presignedSource.sourceId,
               received: 0,
@@ -772,7 +786,7 @@ export async function uploadSourcePrepared(params: {
               percent: 0,
               retrying: true,
             });
-            await sleep(Math.min(8000, 800 * 2 ** attempt));
+            await sleep(500);
             continue;
           }
 
@@ -824,9 +838,21 @@ export async function uploadSourcePrepared(params: {
         }
 
         if (directTransportFailed) {
-          console.warn(
-            "[upload] direct R2 presigned PUT unavailable; falling back to chunked server upload",
-          );
+          const diagnostic = {
+            status: putNetworkErrSafeStatus(directFailureDetail),
+            detail: directFailureDetail,
+            origin: typeof location !== "undefined" ? location.origin : "server/unknown",
+            expectedHeaders: putContentType ? { "Content-Type": putContentType } : {},
+            hint: directFailureDetail.includes("CORS") || directFailureDetail.includes("network/CORS")
+              ? "Check R2 bucket CORS for this preview origin and allow PUT plus the Content-Type header."
+              : undefined,
+          };
+          console.warn("[upload] direct R2 presigned PUT failed; falling back to chunked server upload", diagnostic);
+          params.onLifecycleLog?.({
+            stage: "upload-direct-fallback",
+            level: "warn",
+            message: `Direct R2 PUT failed (${diagnostic.detail}); HTTP status=${diagnostic.status ?? "unavailable"}; origin=${diagnostic.origin}; CORS/PUT configuration may be blocking the request. Falling back to server upload.`,
+          });
         }
       }
     }
