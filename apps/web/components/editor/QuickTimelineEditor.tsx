@@ -53,14 +53,20 @@ type JobSourceBundle = {
   script?: { narrationSeconds?: number } | null;
 };
 
-async function getDownloadUrl(jobId: string, kind: "narration" | "srt"): Promise<string | null> {
-  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/download-url?kind=${kind}`, {
-    credentials: "same-origin",
-    cache: "no-store",
-  });
-  if (!response.ok) return null;
-  const payload = (await response.json()) as { url?: string };
-  return payload.url ?? null;
+async function getDownloadUrl(jobId: string, kind: "narration" | "srt", signal?: AbortSignal): Promise<string | null> {
+  try {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/download-url?kind=${kind}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { url?: string };
+    return payload.url ?? null;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
 }
 
 async function fetchAsset(url: string, signal?: AbortSignal): Promise<Response> {
@@ -87,6 +93,9 @@ export function QuickTimelineEditor({
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoSrc, setVideoSrc] = useState("");
   const [narrationUrl, setNarrationUrl] = useState<string | null>(null);
+  const narrationObjectUrlRef = useRef<string | null>(null);
+  const [narrationStatus, setNarrationStatus] = useState("");
+  const [subtitleStatus, setSubtitleStatus] = useState("");
   const [bgmPreset, setBgmPreset] = useState<Look["bgm"]["preset"]>("none");
   const [bgmPreviewUrl, setBgmPreviewUrl] = useState<string | null>(null);
   const [bgmFile, setBgmFile] = useState<File | null>(null);
@@ -144,6 +153,10 @@ export function QuickTimelineEditor({
     return () => URL.revokeObjectURL(localUrl);
   }, [videoFile, videoRemoteUrl]);
 
+  useEffect(() => () => {
+    if (narrationObjectUrlRef.current) URL.revokeObjectURL(narrationObjectUrlRef.current);
+  }, []);
+
   useEffect(() => {
     if (!bgmFile) {
       setBgmObjectUrl(null);
@@ -195,7 +208,11 @@ export function QuickTimelineEditor({
     setNotice("");
     setVideoFile(null);
     setVideoRemoteUrl(null);
+    if (narrationObjectUrlRef.current) URL.revokeObjectURL(narrationObjectUrlRef.current);
+    narrationObjectUrlRef.current = null;
     setNarrationUrl(null);
+    setNarrationStatus("");
+    setSubtitleStatus("");
     setBgmFile(null);
     setBgmPreviewUrl(null);
     setOriginalAudioPercent(0);
@@ -242,23 +259,30 @@ export function QuickTimelineEditor({
       if (localVideo) setVideoFile(localVideo);
 
       let srtText = "";
-      const srtUrl = bundle.srtUrl ?? await getDownloadUrl(selectedId, "srt");
+      const srtUrl = bundle.srtUrl ?? await getDownloadUrl(selectedId, "srt", controller.signal);
       if (srtUrl) {
         const srtResponse = await fetchAsset(srtUrl, controller.signal);
         if (srtResponse.ok) srtText = await srtResponse.text();
       }
-      if (!srtText.trim()) throw new Error("No generated .srt subtitles were found for this job.");
-      setCues(parseQuickTimelineSrt(srtText));
+      setCues(srtText.trim() ? parseQuickTimelineSrt(srtText) : []);
+      setSubtitleStatus(srtText.trim()
+        ? (locale === "my" ? "အလုပ်၏ စာတန်းထိုး SRT ကို ဖွင့်ပြီးပါပြီ။" : "Loaded this job's generated .srt subtitles.")
+        : (locale === "my" ? "ဤအလုပ်အတွက် SRT စာတန်းထိုး မတွေ့ပါ။ ကိုယ်ပိုင် .srt ဖိုင် တင်နိုင်ပါသည်။" : "No generated .srt subtitles were found. You can upload an .srt file."));
 
       let narration = bundle.audioUrl;
-      if (!narration) narration = await getDownloadUrl(selectedId, "narration");
+      if (!narration) narration = await getDownloadUrl(selectedId, "narration", controller.signal);
       setNarrationUrl(narration);
+      setNarrationStatus(narration
+        ? (locale === "my" ? "အလုပ်၏ TTS အသံဖိုင်ကို ဖွင့်ပြီးပါပြီ။" : "Loaded this job's generated TTS audio.")
+        : (locale === "my" ? "ဤအလုပ်အတွက် TTS အသံဖိုင် မတွေ့ပါ။ WAV သို့မဟုတ် MP3 တင်နိုင်ပါသည်။" : "No generated TTS audio was found. You can upload a WAV or MP3 file."));
       if (!localVideo && !bundle.videoUrl) {
-        setNotice("This job has no server video source attached. Re-attach the original video file to preview and export.");
-      } else if (parsedLook.bgm.preset !== "none") {
-        setNotice("Assets loaded. Original video audio is muted; TTS and BGM remain separate mixer tracks.");
+        setNotice(locale === "my"
+          ? "ဤအလုပ်တွင် ဆာဗာဗီဒီယို မရှိပါ။ ကြည့်ရှုရန်နှင့် တင်ပို့ရန် မူရင်းဗီဒီယိုကို ပြန်တွဲပါ။"
+          : "This job has no server video source attached. Re-attach the original video to preview and export.");
       } else {
-        setNotice("Assets loaded. Original video audio is muted by default; add a BGM file if desired.");
+        setNotice(locale === "my"
+          ? "မီဒီယာများ တင်ပြီးပါပြီ။ မူရင်းဗီဒီယိုအသံကို မူလအားဖြင့် ပိတ်ထားပြီး TTS နှင့် BGM သီးခြားဖြစ်သည်။"
+          : "Media loaded. Original video audio is muted by default; TTS and BGM remain separate mixer tracks.");
       }
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "AbortError") return;
@@ -266,7 +290,7 @@ export function QuickTimelineEditor({
     } finally {
       if (loadControllerRef.current === controller) setLoading(false);
     }
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     if (!jobId) return;
@@ -483,9 +507,40 @@ export function QuickTimelineEditor({
     setVideoFile(file);
     setVideoRemoteUrl(null);
     if (jobId) void saveLocalVideo(jobVideoKey(jobId), file).then((saved) => {
-      if (!saved) setNotice("Video attached for this session. Browser storage was unavailable, so it was not saved for later.");
+      if (!saved) setNotice(locale === "my"
+        ? "ဤစက်ရှင်အတွက် ဗီဒီယိုကို တွဲထားပါပြီ။ ဘရောက်ဇာသိုလှောင်မှု မရရှိသဖြင့် နောက်မှပြန်သုံးရန် မသိမ်းနိုင်ပါ။"
+        : "Video attached for this session. Browser storage was unavailable, so it was not saved for later.");
     });
-    setNotice("Original video re-attached. Preview and local MP4 export are available.");
+    setNotice(locale === "my"
+      ? "မူရင်းဗီဒီယိုကို ပြန်တွဲပြီးပါပြီ။ Preview နှင့် MP4 တင်ပို့မှုကို အသုံးပြုနိုင်ပါပြီ။"
+      : "Original video re-attached. Preview and local MP4 export are available.");
+  }
+
+  function handleUploadNarration(file: File | null) {
+    if (!file) return;
+    if (!/\.(?:wav|mp3)$/i.test(file.name)) {
+      setError(locale === "my" ? "WAV သို့မဟုတ် MP3 အသံဖိုင်ကို ရွေးပါ။" : "Choose a .wav or .mp3 narration file.");
+      return;
+    }
+    setError("");
+    if (narrationObjectUrlRef.current) URL.revokeObjectURL(narrationObjectUrlRef.current);
+    const objectUrl = URL.createObjectURL(file);
+    narrationObjectUrlRef.current = objectUrl;
+    setNarrationUrl(objectUrl);
+    setNarrationStatus(locale === "my" ? `${file.name} TTS အသံဖိုင်ကို တွဲပြီးပါပြီ။` : `Attached TTS audio: ${file.name}`);
+  }
+
+  async function handleUploadSubtitles(file: File | null) {
+    if (!file) return;
+    try {
+      const parsed = parseQuickTimelineSrt(await file.text());
+      if (parsed.length === 0) throw new Error(locale === "my" ? "ဖိုင်တွင် ဖတ်ရှုနိုင်သော SRT cue မရှိပါ။" : "This file contains no readable SRT cues.");
+      setCues(parsed);
+      setSubtitleStatus(locale === "my" ? `${file.name} ကို တင်ပြီး ${parsed.length} ခုသော cue များကို ဖတ်ပြီးပါပြီ။` : `Attached ${file.name} · ${parsed.length} subtitle cues loaded.`);
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : (locale === "my" ? "SRT ဖိုင်ကို ဖတ်၍မရပါ။" : "Could not read the SRT file."));
+    }
   }
 
   async function syncAudioToVideo(shouldPlay = true) {
@@ -539,8 +594,8 @@ export function QuickTimelineEditor({
         {loading ? <span role="status" className="text-xs text-brand-muted">Loading tracks…</span> : null}
       </section>
 
-      {error ? <div role="alert" className="rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</div> : null}
-      {notice ? <p role="status" className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-brand-muted">{notice}</p> : null}
+      {error ? <div role="alert" className="rounded-xl border border-[var(--alice-primary)]/45 bg-[var(--alice-primary)]/10 p-3 text-sm text-brand-foreground">{error}</div> : null}
+      {notice ? <p role="status" className="rounded-xl border border-[var(--alice-border)] bg-[var(--alice-card)] px-3 py-2 text-xs text-brand-foreground">{notice}</p> : null}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(22rem,0.9fr)]">
         <section className="studio-subcard space-y-3 p-4">
@@ -548,7 +603,7 @@ export function QuickTimelineEditor({
             <h2 className="font-semibold text-brand-foreground">Timeline Preview</h2>
             {videoSrc ? <span className="text-[11px] tabular-nums text-brand-muted">{playheadSeconds.toFixed(2)}s / {(videoRef.current?.duration || durationSeconds).toFixed(2)}s</span> : null}
           </div>
-          <div className="relative mx-auto w-full max-w-4xl overflow-hidden rounded-xl bg-black" style={{ aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}` }}>
+          <div className="relative mx-auto aspect-video max-h-[380px] w-full max-w-4xl overflow-hidden rounded-xl bg-black">
             {videoSrc ? (
               <video
                 ref={videoRef}
@@ -593,7 +648,6 @@ export function QuickTimelineEditor({
           {jobId ? <label className="inline-flex cursor-pointer items-center rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-brand-foreground">{videoSrc ? "Replace / re-attach video" : "Re-attach original video"}<input type="file" accept="video/*,.mp4,.mov,.webm,.mkv" className="sr-only" onChange={(event) => handleReattachVideo(event.target.files?.[0] ?? null)} /></label> : null}
           <audio ref={narrationRef} src={narrationUrl ?? undefined} preload="metadata" className="hidden" />
           <audio ref={bgmRef} src={bgmSource || undefined} preload="metadata" className="hidden" />
-          {!narrationUrl && jobId ? <p className="text-xs text-amber-200">No generated TTS narration was found for this job.</p> : null}
         </section>
 
         <aside className="space-y-4">
@@ -638,6 +692,11 @@ export function QuickTimelineEditor({
             <h2 className="font-semibold text-brand-foreground">Audio Mixer</h2>
             <MixerSlider label="Original video audio" value={originalAudioPercent} onChange={setOriginalAudioPercent} mutedHint={originalAudioPercent === 0 ? "Muted · 0%" : undefined} />
             <MixerSlider label="Burmese TTS voiceover" value={ttsPercent} onChange={setTtsPercent} />
+            {narrationStatus ? <p role="status" className="rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-2.5 py-2 text-[11px] text-brand-foreground">{narrationStatus}</p> : null}
+            <label className="inline-flex cursor-pointer items-center rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-3 py-2 text-xs font-semibold text-brand-foreground hover:border-[var(--alice-primary)]">
+              Upload TTS Audio (.wav/.mp3)
+              <input type="file" accept="audio/wav,.wav,audio/mpeg,.mp3" className="sr-only" onChange={(event) => { handleUploadNarration(event.target.files?.[0] ?? null); event.currentTarget.value = ""; }} />
+            </label>
             <MixerSlider label="Background music" value={bgmPercent} onChange={setBgmPercent} disabled={!hasBgmTrack} hint={hasBgmTrack ? `${bgmFile?.name ?? bgmPreset} · stays independent from original audio` : "Add a BGM audio file to enable this track."} />
             <label className="inline-flex cursor-pointer items-center rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-brand-foreground">Choose BGM audio<input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" className="sr-only" onChange={(event) => { const file = event.target.files?.[0] ?? null; setBgmFile(file); if (file) { setBgmPercent((current) => current || 25); setNotice(`Added ${file.name} as a separate BGM track.`); } }} /></label>
           </section>
@@ -648,8 +707,15 @@ export function QuickTimelineEditor({
                 <h2 className="font-semibold text-brand-foreground">Subtitle Track · Burmese SRT</h2>
                 <p className="text-[11px] text-brand-muted">{cues.length} cues · edit text and per-cue timing</p>
               </div>
-              <button type="button" disabled={!cues.length} onClick={downloadEditedSrt} className="rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-brand-foreground disabled:opacity-45">Download Edited .srt</button>
+              <div className="flex flex-wrap gap-2">
+                <label className="inline-flex cursor-pointer items-center rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-3 py-2 text-xs font-semibold text-brand-foreground hover:border-[var(--alice-primary)]">
+                  Upload Subtitles (.srt)
+                  <input type="file" accept=".srt,application/x-subrip,text/plain" className="sr-only" onChange={(event) => { void handleUploadSubtitles(event.target.files?.[0] ?? null); event.currentTarget.value = ""; }} />
+                </label>
+                <button type="button" disabled={!cues.length} onClick={downloadEditedSrt} className="rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-3 py-2 text-xs font-semibold text-brand-foreground disabled:opacity-45">Download Edited .srt</button>
+              </div>
             </div>
+            {subtitleStatus ? <p role="status" className="rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-2.5 py-2 text-[11px] text-brand-foreground">{subtitleStatus}</p> : null}
             <div className="flex flex-wrap items-center gap-1.5" aria-label="Global subtitle timing offset">
               <span className="mr-1 text-xs text-brand-muted">Shift all cues</span>
               {([-500, -100, 100, 500] as const).map((offset) => <button key={offset} type="button" disabled={!cues.length} onClick={() => setCues((current) => shiftQuickTimelineCues(current, offset))} className="rounded-md border border-white/15 px-2 py-1 text-[11px] text-brand-foreground disabled:opacity-40">{offset > 0 ? "+" : ""}{(offset / 1000).toFixed(1)}s</button>)}
@@ -670,7 +736,7 @@ export function QuickTimelineEditor({
           {exporting ? <progress aria-label="MP4 export progress" max={100} value={exportProgress} className="mt-2 h-2 w-full accent-[var(--alice-primary)]" /> : null}
           <div className="mt-3 w-full rounded-lg border border-white/10 bg-black/50 p-2.5">
             <h3 className="mb-1 text-[11px] font-semibold text-brand-foreground">Live Export Log</h3>
-            <div role="log" aria-live="polite" aria-label="Live Export Log" className="max-h-36 space-y-0.5 overflow-y-auto font-mono text-[10px] text-emerald-200">
+            <div role="log" aria-live="polite" aria-label="Live Export Log" className="max-h-36 space-y-0.5 overflow-y-auto font-mono text-[10px] text-brand-foreground">
               {exportLog.length ? exportLog.map((line, index) => <p key={`${index}-${line}`}>{line}</p>) : <p className="text-brand-muted">Export steps and errors will appear here.</p>}
             </div>
           </div>
@@ -678,7 +744,7 @@ export function QuickTimelineEditor({
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={!cues.length} onClick={downloadEditedSrt} className="rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-brand-foreground disabled:opacity-45">Download Edited .srt</button>
           <button type="button" disabled={!canExport} onClick={() => void exportMp4()} className="rounded-lg bg-[var(--alice-primary)] px-4 py-2.5 text-xs font-bold text-[var(--alice-primary-contrast)] disabled:cursor-not-allowed disabled:opacity-45">{exporting ? "Exporting MP4…" : "Export MP4 Video"}</button>
-          {exporting ? <button type="button" onClick={cancelExport} className="rounded-lg border border-rose-400/50 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-200 hover:bg-rose-500/20">Cancel Export</button> : null}
+          {exporting ? <button type="button" onClick={cancelExport} className="rounded-lg border border-[var(--alice-primary)]/55 bg-[var(--alice-primary)]/10 px-4 py-2.5 text-xs font-bold text-brand-foreground hover:bg-[var(--alice-primary)]/20">Cancel Export</button> : null}
         </div>
       </section>
     </main>

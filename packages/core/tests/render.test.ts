@@ -91,6 +91,25 @@ describe("@alice/core/render", () => {
     expect(wasmArgs.join(" ")).toContain("fontsdir=.");
     expect(wasmArgs.join(" ")).toContain("drawbox=x=12:y=12");
   });
+  it("copies video without building filters when an explicit browser export needs no video transform", () => {
+    const args = buildBrowserFfmpegWasmArgs({
+      inputName: "src.mp4",
+      outputName: "out.mp4",
+      look: DEFAULT_LOOK,
+      dims: { width: 1280, height: 720 },
+      durationSeconds: 4,
+      hasSourceAudio: true,
+      sourceAudioGain: 1,
+      includeSubtitles: false,
+      copyVideo: true,
+    });
+    expect(args).toContain("-c:v");
+    expect(args).toContain("copy");
+    expect(args).not.toContain("-filter_complex");
+    expect(args).toContain("0:v:0");
+    expect(args).toContain("0:a?");
+  });
+
   it("resolves 720p/1080p dimensions across 9:16, 16:9, 1:1, 4:5 ratios", () => {
     expect(resolveRenderDimensions("9:16", "720p")).toEqual({ width: 720, height: 1280 });
     expect(resolveRenderDimensions("9:16", "1080p")).toEqual({ width: 1080, height: 1920 });

@@ -33,6 +33,8 @@ export type BrowserRenderInput = {
   sourceVideoSeconds?: number;
   sourceSize?: number | null;
   hasSourceAudio?: boolean;
+  /** Explicitly assert source/output geometry matches and the video needs no filter or overlay. */
+  copyVideo?: boolean;
   onProgress?: (pct: number, detail: string) => void;
   signal?: AbortSignal;
   editorHookLines?: EditorHookLines;

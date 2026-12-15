@@ -40,6 +40,17 @@ describe("WebCodecs output geometry and H.264 negotiation", () => {
     });
   });
 
+  it("falls back to even 720p dimensions when larger video configs are unsupported", async () => {
+    const probe = vi.fn(async (config: VideoEncoderConfig) => ({
+      supported: config.width === 1280 && config.height === 720,
+      config,
+    }));
+    const supported = await resolveSupportedVideoEncoderConfig(1920, 1080, probe);
+    expect(supported).toMatchObject({ width: 1280, height: 720 });
+    expect(probe.mock.calls[0]?.[0]).toMatchObject({ width: 1920, height: 1080 });
+    expect(probe.mock.calls[8]?.[0]).toMatchObject({ width: 1280, height: 720 });
+  });
+
   it("returns null when all supported codec-level and hardware combinations fail", async () => {
     const probe = vi.fn(async (config: VideoEncoderConfig) => ({ supported: false, config }));
     await expect(resolveSupportedVideoEncoderConfig(720, 1280, probe)).resolves.toBeNull();

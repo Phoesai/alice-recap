@@ -429,7 +429,11 @@ export function StudioWizard({
   const hasActivePollJob = jobs.some((job) => ACTIVE_POLL_STATUSES.has(job.status));
   const jobsRef = useRef<JobItem[]>(jobs);
   jobsRef.current = jobs;
-  const localVideoProbeIds = jobs.filter((job) => job.sourceKind === "VIDEO" || (job.sourceKind === "AUDIO" && (job.status === "AWAITING_BROWSER_RENDER" || job.errorCode === "NO_BROWSER_VIDEO_SOURCE"))).map((job) => job.id).join("|");
+  const localVideoProbeIds = jobs.filter((job) => job.sourceKind === "VIDEO" || (job.sourceKind === "AUDIO" && (
+    job.status === "AWAITING_BROWSER_RENDER" ||
+    ((job.status === "PAUSED" || job.status === "FAILED") && (job.stage ?? "").toLowerCase() === "render") ||
+    job.errorCode === "NO_BROWSER_VIDEO_SOURCE"
+  ))).map((job) => job.id).join("|");
   useEffect(() => {
     let active = true;
     const videoJobIds = localVideoProbeIds ? localVideoProbeIds.split("|") : [];
@@ -3607,13 +3611,13 @@ export function StudioWizard({
     setInfoText("Original video attached. Starting Stage 5 render without rerunning Stages 1–4.");
     if (job.status === "AWAITING_BROWSER_RENDER") {
       setRenderRetryNonce((nonce) => nonce + 1);
-    } else if (job.status === "FAILED") {
+    } else if (job.status === "FAILED" || job.status === "PAUSED") {
       await handleResumeJob(job, true);
     }
   }
 
   function handleStageFiveRetry(engine: "webcodecs" | "wasm", job?: JobItem) {
-    if (!job || job.status !== "AWAITING_BROWSER_RENDER") return;
+    if (!job || !(job.status === "AWAITING_BROWSER_RENDER" || ((job.status === "PAUSED" || job.status === "FAILED") && (job.stage ?? "").toLowerCase() === "render"))) return;
     renderAbortControllersRef.current.get(job.id)?.abort();
     renderAbortControllersRef.current.delete(job.id);
     renderingJobsRef.current.delete(job.id);
@@ -3622,7 +3626,8 @@ export function StudioWizard({
     setRenderOverride(engine);
     setActiveJobId(job.id);
     appendClientProgressLog("render", `Retrying Stage 5 MP4 render with ${engine === "wasm" ? "Browser WASM (ffmpeg.wasm)" : "Browser Hardware (WebCodecs)"}.`, "info");
-    setRenderRetryNonce((nonce) => nonce + 1);
+    if (job.status === "AWAITING_BROWSER_RENDER") setRenderRetryNonce((nonce) => nonce + 1);
+    else void handleResumeJob(job, true);
   }
 
   async function handleResumeJob(job: JobItem, bypassBusy = false) {
@@ -4141,7 +4146,7 @@ export function StudioWizard({
             {uploading || extracting ? <span>{extracting ? "Extracting 16 kHz audio…" : `${displayUploadPct}% uploaded`}</span> : null}
           </div>
         </div>
-        <span className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] text-brand-muted">
+        <span className="max-w-full min-w-0 whitespace-normal break-words rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-center text-[11px] leading-relaxed text-brand-muted [overflow-wrap:anywhere] sm:max-w-[18rem]">
           {mode === "MANUAL" ? t["studio.modeManualNotice"] : t[`studio.modeTitle.${mode}`]}
         </span>
         <button type="button" data-testid="studio-new-video" onClick={handleResetDraft} className="studio-btn-secondary !px-3 !py-2 !text-xs">+ {t["studio.newDraftBtn"]}</button>
@@ -6353,10 +6358,11 @@ export function StudioWizard({
           onPause={() => void handlePipelinePause(trackedProgressJob ?? undefined)}
           onRetryRender={(engine) => handleStageFiveRetry(engine, trackedProgressJob ?? undefined)}
           onReattachVideo={(selected) => void handleStageFiveVideoReattach(selected, trackedProgressJob ?? undefined)}
-          showVideoReattach={Boolean(trackedProgressJob && trackedProgressJob.sourceKind === "AUDIO" && (
-            (trackedProgressJob.status === "AWAITING_BROWSER_RENDER" && missingLocalVideoJobIds.has(trackedProgressJob.id)) ||
+          showVideoReattach={Boolean(trackedProgressJob && trackedProgressJob.sourceKind === "AUDIO" && missingLocalVideoJobIds.has(trackedProgressJob.id) && (
+            trackedProgressJob.status === "AWAITING_BROWSER_RENDER" ||
+            ((trackedProgressJob.status === "PAUSED" || trackedProgressJob.status === "FAILED") && (trackedProgressJob.stage ?? "").toLowerCase() === "render") ||
             trackedProgressJob.errorCode === "NO_BROWSER_VIDEO_SOURCE" ||
-            (trackedProgressJob.status === "FAILED" && /NO_BROWSER_VIDEO_SOURCE|AWAITING_BROWSER_RENDER/i.test(trackedProgressJob.errorMessage ?? ""))
+            /NO_BROWSER_VIDEO_SOURCE|AWAITING_BROWSER_RENDER/i.test(trackedProgressJob.errorMessage ?? "")
           ))}
           renderEngine={trackedProgressJob?.engine ?? trackedProgressJob?.renderPath ?? renderOverride}
           stage4AssetsReady={Boolean(trackedProgressJob && (trackedProgressJob.status === "AWAITING_BROWSER_RENDER" || (trackedProgressJob.stage ?? "").toLowerCase() === "render" || trackedProgressJob.status === "DONE"))}

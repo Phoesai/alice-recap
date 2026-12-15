@@ -37,20 +37,30 @@ export async function resolveSupportedVideoEncoderConfig(
   options: { bitrate?: number; framerate?: number } = {},
 ): Promise<VideoEncoderConfig | null> {
   const dimensions = getEvenVideoDimensions(width, height);
-  for (const codec of AVC_CODEC_FALLBACKS) {
-    for (const hardwareAcceleration of VIDEO_HARDWARE_PREFERENCES) {
-      const config: VideoEncoderConfig = {
-        codec,
-        ...dimensions,
-        bitrate: options.bitrate ?? 2_200_000,
-        framerate: options.framerate ?? 24,
-        hardwareAcceleration,
-      };
-      try {
-        const support = await probe(config);
-        if (support.supported) return config;
-      } catch {
-        // Continue through codec level and hardware acceleration fallbacks.
+  const candidates = [dimensions];
+  const isLandscape = dimensions.width >= dimensions.height;
+  const exceeds720p = isLandscape
+    ? dimensions.width > 1280 || dimensions.height > 720
+    : dimensions.height > 1280 || dimensions.width > 720;
+  if (exceeds720p) {
+    candidates.push(isLandscape ? { width: 1280, height: 720 } : { width: 720, height: 1280 });
+  }
+  for (const candidate of candidates) {
+    for (const codec of AVC_CODEC_FALLBACKS) {
+      for (const hardwareAcceleration of VIDEO_HARDWARE_PREFERENCES) {
+        const config: VideoEncoderConfig = {
+          codec,
+          ...candidate,
+          bitrate: options.bitrate ?? 2_200_000,
+          framerate: options.framerate ?? 24,
+          hardwareAcceleration,
+        };
+        try {
+          const support = await probe(config);
+          if (support.supported) return config;
+        } catch {
+          // Continue through codec level, hardware acceleration, and 720p fallbacks.
+        }
       }
     }
   }
@@ -89,17 +99,13 @@ async function resolveSupportedAacConfig(): Promise<{
 export async function isWebCodecsSupported(
   width: number,
   height: number,
-  opts?: { needsAudio?: boolean },
+  _opts?: { needsAudio?: boolean },
 ): Promise<boolean> {
   if (!isBrowserRenderEnabled()) return false;
   if (typeof window === "undefined") return false;
   if (typeof VideoEncoder !== "function" || typeof VideoFrame !== "function") return false;
 
-  if (opts?.needsAudio !== false) {
-    const aacCfg = await resolveSupportedAacConfig();
-    if (!aacCfg) return false;
-  }
-
+  // Audio is an optional mux track; AAC support must not disable VideoEncoder rendering.
   const supportedConfig = await resolveSupportedVideoEncoderConfig(width, height);
   return Boolean(supportedConfig);
 }
@@ -750,23 +756,24 @@ export async function renderWithBrowserWebCodecs(
     (input.audioGains?.source ?? mixPlan.sourceGain) > 0 ||
     (input.audioGains?.narration ?? mixPlan.narrationGain) > 0 ||
     Boolean(input.bgmUrl && (input.audioGains?.bgm ?? 0) > 0);
-  const outputDimensions = getEvenVideoDimensions(input.width, input.height);
+  const requestedDimensions = getEvenVideoDimensions(input.width, input.height);
   const fps = 24;
   const videoEncoderConfig = typeof VideoEncoder === "function"
-    ? await resolveSupportedVideoEncoderConfig(outputDimensions.width, outputDimensions.height, undefined, {
+    ? await resolveSupportedVideoEncoderConfig(requestedDimensions.width, requestedDimensions.height, undefined, {
         bitrate: 2_200_000,
         framerate: fps,
       })
     : null;
+  const outputDimensions = videoEncoderConfig
+    ? getEvenVideoDimensions(videoEncoderConfig.width, videoEncoderConfig.height)
+    : requestedDimensions;
+  // Continue with video-only output when AAC is unsupported; do not couple the
+  // availability of VideoEncoder to the platform's optional AudioEncoder.
   const aacCfg = needsAudio ? await resolveSupportedAacConfig() : null;
-  if (
-    !videoEncoderConfig ||
-    (needsAudio && !aacCfg) ||
-    typeof VideoFrame !== "function"
-  ) {
+  if (!videoEncoderConfig || typeof VideoFrame !== "function") {
     throw new ApiError(
       "RENDER_UNSUPPORTED_BROWSER",
-      "WebCodecs H.264/AAC encoder unavailable",
+      "WebCodecs H.264 video encoder unavailable",
     );
   }
 
@@ -830,7 +837,7 @@ export async function renderWithBrowserWebCodecs(
   }
 
   const totalSec = Math.max(1, timeline.totalDurationSec);
-  const totalFrames = Math.max(24, Math.min(28_800, Math.round(totalSec * fps)));
+  const totalFrames = Math.max(24, Math.min(3_600 * fps, Math.round(totalSec * fps)));
   const frameDurUs = Math.round(1_000_000 / fps);
 
   const encodedVideo: EncodedVideoSample[] = [];
