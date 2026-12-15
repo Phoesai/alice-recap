@@ -29,10 +29,12 @@ export async function GET(
       throw new ApiError("JOB_EXPIRED", "This job has expired.");
     }
 
+    const failedAfterStageFour = job.status === "FAILED" && job.stage === "render";
     if (
       job.status !== "AWAITING_BROWSER_RENDER" &&
       job.status !== "RUNNING" &&
-      job.status !== "DONE"
+      job.status !== "DONE" &&
+      !failedAfterStageFour
     ) {
       throw new ApiError("JOB_NOT_READY", "Job media is not ready for browser rendering.");
     }
