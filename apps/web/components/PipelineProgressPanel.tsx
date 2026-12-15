@@ -13,6 +13,18 @@ import {
 } from "@/lib/pipeline-progress";
 import { IconAlert, IconCheck, IconChevronDown, IconSparkles } from "./Icons";
 
+const DEFAULT_EXTERNAL_EDITOR_URL = "https://www.capcut.com/editor";
+const EXTERNAL_EDITOR_STORAGE_KEY = "alice_external_web_editor_url";
+
+function validExternalEditorUrl(value: string): string | null {
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export type PipelineProgressPanelProps = {
   locale: Locale;
   jobTitle?: string | null;
@@ -39,6 +51,11 @@ export type PipelineProgressPanelProps = {
   onPause?: () => void;
   onRetryRender?: (engine: "webcodecs" | "wasm") => void;
   renderEngine?: string | null;
+  stage4AssetsReady?: boolean;
+  hasNarration?: boolean;
+  hasSubtitles?: boolean;
+  hasScript?: boolean;
+  onDownloadAsset?: (kind: "narration" | "srt" | "script") => void;
   controlBusy?: boolean;
 };
 
@@ -68,10 +85,18 @@ export function PipelineProgressPanel({
   onPause,
   onRetryRender,
   renderEngine,
+  stage4AssetsReady = false,
+  hasNarration = false,
+  hasSubtitles = false,
+  hasScript = false,
+  onDownloadAsset,
   controlBusy = false,
 }: PipelineProgressPanelProps) {
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
+  const [externalEditorUrl, setExternalEditorUrl] = useState(DEFAULT_EXTERNAL_EDITOR_URL);
+  const [externalEditorUrlDraft, setExternalEditorUrlDraft] = useState(DEFAULT_EXTERNAL_EDITOR_URL);
+  const [externalEditorUrlError, setExternalEditorUrlError] = useState("");
   const activeRenderEngine = (renderEngine || "auto").toLowerCase();
   const [selectedRenderEngine, setSelectedRenderEngine] = useState<"webcodecs" | "wasm">(
     activeRenderEngine.includes("wasm") ? "wasm" : "webcodecs",
@@ -80,6 +105,40 @@ export function PipelineProgressPanel({
     if (activeRenderEngine.includes("wasm")) setSelectedRenderEngine("wasm");
     else if (activeRenderEngine.includes("webcodecs") || activeRenderEngine.includes("hardware") || activeRenderEngine.includes("browser-hw")) setSelectedRenderEngine("webcodecs");
   }, [activeRenderEngine]);
+  useEffect(() => {
+    try {
+      const savedUrl = window.localStorage.getItem(EXTERNAL_EDITOR_STORAGE_KEY);
+      const validUrl = savedUrl ? validExternalEditorUrl(savedUrl) : null;
+      if (validUrl) {
+        setExternalEditorUrl(validUrl);
+        setExternalEditorUrlDraft(validUrl);
+      }
+    } catch {
+      // localStorage may be unavailable in private or restricted browsing contexts.
+    }
+  }, []);
+
+  function saveExternalEditorUrl() {
+    const validUrl = validExternalEditorUrl(externalEditorUrlDraft);
+    if (!validUrl) {
+      setExternalEditorUrlError("Enter a valid HTTPS editor URL.");
+      return;
+    }
+    setExternalEditorUrl(validUrl);
+    setExternalEditorUrlDraft(validUrl);
+    setExternalEditorUrlError("");
+    try {
+      window.localStorage.setItem(EXTERNAL_EDITOR_STORAGE_KEY, validUrl);
+    } catch {
+      setExternalEditorUrlError("The URL is set for this session but could not be saved in this browser.");
+    }
+  }
+
+  function openExternalEditor() {
+    const url = validExternalEditorUrl(externalEditorUrl);
+    if (url) window.open(url, "alice_external_web_editor");
+  }
+
   const logViewportRef = useRef<HTMLDivElement | null>(null);
   const progressSamplesRef = useRef<{ key: string; lastPct: number; transitions: number } | null>(null);
   const [progressTransitions, setProgressTransitions] = useState(0);
@@ -380,6 +439,41 @@ export function PipelineProgressPanel({
           </div>
         )}
       </div>
+
+      {stage4AssetsReady && jobId ? (
+        <section
+          data-testid="stage-four-assets-action-bar"
+          aria-label="Ready Assets & Quick Edit"
+          className="rounded-xl border border-emerald-400/35 bg-emerald-500/[0.07] p-3 sm:p-3.5"
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-semibold text-brand-foreground">Ready Assets &amp; Quick Edit</h4>
+              <p className="text-[11px] text-brand-muted">Stage 4 assets are ready. MP4 rendering continues independently.</p>
+            </div>
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">Stage 4 ready</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={!hasNarration || !onDownloadAsset} onClick={() => onDownloadAsset?.("narration")} className="rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-brand-foreground hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45">Download TTS Audio (.wav)</button>
+            <button type="button" disabled={!hasSubtitles || !onDownloadAsset} onClick={() => onDownloadAsset?.("srt")} className="rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-brand-foreground hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45">Download Subtitles (.srt)</button>
+            <button type="button" disabled={!hasScript || !onDownloadAsset} onClick={() => onDownloadAsset?.("script")} className="rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-brand-foreground hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45">Download Script (script.txt)</button>
+            <a href={`/editor?jobId=${encodeURIComponent(jobId)}`} className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-2 text-xs font-semibold text-brand-foreground hover:bg-[var(--alice-primary)]/25">Open in Built-in Quick Editor</a>
+            <button type="button" onClick={openExternalEditor} className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-2 text-xs font-semibold text-brand-foreground hover:bg-[var(--alice-primary)]/25">Open Web Video Editor ↗</button>
+            <details className="relative">
+              <summary className="cursor-pointer list-none rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-brand-muted hover:text-brand-foreground">Editor URL settings</summary>
+              <div className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-3rem))] rounded-xl border border-white/15 bg-[var(--alice-card)] p-3 shadow-xl">
+                <label className="block space-y-1 text-xs">
+                  <span className="text-brand-muted">Preferred web video editor URL</span>
+                  <input type="url" value={externalEditorUrlDraft} onChange={(event) => { setExternalEditorUrlDraft(event.target.value); setExternalEditorUrlError(""); }} placeholder={DEFAULT_EXTERNAL_EDITOR_URL} className="studio-input w-full" />
+                </label>
+                <p className="mt-1 text-[10px] text-brand-muted">Must use HTTPS. Opens in the same named browser window for reuse.</p>
+                {externalEditorUrlError ? <p role="alert" className="mt-1 text-[11px] text-[var(--alice-link)]">{externalEditorUrlError}</p> : null}
+                <button type="button" onClick={saveExternalEditorUrl} className="mt-2 rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground">Save editor URL</button>
+              </div>
+            </details>
+          </div>
+        </section>
+      ) : null}
 
       {/* Determinate Overall Progress Bar (0–100%) */}
       <div
