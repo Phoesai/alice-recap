@@ -14,6 +14,7 @@ export type AliceFfmpegWasmBridge = {
   exec?: (
     args: string[],
     files: Record<string, Uint8Array>,
+    onMessage?: (message: string) => void,
   ) => Promise<{ output?: Uint8Array; files?: Record<string, Uint8Array> }>;
 };
 
@@ -106,7 +107,7 @@ function resolveCoreFactory(): NonNullable<Window["createFFmpegCore"]> | undefin
 let coreAvailablePromise: Promise<boolean> | null = null;
 let coreAssetCandidatesPromise: Promise<FfmpegCoreAssetUrls[]> | null = null;
 let loadedCorePromise: Promise<{
-  exec: (args: string[], files: Record<string, Uint8Array>, outputName: string) => Promise<Uint8Array>;
+  exec: (args: string[], files: Record<string, Uint8Array>, outputName: string, onMessage?: (message: string) => void) => Promise<Uint8Array>;
 } | null> | null = null;
 
 export function resetFfmpegWasmProbeCacheForTests(): void {
@@ -160,15 +161,15 @@ async function loadScriptOnce(src: string): Promise<void> {
 }
 
 async function getSelfHostedCoreRunner(): Promise<{
-  exec: (args: string[], files: Record<string, Uint8Array>, outputName: string) => Promise<Uint8Array>;
+  exec: (args: string[], files: Record<string, Uint8Array>, outputName: string, onMessage?: (message: string) => void) => Promise<Uint8Array>;
 } | null> {
   if (typeof window === "undefined") return null;
 
   if (window.__ALICE_FFMPEG_WASM__?.exec) {
     const bridgeExec = window.__ALICE_FFMPEG_WASM__.exec;
     return {
-      async exec(args, files, outputName) {
-        const res = await bridgeExec(args, files);
+      async exec(args, files, outputName, onMessage) {
+        const res = await bridgeExec(args, files, onMessage);
         const out = res.output ?? res.files?.[outputName];
         if (!out || out.byteLength === 0) {
           throw new Error("ffmpeg.wasm produced empty output");
@@ -194,16 +195,20 @@ async function getSelfHostedCoreRunner(): Promise<{
           if (!coreFactory) throw new Error(`Loaded ${assets.js} without exposing createFFmpegCore`);
 
           const ffmpegDiagnostics: string[] = [];
+          let onExecMessage: ((message: string) => void) | undefined;
           const core = await coreFactory({
             mainScriptUrlOrBlob: assets.js,
             locateFile: (file: string) => (file.endsWith(".wasm") ? assets.wasm : assets.js),
             logger: (event: { type?: string; message?: string }) => {
-              if (event.type === "stderr" && event.message) ffmpegDiagnostics.push(event.message);
+              if (!event.message) return;
+              if (event.type === "stderr") ffmpegDiagnostics.push(event.message);
+              onExecMessage?.(event.message);
             },
           });
           return {
-            async exec(args, files, outputName) {
+            async exec(args, files, outputName, onMessage) {
               const written: string[] = [];
+              onExecMessage = onMessage;
               try {
                 for (const [name, data] of Object.entries(files)) {
                   core.FS.writeFile(name, data);
@@ -232,6 +237,7 @@ async function getSelfHostedCoreRunner(): Promise<{
                     // ignore cleanup failures
                   }
                 }
+                onExecMessage = undefined;
               }
             },
           };
@@ -611,7 +617,22 @@ export type QuickTimelineWasmInput = {
   bgmGain: number;
   onProgress?: (pct: number, detail: string) => void;
   signal?: AbortSignal;
+  editorHookLines?: import("./types").EditorHookLines;
 };
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  throwIfAborted(signal);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
 
 function audioFileName(blob: Blob, fallback: string): string {
   const type = blob.type.toLowerCase();
@@ -629,26 +650,35 @@ export async function renderQuickTimelineWithFfmpegWasm(
   if (input.video.size > MAX_WASM_SOURCE_BYTES || input.durationSeconds > MAX_WASM_SOURCE_SECONDS) {
     throw oversizedSourceError();
   }
-  if (input.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  throwIfAborted(input.signal);
+  input.onProgress?.(4, "Loading the self-hosted ffmpeg.wasm core...");
   const runner = await getSelfHostedCoreRunner();
   if (!runner) {
     throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "ffmpeg.wasm is unavailable in this browser");
   }
 
-  input.onProgress?.(10, "Loading source video and edit tracks...");
+  input.onProgress?.(8, "Loading video & audio tracks...");
   const files: Record<string, Uint8Array> = {
     "input.mp4": new Uint8Array(await input.video.arrayBuffer()),
   };
+  throwIfAborted(input.signal);
   let narrationName: string | null = null;
   if (input.narration) {
     narrationName = audioFileName(input.narration, "narration");
     files[narrationName] = new Uint8Array(await input.narration.arrayBuffer());
+    throwIfAborted(input.signal);
   }
   const bgmName = input.bgm && input.bgmGain > 0 ? audioFileName(input.bgm, "user-bgm") : null;
   if (bgmName && input.bgm) files[bgmName] = new Uint8Array(await input.bgm.arrayBuffer());
+  throwIfAborted(input.signal);
+  input.onProgress?.(22, "Mixing TTS + BGM with source audio at the selected gain...");
 
   let assName: string | null = null;
-  if (input.cues.length > 0) {
+  const hasEditorHook = Boolean(
+    (input.editorHookLines?.line1.enabled && input.editorHookLines.line1.text.trim()) ||
+    (input.editorHookLines?.line2.enabled && input.editorHookLines.line2.text.trim()),
+  );
+  if (input.cues.length > 0 || hasEditorHook) {
     const segments = input.cues.map((cue) => ({
       start: Math.max(0, cue.startMs) / 1000,
       end: Math.max(cue.startMs + 1, cue.endMs) / 1000,
@@ -656,7 +686,7 @@ export async function renderQuickTimelineWithFfmpegWasm(
       translated: cue.text,
     }));
     files["captions.ass"] = new TextEncoder().encode(
-      segmentsToAss(segments, input.look, input.lang, { width: input.width, height: input.height }, input.durationSeconds),
+      segmentsToAss(segments, input.look, input.lang, { width: input.width, height: input.height }, input.durationSeconds, input.editorHookLines),
     );
     assName = "captions.ass";
     if (input.lang !== "en") {
@@ -708,10 +738,21 @@ export async function renderQuickTimelineWithFfmpegWasm(
     bgmVolume: input.bgmGain,
   });
 
-  input.onProgress?.(40, "Rendering MP4 with subtitles and audio mix in ffmpeg.wasm...");
+  input.onProgress?.(40, "Encoding MP4 frames with subtitles and audio mix in ffmpeg.wasm...");
   try {
-    const bytes = await runner.exec(args, files, "quick-timeline-output.mp4");
-    if (input.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const totalFrames = Math.max(1, Math.ceil(input.durationSeconds * 30));
+    const renderPromise = runner.exec(args, files, "quick-timeline-output.mp4", (message) => {
+      if (input.signal?.aborted) return;
+      const frameMatch = /frame=\s*(\d+)/i.exec(message);
+      if (!frameMatch) return;
+      const frame = Number(frameMatch[1]);
+      if (Number.isFinite(frame)) {
+        const pct = Math.min(92, 40 + Math.round((frame / totalFrames) * 52));
+        input.onProgress?.(pct, `Encoding frame ${Math.min(frame, totalFrames)}/${totalFrames}...`);
+      }
+    });
+    const bytes = await raceWithAbort(renderPromise, input.signal);
+    throwIfAborted(input.signal);
     if (!bytes.byteLength) throw new Error("ffmpeg.wasm returned an empty MP4");
     input.onProgress?.(100, "Quick Timeline export is ready.");
     const copy = new Uint8Array(bytes.byteLength);

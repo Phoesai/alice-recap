@@ -20,8 +20,12 @@ import {
   shiftQuickTimelineCues,
   updateQuickTimelineCueTime,
   type CueTimeField,
+  findActiveQuickTimelineCue,
+  getQuickTimelineOutputDimensions,
+  type QuickTimelineAspectRatio,
   type QuickTimelineCue,
 } from "@/lib/editor/quick-timeline";
+import type { EditorHookLines } from "@/lib/render/types";
 
 type RecentJob = {
   id: string;
@@ -91,12 +95,22 @@ export function QuickTimelineEditor({
   const [cues, setCues] = useState<QuickTimelineCue[]>([]);
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [dimensions, setDimensions] = useState({ width: 720, height: 1280 });
+  const [aspectRatio, setAspectRatio] = useState<QuickTimelineAspectRatio>("original");
+  const outputDimensions = useMemo(() => getQuickTimelineOutputDimensions(dimensions, aspectRatio), [dimensions, aspectRatio]);
+  const [subtitleSizePreset, setSubtitleSizePreset] = useState<"small" | "medium" | "large">("medium");
+  const [hookLine1Enabled, setHookLine1Enabled] = useState(false);
+  const [hookLine1, setHookLine1] = useState("");
+  const [hookLine2Enabled, setHookLine2Enabled] = useState(false);
+  const [hookLine2, setHookLine2] = useState("");
+  const [videoPlaying, setVideoPlaying] = useState(false);
   const [originalAudioPercent, setOriginalAudioPercent] = useState(0);
   const [ttsPercent, setTtsPercent] = useState(100);
   const [bgmPercent, setBgmPercent] = useState(25);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatus, setExportStatus] = useState("");
+  const [exportLog, setExportLog] = useState<string[]>([]);
+  const exportControllerRef = useRef<AbortController | null>(null);
   const loadControllerRef = useRef<AbortController | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const narrationRef = useRef<HTMLAudioElement | null>(null);
@@ -156,6 +170,24 @@ export function QuickTimelineEditor({
     }
   }, [bgmPercent, bgmObjectUrl, bgmPreviewUrl]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !videoPlaying) return;
+    let frameId = 0;
+    let active = true;
+    const updatePlayhead = () => {
+      if (!active) return;
+      const time = video.currentTime;
+      setPlayheadSeconds((previous) => Math.abs(previous - time) > 0.01 ? time : previous);
+      if (!video.paused && !video.ended) frameId = window.requestAnimationFrame(updatePlayhead);
+    };
+    frameId = window.requestAnimationFrame(updatePlayhead);
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [videoPlaying, videoSrc]);
+
   const loadJob = useCallback(async (selectedId: string) => {
     if (!selectedId) return;
     setLoading(true);
@@ -170,6 +202,8 @@ export function QuickTimelineEditor({
     setTtsPercent(100);
     setBgmPercent(25);
     setCues([]);
+    setPlayheadSeconds(0);
+    setVideoPlaying(false);
     setLook(DEFAULT_LOOK);
     setDurationSeconds(0);
     loadControllerRef.current?.abort();
@@ -189,6 +223,12 @@ export function QuickTimelineEditor({
       const parsedLook = lookSchema.parse(bundle.look ?? DEFAULT_LOOK);
       setLook({ ...parsedLook, originalAudio: "mute" });
       setCaptionMotion(parsedLook.textAnimation);
+      setSubtitleSizePreset(parsedLook.captionStyle.size < 85 ? "small" : parsedLook.captionStyle.size > 115 ? "large" : "medium");
+      setAspectRatio("original");
+      setHookLine1(parsedLook.fbPoster.hookLine1);
+      setHookLine1Enabled(false);
+      setHookLine2(parsedLook.fbPoster.hookLine2);
+      setHookLine2Enabled(false);
       setBgmPreset(parsedLook.bgm.preset);
       setBgmPercent(parsedLook.bgm.preset !== "none" ? 25 : 0);
       if (parsedLook.bgm.preset !== "none") {
@@ -235,12 +275,48 @@ export function QuickTimelineEditor({
   }, [jobId, loadJob]);
 
   const activeCue = useMemo(
-    () => cues.find((cue) => playheadSeconds >= cue.startMs / 1000 && playheadSeconds <= cue.endMs / 1000) ?? null,
+    () => findActiveQuickTimelineCue(cues, playheadSeconds),
     [cues, playheadSeconds],
   );
   const bgmSource = bgmObjectUrl ?? bgmPreviewUrl ?? "";
   const hasBgmTrack = Boolean(bgmFile || bgmPreset !== "none");
   const canExport = Boolean(jobId && videoSrc && !loading && !exporting);
+  const editorHookLines: EditorHookLines = {
+    line1: { text: hookLine1, enabled: hookLine1Enabled, color: look.fbPoster.hookLine1Color, size: look.fbPoster.hookLine1Size, yPercent: look.fbPoster.hookLine1YPercent, backdrop: look.fbPoster.hookLine1Backdrop },
+    line2: { text: hookLine2, enabled: hookLine2Enabled, color: look.fbPoster.hookLine2Color, size: look.fbPoster.hookLine2Size, yPercent: look.fbPoster.hookLine2YPercent, backdrop: look.fbPoster.hookLine2Backdrop },
+  };
+
+  function appendExportLog(line: string) {
+    setExportLog((current) => current[current.length - 1] === line ? current : [...current.slice(-119), line]);
+  }
+
+  function reportExportProgress(percent: number, detail: string) {
+    setExportProgress(percent);
+    setExportStatus(detail);
+    const tag = /ready|complete/i.test(detail) ? "done" : /mix|audio track/i.test(detail) ? "mix" : /load|fetch|core/i.test(detail) ? "load" : "render";
+    appendExportLog(`[${tag}] ${detail}`);
+  }
+
+  function updateSubtitleSizePreset(preset: "small" | "medium" | "large") {
+    setSubtitleSizePreset(preset);
+    const size = preset === "small" ? 75 : preset === "large" ? 135 : 100;
+    setLook((current) => ({ ...current, captionStyle: { ...current.captionStyle, size } }));
+  }
+
+  function updateSubtitlePosition(position: "bottom" | "middle" | "top") {
+    const verticalPct = position === "top" ? 14 : position === "middle" ? 50 : 86;
+    setLook((current) => ({
+      ...current,
+      captionStyle: { ...current.captionStyle, position, verticalPct },
+    }));
+  }
+
+  function seekToCue(cue: QuickTimelineCue) {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = cue.startMs / 1000;
+    setPlayheadSeconds(cue.startMs / 1000);
+  }
 
   function updateCueText(index: number, text: string) {
     setCues((previous) => previous.map((cue, cueIndex) => cueIndex === index ? { ...cue, text } : cue));
@@ -264,20 +340,44 @@ export function QuickTimelineEditor({
   }
 
   async function exportMp4() {
-    if (!jobId || !videoSrc) return;
+    if (!jobId || !videoSrc || exporting) return;
+    const controller = new AbortController();
+    exportControllerRef.current = controller;
     setExporting(true);
     setExportProgress(0);
-    setExportStatus("Preparing browser export...");
+    setExportStatus("Starting browser export...");
+    setExportLog([]);
     setError("");
     const temporaryUrls: string[] = [];
+    const checkCancelled = () => {
+      if (controller.signal.aborted) throw new DOMException("Export canceled by user.", "AbortError");
+    };
     try {
-      const videoBlob = videoFile ?? await (await fetchAsset(videoSrc)).blob();
-      const narrationBlob = narrationUrl ? await (await fetchAsset(narrationUrl)).blob() : null;
+      appendExportLog("[load] Loading video & audio tracks...");
+      let videoBlob: Blob;
+      if (videoFile) videoBlob = videoFile;
+      else {
+        const response = await fetchAsset(videoSrc, controller.signal);
+        if (!response.ok) throw new Error(`Could not load video track (HTTP ${response.status}).`);
+        videoBlob = await response.blob();
+      }
+      checkCancelled();
+      const narrationBlob = narrationUrl
+        ? await (async () => {
+            const response = await fetchAsset(narrationUrl, controller.signal);
+            if (!response.ok) throw new Error(`Could not load TTS track (HTTP ${response.status}).`);
+            return response.blob();
+          })()
+        : null;
       let bgmBlob: Blob | null = bgmFile;
       if (!bgmBlob && bgmPreset !== "none") {
-        const response = await fetchAsset(`/api/bgm/preview?preset=${encodeURIComponent(bgmPreset)}`);
+        const response = await fetchAsset(`/api/bgm/preview?preset=${encodeURIComponent(bgmPreset)}`, controller.signal);
         if (response.ok) bgmBlob = await response.blob();
+        else throw new Error(`Could not load background music track (HTTP ${response.status}).`);
       }
+      checkCancelled();
+      reportExportProgress(18, "Mixing TTS + BGM; original audio gain is " + originalAudioPercent + "%...");
+
       const currentLook = {
         ...look,
         textAnimation: captionMotion,
@@ -286,31 +386,17 @@ export function QuickTimelineEditor({
         bgm: { ...look.bgm, preset: bgmFile ? "none" as const : bgmPreset, volume: bgmPercent / 100 },
       };
       const duration = durationSeconds || videoRef.current?.duration || 30;
-      const onProgress = (pct: number, detail: string) => { setExportProgress(pct); setExportStatus(detail); };
+      const onProgress = (pct: number, detail: string) => reportExportProgress(pct, detail);
+      const videoObjectUrl = URL.createObjectURL(videoBlob);
+      temporaryUrls.push(videoObjectUrl);
+      const narrationObjectUrl = narrationBlob ? URL.createObjectURL(narrationBlob) : null;
+      if (narrationObjectUrl) temporaryUrls.push(narrationObjectUrl);
+      const bgmObjectUrl = bgmBlob && bgmPercent > 0 ? URL.createObjectURL(bgmBlob) : null;
+      if (bgmObjectUrl) temporaryUrls.push(bgmObjectUrl);
+
       let outputBlob: Blob;
-      if (captionMotion === "none") {
-        outputBlob = await renderQuickTimelineWithFfmpegWasm({
-          video: videoBlob,
-          narration: narrationBlob,
-          bgm: bgmBlob,
-          look: currentLook,
-          cues,
-          lang: "my",
-          width: dimensions.width,
-          height: dimensions.height,
-          durationSeconds: duration,
-          sourceAudioGain: originalAudioPercent / 100,
-          narrationGain: ttsPercent / 100,
-          bgmGain: bgmPercent / 100,
-          onProgress,
-        });
-      } else {
-        const videoObjectUrl = URL.createObjectURL(videoBlob);
-        temporaryUrls.push(videoObjectUrl);
-        const narrationObjectUrl = narrationBlob ? URL.createObjectURL(narrationBlob) : null;
-        if (narrationObjectUrl) temporaryUrls.push(narrationObjectUrl);
-        const bgmObjectUrl = bgmBlob && bgmPercent > 0 ? URL.createObjectURL(bgmBlob) : null;
-        if (bgmObjectUrl) temporaryUrls.push(bgmObjectUrl);
+      try {
+        appendExportLog("[render] Trying WebCodecs fast path...");
         const result = await renderInBrowserCanvas({
           videoUrl: videoObjectUrl,
           audioUrl: narrationObjectUrl,
@@ -329,27 +415,67 @@ export function QuickTimelineEditor({
             translated: cue.text,
           })),
           look: currentLook,
-          width: dimensions.width,
-          height: dimensions.height,
+          width: outputDimensions.width,
+          height: outputDimensions.height,
           durationSeconds: duration,
           sourceVideoSeconds: duration,
           sourceSize: videoBlob.size,
+          editorHookLines,
+          signal: controller.signal,
           onProgress,
         });
         outputBlob = result.blob;
+      } catch (webCodecsError) {
+        checkCancelled();
+        const detail = webCodecsError instanceof Error ? webCodecsError.message : String(webCodecsError);
+        appendExportLog(`[fallback] WebCodecs unavailable: ${detail}. Switching to ffmpeg.wasm.`);
+        outputBlob = await renderQuickTimelineWithFfmpegWasm({
+          video: videoBlob,
+          narration: narrationBlob,
+          bgm: bgmBlob,
+          look: currentLook,
+          cues,
+          lang: "my",
+          width: outputDimensions.width,
+          height: outputDimensions.height,
+          durationSeconds: duration,
+          sourceAudioGain: originalAudioPercent / 100,
+          narrationGain: ttsPercent / 100,
+          bgmGain: bgmPercent / 100,
+          editorHookLines,
+          signal: controller.signal,
+          onProgress,
+        });
       }
+      checkCancelled();
       const outputUrl = URL.createObjectURL(outputBlob);
       const anchor = document.createElement("a");
       anchor.href = outputUrl;
       anchor.download = `${jobId}-edited.mp4`;
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(outputUrl), 60_000);
+      reportExportProgress(100, "MP4 ready!");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Browser MP4 export failed.");
+      if (controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError")) {
+        appendExportLog("[cancel] Export canceled by user.");
+        setExportStatus("Export canceled.");
+      } else {
+        const exactMessage = cause instanceof Error ? cause.message : String(cause);
+        appendExportLog(`[error] ${exactMessage}`);
+        setError(exactMessage);
+        setExportStatus("Export failed.");
+      }
     } finally {
       temporaryUrls.forEach((url) => URL.revokeObjectURL(url));
+      if (exportControllerRef.current === controller) exportControllerRef.current = null;
       setExporting(false);
     }
+  }
+
+  function cancelExport() {
+    if (!exportControllerRef.current) return;
+    appendExportLog("[cancel] Cancellation requested...");
+    exportControllerRef.current.abort();
   }
 
   function handleReattachVideo(file: File | null) {
@@ -362,7 +488,7 @@ export function QuickTimelineEditor({
     setNotice("Original video re-attached. Preview and local MP4 export are available.");
   }
 
-  async function syncAudioToVideo() {
+  async function syncAudioToVideo(shouldPlay = true) {
     const video = videoRef.current;
     if (!video) return;
     const narration = narrationRef.current;
@@ -370,13 +496,15 @@ export function QuickTimelineEditor({
     if (narration && narrationUrl) {
       narration.volume = ttsPercent / 100;
       narration.currentTime = Math.min(video.currentTime, Number.isFinite(narration.duration) ? narration.duration : video.currentTime);
-      await narration.play().catch(() => {});
+      if (shouldPlay) await narration.play().catch(() => {});
+      else narration.pause();
     }
     if (bgm && bgmSource) {
       bgm.volume = bgmPercent / 100;
       const bgmDuration = bgm.duration;
       if (Number.isFinite(bgmDuration) && bgmDuration > 0) bgm.currentTime = video.currentTime % bgmDuration;
-      await bgm.play().catch(() => {});
+      if (shouldPlay) await bgm.play().catch(() => {});
+      else bgm.pause();
     }
   }
 
@@ -402,7 +530,7 @@ export function QuickTimelineEditor({
       <section className="studio-subcard flex flex-wrap items-end gap-3 p-4">
         <label className="min-w-[min(100%,22rem)] flex-1 space-y-1 text-xs">
           <span className="text-brand-muted">Recent generated jobs</span>
-          <select value={jobId} onChange={(event) => setJobId(event.target.value)} className="studio-input w-full">
+          <select value={jobId} disabled={exporting} onChange={(event) => setJobId(event.target.value)} className="studio-input w-full disabled:opacity-50">
             <option value="">Choose a recent job…</option>
             {recentJobs.map((job) => <option key={job.id} value={job.id}>{job.sourceName || job.id} · {job.mode} · {job.status}</option>)}
           </select>
@@ -420,23 +548,47 @@ export function QuickTimelineEditor({
             <h2 className="font-semibold text-brand-foreground">Timeline Preview</h2>
             {videoSrc ? <span className="text-[11px] tabular-nums text-brand-muted">{playheadSeconds.toFixed(2)}s / {(videoRef.current?.duration || durationSeconds).toFixed(2)}s</span> : null}
           </div>
-          <div className="relative mx-auto aspect-video w-full max-w-4xl overflow-hidden rounded-xl bg-black">
+          <div className="relative mx-auto w-full max-w-4xl overflow-hidden rounded-xl bg-black" style={{ aspectRatio: `${outputDimensions.width} / ${outputDimensions.height}` }}>
             {videoSrc ? (
               <video
                 ref={videoRef}
                 src={videoSrc}
                 controls
                 playsInline
-                onPlay={() => { void syncAudioToVideo(); }}
-                onPause={pauseSyncedAudio}
-                onSeeked={() => { void syncAudioToVideo(); }}
+                onPlay={() => { setVideoPlaying(true); void syncAudioToVideo(); }}
+                onPause={() => { setVideoPlaying(false); pauseSyncedAudio(); }}
+                onEnded={() => setVideoPlaying(false)}
+                onSeeked={(event) => { setPlayheadSeconds(event.currentTarget.currentTime); void syncAudioToVideo(!event.currentTarget.paused); }}
                 onTimeUpdate={(event) => setPlayheadSeconds(event.currentTarget.currentTime)}
-                onLoadedMetadata={(event) => { if (!durationSeconds) setDurationSeconds(event.currentTarget.duration); }}
+                onLoadedMetadata={(event) => {
+                  if (!durationSeconds) setDurationSeconds(event.currentTarget.duration);
+                  const { videoWidth, videoHeight } = event.currentTarget;
+                  if (videoWidth > 0 && videoHeight > 0 && aspectRatio === "original") setDimensions({ width: videoWidth, height: videoHeight });
+                }}
                 onError={() => setNotice("Could not load the source video. Re-attach the original file to continue editing.")}
                 className="h-full w-full object-contain"
               />
             ) : <div className="flex h-full min-h-56 items-center justify-center p-6 text-center text-sm text-brand-muted">Choose a job with a video source or re-attach the original video below.</div>}
-            {activeCue ? <div className={`pointer-events-none absolute inset-x-3 bottom-[12%] mx-auto max-w-[90%] rounded-md bg-black/75 px-3 py-2 text-center text-base font-semibold text-white [text-shadow:0_1px_3px_#000] ${getTextAnimationCssClass(captionMotion)}`} style={getTextAnimationCssTiming(captionMotion, Math.max(0, playheadSeconds - activeCue.startMs / 1000))}>{activeCue.text}</div> : null}
+            {activeCue ? (
+              <div
+                aria-live="polite"
+                className={`pointer-events-none absolute inset-x-3 mx-auto max-w-[90%] text-center font-semibold [text-shadow:0_1px_3px_#000] ${getTextAnimationCssClass(captionMotion)}`}
+                style={{
+                  top: `${look.captionStyle.verticalPct ?? (look.captionStyle.position === "top" ? 14 : look.captionStyle.position === "middle" ? 50 : 86)}%`,
+                  transform: "translateY(-50%)",
+                  color: look.captionStyle.color,
+                  fontSize: `${1.35 * (look.captionStyle.size / 100)}rem`,
+                  lineHeight: 1.2,
+                  backgroundColor: look.captionStyle.boxBg ? `rgba(0,0,0,${look.captionStyle.boxOpacity})` : "transparent",
+                  borderRadius: look.captionStyle.boxBg ? "0.375rem" : 0,
+                  padding: look.captionStyle.boxBg ? "0.45rem 0.75rem" : 0,
+                  ...getTextAnimationCssTiming(captionMotion, Math.max(0, playheadSeconds - activeCue.startMs / 1000)),
+                }}
+              >{activeCue.text}</div>
+            ) : null}
+            {[editorHookLines.line1, editorHookLines.line2].map((line, index) => line.enabled && line.text.trim() ? (
+              <div key={index} className="pointer-events-none absolute inset-x-3 mx-auto max-w-[90%] text-center font-extrabold [text-shadow:0_2px_4px_#000]" style={{ top: `${line.yPercent}%`, transform: "translateY(-50%)", color: line.color, fontSize: `${Math.max(14, line.size * 0.055)}px`, backgroundColor: line.backdrop ? "rgba(0,0,0,.66)" : "transparent", borderRadius: line.backdrop ? "0.375rem" : 0, padding: line.backdrop ? "0.35rem 0.65rem" : 0 }}>{line.text}</div>
+            ) : null)}
           </div>
           {jobId ? <label className="inline-flex cursor-pointer items-center rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-brand-foreground">{videoSrc ? "Replace / re-attach video" : "Re-attach original video"}<input type="file" accept="video/*,.mp4,.mov,.webm,.mkv" className="sr-only" onChange={(event) => handleReattachVideo(event.target.files?.[0] ?? null)} /></label> : null}
           <audio ref={narrationRef} src={narrationUrl ?? undefined} preload="metadata" className="hidden" />
@@ -445,6 +597,43 @@ export function QuickTimelineEditor({
         </section>
 
         <aside className="space-y-4">
+          <section aria-label="Subtitle & Video Style" className="studio-subcard space-y-3 p-4">
+            <h2 className="font-semibold text-brand-foreground">Subtitle &amp; Video Style</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs text-brand-muted">Subtitle Font Size
+                <select aria-label="Subtitle Font Size" value={subtitleSizePreset} onChange={(event) => updateSubtitleSizePreset(event.target.value as "small" | "medium" | "large")} className="studio-input w-full">
+                  <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+                </select>
+              </label>
+              <label className="space-y-1 text-xs text-brand-muted">Vertical Position
+                <select aria-label="Vertical Position" value={look.captionStyle.position} onChange={(event) => updateSubtitlePosition(event.target.value as "bottom" | "middle" | "top")} className="studio-input w-full">
+                  <option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option>
+                </select>
+              </label>
+              <label className="space-y-1 text-xs text-brand-muted">Subtitle Text Color
+                <input aria-label="Subtitle Text Color" type="color" value={look.captionStyle.color} onChange={(event) => setLook((current) => ({ ...current, captionStyle: { ...current.captionStyle, color: event.target.value } }))} className="studio-input h-10 w-full cursor-pointer p-1" />
+              </label>
+              <label className="space-y-1 text-xs text-brand-muted">Aspect Ratio
+                <select aria-label="Aspect Ratio" value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value as QuickTimelineAspectRatio)} className="studio-input w-full">
+                  <option value="original">Original</option><option value="9:16">9:16 Vertical</option><option value="16:9">16:9 Landscape</option>
+                </select>
+              </label>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-brand-foreground"><input type="checkbox" checked={look.captionStyle.boxBg} onChange={(event) => setLook((current) => ({ ...current, captionStyle: { ...current.captionStyle, boxBg: event.target.checked, boxOpacity: event.target.checked ? Math.max(current.captionStyle.boxOpacity, 0.6) : current.captionStyle.boxOpacity } }))} />Dark translucent subtitle backdrop</label>
+            <label className="block space-y-1 text-xs">
+              <span className="text-brand-muted">Caption Motion Style</span>
+              <select aria-label="Caption Motion Style" value={captionMotion} onChange={(event) => { const preset = event.target.value as TextAnimationPreset; setCaptionMotion(preset); setLook((current) => ({ ...current, textAnimation: preset })); }} className="studio-input w-full">
+                {TEXT_ANIMATION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+            <div className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-brand-foreground"><input type="checkbox" checked={hookLine1Enabled} onChange={(event) => setHookLine1Enabled(event.target.checked)} />Hook Line 1 overlay</label>
+              <label className="flex items-center gap-2 text-xs font-semibold text-brand-foreground"><input type="checkbox" checked={hookLine2Enabled} onChange={(event) => setHookLine2Enabled(event.target.checked)} />Hook Line 2 overlay</label>
+              <input type="text" maxLength={80} aria-label="Hook Line 1 text" placeholder="Hook Line 1" value={hookLine1} onChange={(event) => setHookLine1(event.target.value)} className="studio-input w-full text-xs" />
+              <input type="text" maxLength={80} aria-label="Hook Line 2 text" placeholder="Hook Line 2" value={hookLine2} onChange={(event) => setHookLine2(event.target.value)} className="studio-input w-full text-xs" />
+            </div>
+          </section>
+
           <section className="studio-subcard space-y-3 p-4">
             <h2 className="font-semibold text-brand-foreground">Audio Mixer</h2>
             <MixerSlider label="Original video audio" value={originalAudioPercent} onChange={setOriginalAudioPercent} mutedHint={originalAudioPercent === 0 ? "Muted · 0%" : undefined} />
@@ -461,26 +650,12 @@ export function QuickTimelineEditor({
               </div>
               <button type="button" disabled={!cues.length} onClick={downloadEditedSrt} className="rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-brand-foreground disabled:opacity-45">Download Edited .srt</button>
             </div>
-            <label className="block max-w-md space-y-1 text-xs">
-              <span className="text-brand-muted">Caption Motion Style</span>
-              <select
-                value={captionMotion}
-                onChange={(event) => {
-                  const preset = event.target.value as TextAnimationPreset;
-                  setCaptionMotion(preset);
-                  setLook((current) => ({ ...current, textAnimation: preset }));
-                }}
-                className="studio-input w-full"
-              >
-                {TEXT_ANIMATION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-            </label>
             <div className="flex flex-wrap items-center gap-1.5" aria-label="Global subtitle timing offset">
               <span className="mr-1 text-xs text-brand-muted">Shift all cues</span>
               {([-500, -100, 100, 500] as const).map((offset) => <button key={offset} type="button" disabled={!cues.length} onClick={() => setCues((current) => shiftQuickTimelineCues(current, offset))} className="rounded-md border border-white/15 px-2 py-1 text-[11px] text-brand-foreground disabled:opacity-40">{offset > 0 ? "+" : ""}{(offset / 1000).toFixed(1)}s</button>)}
             </div>
             <div className="max-h-[26rem] space-y-2 overflow-y-auto pr-1">
-              {cues.map((cue, index) => <CueEditorRow key={`${index}-${cue.startMs}`} cue={cue} index={index} onText={(text) => updateCueText(index, text)} onTime={(field, value) => updateCueTime(index, field, value)} />)}
+              {cues.map((cue, index) => <CueEditorRow key={`${index}-${cue.startMs}`} cue={cue} index={index} onText={(text) => updateCueText(index, text)} onTime={(field, value) => updateCueTime(index, field, value)} onSeek={() => seekToCue(cue)} />)}
               {!cues.length ? <p className="rounded-lg border border-dashed border-white/15 p-4 text-center text-xs text-brand-muted">Load a job with generated SRT captions to edit cues.</p> : null}
             </div>
           </section>
@@ -492,10 +667,18 @@ export function QuickTimelineEditor({
           <h2 className="font-semibold text-brand-foreground">Export</h2>
           <p className="text-xs text-brand-muted">Local browser export burns in the current styled subtitles and mixes TTS + BGM. Original audio starts at 0%.</p>
           {exportStatus ? <p role="status" className="mt-1 text-xs text-brand-muted">{exportStatus}{exporting ? ` · ${Math.round(exportProgress)}%` : ""}</p> : null}
+          {exporting ? <progress aria-label="MP4 export progress" max={100} value={exportProgress} className="mt-2 h-2 w-full accent-[var(--alice-primary)]" /> : null}
+          <div className="mt-3 w-full rounded-lg border border-white/10 bg-black/50 p-2.5">
+            <h3 className="mb-1 text-[11px] font-semibold text-brand-foreground">Live Export Log</h3>
+            <div role="log" aria-live="polite" aria-label="Live Export Log" className="max-h-36 space-y-0.5 overflow-y-auto font-mono text-[10px] text-emerald-200">
+              {exportLog.length ? exportLog.map((line, index) => <p key={`${index}-${line}`}>{line}</p>) : <p className="text-brand-muted">Export steps and errors will appear here.</p>}
+            </div>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={!cues.length} onClick={downloadEditedSrt} className="rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-brand-foreground disabled:opacity-45">Download Edited .srt</button>
           <button type="button" disabled={!canExport} onClick={() => void exportMp4()} className="rounded-lg bg-[var(--alice-primary)] px-4 py-2.5 text-xs font-bold text-[var(--alice-primary-contrast)] disabled:cursor-not-allowed disabled:opacity-45">{exporting ? "Exporting MP4…" : "Export MP4 Video"}</button>
+          {exporting ? <button type="button" onClick={cancelExport} className="rounded-lg border border-rose-400/50 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-200 hover:bg-rose-500/20">Cancel Export</button> : null}
         </div>
       </section>
     </main>
@@ -531,16 +714,21 @@ function CueEditorRow({
   index,
   onText,
   onTime,
+  onSeek,
 }: {
   cue: QuickTimelineCue;
   index: number;
   onText: (text: string) => void;
   onTime: (field: CueTimeField, value: string) => void;
+  onSeek: () => void;
 }) {
   return (
-    <div className="rounded-lg border border-white/10 bg-black/20 p-2.5">
-      <div className="mb-1.5 flex items-center justify-between text-[10px] text-brand-muted"><span>Cue {index + 1}</span><span>{formatCueSeconds(cue.startMs)}s – {formatCueSeconds(cue.endMs)}s</span></div>
-      <input type="text" value={cue.text} onChange={(event) => onText(event.target.value)} aria-label={`Subtitle cue ${index + 1} text`} className="studio-input w-full text-xs" />
+    <div className="rounded-lg border border-white/10 bg-black/20 p-2.5" onClick={onSeek}>
+      <button type="button" onClick={onSeek} aria-label={`Preview subtitle cue ${index + 1} in video`} className="mb-2 flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left text-[10px] text-brand-muted hover:bg-white/5 hover:text-brand-foreground">
+        <span className="font-semibold">Cue {index + 1} · click to preview</span>
+        <span>{formatCueSeconds(cue.startMs)}s – {formatCueSeconds(cue.endMs)}s</span>
+      </button>
+      <input type="text" value={cue.text} onChange={(event) => onText(event.target.value)} aria-label={`Subtitle cue ${index + 1} text`} onFocus={onSeek} className="studio-input w-full text-xs" />
       <div className="mt-2 grid grid-cols-2 gap-2">
         <label className="space-y-1 text-[10px] text-brand-muted">Start (seconds)<input type="number" min="0" step="0.1" value={formatCueSeconds(cue.startMs)} onChange={(event) => onTime("startMs", event.target.value)} className="studio-input w-full text-xs" /></label>
         <label className="space-y-1 text-[10px] text-brand-muted">End (seconds)<input type="number" min="0" step="0.1" value={formatCueSeconds(cue.endMs)} onChange={(event) => onTime("endMs", event.target.value)} className="studio-input w-full text-xs" /></label>

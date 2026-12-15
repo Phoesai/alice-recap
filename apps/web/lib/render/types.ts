@@ -2,6 +2,17 @@ import type { Look } from "@alice/core/look";
 import type { DubbingCue, RecapKeepRange, RecapPlan, TranscriptSegment } from "@alice/core/pipeline";
 import type { RenderJobMode } from "@alice/core/render";
 
+export type EditorHookLine = {
+  text: string;
+  enabled: boolean;
+  color: string;
+  size: number;
+  yPercent: number;
+  backdrop: boolean;
+};
+
+export type EditorHookLines = { line1: EditorHookLine; line2: EditorHookLine };
+
 export type BrowserRenderInput = {
   videoUrl: string;
   audioUrl: string | null;
@@ -24,6 +35,7 @@ export type BrowserRenderInput = {
   hasSourceAudio?: boolean;
   onProgress?: (pct: number, detail: string) => void;
   signal?: AbortSignal;
+  editorHookLines?: EditorHookLines;
 };
 
 export type BrowserRenderResult = {

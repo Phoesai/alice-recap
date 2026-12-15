@@ -399,12 +399,24 @@ function escapeAssText(text: string): string {
  * optional corner watermark/logo (`look.logo`), intro/outro text, and Facebook 9:16 Poster-BG
  * two-tone hook + movie title tag layers (`look.layout === "fb_poster_bg"`).
  */
+export type EditorAssHookLine = {
+  text: string;
+  enabled: boolean;
+  color: string;
+  size: number;
+  yPercent: number;
+  backdrop: boolean;
+};
+
+export type EditorAssHookLines = { line1: EditorAssHookLine; line2: EditorAssHookLine };
+
 export function segmentsToAss(
   segments: readonly TranscriptSegment[],
   look: Look,
   lang: string,
   dims: { width: number; height: number },
   totalDurationSec?: number,
+  editorHookLines?: EditorAssHookLines,
 ): string {
   const font = look.customFontAssFamily?.trim() || look.customFontFamily?.trim() || resolveFontFamily(look.fontId);
   const isPosterBg = look.layout === "fb_poster_bg";
@@ -509,6 +521,18 @@ export function segmentsToAss(
     }
   }
 
+  if (editorHookLines) {
+    for (const [name, line] of [["EditorHook1", editorHookLines.line1], ["EditorHook2", editorHookLines.line2]] as const) {
+      if (!line.enabled || !line.text.trim()) continue;
+      const scaledSize = Math.max(14, Math.round((dims.width / 720) * line.size));
+      const color = /^#[0-9a-fA-F]{6}$/.test(line.color) ? hexToAssColor(line.color) : "&H00FFFFFF";
+      const borderStyle = line.backdrop ? 3 : 1;
+      const outline = line.backdrop ? Math.max(10, Math.round(scaledSize * 0.42)) : Math.max(2, Math.round(scaledSize * 0.1));
+      const backColor = line.backdrop ? "&H55000000" : "&HFF000000";
+      styles.push(`Style: ${name},${font},${scaledSize},${color},&H000000FF,${backColor},${backColor},1,0,0,0,100,100,0,0,${borderStyle},${outline},2,8,24,24,18,1`);
+    }
+  }
+
   if (look.logo.enabled) {
     const logoSize = Math.max(12, Math.round(((isPosterBg || isCollage3Stack ? dims.width : dims.height) / 720) * 22 * (look.logo.sizePct / 12)));
     const logoAlpha = Math.round((1 - Math.max(0.1, Math.min(1, look.logo.opacity))) * 255)
@@ -591,6 +615,18 @@ export function segmentsToAss(
       lines.push(
         `Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},TitleTag,,0,0,0,,{\\an5\\pos(${cx},${yTitle})}${escapeAssText(titleTag)}`,
       );
+    }
+  }
+
+  if (editorHookLines) {
+    const cx = Math.round(dims.width / 2);
+    for (const [styleName, hook] of [["EditorHook1", editorHookLines.line1], ["EditorHook2", editorHookLines.line2]] as const) {
+      if (!hook.enabled || !hook.text.trim()) continue;
+      const y = Math.round(dims.height * Math.max(4, Math.min(92, hook.yPercent)) / 100);
+      const wrapped = wrapAssCaptionLines(hook.text.trim(), lang === "my" ? 26 : 30, 2, lang)
+        .map(escapeAssText)
+        .join("\\N");
+      lines.push(`Dialogue: 2,0:00:00.00,${formatAssTimestamp(totalDur)},${styleName},,0,0,0,,{\\an8\\pos(${cx},${y})}${wrapped}`);
     }
   }
 
