@@ -24,6 +24,7 @@ import { FONTS_CATALOG } from "@alice/core/render";
 import { ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { CSRF_HEADER } from "@/lib/session";
+import { TEXT_ANIMATION_OPTIONS } from "@/lib/editor/text-animations";
 
 type FontOption = { id: string; label: string; family: string };
 
@@ -934,6 +935,19 @@ export function LookEditor({
         {/* Video Size / Font / Caption Styles */}
         <div id="look-subtitles" role="tabpanel" tabIndex={0} className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2">Subtitles</h3>
+          <label className="block space-y-1 text-xs sm:col-span-2">
+            <span className="text-brand-muted">Hook &amp; Caption Motion</span>
+            <select
+              aria-label="Hook & Caption Motion"
+              value={look.textAnimation}
+              onChange={(event) => onChange({ ...look, textAnimation: event.target.value as Look["textAnimation"] })}
+              className="studio-input !py-1.5 w-full min-w-0 truncate pr-8"
+            >
+              {TEXT_ANIMATION_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
           <label className="block space-y-1 text-xs">
             <span className="text-brand-muted">{t["studio.fontLabel"]}</span>
             <select

@@ -345,7 +345,8 @@ export async function runRenderLadder(opts: {
           renderLook.bgm.volume > 0 &&
           renderLook.bgm.autoDuck !== false))
     );
-    const forceWasm = resolvedMode === "DUBBING" || requiresFfmpegAudioProcessing;
+    const hasKineticText = renderLook.textAnimation !== "none";
+    const forceWasm = !hasKineticText && (resolvedMode === "DUBBING" || requiresFfmpegAudioProcessing);
 
     if (!effectiveVideoUrl) {
       lastFailedPath = "unknown" as "browser-hw";
@@ -381,7 +382,7 @@ export async function runRenderLadder(opts: {
 
       // Prefer the direct Canvas/WebCodecs compositor for local video files and
       // Auto/Hardware selections; the WASM tier is only a fallback when requested.
-      if ((!forceWasm || opts.preferredEngine === "webcodecs") && opts.preferredEngine !== "wasm") {
+      if (hasKineticText || ((!forceWasm || opts.preferredEngine === "webcodecs") && opts.preferredEngine !== "wasm")) {
         try {
           opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
           clientResult = await tryHw(renderInput);
@@ -397,7 +398,7 @@ export async function runRenderLadder(opts: {
       }
 
       // Path 2: browser-wasm (self-hosted single-thread ffmpeg.wasm)
-      if (!clientResult && (forceWasm || opts.preferredEngine !== "webcodecs")) {
+      if (!hasKineticText && !clientResult && (forceWasm || opts.preferredEngine !== "webcodecs")) {
         try {
           opts.onStatus?.("Path 2/3: Trying browser WASM renderer...", 25);
           clientResult = await tryWasm(renderInput);
@@ -466,6 +467,9 @@ export async function runRenderLadder(opts: {
         return { path: clientResult.engine, status: "DONE", attempts };
       }
 
+      if (hasKineticText) {
+        throw new Error(`Kinetic text MP4 completed in browser but verification failed; server rendering is intentionally disabled for this browser-only effect. ${lastReason}`);
+      }
       if (!serverFfmpegEnabled) {
         throw new Error(`Browser render completed but server FFmpeg fallback is disabled. Browser error: ${lastReason}`);
       }
@@ -481,6 +485,11 @@ export async function runRenderLadder(opts: {
         reason: "Server rejected browser MP4; auto-fallback active",
       });
       return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+    }
+
+    // Kinetic text is a browser-only compositor feature; never route it through server RAM.
+    if (hasKineticText) {
+      throw new Error(`Kinetic text requires browser WebCodecs and could not be rendered locally. ${lastFailedPath}: ${lastReason}`);
     }
 
     // Never transfer a potentially large local source video to a server that cannot
