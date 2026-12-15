@@ -44,6 +44,7 @@ export type SourceBundlePayload = {
   sourceSize?: number | null;
   serverFfmpegEnabled?: boolean;
   hasSourceAudio?: boolean | null;
+  requiresFfmpegAudioProcessing?: boolean;
   recapClips?: RecapKeepRange[] | null;
   dubbingCues?: DubbingCue[] | null;
   script?: {
@@ -337,12 +338,13 @@ export async function runRenderLadder(opts: {
     // source; don't infer a source-audio sidechain requirement from the job's
     // original AUDIO metadata unless the bundle explicitly reports source audio.
     const hasSourceAudio = bundle.hasSourceAudio ?? bundle.sourceKind !== "AUDIO";
-    const requiresFfmpegAudioProcessing =
+    const requiresFfmpegAudioProcessing = bundle.requiresFfmpegAudioProcessing ?? (
       hasNarration &&
       ((hasSourceAudio && renderLook.originalAudio === "duck") ||
         (renderLook.bgm.preset !== "none" &&
           renderLook.bgm.volume > 0 &&
-          renderLook.bgm.autoDuck !== false));
+          renderLook.bgm.autoDuck !== false))
+    );
     const forceWasm = resolvedMode === "DUBBING" || requiresFfmpegAudioProcessing;
 
     if (!effectiveVideoUrl) {
