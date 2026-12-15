@@ -2,9 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+import { describe, expect, it } from "vitest";
 import en from "@alice/core/i18n/en.json";
 import my from "@alice/core/i18n/my.json";
 import { HelpCenter } from "../components/HelpCenter";
