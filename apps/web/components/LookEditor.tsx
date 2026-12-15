@@ -93,6 +93,9 @@ export function LookEditor({
   const fb = look.fbPoster ?? {
     hookLine1: "",
     hookLine2: "",
+    hookLine1Enabled: true,
+    hookLine2Enabled: true,
+    titleTagEnabled: true,
     hookLine1Size: 28,
     hookLine1YPercent: 10,
     hookLine1Color: "#FACC15",
@@ -220,35 +223,24 @@ export function LookEditor({
   const captionBoxBg = Boolean(look.captionStyle.boxBg);
 
   function patchFbPoster(patch: Partial<Look["fbPoster"]>) {
+    const reEnableIndependentHookControls =
+      "hookLine1Enabled" in patch || "hookLine2Enabled" in patch;
     onChange({
       ...look,
-      fbPoster: { ...fb, ...patch },
+      fbPoster: { ...fb, ...patch, ...(reEnableIndependentHookControls ? { hookLinesEnabled: true } : {}) },
     });
   }
 
-  const bannerToggles = (
+  function renderBannerToggle(key: "hookLine1Enabled" | "hookLine2Enabled" | "titleTagEnabled", labelKey: "look.hookLine1" | "look.hookLine2" | "look.titleTag") {
+    const enabled = fb[key] !== false;
+    const label = t[labelKey];
+    return <button type="button" role="switch" aria-checked={enabled} aria-label={`${label} ${enabled ? t["common.on"] : t["common.off"]}`} onClick={() => patchFbPoster({ [key]: !enabled })} className={`rounded border px-2 py-0.5 text-[10px] font-bold ${enabled ? "border-emerald-500/40 text-emerald-200" : "border-white/15 text-brand-muted"}`}>{enabled ? t["common.on"] : t["common.off"]}</button>;
+  }
+
+  const legacyBannerToggles = (
     <div className="flex flex-wrap gap-2 sm:col-span-2">
-      {([
-        ["hookLinesEnabled", "look.hookLinesToggle"],
-        ["titleTagEnabled", "look.titleTagToggle"],
-      ] as const).map(([key, labelKey]) => {
-        const label = t[labelKey];
-        const enabled = fb[key] !== false;
-        return (
-          <button
-            key={key}
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label={label}
-            onClick={() => patchFbPoster({ [key]: !enabled })}
-            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${enabled ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200" : "border-white/15 bg-black/25 text-brand-muted"}`}
-          >
-            <span>{label}</span>
-            <span className="rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-bold">{enabled ? t["common.on"] : t["common.off"]}</span>
-          </button>
-        );
-      })}
+      <button type="button" role="switch" aria-checked={fb.hookLine1Enabled !== false && fb.hookLine2Enabled !== false} aria-label={t["look.hookLinesToggle"]} onClick={() => { const enabled = fb.hookLine1Enabled === false || fb.hookLine2Enabled === false; onChange({ ...look, fbPoster: { ...fb, hookLinesEnabled: enabled, hookLine1Enabled: enabled, hookLine2Enabled: enabled } }); }} className="rounded-lg border border-white/15 bg-black/25 px-3 py-2 text-xs">{t["look.hookLinesToggle"]}</button>
+      <button type="button" role="switch" aria-checked={fb.titleTagEnabled !== false} aria-label={t["look.titleTagToggle"]} onClick={() => patchFbPoster({ titleTagEnabled: fb.titleTagEnabled === false })} className="rounded-lg border border-white/15 bg-black/25 px-3 py-2 text-xs">{t["look.titleTagToggle"]}</button>
     </div>
   );
 
@@ -566,7 +558,7 @@ export function LookEditor({
 
           {isCollage3Stack ? (
             <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
-              {bannerToggles}
+              {legacyBannerToggles}
               {(["top", "bottom"] as const).map((side) => {
                 const fill = side === "top" ? fb.topFill : fb.bottomFill;
                 const imagePath = side === "top" ? fb.topImagePath : fb.bottomImagePath;
@@ -588,9 +580,10 @@ export function LookEditor({
                   </div>
                 );
               })}
-              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine1"]}</span><input className="studio-input !py-1.5" value={fb.hookLine1} onChange={(e) => patchFbPoster({ hookLine1: e.target.value })} maxLength={80} /></label>
-              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine2"]}</span><input className="studio-input !py-1.5" value={fb.hookLine2} onChange={(e) => patchFbPoster({ hookLine2: e.target.value })} maxLength={80} /></label>
-              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.titleTag"]}</span><input className="studio-input !py-1.5" value={fb.titleTag} onChange={(e) => patchFbPoster({ titleTag: e.target.value })} maxLength={60} /></label>
+              {([ ["hookLine1Enabled", "hookLine1", "look.hookLine1", 80], ["hookLine2Enabled", "hookLine2", "look.hookLine2", 80], ["titleTagEnabled", "titleTag", "look.titleTag", 60] ] as const).map(([enabledKey, valueKey, labelKey, maxLength]) => {
+                const enabled = fb[enabledKey] !== false;
+                return <label key={valueKey} className="space-y-1 text-xs"><span className="flex items-center justify-between gap-2 text-brand-muted"><span>{t[labelKey]}</span><button type="button" role="switch" aria-checked={enabled} aria-label={`${t[labelKey]} ${enabled ? t["common.on"] : t["common.off"]}`} onClick={() => patchFbPoster({ [enabledKey]: !enabled })} className={`rounded border px-2 py-0.5 text-[10px] font-bold ${enabled ? "border-emerald-500/40 text-emerald-200" : "border-white/15 text-brand-muted"}`}>{enabled ? t["common.on"] : t["common.off"]}</button></span><input className="studio-input !py-1.5 disabled:opacity-50" disabled={!enabled} value={fb[valueKey]} onChange={(e) => patchFbPoster({ [valueKey]: e.target.value })} maxLength={maxLength} /></label>;
+              })}
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageAccent"]}</span><input type="color" className="h-9 w-full rounded border border-white/15 bg-black" value={fb.accentColor} onChange={(e) => patchFbPoster({ accentColor: e.target.value.toUpperCase() })} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageClipStyle"]}</span><select className="studio-input !py-1.5 w-full min-w-0 truncate pr-8" value={fb.collageClipStyle} onChange={(e) => patchFbPoster({ collageClipStyle: e.target.value as Look["fbPoster"]["collageClipStyle"] })}>{COLLAGE_CLIP_STYLES.map((style) => <option key={style} value={style}>{t[style === "natural" ? "look.collageStyleNatural" : style === "bw_contrast" ? "look.collageStyleBw" : style === "warm_film" ? "look.collageStyleWarm" : "look.collageStyleZoom"]}</option>)}</select></label>
               <label className="space-y-1 text-xs sm:col-span-2"><span className="text-brand-muted">{t["look.collageSeriesTitle"]}</span><input className="studio-input !py-1.5" value={fb.seriesTitle} onChange={(e) => patchFbPoster({ seriesTitle: e.target.value })} maxLength={60} /></label>
@@ -701,12 +694,12 @@ export function LookEditor({
                       {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
                     </button>
                   </div>
-                  {bannerToggles}
                   <div className="grid w-full min-w-0 gap-2 sm:grid-cols-2">
                     <input
                       type="text"
                       maxLength={80}
                       value={fb.hookLine1}
+                      disabled={fb.hookLine1Enabled === false}
                       onChange={(e) => patchFbPoster({ hookLine1: e.target.value })}
                       placeholder={t["look.hookLine1"]}
                       className="studio-input !py-1 text-xs sm:col-span-2"
@@ -715,6 +708,7 @@ export function LookEditor({
                       type="text"
                       maxLength={80}
                       value={fb.hookLine2}
+                      disabled={fb.hookLine2Enabled === false}
                       onChange={(e) => patchFbPoster({ hookLine2: e.target.value })}
                       placeholder={t["look.hookLine2"]}
                       className="studio-input !py-1 text-xs"
@@ -723,6 +717,7 @@ export function LookEditor({
                       type="text"
                       maxLength={60}
                       value={fb.titleTag}
+                      disabled={fb.titleTagEnabled === false}
                       onChange={(e) => patchFbPoster({ titleTag: e.target.value })}
                       placeholder={t["look.titleTag"]}
                       className="studio-input !py-1 text-xs"
@@ -752,11 +747,12 @@ export function LookEditor({
               </div>
 
               <label className="block space-y-1 text-xs sm:col-span-2">
-                <span className="text-[var(--alice-link)]">{t["look.hookLine1"]}</span>
+                <span className="flex items-center justify-between gap-2 text-[var(--alice-link)]">{t["look.hookLine1"]}{renderBannerToggle("hookLine1Enabled", "look.hookLine1")}</span>
                 <input
                   type="text"
                   maxLength={80}
                   value={fb.hookLine1}
+                  disabled={fb.hookLine1Enabled === false}
                   onChange={(e) => patchFbPoster({ hookLine1: e.target.value })}
                   placeholder={
                     lang === "my"
@@ -768,11 +764,12 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-[var(--alice-link)]">{t["look.hookLine2"]}</span>
+                <span className="flex items-center justify-between gap-2 text-[var(--alice-link)]">{t["look.hookLine2"]}{renderBannerToggle("hookLine2Enabled", "look.hookLine2")}</span>
                 <input
                   type="text"
                   maxLength={80}
                   value={fb.hookLine2}
+                  disabled={fb.hookLine2Enabled === false}
                   onChange={(e) => patchFbPoster({ hookLine2: e.target.value })}
                   placeholder={lang === "my" ? "ဥပမာ - ကောင်မလေး" : "Red punchline..."}
                   className="studio-input !py-1.5"
@@ -780,11 +777,12 @@ export function LookEditor({
               </label>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-yellow-200/90">{t["look.titleTag"]}</span>
+                <span className="flex items-center justify-between gap-2 text-yellow-200/90">{t["look.titleTag"]}{renderBannerToggle("titleTagEnabled", "look.titleTag")}</span>
                 <input
                   type="text"
                   maxLength={60}
                   value={fb.titleTag}
+                  disabled={fb.titleTagEnabled === false}
                   onChange={(e) => patchFbPoster({ titleTag: e.target.value })}
                   placeholder={movieTitle?.trim() || "Movie title"}
                   className="studio-input !py-1.5"

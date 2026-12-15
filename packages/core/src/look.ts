@@ -80,7 +80,10 @@ export const captionStyleSchema = z.object({
 const fbPosterSettingsSchema = z.object({
   hookLine1: z.string().max(80).default(""),
   hookLine2: z.string().max(80).default(""),
+  /** Legacy shared switch; retained for reading old Looks and kept true after migration. */
   hookLinesEnabled: z.boolean().default(true),
+  hookLine1Enabled: z.boolean().default(true),
+  hookLine2Enabled: z.boolean().default(true),
   titleTagEnabled: z.boolean().default(true),
   hookLine1Size: z.number().int().min(14).max(44).default(28),
   hookLine1YPercent: z.number().min(4).max(92).default(10),
@@ -114,6 +117,9 @@ export const fbPosterSchema = z.preprocess((raw) => {
   const legacyBackdrop = typeof value.hookBackdrop === "boolean" ? value.hookBackdrop : true;
   return {
     ...value,
+    // Older looks had one shared hook toggle; preserve its intent for both new switches.
+    hookLine1Enabled: value.hookLine1Enabled ?? value.hookLinesEnabled ?? true,
+    hookLine2Enabled: value.hookLine2Enabled ?? value.hookLinesEnabled ?? true,
     hookLine1Size: value.hookLine1Size ?? legacySize,
     hookLine1YPercent: value.hookLine1YPercent ?? legacyY,
     hookLine1Backdrop: value.hookLine1Backdrop ?? legacyBackdrop,

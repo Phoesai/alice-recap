@@ -342,7 +342,7 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(startupHtml).not.toContain("ETA ~Est.");
     });
 
-    it("places pause/resume and render-engine switching controls in the progress-panel header", () => {
+    it("places pause/resume, segmented browser-engine selection, and Stage 5 retry in the progress-panel header", () => {
       const html = renderToStaticMarkup(
         React.createElement(PipelineProgressPanel, {
           locale: "en",
@@ -353,39 +353,39 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
           renderEngine: "wasm",
           onPause: () => {},
           onResume: () => {},
-          onSwitchEngine: () => {},
+          onRetryRender: () => {},
         }),
       );
       expect(html).toContain("Restart / Resume");
-      expect(html).toContain("Switch &amp; Retry Render");
-      expect(html).not.toContain('disabled="" class="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50">Switch &amp; Retry Render');
-      expect(html).not.toContain("Render: wasm");
-      expect(html).not.toContain('aria-label="Render engine"');
+      expect(html).toContain("Browser Hardware (WebCodecs)");
+      expect(html).toContain("Browser WASM (ffmpeg.wasm)");
+      expect(html).toContain('aria-label="Browser render engine"');
+      expect(html).toMatch(/<button[^>]*>Retry Render<\/button>/);
       expect(html.match(/· Activity log/g)).toHaveLength(1);
     });
 
-    it("guards Switch & Retry Render until Stage 5 MP4 Render", () => {
+    it("guards Retry Render until Stage 5 MP4 Render", () => {
       const stageFourHtml = renderToStaticMarkup(
         React.createElement(PipelineProgressPanel, {
           locale: "en",
           status: "RUNNING",
           stage: "tts",
-          onSwitchEngine: () => {},
+          onRetryRender: () => {},
         }),
       );
       expect(stageFourHtml).toContain("Available during Stage 5 MP4 Render");
-      expect(stageFourHtml).toMatch(/<button[^>]*disabled=""[^>]*>Switch &amp; Retry Render<\/button>/);
+      expect(stageFourHtml).toMatch(/<button[^>]*disabled=""[^>]*>Retry Render<\/button>/);
 
       const stageFiveHtml = renderToStaticMarkup(
         React.createElement(PipelineProgressPanel, {
           locale: "en",
           status: "AWAITING_BROWSER_RENDER",
           stage: "render",
-          onSwitchEngine: () => {},
+          onRetryRender: () => {},
         }),
       );
       expect(stageFiveHtml).not.toContain("Available during Stage 5 MP4 Render");
-      expect(stageFiveHtml).toMatch(/<button[^>]*>Switch &amp; Retry Render<\/button>/);
+      expect(stageFiveHtml).toMatch(/<button[^>]*>Retry Render<\/button>/);
     });
 
     it("renders Burmese localization & clear error diagnostics in MY when stalled or failed", () => {

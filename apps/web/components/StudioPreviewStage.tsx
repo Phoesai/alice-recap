@@ -503,7 +503,7 @@ export function StudioPreviewStage({
           {isStackLayout ? ([
             {
               line: 1 as const,
-              text: look.fbPoster.hookLinesEnabled === false ? "" : look.fbPoster.hookLine1,
+              text: (look.fbPoster.hookLinesEnabled === false || look.fbPoster.hookLine1Enabled === false) ? "" : look.fbPoster.hookLine1,
               size: look.fbPoster.hookLine1Size,
               y: look.fbPoster.hookLine1YPercent,
               color: look.fbPoster.hookLine1Color,
@@ -511,7 +511,7 @@ export function StudioPreviewStage({
             },
             {
               line: 2 as const,
-              text: look.fbPoster.hookLinesEnabled === false ? "" : look.fbPoster.hookLine2,
+              text: (look.fbPoster.hookLinesEnabled === false || look.fbPoster.hookLine2Enabled === false) ? "" : look.fbPoster.hookLine2,
               size: look.fbPoster.hookLine2Size,
               y: look.fbPoster.hookLine2YPercent,
               color: look.fbPoster.hookLine2Color,

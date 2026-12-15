@@ -242,4 +242,62 @@ describe("ffmpeg.wasm feature preservation", () => {
     expect(arrayBuffer).not.toHaveBeenCalled();
     expect(exec).not.toHaveBeenCalled();
   });
+
+  it("does not upload a local source or queue server rendering when FFmpeg fallback is disabled", async () => {
+    const localFile = Object.assign(new Blob(["local"], { type: "video/mp4" }), { name: "source.mp4" }) as File;
+    const uploadFallbackVideo = vi.fn(async () => ({ ok: true }));
+    const triggerServerFallback = vi.fn(async () => ({ ok: true }));
+    const outcome = runRenderLadder({
+      jobId: "server-disabled-local-source",
+      csrfToken: "csrf",
+      localFile,
+      preferredEngine: "webcodecs",
+      transport: {
+        fetchSourceBundle: async () => ({
+          videoUrl: null, audioUrl: null, mode: "AI", sourceKind: "AUDIO", serverFfmpegEnabled: false,
+          lang: "en", look: DEFAULT_LOOK, dimensions: { width: 720, height: 1280 },
+          durationSeconds: 5, sourceSeconds: 5, script: { segments: [] },
+        }),
+        tryBrowserHw: async () => { throw new Error("WebCodecs: unsupported encoder configuration"); },
+        uploadFallbackVideo,
+        uploadBrowserOutput: vi.fn(async () => ({ bytes: 0, sha256: "" })),
+        completeBrowserRender: vi.fn(async () => ({ ok: true })),
+        triggerServerFallback,
+      },
+    });
+
+    await expect(outcome).rejects.toThrow(/server FFmpeg fallback is disabled.*WebCodecs: unsupported encoder configuration/i);
+    expect(uploadFallbackVideo).not.toHaveBeenCalled();
+    expect(triggerServerFallback).not.toHaveBeenCalled();
+  });
+
+  it("never uploads a local source over 50 MB for server fallback", async () => {
+    const localFile = Object.assign(new Blob(["small test body"], { type: "video/mp4" }), { name: "source.mp4" }) as File;
+    Object.defineProperty(localFile, "size", { value: 50 * 1024 * 1024 + 1 });
+    const uploadFallbackVideo = vi.fn(async () => ({ ok: true }));
+    const triggerServerFallback = vi.fn(async () => ({ ok: true }));
+    const outcome = runRenderLadder({
+      jobId: "oversized-local-fallback-video",
+      csrfToken: "csrf",
+      localFile,
+      preferredEngine: "webcodecs",
+      transport: {
+        fetchSourceBundle: async () => ({
+          videoUrl: null, audioUrl: null, mode: "AI", sourceKind: "AUDIO", serverFfmpegEnabled: true,
+          lang: "en", look: DEFAULT_LOOK, dimensions: { width: 720, height: 1280 },
+          durationSeconds: 5, sourceSeconds: 5, script: { segments: [] },
+        }),
+        tryBrowserHw: async () => { throw new Error("WebCodecs codec missing"); },
+        uploadFallbackVideo,
+        uploadBrowserOutput: vi.fn(async () => ({ bytes: 0, sha256: "" })),
+        completeBrowserRender: vi.fn(async () => ({ ok: true })),
+        triggerServerFallback,
+      },
+    });
+
+    await expect(outcome).rejects.toThrow(/local source is over 50 MB/i);
+    expect(uploadFallbackVideo).not.toHaveBeenCalled();
+    expect(triggerServerFallback).not.toHaveBeenCalled();
+  });
+
 });

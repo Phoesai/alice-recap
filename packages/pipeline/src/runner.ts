@@ -3461,14 +3461,21 @@ async function executeStageBody(
       const currentScript = (job.script as JobScriptData | null) ?? {};
       const segments = currentScript.segments ?? [];
       const rawLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+      const hasNarrationAudio = Boolean(await store.stat(`jobs/${job.id}/narration.wav`).catch(() => null));
       const look: Look =
-        job.mode === "DUBBING"
+        job.lang === "my" && hasNarrationAudio
           ? {
               ...rawLook,
-              originalAudio:
-                rawLook.dubbingVoices?.duckOriginalAudio === false ? "mute" : "duck",
+              originalAudio: "mute",
+              dubbingVoices: { ...rawLook.dubbingVoices, duckOriginalAudio: false },
             }
-          : rawLook;
+          : job.mode === "DUBBING"
+            ? {
+                ...rawLook,
+                originalAudio:
+                  rawLook.dubbingVoices?.duckOriginalAudio === false ? "mute" : "duck",
+              }
+            : rawLook;
       const sourceDuckVolume =
         look.originalAudio === "duck"
           ? job.mode === "DUBBING"

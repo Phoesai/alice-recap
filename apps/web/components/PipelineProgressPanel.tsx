@@ -37,7 +37,7 @@ export type PipelineProgressPanelProps = {
   onDismiss?: () => void;
   onResume?: () => void;
   onPause?: () => void;
-  onSwitchEngine?: (engine: "auto" | "webcodecs" | "wasm") => void;
+  onRetryRender?: (engine: "webcodecs" | "wasm") => void;
   renderEngine?: string | null;
   controlBusy?: boolean;
 };
@@ -66,15 +66,20 @@ export function PipelineProgressPanel({
   onDismiss,
   onResume,
   onPause,
-  onSwitchEngine,
+  onRetryRender,
   renderEngine,
   controlBusy = false,
 }: PipelineProgressPanelProps) {
   const t = dictionary(locale);
   const [logsCopied, setLogsCopied] = useState(false);
   const activeRenderEngine = (renderEngine || "auto").toLowerCase();
-  const retryEngine: "webcodecs" | "wasm" =
-    activeRenderEngine.includes("wasm") ? "webcodecs" : "wasm";
+  const [selectedRenderEngine, setSelectedRenderEngine] = useState<"webcodecs" | "wasm">(
+    activeRenderEngine.includes("wasm") ? "wasm" : "webcodecs",
+  );
+  useEffect(() => {
+    if (activeRenderEngine.includes("wasm")) setSelectedRenderEngine("wasm");
+    else if (activeRenderEngine.includes("webcodecs") || activeRenderEngine.includes("hardware") || activeRenderEngine.includes("browser-hw")) setSelectedRenderEngine("webcodecs");
+  }, [activeRenderEngine]);
   const logViewportRef = useRef<HTMLDivElement | null>(null);
   const progressSamplesRef = useRef<{ key: string; lastPct: number; transitions: number } | null>(null);
   const [progressTransitions, setProgressTransitions] = useState(0);
@@ -358,12 +363,18 @@ export function PipelineProgressPanel({
               className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >Restart / Resume</button>
             <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[11px] text-brand-muted">Render engine</span>
+              <div role="group" aria-label="Browser render engine" className="inline-flex rounded-lg border border-white/15 bg-black/20 p-0.5">
+                {([["webcodecs", "Browser Hardware (WebCodecs)"], ["wasm", "Browser WASM (ffmpeg.wasm)"]] as const).map(([engine, label]) => (
+                  <button key={engine} type="button" aria-pressed={selectedRenderEngine === engine} onClick={() => setSelectedRenderEngine(engine)} className={`rounded-md px-2.5 py-1.5 font-semibold transition ${selectedRenderEngine === engine ? "bg-[var(--alice-primary)]/25 text-brand-foreground ring-1 ring-[var(--alice-primary)]/50" : "text-brand-muted hover:text-brand-foreground"}`}>{label}</button>
+                ))}
+              </div>
               <button
                 type="button"
-                disabled={!onSwitchEngine || controlBusy || !isStageFiveRender || isDone}
-                onClick={() => onSwitchEngine?.(retryEngine)}
-                className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
-              >Switch &amp; Retry Render</button>
+                disabled={!onRetryRender || controlBusy || !isStageFiveRender || isDone}
+                onClick={() => onRetryRender?.(selectedRenderEngine)}
+                className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >Retry Render</button>
               {!isStageFiveRender ? <span className="text-[11px] text-brand-muted">Available during Stage 5 MP4 Render</span> : null}
             </div>
           </div>

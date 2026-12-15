@@ -287,6 +287,7 @@ export function StudioWizard({
     DEFAULT_STUDIO_UI_STATE.reviewLexiconOpen,
   );
   const [renderOverride, setRenderOverride] = useState<RenderOverrideMode>("auto");
+  const [renderRetryNonce, setRenderRetryNonce] = useState(0);
   const [burmeseLexicon, setBurmeseLexicon] = useState<BurmeseLexiconRule[]>([]);
   const [lexiconFrom, setLexiconFrom] = useState("");
   const [lexiconTo, setLexiconTo] = useState("");
@@ -1493,7 +1494,7 @@ export function StudioWizard({
                 appendClientProgressLog(
                   "render",
                   pct !== undefined ? `${msg} (${Math.round(pct)}%)` : msg,
-                  "info",
+                  /render failed/i.test(msg) ? "error" : "info",
                 );
               },
             });
@@ -1507,17 +1508,19 @@ export function StudioWizard({
                 pct: 90,
               },
             }));
-            appendClientProgressLog("render", errMsg, "warn");
+            appendClientProgressLog("render", `Browser rendering error: ${errMsg}`, "error");
           } finally {
-            renderAbortControllersRef.current.delete(job.id);
-            renderingJobsRef.current.delete(job.id);
+            if (renderAbortControllersRef.current.get(job.id) === renderController) {
+              renderAbortControllersRef.current.delete(job.id);
+              renderingJobsRef.current.delete(job.id);
+            }
             await loadJobs();
             await loadEvents(job.id);
           }
         })();
       }
     }
-  }, [appendClientProgressLog, jobs, loadEvents, loadJobs, openReviewModal, renderOverride]);
+  }, [appendClientProgressLog, jobs, loadEvents, loadJobs, openReviewModal, renderOverride, renderRetryNonce]);
 
   const reviewProsody = useMemo(() => {
     const jobLook =
@@ -3499,29 +3502,16 @@ export function StudioWizard({
     } finally { setBusyJobIds((prev) => ({ ...prev, [job.id]: false })); }
   }
 
-  async function handleEngineSwitch(engine: "auto" | "webcodecs" | "wasm", job?: JobItem) {
-    if (job && job.status !== "AWAITING_BROWSER_RENDER" && job.stage?.toLowerCase() !== "render") return;
+  function handleStageFiveRetry(engine: "webcodecs" | "wasm", job?: JobItem) {
+    if (!job || job.status !== "AWAITING_BROWSER_RENDER") return;
+    renderAbortControllersRef.current.get(job.id)?.abort();
+    renderAbortControllersRef.current.delete(job.id);
+    renderingJobsRef.current.delete(job.id);
+    setBusyJobIds((prev) => ({ ...prev, [job.id]: false }));
     setRenderOverride(engine);
-    if (!job) return;
-    setBusyJobIds((prev) => ({ ...prev, [job.id]: true }));
-    try {
-      const res = await postJobControl(job, "switch_engine", engine);
-      if (!res.ok) { setErrorText(formatApiError(res.error.code, res.error.error)); return; }
-      if (job.status === "AWAITING_BROWSER_RENDER") {
-        renderAbortControllersRef.current.get(job.id)?.abort();
-        await loadJobs();
-        return;
-      }
-      // Pause and resume through the checkpoint planner so ready TTS is reused.
-      if (["PAUSED", "FAILED", "CANCELLED"].includes(job.status)) {
-        await handleResumeJob(job, true);
-        return;
-      }
-      const paused = await postJobControl(job, "pause");
-      if (!paused.ok) { setErrorText(formatApiError(paused.error.code, paused.error.error)); return; }
-      setJobs((prev) => prev.map((item) => item.id === job.id ? paused.data.job : item));
-      await handleResumeJob(paused.data.job, true);
-    } finally { setBusyJobIds((prev) => ({ ...prev, [job.id]: false })); }
+    setActiveJobId(job.id);
+    appendClientProgressLog("render", `Retrying Stage 5 MP4 render with ${engine === "wasm" ? "Browser WASM (ffmpeg.wasm)" : "Browser Hardware (WebCodecs)"}.`, "info");
+    setRenderRetryNonce((nonce) => nonce + 1);
   }
 
   async function handleResumeJob(job: JobItem, bypassBusy = false) {
@@ -6204,7 +6194,7 @@ export function StudioWizard({
           }}
           onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
           onPause={() => void handlePipelinePause(trackedProgressJob ?? undefined)}
-          onSwitchEngine={(engine) => void handleEngineSwitch(engine, trackedProgressJob ?? undefined)}
+          onRetryRender={(engine) => handleStageFiveRetry(engine, trackedProgressJob ?? undefined)}
           renderEngine={trackedProgressJob?.engine ?? trackedProgressJob?.renderPath ?? renderOverride}
           controlBusy={Boolean(trackedProgressJob && busyJobIds[trackedProgressJob.id])}
         />
