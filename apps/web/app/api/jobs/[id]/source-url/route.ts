@@ -117,6 +117,14 @@ export async function GET(
         sourceSeconds: job.sourceSeconds ?? null,
         sourceSize: job.sourceSize == null ? null : Number(job.sourceSize),
         serverFfmpegEnabled: isServerFfmpegEnabled(),
+        requiresFfmpegAudioProcessing: Boolean(
+          hasNarration && (
+            (job.sourceKind !== "AUDIO" && parsedLook.originalAudio === "duck") ||
+            (parsedLook.bgm.preset !== "none" &&
+              parsedLook.bgm.volume > 0 &&
+              parsedLook.bgm.autoDuck !== false)
+          ),
+        ),
         recapClips,
         dubbingCues: script?.dubbingCues ?? null,
         script,
