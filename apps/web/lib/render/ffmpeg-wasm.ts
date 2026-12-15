@@ -35,10 +35,30 @@ declare global {
   }
 }
 
-const VENDOR_CORE_JS = "/vendor/ffmpeg/ffmpeg-core.js";
-const VENDOR_CORE_WASM = "/vendor/ffmpeg/ffmpeg-core.wasm";
+type FfmpegCoreAssetUrls = { js: string; wasm: string };
+
+const VENDOR_CORE_DIR = "/vendor/ffmpeg";
+const VENDOR_CORE_JS = `${VENDOR_CORE_DIR}/ffmpeg-core.js`;
+const VENDOR_CORE_WASM = `${VENDOR_CORE_DIR}/ffmpeg-core.wasm`;
 const CDN_CORE_JS = "https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.js";
 const CDN_CORE_WASM = "https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm";
+
+/** @ffmpeg/core 0.12.10 UMD is single-threaded and ships only these JS/WASM runtime files. */
+export function resolveFfmpegCoreAssetCandidates(): FfmpegCoreAssetUrls[] {
+  return [
+    { js: VENDOR_CORE_JS, wasm: VENDOR_CORE_WASM },
+    { js: CDN_CORE_JS, wasm: CDN_CORE_WASM },
+  ];
+}
+
+export function resolveFfmpegCoreFileUrl(file: string, assets: FfmpegCoreAssetUrls): string {
+  const filename = file.split(/[?#]/, 1)[0]?.split("/").pop() ?? file;
+  if (filename === "ffmpeg-core.wasm") return assets.wasm;
+  if (filename === "ffmpeg-core.js") return assets.js;
+  // @ffmpeg/core 0.12.10 does not request a worker; keep unexpected companion
+  // assets relative to the selected JS pair rather than incorrectly mapping them to JS.
+  return `${assets.js.slice(0, assets.js.lastIndexOf("/") + 1)}${filename}`;
+}
 const BURMESE_FONT_URL = "/vendor/fonts/PT16_Burmese-Bold.ttf";
 const MAX_WASM_SOURCE_BYTES = 128 * 1024 * 1024;
 const MAX_WASM_SOURCE_SECONDS = 10 * 60;
@@ -90,11 +110,6 @@ function isMissingAudioStreamError(error: unknown): boolean {
   return /(?:stream map .*0:a(?::\d+)?['\"]? matches no streams|does not contain any stream|matches no streams)/i.test(message);
 }
 
-type FfmpegCoreAssetUrls = { js: string; wasm: string };
-
-const LOCAL_CORE_ASSETS: FfmpegCoreAssetUrls = { js: VENDOR_CORE_JS, wasm: VENDOR_CORE_WASM };
-const CDN_CORE_ASSETS: FfmpegCoreAssetUrls = { js: CDN_CORE_JS, wasm: CDN_CORE_WASM };
-
 function resolveCoreFactory(): NonNullable<Window["createFFmpegCore"]> | undefined {
   const moduleExport = window.module?.exports;
   return (
@@ -118,10 +133,12 @@ export function resetFfmpegWasmProbeCacheForTests(): void {
 
 async function getFfmpegCoreAssetCandidates(): Promise<FfmpegCoreAssetUrls[]> {
   if (!coreAssetCandidatesPromise) {
-    // Always attempt the exact public path populated by copy-ffmpeg-assets.mjs.
-    // A failed/missing local asset falls through to the pinned CDN pair; relying
-    // on HEAD probes can incorrectly skip valid files on static hosts.
-    coreAssetCandidatesPromise = Promise.resolve([LOCAL_CORE_ASSETS, CDN_CORE_ASSETS]);
+    // The build script copies exactly these two @ffmpeg/core UMD files into
+    // public/vendor/ffmpeg. Core 0.12.10 is single-threaded, so it has no
+    // companion worker asset; locateFile below maps its WASM request explicitly.
+    // Attempt the same-origin pair first, then the pinned CDN pair if either
+    // local file is absent or the runtime fails to initialize.
+    coreAssetCandidatesPromise = Promise.resolve(resolveFfmpegCoreAssetCandidates());
   }
   return coreAssetCandidatesPromise;
 }
@@ -133,8 +150,8 @@ export async function isSelfHostedFfmpegCorePresent(): Promise<boolean> {
 
   if (!coreAvailablePromise) {
     coreAvailablePromise = (async () => {
-      // If the worker asset was omitted from the deployment, the pinned CDN pair
-      // remains the browser-WASM fallback. Actual load errors are handled by the
+      // If either local runtime file was omitted from the deployment, the pinned
+      // CDN pair remains the browser-WASM fallback. Load errors are handled by the
       // caller and cleanly continue to the next render path.
       await getFfmpegCoreAssetCandidates();
       return true;
@@ -198,7 +215,7 @@ async function getSelfHostedCoreRunner(): Promise<{
           let onExecMessage: ((message: string) => void) | undefined;
           const core = await coreFactory({
             mainScriptUrlOrBlob: assets.js,
-            locateFile: (file: string) => (file.endsWith(".wasm") ? assets.wasm : assets.js),
+            locateFile: (file: string) => resolveFfmpegCoreFileUrl(file, assets),
             logger: (event: { type?: string; message?: string }) => {
               if (!event.message) return;
               if (event.type === "stderr") ffmpegDiagnostics.push(event.message);
