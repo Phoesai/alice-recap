@@ -364,6 +364,7 @@ export function StudioPreviewStage({
                   onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                   onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                   onLoadedMetadata={seekPreviewToFirstPaint}
+                  onLoadedData={seekPreviewToFirstPaint}
                   ref={backgroundVideoRef}
                   src={activePreviewVideoSrc}
                   muted
@@ -409,6 +410,7 @@ export function StudioPreviewStage({
                       onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                       onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                       onLoadedMetadata={seekPreviewToFirstPaint}
+                      onLoadedData={seekPreviewToFirstPaint}
                       ref={foregroundVideoRef}
                       src={activePreviewVideoSrc}
                       controls
@@ -425,6 +427,8 @@ export function StudioPreviewStage({
                       <video
                         onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                         onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
+                        onLoadedMetadata={seekPreviewToFirstPaint}
+                        onLoadedData={seekPreviewToFirstPaint}
                         ref={foregroundVideoRef}
                         src={activePreviewVideoSrc}
                         controls
@@ -443,6 +447,7 @@ export function StudioPreviewStage({
               onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
               onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
               onLoadedMetadata={seekPreviewToFirstPaint}
+              onLoadedData={seekPreviewToFirstPaint}
               src={previewClipUrl}
               controls
               autoPlay
@@ -454,6 +459,7 @@ export function StudioPreviewStage({
               onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
               onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
               onLoadedMetadata={seekPreviewToFirstPaint}
+              onLoadedData={seekPreviewToFirstPaint}
               src={filePreviewUrl}
               poster={previewThumbUrl ?? undefined}
               controls

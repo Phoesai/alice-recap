@@ -4629,24 +4629,13 @@ export function StudioWizard({
                         ) : null}
                       </div>
                     </div>
-                    {persistentPreviewUrl ? (
-                      preparedSource?.sourceKind === "AUDIO" && !filePreviewUrl ? (
-                        <audio src={persistentPreviewUrl} controls className="h-10 w-full" />
-                      ) : (
-                        <video
-                          src={persistentPreviewUrl}
-                          controls
-                          playsInline
-                          preload="metadata"
-                          className="max-h-60 w-full rounded-xl bg-black object-contain"
-                        />
-                      )
-                    ) : null}
                     {preparedSource?.kind === "UPLOAD" && preparedSource.status === "READY" ? (
-                      <div className="space-y-1">
-                        <p className="text-[11px] text-[var(--alice-link)]">{t["studio.fileUploadedReady"]}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                          {locale === "my" ? "အသင့်ဖြစ်ပါပြီ" : "Ready"}
+                        </span>
                         {preparedSource.sourceKind === "AUDIO" && file ? (
-                          <p className="text-[11px] text-[var(--alice-link)]">{t["studio.localVideoKept"]}</p>
+                          <span className="text-[11px] text-brand-muted">{t["studio.localVideoKept"]}</span>
                         ) : null}
                       </div>
                     ) : null}
@@ -4834,13 +4823,6 @@ export function StudioWizard({
                           : ""}
                       </span>
                     </div>
-                    <video
-                      src={`/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}?preview=1`}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      className="max-h-60 w-full rounded-xl bg-black object-contain"
-                    />
                     <p className="text-[11px] text-[var(--alice-link)]">
                       {t["studio.linkDownloadedReady"]}
                     </p>

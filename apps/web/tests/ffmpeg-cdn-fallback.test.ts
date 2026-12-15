@@ -1,10 +1,36 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   extractAudio16kMonoWithFfmpegWasm,
   resetFfmpegWasmProbeCacheForTests,
+  resolveFfmpegCoreAssetCandidates,
+  resolveFfmpegCoreFileUrl,
 } from "../lib/render/ffmpeg-wasm";
 
 describe("ffmpeg.wasm CDN core fallback", () => {
+  it("resolves the same UMD JS/WASM pair copied into public/vendor/ffmpeg", () => {
+    const candidates = resolveFfmpegCoreAssetCandidates();
+    const copyScript = readFileSync(new URL("../scripts/copy-ffmpeg-assets.mjs", import.meta.url), "utf8");
+
+    expect(candidates[0]).toEqual({
+      js: "/vendor/ffmpeg/ffmpeg-core.js",
+      wasm: "/vendor/ffmpeg/ffmpeg-core.wasm",
+    });
+    expect(candidates[1]).toEqual({
+      js: "https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.js",
+      wasm: "https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm",
+    });
+    expect(resolveFfmpegCoreFileUrl("ffmpeg-core.wasm", candidates[0]!)).toBe(candidates[0]!.wasm);
+    expect(resolveFfmpegCoreFileUrl("ffmpeg-core.js", candidates[1]!)).toBe(candidates[1]!.js);
+    expect(resolveFfmpegCoreFileUrl("ffmpeg-core.worker.js", candidates[0]!)).toBe(
+      "/vendor/ffmpeg/ffmpeg-core.worker.js",
+    );
+    expect(copyScript).toContain('["ffmpeg-core.js", "ffmpeg-core.wasm"]');
+    expect(copyScript).toContain('"public", "vendor", "ffmpeg"');
+    // @ffmpeg/core 0.12.10 UMD is single-threaded; it has no worker companion asset.
+    expect(copyScript).not.toContain("ffmpeg-core.worker.js");
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     resetFfmpegWasmProbeCacheForTests();

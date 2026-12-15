@@ -13,6 +13,8 @@ const isCloudflareBuild = process.env.CLOUDFLARE === "1" || process.env.CF_PAGES
 const cloudflareAssetLimitBytes = 25 * 1024 * 1024;
 fs.mkdirSync(targetDir, { recursive: true });
 const copied = [];
+// @ffmpeg/core 0.12.10's single-threaded UMD runtime needs only its JS and WASM
+// files; unlike @ffmpeg/ffmpeg's multithread build, it has no worker companion.
 for (const filename of ["ffmpeg-core.js", "ffmpeg-core.wasm"]) {
   const sourcePath = path.join(sourceDir, filename);
   if (!fs.existsSync(sourcePath)) throw new Error(`Missing @ffmpeg/core asset: ${sourcePath}`);

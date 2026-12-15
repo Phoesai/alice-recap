@@ -16,6 +16,47 @@ import { drawAnimatedTextFrame } from "@/lib/editor/text-animations";
 
 export type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
+export type EvenVideoDimensions = { width: number; height: number };
+
+export function getEvenVideoDimensions(width: number, height: number): EvenVideoDimensions {
+  return {
+    width: Math.max(2, Math.floor(width / 2) * 2),
+    height: Math.max(2, Math.floor(height / 2) * 2),
+  };
+}
+
+const AVC_CODEC_FALLBACKS = ["avc1.4d002a", "avc1.420028", "avc1.640028", "avc1.42001f"] as const;
+const VIDEO_HARDWARE_PREFERENCES = ["prefer-hardware", "no-preference"] as const;
+
+type VideoEncoderConfigProbe = (config: VideoEncoderConfig) => Promise<VideoEncoderSupport>;
+
+export async function resolveSupportedVideoEncoderConfig(
+  width: number,
+  height: number,
+  probe: VideoEncoderConfigProbe = (config) => VideoEncoder.isConfigSupported(config),
+  options: { bitrate?: number; framerate?: number } = {},
+): Promise<VideoEncoderConfig | null> {
+  const dimensions = getEvenVideoDimensions(width, height);
+  for (const codec of AVC_CODEC_FALLBACKS) {
+    for (const hardwareAcceleration of VIDEO_HARDWARE_PREFERENCES) {
+      const config: VideoEncoderConfig = {
+        codec,
+        ...dimensions,
+        bitrate: options.bitrate ?? 2_200_000,
+        framerate: options.framerate ?? 24,
+        hardwareAcceleration,
+      };
+      try {
+        const support = await probe(config);
+        if (support.supported) return config;
+      } catch {
+        // Continue through codec level and hardware acceleration fallbacks.
+      }
+    }
+  }
+  return null;
+}
+
 function isBrowserRenderEnabled(): boolean {
   return process.env.NEXT_PUBLIC_ENABLE_EXPERIMENTAL_BROWSER_RENDER !== "false";
 }
@@ -59,28 +100,8 @@ export async function isWebCodecsSupported(
     if (!aacCfg) return false;
   }
 
-  try {
-    const res = await VideoEncoder.isConfigSupported({
-      codec: "avc1.42001f",
-      width,
-      height,
-      bitrate: 2_500_000,
-      framerate: 30,
-      hardwareAcceleration: "prefer-hardware",
-    });
-    if (res.supported) return true;
-
-    const swFallback = await VideoEncoder.isConfigSupported({
-      codec: "avc1.42001f",
-      width,
-      height,
-      bitrate: 2_000_000,
-      framerate: 30,
-    });
-    return Boolean(swFallback.supported);
-  } catch {
-    return false;
-  }
+  const supportedConfig = await resolveSupportedVideoEncoderConfig(width, height);
+  return Boolean(supportedConfig);
 }
 
 async function waitWhileTabHidden(signal?: AbortSignal): Promise<void> {
@@ -729,8 +750,20 @@ export async function renderWithBrowserWebCodecs(
     (input.audioGains?.source ?? mixPlan.sourceGain) > 0 ||
     (input.audioGains?.narration ?? mixPlan.narrationGain) > 0 ||
     Boolean(input.bgmUrl && (input.audioGains?.bgm ?? 0) > 0);
-  const supported = await isWebCodecsSupported(input.width, input.height, { needsAudio });
-  if (!supported) {
+  const outputDimensions = getEvenVideoDimensions(input.width, input.height);
+  const fps = 24;
+  const videoEncoderConfig = typeof VideoEncoder === "function"
+    ? await resolveSupportedVideoEncoderConfig(outputDimensions.width, outputDimensions.height, undefined, {
+        bitrate: 2_200_000,
+        framerate: fps,
+      })
+    : null;
+  const aacCfg = needsAudio ? await resolveSupportedAacConfig() : null;
+  if (
+    !videoEncoderConfig ||
+    (needsAudio && !aacCfg) ||
+    typeof VideoFrame !== "function"
+  ) {
     throw new ApiError(
       "RENDER_UNSUPPORTED_BROWSER",
       "WebCodecs H.264/AAC encoder unavailable",
@@ -765,8 +798,8 @@ export async function renderWithBrowserWebCodecs(
   });
 
   const canvas = document.createElement("canvas");
-  canvas.width = input.width;
-  canvas.height = input.height;
+  canvas.width = outputDimensions.width;
+  canvas.height = outputDimensions.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "2D Canvas context unavailable");
@@ -786,7 +819,6 @@ export async function renderWithBrowserWebCodecs(
     recapClips: input.recapClips,
   });
 
-  const aacCfg = needsAudio ? await resolveSupportedAacConfig() : null;
   let encodedAudio: EncodedAudioSample[] = [];
   if (needsAudio && aacCfg) {
     input.onProgress?.(12, "Mixing aligned audio track in browser...");
@@ -797,7 +829,6 @@ export async function renderWithBrowserWebCodecs(
     });
   }
 
-  const fps = 24;
   const totalSec = Math.max(1, timeline.totalDurationSec);
   const totalFrames = Math.max(24, Math.min(28_800, Math.round(totalSec * fps)));
   const frameDurUs = Math.round(1_000_000 / fps);
@@ -825,14 +856,25 @@ export async function renderWithBrowserWebCodecs(
     },
   });
 
-  encoder.configure({
-    codec: "avc1.42001f",
-    width: input.width,
-    height: input.height,
-    bitrate: 2_200_000,
-    framerate: fps,
-    hardwareAcceleration: "prefer-hardware",
-  });
+  const assertEncoderConfigured = () => {
+    if (encoderError || encoder.state !== "configured") {
+      const callbackMessage =
+        encoderError && typeof encoderError === "object" && "message" in encoderError &&
+        typeof encoderError.message === "string"
+          ? encoderError.message
+          : encoderError == null
+            ? null
+            : String(encoderError);
+      throw new ApiError(
+        "RENDER_UNSUPPORTED_BROWSER",
+        callbackMessage ?? `VideoEncoder is not configured (state: ${encoder.state})`,
+      );
+    }
+  };
+
+  encoder.configure(videoEncoderConfig);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assertEncoderConfigured();
 
   const loadCollageImage = async (assetPath: string | null | undefined): Promise<HTMLImageElement | null> => {
     if (!assetPath) return null;
@@ -855,7 +897,7 @@ export async function renderWithBrowserWebCodecs(
   try {
     for (let i = 0; i < totalFrames; i += 1) {
       if (input.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
-      if (encoderError) throw new ApiError("RENDER_OOM", "Browser hardware encoder error");
+      assertEncoderConfigured();
       await waitWhileTabHidden(input.signal);
 
       const outTimeSec = i / fps;
@@ -872,16 +914,16 @@ export async function renderWithBrowserWebCodecs(
         }
       }
 
-      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look, collageTopImage, collageBottomImage, posterBackgroundImage, outTimeSec);
-      drawEditorHookLines(ctx, input.editorHookLines, input.width, input.height);
+      drawVideoFrameWithLook(ctx, video, outputDimensions.width, outputDimensions.height, input.look, collageTopImage, collageBottomImage, posterBackgroundImage, outTimeSec);
+      drawEditorHookLines(ctx, input.editorHookLines, outputDimensions.width, outputDimensions.height);
 
       const activeSeg = input.segments.find((s) => outTimeSec >= s.start && outTimeSec <= s.end);
       const caption = activeSeg ? activeSeg.translated ?? activeSeg.text : "";
       drawCaptionFrame(
         ctx,
         caption,
-        input.width,
-        input.height,
+        outputDimensions.width,
+        outputDimensions.height,
         input.look,
         outTimeSec,
         totalSec,
@@ -892,6 +934,7 @@ export async function renderWithBrowserWebCodecs(
         thumbBase64 = canvas.toDataURL("image/jpeg", 0.85);
       }
 
+      assertEncoderConfigured();
       const frame = new VideoFrame(canvas, { timestamp: i * frameDurUs, duration: frameDurUs });
       try {
         encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
@@ -926,8 +969,8 @@ export async function renderWithBrowserWebCodecs(
 
   input.onProgress?.(92, "Muxing MP4 container (video + audio)");
   const mp4Bytes = muxMp4({
-    width: input.width,
-    height: input.height,
+    width: outputDimensions.width,
+    height: outputDimensions.height,
     videoSamples: encodedVideo,
     audioSamples: encodedAudio,
     audioSampleRate: aacCfg?.sampleRate,
