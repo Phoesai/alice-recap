@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import type { Locale } from "@alice/core/i18n";
 import type { Look } from "@alice/core/look";
+import { getTextAnimationCssClass, getTextAnimationCssTiming } from "@/lib/editor/text-animations";
 import {
   formatClockMmSs,
   mapStageToFiveStageIndex,
@@ -97,6 +98,9 @@ export function StudioPreviewStage({
   const [dragMode, setDragMode] = useState<DragMode>(null);
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [logsOpen, setLogsOpen] = useState(false);
+  const [previewTimeSec, setPreviewTimeSec] = useState(0);
+  const animationClass = getTextAnimationCssClass(look.textAnimation);
+  const animationStyle = getTextAnimationCssTiming(look.textAnimation, previewTimeSec);
 
   const seekPreviewToFirstPaint = (event: SyntheticEvent<HTMLVideoElement>) => {
     const video = event.currentTarget;
@@ -357,6 +361,8 @@ export function StudioPreviewStage({
                 />
               ) : shouldBlurBackground && activePreviewVideoSrc ? (
                 <video
+                  onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
+                  onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                   onLoadedMetadata={seekPreviewToFirstPaint}
                   ref={backgroundVideoRef}
                   src={activePreviewVideoSrc}
@@ -400,6 +406,8 @@ export function StudioPreviewStage({
                 <div className="absolute inset-x-0 top-1/2 aspect-video w-full -translate-y-1/2 overflow-hidden border-y border-white/20 bg-black/25">
                   {activePreviewVideoSrc ? (
                     <video
+                      onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
+                      onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                       onLoadedMetadata={seekPreviewToFirstPaint}
                       ref={foregroundVideoRef}
                       src={activePreviewVideoSrc}
@@ -415,6 +423,8 @@ export function StudioPreviewStage({
                   <div className="absolute inset-x-0 top-[28%] h-[38%] overflow-hidden border-y border-white/20 bg-black/25">
                     {activePreviewVideoSrc ? (
                       <video
+                        onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
+                        onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
                         ref={foregroundVideoRef}
                         src={activePreviewVideoSrc}
                         controls
@@ -430,6 +440,8 @@ export function StudioPreviewStage({
             </div>
           ) : previewClipUrl ? (
             <video
+              onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
+              onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
               onLoadedMetadata={seekPreviewToFirstPaint}
               src={previewClipUrl}
               controls
@@ -439,6 +451,8 @@ export function StudioPreviewStage({
             />
           ) : filePreviewUrl ? (
             <video
+              onTimeUpdate={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
+              onSeeked={(event) => setPreviewTimeSec(event.currentTarget.currentTime)}
               onLoadedMetadata={seekPreviewToFirstPaint}
               src={filePreviewUrl}
               poster={previewThumbUrl ?? undefined}
@@ -530,8 +544,8 @@ export function StudioPreviewStage({
                   frameRef.current?.setPointerCapture(e.pointerId);
                   setDragMode({ type: moveType, startY: e.clientY, origY: hook.y });
                 }}
-                className={`touch-none absolute inset-x-3 z-30 flex cursor-move justify-center text-center font-black leading-tight ${hook.backdrop ? "rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm" : ""}`}
-                style={{ top: `${hook.y}%`, transform: "translateY(-10%)", color: hook.color, fontSize: `${hook.size}px` }}
+                className={`touch-none absolute inset-x-3 z-30 flex cursor-move justify-center text-center font-black leading-tight ${animationClass} ${hook.backdrop ? "rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm" : ""}`}
+                style={{ top: `${hook.y}%`, transform: "translateY(-10%)", color: hook.color, fontSize: `${hook.size}px`, ...animationStyle }}
                 title={`Drag to move Hook Line ${hook.line}`}
               >
                 <span className="max-w-full break-words">{hook.text.trim()}</span>
@@ -614,8 +628,9 @@ export function StudioPreviewStage({
                 fontSize: `${Math.max(12, Math.min(24, Math.round(16 * ((look.captionStyle?.size ?? 100) / 100))))}px`,
                 textShadow: `0 1px 3px ${look.captionStyle?.strokeColor || "#000000"}`,
                 backgroundColor: look.captionStyle?.boxBg ? "rgba(0,0,0,0.65)" : "transparent",
+                ...animationStyle,
               }}
-              className="rounded-lg px-3 py-1.5 text-center font-medium leading-[1.65]"
+              className={`rounded-lg px-3 py-1.5 text-center font-medium leading-[1.65] ${animationClass}`}
             >
               မြန်မာစာတန်းထိုး နမူနာ
             </div>

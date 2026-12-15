@@ -308,6 +308,7 @@ export const lookSchema = z.object({
   durationFitMode: z.enum(DURATION_FIT_MODES).default("auto"),
   fontId: z.string().min(1).default("noto-sans-myanmar"),
   captionStyle: captionStyleSchema.default({}),
+  textAnimation: z.enum(["none", "typewriter", "word-stagger", "marker-highlight", "pop-bounce", "rgb-glitch", "slide-reveal", "neon-pulse"]).default("none"),
   bgm: z
     .object({
       preset: z.enum(BGM_PRESETS).default("none"),

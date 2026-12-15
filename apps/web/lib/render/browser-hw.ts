@@ -12,6 +12,7 @@ import {
   type EncodedVideoSample,
 } from "./mp4-muxer-lite";
 import type { BrowserRenderInput, BrowserRenderResult } from "./types";
+import { drawAnimatedTextFrame } from "@/lib/editor/text-animations";
 
 export type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
@@ -134,6 +135,7 @@ function drawVideoFrameWithLook(
   collageTopImage: HTMLImageElement | null = null,
   collageBottomImage: HTMLImageElement | null = null,
   posterBackgroundImage: HTMLImageElement | null = null,
+  elapsedSec = 0,
 ) {
   const vw = video.videoWidth || width;
   const vh = video.videoHeight || height;
@@ -193,6 +195,7 @@ function drawVideoFrameWithLook(
     configuredSize: number,
     yPercent: number,
     backdrop: boolean,
+    elapsedSec: number,
   ) => {
     const cleanText = text.trim();
     if (!cleanText) return;
@@ -207,11 +210,18 @@ function drawVideoFrameWithLook(
       ctx.fillStyle = "rgba(0, 0, 0, 0.66)";
       ctx.fillRect((width - textWidth - 24) / 2, baselineY - hookFontSize * 1.12, textWidth + 24, hookFontSize * 1.45);
     }
-    ctx.lineWidth = Math.max(2, hookFontSize * 0.1);
-    ctx.strokeStyle = "#000000";
-    ctx.fillStyle = color;
-    ctx.strokeText(cleanText, width / 2, baselineY, width - 48);
-    ctx.fillText(cleanText, width / 2, baselineY, width - 48);
+    drawAnimatedTextFrame(ctx, cleanText, look.textAnimation, elapsedSec, {
+      x: width / 2,
+      y: baselineY,
+      maxWidth: width - 48,
+      font: `800 ${hookFontSize}px "${resolveFontFamily(look.fontId)}", "Noto Sans Myanmar", sans-serif`,
+      fontSize: hookFontSize,
+      color,
+      strokeColor: "#000000",
+      strokeWidth: Math.max(2, hookFontSize * 0.1),
+      align: "center",
+      baseline: "alphabetic",
+    });
     ctx.restore();
   };
 
@@ -243,8 +253,8 @@ function drawVideoFrameWithLook(
       look.fbPoster.bottomFill !== "upload" || !collageBottomImage ? "blur" : "none");
     ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.fillRect(0, bottomY, width, height - bottomY);
     if (look.fbPoster.hookLinesEnabled !== false) {
-      drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
-      drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
+      drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop, elapsedSec);
+      drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop, elapsedSec);
     }
     if (look.fbPoster.titleTagEnabled !== false && look.fbPoster.seriesTitle.trim()) {
       ctx.save();
@@ -297,8 +307,8 @@ function drawVideoFrameWithLook(
     applyBottomSubBlur({ x: 0, y: stripY, width, height: stripH });
 
     if (look.fbPoster.hookLinesEnabled !== false) {
-      drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
-      drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
+      drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop, elapsedSec);
+      drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop, elapsedSec);
     }
     if (look.fbPoster.titleTagEnabled !== false && look.fbPoster.titleTag.trim()) {
       const tSize = Math.max(18, Math.round((width / 720) * 24));
@@ -349,6 +359,7 @@ function drawCaptionFrame(
   look: Look,
   outTimeSec: number,
   totalSec: number,
+  captionElapsedSec: number,
 ) {
   const fontFamily = resolveFontFamily(look.fontId);
 
@@ -446,13 +457,18 @@ function drawCaptionFrame(
   lines.forEach((line, idx) => {
     const lineY = y + idx * (basePx * 1.25);
     const strokeW = look.captionStyle.strokeWidth ?? 4;
-    if (strokeW > 0) {
-      ctx.lineWidth = Math.max(2.5, strokeW * 1.6);
-      ctx.strokeStyle = look.captionStyle.strokeColor;
-      ctx.strokeText(line, width / 2, lineY, width - 48);
-    }
-    ctx.fillStyle = look.captionStyle.color;
-    ctx.fillText(line, width / 2, lineY, width - 48);
+    drawAnimatedTextFrame(ctx, line, look.textAnimation, captionElapsedSec, {
+      x: width / 2,
+      y: lineY,
+      maxWidth: width - 48,
+      font: `${weight} ${basePx}px "${fontFamily}", "Noto Sans Myanmar", "Noto Sans Thai", sans-serif`,
+      fontSize: basePx,
+      color: look.captionStyle.color,
+      strokeColor: look.captionStyle.strokeColor,
+      strokeWidth: strokeW > 0 ? Math.max(2.5, strokeW * 1.6) : 0,
+      align: "center",
+      baseline: "middle",
+    });
   });
   ctx.restore();
 }
@@ -469,8 +485,11 @@ async function decodeAndMixAudioToAacSamples(opts: {
     hasSourceAudio: true,
     hasNarration: Boolean(input.audioUrl),
   });
+  const sourceGain = Math.max(0, Math.min(1, input.audioGains?.source ?? mix.sourceGain));
+  const narrationGain = Math.max(0, Math.min(1, input.audioGains?.narration ?? mix.narrationGain));
+  const bgmGain = Math.max(0, Math.min(1, input.audioGains?.bgm ?? 0));
 
-  if (mix.sourceGain <= 0 && mix.narrationGain <= 0) {
+  if (sourceGain <= 0 && narrationGain <= 0 && (!input.bgmUrl || bgmGain <= 0)) {
     return [];
   }
 
@@ -490,7 +509,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
 
   let hasAnyScheduledAudio = false;
 
-  if (mix.narrationGain > 0 && input.audioUrl) {
+  if (narrationGain > 0 && input.audioUrl) {
     const narRes = await fetch(input.audioUrl, {
       credentials: "same-origin",
       signal: input.signal,
@@ -503,14 +522,14 @@ async function decodeAndMixAudioToAacSamples(opts: {
     const narSrc = offline.createBufferSource();
     narSrc.buffer = decodedNar;
     const narGain = offline.createGain();
-    narGain.gain.value = mix.narrationGain;
+    narGain.gain.value = narrationGain;
     narSrc.connect(narGain);
     narGain.connect(offline.destination);
     narSrc.start(0);
     hasAnyScheduledAudio = true;
   }
 
-  if (mix.sourceGain > 0 && input.videoUrl) {
+  if (sourceGain > 0 && input.videoUrl) {
     let decodedVideoAudio: AudioBuffer | null = null;
     try {
       const vidRes = await fetch(input.videoUrl, {
@@ -543,7 +562,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
 
     if (decodedVideoAudio) {
       const srcGainNode = offline.createGain();
-      srcGainNode.gain.value = mix.sourceGain;
+      srcGainNode.gain.value = sourceGain;
       srcGainNode.connect(offline.destination);
 
       if (timeline.isClipped) {
@@ -569,10 +588,25 @@ async function decodeAndMixAudioToAacSamples(opts: {
         srcNode.start(0);
         hasAnyScheduledAudio = true;
       }
-    } else if (!hasAnyScheduledAudio && mix.narrationGain <= 0) {
+    } else if (!hasAnyScheduledAudio && narrationGain <= 0 && (!input.bgmUrl || bgmGain <= 0)) {
       // If source video has no audio track (silent clip) and no narration is needed, return empty audio
       return [];
     }
+  }
+
+  if (input.bgmUrl && bgmGain > 0) {
+    const bgmRes = await fetch(input.bgmUrl, { credentials: "same-origin", signal: input.signal });
+    if (!bgmRes.ok) throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Could not fetch background music track");
+    const decodedBgm = await offline.decodeAudioData(await bgmRes.arrayBuffer());
+    const bgmSrc = offline.createBufferSource();
+    bgmSrc.buffer = decodedBgm;
+    bgmSrc.loop = true;
+    const bgmGainNode = offline.createGain();
+    bgmGainNode.gain.value = bgmGain;
+    bgmSrc.connect(bgmGainNode);
+    bgmGainNode.connect(offline.destination);
+    bgmSrc.start(0);
+    hasAnyScheduledAudio = true;
   }
 
   if (!hasAnyScheduledAudio) return [];
@@ -661,7 +695,10 @@ export async function renderWithBrowserWebCodecs(
     hasSourceAudio: true,
     hasNarration: Boolean(input.audioUrl),
   });
-  const needsAudio = mixPlan.sourceGain > 0 || mixPlan.narrationGain > 0;
+  const needsAudio =
+    (input.audioGains?.source ?? mixPlan.sourceGain) > 0 ||
+    (input.audioGains?.narration ?? mixPlan.narrationGain) > 0 ||
+    Boolean(input.bgmUrl && (input.audioGains?.bgm ?? 0) > 0);
   const supported = await isWebCodecsSupported(input.width, input.height, { needsAudio });
   if (!supported) {
     throw new ApiError(
@@ -805,7 +842,7 @@ export async function renderWithBrowserWebCodecs(
         }
       }
 
-      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look, collageTopImage, collageBottomImage, posterBackgroundImage);
+      drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look, collageTopImage, collageBottomImage, posterBackgroundImage, outTimeSec);
 
       const activeSeg = input.segments.find((s) => outTimeSec >= s.start && outTimeSec <= s.end);
       const caption = activeSeg ? activeSeg.translated ?? activeSeg.text : "";
@@ -817,6 +854,7 @@ export async function renderWithBrowserWebCodecs(
         input.look,
         outTimeSec,
         totalSec,
+        activeSeg ? Math.max(0, outTimeSec - activeSeg.start) : 0,
       );
 
       if (i === Math.min(12, Math.floor(totalFrames / 4))) {

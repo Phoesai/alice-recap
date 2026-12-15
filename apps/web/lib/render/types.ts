@@ -5,6 +5,8 @@ import type { RenderJobMode } from "@alice/core/render";
 export type BrowserRenderInput = {
   videoUrl: string;
   audioUrl: string | null;
+  bgmUrl?: string | null;
+  audioGains?: { source: number; narration: number; bgm: number };
   assUrl?: string | null;
   srtUrl?: string | null;
   mode?: RenderJobMode;
