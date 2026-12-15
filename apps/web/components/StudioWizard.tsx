@@ -53,6 +53,7 @@ import {
   bindLocalVideoToJob,
   getLocalVideoFileForJob,
   getLocalVideoFileForSource,
+  jobVideoKey,
   hasLocalVideoFileForJob,
   removeLocalVideo,
   removeLocalVideoForJob,
@@ -395,6 +396,7 @@ export function StudioWizard({
   const [movieLookupLoading, setMovieLookupLoading] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [missingLocalVideoJobIds, setMissingLocalVideoJobIds] = useState<Set<string>>(() => new Set());
   const [highlightedOutputJobId, setHighlightedOutputJobId] = useState<string | null>(null);
   const [fonts, setFonts] = useState<FontOption[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
@@ -426,6 +428,17 @@ export function StudioWizard({
   const hasActivePollJob = jobs.some((job) => ACTIVE_POLL_STATUSES.has(job.status));
   const jobsRef = useRef<JobItem[]>(jobs);
   jobsRef.current = jobs;
+  const localVideoProbeIds = jobs.filter((job) => job.sourceKind === "VIDEO").map((job) => job.id).join("|");
+  useEffect(() => {
+    let active = true;
+    const videoJobIds = localVideoProbeIds ? localVideoProbeIds.split("|") : [];
+    void Promise.all(videoJobIds.map(async (jobId) => ({ jobId, available: await hasLocalVideoFileForJob(jobId) })))
+      .then((results) => {
+        if (!active) return;
+        setMissingLocalVideoJobIds(new Set(results.filter((result) => !result.available).map((result) => result.jobId)));
+      });
+    return () => { active = false; };
+  }, [localVideoProbeIds]);
   const [selectedJobEventsId, setSelectedJobEventsId] = useState<string | null>(null);
   const [eventsByJob, setEventsByJob] = useState<Record<string, JobEventItem[]>>({});
   const [renderStatusByJob, setRenderStatusByJob] = useState<
@@ -480,6 +493,7 @@ export function StudioWizard({
 
   const abortRef = useRef<AbortController | null>(null);
   const renderingJobsRef = useRef<Set<string>>(new Set());
+  const failedBrowserRendersRef = useRef<Set<string>>(new Set());
   const renderAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const sourcePrepInFlightRef = useRef<Set<string>>(new Set());
   const sourcePrepControllersRef = useRef<Map<string, AbortController>>(new Map());
@@ -790,10 +804,14 @@ export function StudioWizard({
     try {
       const searchParams =
         typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-      const urlJob = searchParams?.get("job") ?? null;
+      const urlJob = searchParams?.get("jobId") ?? searchParams?.get("job") ?? null;
+      const urlDraftId = searchParams?.get("draftId") ?? null;
       const urlSource = searchParams?.get("source") ?? null;
       const urlPreset = searchParams?.get("preset") ?? null;
-      const saved = window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY);
+      // A clean /studio visit is always a new workspace. Restore local state only
+      // when the URL explicitly names a draft; jobs are loaded separately by ID.
+      const saved = urlDraftId ? window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY) : null;
+      if (!urlDraftId) window.localStorage.removeItem(STUDIO_DRAFT_STORAGE_KEY);
       let draftSourceId: string | null = urlSource;
       if (saved) {
         const parsed = JSON.parse(saved) as {
@@ -858,7 +876,7 @@ export function StudioWizard({
         }
         setDraftRestored(true);
       }
-      if (!urlJob) {
+      if (!urlJob && (urlSource || urlDraftId)) {
         void apiFetch<{ sources: PreparedSource[] }>("/api/sources/upload").then((srcRes) => {
           if (!srcRes.ok) {
             if (draftSourceId && isMissingSourceNotFound(srcRes)) {
@@ -871,13 +889,9 @@ export function StudioWizard({
             return;
           }
           if (srcRes.data.sources.length === 0) return;
-          const picked =
-            (draftSourceId
-              ? srcRes.data.sources.find((s) => s.sourceId === draftSourceId)
-              : undefined) ??
-            srcRes.data.sources.find(
-              (s) => s.status === "READY" || s.status === "DOWNLOADING" || s.status === "UPLOADING",
-            );
+          const picked = draftSourceId
+            ? srcRes.data.sources.find((s) => s.sourceId === draftSourceId)
+            : undefined;
           if (!picked) return;
           setPreparedSource(picked);
           if (Array.isArray(picked.logs) && picked.logs.length > 0) {
@@ -1467,7 +1481,8 @@ export function StudioWizard({
       if (
         job.status === "AWAITING_BROWSER_RENDER" &&
         job.renderPath !== "server" &&
-        !renderingJobsRef.current.has(job.id)
+        !renderingJobsRef.current.has(job.id) &&
+        !failedBrowserRendersRef.current.has(job.id)
       ) {
         renderingJobsRef.current.add(job.id);
         const renderController = new AbortController();
@@ -1478,7 +1493,7 @@ export function StudioWizard({
             const localFile = await getLocalVideoFileForJob(job.id);
             const isLinkIngested =
               job.sourceKind === "LINK" || /^https?:\/\//i.test(job.sourceUrl ?? "");
-            await runRenderLadder({
+            const renderOutcome = await runRenderLadder({
               jobId: job.id,
               csrfToken: csrf,
               localFile,
@@ -1498,8 +1513,14 @@ export function StudioWizard({
                 );
               },
             });
+            if (renderOutcome.status === "QUEUED_SERVER_RENDER") {
+              // Server fallback is queued; do not start another browser attempt while
+              // the job status is still catching up from the completion request.
+              failedBrowserRendersRef.current.add(job.id);
+            }
           } catch (err) {
             if (renderController.signal.aborted) return;
+            failedBrowserRendersRef.current.add(job.id);
             const errMsg = err instanceof Error ? err.message : "Render fallback triggered";
             setRenderStatusByJob((prev) => ({
               ...prev,
@@ -2069,6 +2090,10 @@ export function StudioWizard({
     setFile(null);
     setFilePreviewUrl(null);
     setPreviewThumbUrl(null);
+    setMissingLocalVideoJobIds(new Set());
+    setSourceTab("file");
+    setSourceEntryMode("single");
+    setSelectedJobEventsId(null);
     setLinkUrl("");
     setLinkInspect(null);
     setLinkInspecting(false);
@@ -2101,7 +2126,7 @@ export function StudioWizard({
     skipNextDraftSaveRef.current = true;
     try {
       clearStaleSourceDraft(window.localStorage);
-      if (window.location.search.includes("job=")) {
+      if (window.location.search) {
         window.history.replaceState(null, "", window.location.pathname);
       }
     } catch {
@@ -2682,6 +2707,26 @@ export function StudioWizard({
     }
     setStep(3);
     void loadEvents(job.id);
+    if (job.sourceKind === "VIDEO") {
+      void getLocalVideoFileForJob(job.id).then((localFile) => {
+        if (activeJobIdRef.current !== job.id) return;
+        if (!localFile) {
+          setMissingLocalVideoJobIds((current) => new Set(current).add(job.id));
+          return;
+        }
+        setMissingLocalVideoJobIds((current) => {
+          const next = new Set(current);
+          next.delete(job.id);
+          return next;
+        });
+        setFile(localFile);
+        const previewUrl = URL.createObjectURL(localFile);
+        setFilePreviewUrl((previous) => {
+          if (previous && previous !== previewUrl) URL.revokeObjectURL(previous);
+          return previewUrl;
+        });
+      });
+    }
     if (job.status === "AWAITING_REVIEW") {
       void openReviewModal(job);
     } else if (job.status === "DONE") {
@@ -2689,7 +2734,7 @@ export function StudioWizard({
       setRerenderLook((job.look as Look) || DEFAULT_LOOK);
     }
     try {
-      window.history.replaceState(null, "", `?job=${encodeURIComponent(job.id)}`);
+      window.history.replaceState(null, "", `?jobId=${encodeURIComponent(job.id)}`);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
       // ignore
@@ -3507,6 +3552,7 @@ export function StudioWizard({
     renderAbortControllersRef.current.get(job.id)?.abort();
     renderAbortControllersRef.current.delete(job.id);
     renderingJobsRef.current.delete(job.id);
+    failedBrowserRendersRef.current.delete(job.id);
     setBusyJobIds((prev) => ({ ...prev, [job.id]: false }));
     setRenderOverride(engine);
     setActiveJobId(job.id);
@@ -4033,6 +4079,7 @@ export function StudioWizard({
         <span className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] text-brand-muted">
           {mode === "MANUAL" ? t["studio.modeManualNotice"] : t[`studio.modeTitle.${mode}`]}
         </span>
+        <button type="button" data-testid="studio-new-video" onClick={handleResetDraft} className="studio-btn-secondary !px-3 !py-2 !text-xs">+ {t["studio.newDraftBtn"]}</button>
         <button type="button" data-testid="studio-quick-modes-trigger" onClick={() => setQuickModesOpen(true)} className="studio-btn-secondary !px-3 !py-2 !text-xs"><IconSparkles className="h-3.5 w-3.5" />{t["quickModes.navLabel"]}</button>
         {activeJob?.status === "DONE" ? (
           <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" onClick={() => handleDownloadOutputs(activeJob)}>
@@ -4041,6 +4088,47 @@ export function StudioWizard({
         ) : null}
       </header>
 
+      {activeJob && missingLocalVideoJobIds.has(activeJob.id) ? (
+        <aside role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/40 bg-amber-400/10 p-3 text-xs text-brand-foreground">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{t["studio.localVideoMissingTitle"]}</p>
+            <p className="mt-1 text-brand-muted">{t["studio.localVideoMissingDesc"]}</p>
+          </div>
+          <label className="studio-btn-secondary shrink-0 !px-3 !py-2 !text-xs">
+            {t["studio.reselectLocalVideo"]}
+            <input
+              type="file"
+              accept="video/*,.mp4,.mov,.webm,.mkv"
+              className="sr-only"
+              onChange={(event) => {
+                const selected = event.target.files?.[0] ?? null;
+                if (!selected || !activeJob) return;
+                void saveLocalVideo(jobVideoKey(activeJob.id), selected).then(async () => {
+                  const [duration, thumb] = await Promise.all([
+                    probeVideoDurationSeconds(selected).catch(() => 60),
+                    captureVideoThumbnailDataUrl(selected).catch(() => null),
+                  ]);
+                  const previewUrl = URL.createObjectURL(selected);
+                  setFile(selected);
+                  setFilePreviewUrl((previous) => {
+                    if (previous && previous !== previewUrl) URL.revokeObjectURL(previous);
+                    return previewUrl;
+                  });
+                  setMissingLocalVideoJobIds((current) => {
+                    const next = new Set(current);
+                    next.delete(activeJob.id);
+                    return next;
+                  });
+                  setProbedDuration(duration ?? 60);
+                  if (thumb) setPreviewThumbUrl(thumb);
+                });
+                event.currentTarget.value = "";
+              }}
+            />
+          </label>
+        </aside>
+      ) : null}
+
       <section className="studio-workbench-inspector studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -4048,18 +4136,9 @@ export function StudioWizard({
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-brand-muted">
               <span>{t["studio.cloudFirstTagline"]}</span>
               {draftRestored ? (
-                <>
-                  <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
-                    Draft auto-saved
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleResetDraft}
-                    className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
-                  >
-                    {t["studio.newDraftBtn"]}
-                  </button>
-                </>
+                <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] text-[var(--alice-link)]">
+                  Draft restored
+                </span>
               ) : null}
             </div>
           </div>
@@ -4248,7 +4327,11 @@ export function StudioWizard({
                   const title = m === "SUBTITLE" ? "Subtitle Only" : m === "AI" ? "Recap to Recap" : m === "PRO" ? "Original to Recap" : "Dubbing Only";
                   return (
                     <button key={m} type="button" aria-pressed={mode === m} data-testid={`studio-mode-${m.toLowerCase()}`} onClick={() => handleSelectMode(m)} className={`studio-card rounded-xl p-3 text-left transition ${mode === m ? "ring-2 ring-[var(--alice-primary)]" : "hover:border-[var(--alice-primary)]"}`}>
-                      <span className="flex items-center gap-2 text-xs font-semibold text-brand-foreground"><Icon className="h-4 w-4 text-[var(--alice-link)]" />{title}<span className="ml-auto rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-brand-muted">{m}</span></span>
+                      <span className="flex min-w-0 flex-wrap items-start gap-2 text-xs font-semibold text-brand-foreground">
+                        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--alice-link)]" />
+                        <span className="min-w-[7rem] flex-1 whitespace-normal leading-snug">{title}</span>
+                        <span className="shrink-0 rounded-full border border-white/10 px-2 py-0.5 text-[10px] leading-tight text-brand-muted">{m}</span>
+                      </span>
                       <span className="mt-1 block text-[11px] leading-relaxed text-brand-muted">{t[`studio.modeDesc.${m}`]}</span>
                     </button>
                   );
@@ -6634,6 +6717,11 @@ export function StudioWizard({
                     <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-brand-muted">
                       {job.sourceKind}
                     </span>
+                    {missingLocalVideoJobIds.has(job.id) ? (
+                      <span className="w-full rounded-lg border border-amber-300/30 bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-100">
+                        {t["library.localVideoMissing"]}
+                      </span>
+                    ) : null}
                     {job.mode === "PRO" && job.sourceSeconds && job.outputSeconds ? (
                       <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
@@ -6804,15 +6892,12 @@ export function StudioWizard({
                         </button>
                       ) : null}
 
-                      <button
-                        type="button"
-                        onClick={() => handleOpenJob(job)}
-                        className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
+                      <a
+                        href={`/studio?jobId=${encodeURIComponent(job.id)}`}
+                        className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/25"
                       >
-                        {t["studio.openJob"]}
-                      </button>
-
-
+                        {t["library.continueInStudio"]}
+                      </a>
 
                       {job.status === "FAILED" || job.status === "CANCELLED" || job.isStalled ? (
                         <button
@@ -6822,9 +6907,7 @@ export function StudioWizard({
                           className="inline-flex items-center gap-1 rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/15 disabled:opacity-50"
                         >
                           <IconPlay className="h-3 w-3" />
-                          {busyJobIds[job.id]
-                            ? t["studio.resumingJob"]
-                            : t["studio.resumeFromStoppedBtn"]}
+                          {busyJobIds[job.id] ? t["studio.resumingJob"] : t["studio.resumeFromStoppedBtn"]}
                         </button>
                       ) : null}
 

@@ -29,6 +29,8 @@ declare global {
       callMain?: (args: string[]) => number;
       exec?: (...args: string[]) => Promise<number> | number;
     }>;
+    exports?: { createFFmpegCore?: Window["createFFmpegCore"] };
+    module?: { exports?: Window["createFFmpegCore"] | { createFFmpegCore?: Window["createFFmpegCore"] } };
   }
 }
 
@@ -92,6 +94,15 @@ type FfmpegCoreAssetUrls = { js: string; wasm: string };
 const LOCAL_CORE_ASSETS: FfmpegCoreAssetUrls = { js: VENDOR_CORE_JS, wasm: VENDOR_CORE_WASM };
 const CDN_CORE_ASSETS: FfmpegCoreAssetUrls = { js: CDN_CORE_JS, wasm: CDN_CORE_WASM };
 
+function resolveCoreFactory(): NonNullable<Window["createFFmpegCore"]> | undefined {
+  const moduleExport = window.module?.exports;
+  return (
+    window.createFFmpegCore ??
+    window.exports?.createFFmpegCore ??
+    (typeof moduleExport === "function" ? moduleExport : moduleExport?.createFFmpegCore)
+  );
+}
+
 let coreAvailablePromise: Promise<boolean> | null = null;
 let coreAssetCandidatesPromise: Promise<FfmpegCoreAssetUrls[]> | null = null;
 let loadedCorePromise: Promise<{
@@ -104,29 +115,12 @@ export function resetFfmpegWasmProbeCacheForTests(): void {
   loadedCorePromise = null;
 }
 
-async function isAssetAvailable(url: string): Promise<boolean> {
-  try {
-    const response = await fetch(url, {
-      method: "HEAD",
-      credentials: url.startsWith("/") ? "same-origin" : "omit",
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
 async function getFfmpegCoreAssetCandidates(): Promise<FfmpegCoreAssetUrls[]> {
   if (!coreAssetCandidatesPromise) {
-    coreAssetCandidatesPromise = (async () => {
-      const [localJsPresent, localWasmPresent] = await Promise.all([
-        isAssetAvailable(VENDOR_CORE_JS),
-        isAssetAvailable(VENDOR_CORE_WASM),
-      ]);
-      return localJsPresent && localWasmPresent
-        ? [LOCAL_CORE_ASSETS, CDN_CORE_ASSETS]
-        : [CDN_CORE_ASSETS];
-    })();
+    // Always attempt the exact public path populated by copy-ffmpeg-assets.mjs.
+    // A failed/missing local asset falls through to the pinned CDN pair; relying
+    // on HEAD probes can incorrectly skip valid files on static hosts.
+    coreAssetCandidatesPromise = Promise.resolve([LOCAL_CORE_ASSETS, CDN_CORE_ASSETS]);
   }
   return coreAssetCandidatesPromise;
 }
@@ -190,15 +184,17 @@ async function getSelfHostedCoreRunner(): Promise<{
       if (!present) return null;
 
       const candidates = await getFfmpegCoreAssetCandidates();
+      const assetErrors: string[] = [];
       for (const assets of candidates) {
         try {
-          if (typeof window.createFFmpegCore !== "function" || assets.js !== VENDOR_CORE_JS) {
-            await loadScriptOnce(assets.js);
-          }
-          if (typeof window.createFFmpegCore !== "function") continue;
+          // The UMD bundle may publish through window.exports/module.exports rather
+          // than the window property, so resolve all supported browser globals.
+          if (!resolveCoreFactory()) await loadScriptOnce(assets.js);
+          const coreFactory = resolveCoreFactory();
+          if (!coreFactory) throw new Error(`Loaded ${assets.js} without exposing createFFmpegCore`);
 
           const ffmpegDiagnostics: string[] = [];
-          const core = await window.createFFmpegCore({
+          const core = await coreFactory({
             mainScriptUrlOrBlob: assets.js,
             locateFile: (file: string) => (file.endsWith(".wasm") ? assets.wasm : assets.js),
             logger: (event: { type?: string; message?: string }) => {
@@ -239,11 +235,19 @@ async function getSelfHostedCoreRunner(): Promise<{
               }
             },
           };
-        } catch {
-          // A local script/WASM fetch can fail after its HEAD probe. Retry with
-          // the pinned CDN pair before giving up to the next renderer.
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          assetErrors.push(`${assets.js} + ${assets.wasm}: ${message}`);
+          console.error(`[ffmpeg.wasm] Core initialization failed for ${assets.js} (WASM ${assets.wasm}): ${message}`, error);
           window.createFFmpegCore = undefined;
+          if (window.exports) window.exports.createFFmpegCore = undefined;
+          const moduleExport = window.module?.exports;
+          if (moduleExport && typeof moduleExport === "object") moduleExport.createFFmpegCore = undefined;
+          else if (typeof moduleExport === "function" && window.module) window.module.exports = undefined;
         }
+      }
+      if (assetErrors.length > 0) {
+        console.error(`[ffmpeg.wasm] No core candidate initialized: ${assetErrors.join(" | ")}`);
       }
       return null;
     })();

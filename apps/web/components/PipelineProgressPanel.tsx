@@ -461,7 +461,7 @@ export function PipelineProgressPanel({
             <button type="button" onClick={openExternalEditor} className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-2 text-xs font-semibold text-brand-foreground hover:bg-[var(--alice-primary)]/25">Open Web Video Editor ↗</button>
             <details className="relative">
               <summary className="cursor-pointer list-none rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-brand-muted hover:text-brand-foreground">Editor URL settings</summary>
-              <div className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-3rem))] rounded-xl border border-white/15 bg-[var(--alice-card)] p-3 shadow-xl">
+              <div className="absolute left-0 z-50 mt-2 w-[min(20rem,calc(100vw-3rem))] rounded-xl border border-white/15 bg-[var(--alice-card)] p-3 shadow-xl">
                 <label className="block space-y-1 text-xs">
                   <span className="text-brand-muted">Preferred web video editor URL</span>
                   <input type="url" value={externalEditorUrlDraft} onChange={(event) => { setExternalEditorUrlDraft(event.target.value); setExternalEditorUrlError(""); }} placeholder={DEFAULT_EXTERNAL_EDITOR_URL} className="studio-input w-full" />
