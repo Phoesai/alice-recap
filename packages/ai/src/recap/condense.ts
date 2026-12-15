@@ -10,7 +10,7 @@ import {
 } from "@alice/core/pipeline";
 import { callGeminiGenerateContent } from "../gemini-models";
 import { redactSecrets, type KeyPool } from "../key-pool";
-import { extractJsonObject } from "../translate/common";
+import { buildBurmeseHumanizerInstruction, extractJsonObject } from "../translate/common";
 import type { AiProviderDiagnosticEvent } from "../types";
 
 export type CondenseScriptItem = {
@@ -197,6 +197,7 @@ export async function condenseRecapScript(
     `Condense the provided narration lines so the TOTAL character length across all items is <= ${targetCharsTotal} characters (to fit cleanly inside ${Math.round(safeTargetSec)} seconds of speech).`,
     "Keep the same item count and exact `index` values. Keep key twists and clarity.",
     "Refine for natural spoken storytelling cadence; avoid robotic AI clichés, repetitive transitions, and stiff phrasing.",
+    ...(input.lang === "my" ? [buildBurmeseHumanizerInstruction("recap")] : []),
     charsRule,
     'Return strict JSON only: {"title":"...","hook":"...","items":[{"index":0,"text":"..."}]}.',
   ].join(" ");

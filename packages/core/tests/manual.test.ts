@@ -43,6 +43,9 @@ describe("@alice/core/manual", () => {
     expect(parsedLines[0]?.translated).toBe("Line one");
 
     expect(pkg.prompt).toContain("NEVER translate or transliterate people's names");
+    expect(pkg.prompt).toContain("Burmese Humanizer");
+    expect(pkg.prompt).toContain("စကားပြေ");
+    expect(pkg.prompt).toContain("Keep segment count (2) and index");
 
     const parsedSrt = parseManualTranslatedSubmission({
       rawJson: [

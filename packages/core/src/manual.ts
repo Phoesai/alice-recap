@@ -84,6 +84,12 @@ export function buildManualGeminiPrompt(params: {
           "IMPORTANT FOR MYANMAR TRANSLATION:",
           "- Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g., Alex, Sarah, John, Emma) — NEVER translate or transliterate people's names into Burmese script.",
           "- Use accurate, natural standard Myanmar Unicode spelling and smooth spoken Burmese phrasing (no Zawgyi, no broken syllables).",
+          ...(params.style === "recap"
+            ? ["- Burmese Humanizer: ban robotic intros/outros. Never greet the audience or announce the recap, including \"ဒီနေ့မှာတော့ ကျွန်တော်တို့ ကြည့်ရှုသွားမှာကတော့...\", \"မင်္ဂလာပါ ပရိသတ်ကြီးခင်ဗျာ...\", or \"နိဂုံးချုပ်အနေနဲ့ ပြောရမယ်ဆိုရင်...\"; open directly with the conflict, intrigue, or action."]
+            : []),
+          "- Use concise, natural spoken Burmese (စကားပြေ) with Edge TTS Nilar / Thiha pacing, clear ။ stops and ၊ pauses.",
+          ...(params.style === "recap" ? ["- Avoid rigid word-for-word English/passive phrasing and vary sentence openings; do not repeat ထို့အပြင်, ၎င်းနောက်, တစ်ဖန်, or အဆုံးသတ်တွင် in consecutive lines."] : []),
+          ...(params.style === "literal" ? ["- For literal subtitles, preserve all source meaning and details without adding, omitting, or inventing story information; make only the phrasing natural and speakable."] : []),
         ]
       : [
           "Keep character names, person names, and proper nouns accurately preserved.",

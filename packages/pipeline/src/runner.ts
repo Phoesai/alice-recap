@@ -2957,6 +2957,7 @@ async function executeStageBody(
           movieContext: resolvedMovieContext ?? undefined,
           targetLength: look.targetLength,
           narrativePov: look.narrativePov,
+          keepNames: currentScript.keepNames,
         },
         { mode: job.mode, userKeys: recapUserKeys, providerPreference: currentScript.aiProvider, signal },
       );

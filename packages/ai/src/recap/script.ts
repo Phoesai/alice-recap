@@ -2,6 +2,7 @@ import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import type { TargetLength } from "@alice/core/look";
+import { buildKeepNamesPromptInstruction } from "@alice/core/glossary";
 import { narrativePovPromptInstruction, type NarrativePov } from "@alice/core/studio";
 import {
   buildFallbackRecapPlan,
@@ -16,7 +17,7 @@ import {
 import { callGeminiGenerateContent } from "../gemini-models";
 import { redactSecrets } from "../key-pool";
 import type { RecapKeyframe, RecapScriptAdapter, Segment } from "../types";
-import { extractJsonObject } from "../translate/common";
+import { buildBurmeseHumanizerInstruction, extractJsonObject } from "../translate/common";
 
 const DEFAULT_AI_MODEL = "gemini-2.5-flash";
 const DEFAULT_PRO_MODEL = "gemini-2.5-flash";
@@ -91,6 +92,7 @@ export function buildRecapSystemInstruction(input: {
   movieContext?: MovieContext;
   targetLength?: TargetLength;
   narrativePov?: NarrativePov;
+  keepNames?: readonly string[];
 }): string {
   const povLine = input.narrativePov
     ? narrativePovPromptInstruction(input.narrativePov, input.lang)
@@ -109,11 +111,15 @@ export function buildRecapSystemInstruction(input: {
       ctxLines.push(`Plot context: ${input.movieContext.plotContext}`);
     }
   }
+  const keepNamesInstruction = buildKeepNamesPromptInstruction(input.keepNames);
+  if (keepNamesInstruction) ctxLines.push(keepNamesInstruction);
+  const humanizerInstruction = input.lang === "my" ? buildBurmeseHumanizerInstruction("recap") : null;
 
   if (input.mode !== "PRO") {
     return [
       "Select the most engaging intervals for a short video recap.",
       `Target language for title and hook: ${languageDisplayName(input.lang)}.`,
+      ...(humanizerInstruction ? [humanizerInstruction] : []),
       ...(povLine ? [povLine] : []),
       ...ctxLines,
       'Return strict JSON: { "keep": [{"start":0,"end":10}], "order":[0], "title":"...", "hook":"..." }.',
@@ -140,6 +146,7 @@ export function buildRecapSystemInstruction(input: {
       : "Use the timestamped dialogue transcript to reconstruct the complete story arc (setup, conflict, climax, resolution).",
     "Do NOT literally translate dialogue line-by-line. Instead, narrate what happens in the story in engaging third-person storytelling prose (like a movie recap narrator).",
     "Humanize the narration: use natural spoken-storytelling cadence, varied sentence openings, and direct, specific phrasing; avoid robotic AI clichés, repetitive transitions, and stiff wording.",
+    ...(humanizerInstruction ? [humanizerInstruction] : []),
     ...(povLine ? [povLine] : []),
     `Recap length preset (${guide.label}): keep total selected clip duration concise between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; ~${guide.wordRange}; never exceed 58% of source duration, even for 20+ minute source films, so output stays punchy in 3-5 parts).`,
     "Choose 4 to 14 key visual scenes (`keep`), each >= 3s (or >= 2s for short clips), chronological, non-overlapping, within [0, duration].",
@@ -275,6 +282,7 @@ export function createGeminiRecapAdapter(opts: {
         movieContext: input.movieContext,
         targetLength,
         narrativePov: input.narrativePov,
+        keepNames: input.keepNames,
       });
       const userParts = buildUserParts(input, isPro);
       const maxAttempts = isPro ? 2 : 1;
@@ -420,6 +428,7 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
         movieContext: input.movieContext,
         targetLength,
         narrativePov: input.narrativePov,
+        keepNames: input.keepNames,
       });
       const jsonText = buildJsonPayloadText(input, isPro);
 
