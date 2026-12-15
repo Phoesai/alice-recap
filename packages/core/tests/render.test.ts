@@ -24,6 +24,23 @@ import {
 } from "@alice/core/render";
 
 describe("@alice/core/render", () => {
+  it("adds independently styled editor hook overlays to ASS output for standard video layouts", () => {
+    const ass = segmentsToAss([], DEFAULT_LOOK, "my", { width: 720, height: 1280 }, 12, {
+      line1: { text: "Hook one", enabled: true, color: "#FACC15", size: 28, yPercent: 12, backdrop: true },
+      line2: { text: "Hook two", enabled: true, color: "#EF4444", size: 26, yPercent: 24, backdrop: false },
+    });
+    expect(ass).toContain("Style: EditorHook1");
+    expect(ass).toContain("Style: EditorHook2");
+    expect(ass).toContain("EditorHook1,,0,0,0,,{\\an8\\pos(360,154)}Hook one");
+    expect(ass).toContain("EditorHook2,,0,0,0,,{\\an8\\pos(360,307)}Hook two");
+    const disabled = segmentsToAss([], DEFAULT_LOOK, "my", { width: 720, height: 1280 }, 12, {
+      line1: { text: "hidden", enabled: false, color: "#FFFFFF", size: 20, yPercent: 10, backdrop: false },
+      line2: { text: "", enabled: false, color: "#FFFFFF", size: 20, yPercent: 20, backdrop: false },
+    });
+    expect(disabled).not.toContain("EditorHook1,,0,0,0");
+    expect(disabled).not.toContain("EditorHook2,,0,0,0");
+  });
+
   it("only pins subtitle-over-blur captions to the blur band when source subtitle blur is enabled", () => {
     const base = {
       ...DEFAULT_LOOK,

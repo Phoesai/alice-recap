@@ -5,6 +5,27 @@ export type QuickTimelineCue = {
 };
 
 export type CueTimeField = "startMs" | "endMs";
+export type QuickTimelineAspectRatio = "original" | "9:16" | "16:9";
+
+export function getQuickTimelineOutputDimensions(
+  source: { width: number; height: number },
+  ratio: QuickTimelineAspectRatio,
+): { width: number; height: number } {
+  if (ratio === "9:16") return { width: 720, height: 1280 };
+  if (ratio === "16:9") return { width: 1280, height: 720 };
+  const width = Math.max(2, Math.round(Number.isFinite(source.width) ? source.width : 720)) & ~1;
+  const height = Math.max(2, Math.round(Number.isFinite(source.height) ? source.height : 1280)) & ~1;
+  return { width, height };
+}
+
+export function findActiveQuickTimelineCue(
+  cues: readonly QuickTimelineCue[],
+  timeSeconds: number,
+): QuickTimelineCue | null {
+  if (!Number.isFinite(timeSeconds) || timeSeconds < 0) return null;
+  const timeMs = timeSeconds * 1000;
+  return cues.find((cue) => timeMs >= cue.startMs && timeMs < cue.endMs) ?? null;
+}
 
 function parseSrtTimestampToMs(timestamp: string): number {
   const match = /(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/.exec(timestamp.trim());

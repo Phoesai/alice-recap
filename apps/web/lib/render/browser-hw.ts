@@ -351,6 +351,36 @@ function drawVideoFrameWithLook(
   applyBottomSubBlur({ x: 0, y: 0, width, height });
 }
 
+function drawEditorHookLines(
+  ctx: CanvasRenderingContext2D,
+  hookLines: BrowserRenderInput["editorHookLines"],
+  width: number,
+  height: number,
+) {
+  if (!hookLines) return;
+  for (const line of [hookLines.line1, hookLines.line2]) {
+    const text = line.text.trim();
+    if (!line.enabled || !text) continue;
+    const fontSize = Math.max(14, Math.round((width / 720) * line.size));
+    const y = Math.max(fontSize + 2, Math.min(height - 4, height * (line.yPercent / 100)));
+    ctx.save();
+    ctx.font = `800 ${fontSize}px "Noto Sans Myanmar", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const textWidth = Math.min(width - 48, ctx.measureText(text).width);
+    if (line.backdrop) {
+      ctx.fillStyle = "rgba(0,0,0,.66)";
+      ctx.fillRect((width - textWidth - 24) / 2, y - fontSize * 0.7, textWidth + 24, fontSize * 1.4);
+    }
+    ctx.lineWidth = Math.max(2, fontSize * 0.1);
+    ctx.strokeStyle = "#000000";
+    ctx.fillStyle = line.color;
+    ctx.strokeText(text, width / 2, y, width - 48);
+    ctx.fillText(text, width / 2, y, width - 48);
+    ctx.restore();
+  }
+}
+
 function drawCaptionFrame(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -843,6 +873,7 @@ export async function renderWithBrowserWebCodecs(
       }
 
       drawVideoFrameWithLook(ctx, video, input.width, input.height, input.look, collageTopImage, collageBottomImage, posterBackgroundImage, outTimeSec);
+      drawEditorHookLines(ctx, input.editorHookLines, input.width, input.height);
 
       const activeSeg = input.segments.find((s) => outTimeSec >= s.start && outTimeSec <= s.end);
       const caption = activeSeg ? activeSeg.translated ?? activeSeg.text : "";
