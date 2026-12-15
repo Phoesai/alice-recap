@@ -272,13 +272,11 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
 
       <SurfaceCard tone="default" density="normal" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-testid="mobile-hub-capcut-editor-card">
         <div className="space-y-1">
-          <h2 className="text-sm font-bold">Web Video &amp; Subtitle Editor (CapCut Web / Fast Export Workflow)</h2>
-          <p className="text-brand-muted text-xs leading-relaxed">
-            Drop the downloaded narration WAV and Burmese SRT into CapCut Web to assemble your video and captions in seconds.
-          </p>
+          <h2 className="text-sm font-bold">{t["hub.home.capcut.title"]} (CapCut Web)</h2>
+          <p className="text-brand-muted text-xs leading-relaxed">{t["hub.home.capcut.desc"]}</p>
         </div>
         <a href="https://www.capcut.com/editor" target="_blank" rel="noopener noreferrer" className="studio-btn-primary inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 !px-3.5 !text-xs">
-          Open in CapCut Web <ChevronRight className="h-4 w-4" />
+          {t["hub.home.capcut.open"]} <ChevronRight className="h-4 w-4" />
         </a>
       </SurfaceCard>
     </div>

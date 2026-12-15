@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { LOCALES, LOCALE_COOKIE, type Locale } from "@alice/core/i18n";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
@@ -83,6 +84,7 @@ export function UnifiedNav({
   initialToolsOpen?: boolean;
   initialDrawerOpen?: boolean;
 }) {
+  const router = useRouter();
   const [pathname, setPathname] = useState<string>(currentPathname || "/");
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const { preferences, updatePreferences } = useThemePreferences();
@@ -148,8 +150,8 @@ export function UnifiedNav({
   async function switchLocale(next: Locale) {
     document.cookie = `${LOCALE_COOKIE}=${next}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
     setLocale(next);
+    router.refresh();
     await updatePreferences({ language: next });
-    if (typeof window !== "undefined") window.location.reload();
   }
 
   async function handleLogout() {

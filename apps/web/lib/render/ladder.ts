@@ -390,6 +390,7 @@ export async function runRenderLadder(opts: {
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
           const reason = err instanceof Error ? err.message : String(err ?? "Unknown WebCodecs error");
+          console.error("[render] Path 1/3 WebCodecs failed before fallback:", reason, err);
           opts.onStatus?.(`WebCodecs render failed: ${reason}`);
           lastFailedPath = "browser-hw";
           lastReason = reason;

@@ -1,4 +1,5 @@
-import { normaliseLocale } from "@alice/core/i18n";
+import { cookies } from "next/headers";
+import { LOCALE_COOKIE, normaliseLocale } from "@alice/core/i18n";
 import { FunnelPing } from "@/components/FunnelPing";
 import { HeroInteractive } from "@/components/HeroInteractive";
 import {
@@ -17,9 +18,9 @@ import { runtimeEnv } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  // Keep the root page statically rendered; middleware redirects requests without alice_session.
-  const locale = normaliseLocale(undefined);
+export default async function HomePage() {
+  const cookieStore = await cookies();
+  const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
   const t = dictionary(locale);
   const runtime = runtimeEnv();
   const googleEnabled = Boolean(runtime.GOOGLE_CLIENT_ID && runtime.GOOGLE_CLIENT_SECRET);

@@ -208,7 +208,13 @@ export async function hasLocalVideoFile(key: string): Promise<boolean> {
   const dir = await getOpfsDir();
   if (!dir) return false;
   const meta = await readOpfsMeta(dir, refFileName(key));
-  return Boolean(meta);
+  if (!meta) return false;
+  try {
+    await dir.getFileHandle(meta.binName);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

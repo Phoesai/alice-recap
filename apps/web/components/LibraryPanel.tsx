@@ -8,6 +8,7 @@ import { readLocalByokKeys } from "@/lib/byok-local";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { availableArtifactLabels, rendererLabel } from "@/lib/job-artifacts";
+import { hasLocalVideoFileForJob } from "@/lib/local-video-store";
 import { IconDownload, IconFilm, IconPlay, IconSliders } from "./Icons";
 import { LookEditor } from "./LookEditor";
 
@@ -94,6 +95,7 @@ type JobItem = {
 export function LibraryPanel({ locale }: { locale: Locale }) {
   const t = dictionary(locale);
   const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [missingLocalVideoJobIds, setMissingLocalVideoJobIds] = useState<Set<string>>(() => new Set());
   const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([]);
   const [storageInfo, setStorageInfo] = useState<HistoryStorage | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<"all" | "job" | "voiceover" | "analyzer">("all");
@@ -218,6 +220,19 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
     }
     window.location.assign(result.data.signedUrl ?? result.data.url);
   }
+
+  const localVideoProbeIds = jobs.filter((job) => job.sourceKind === "VIDEO").map((job) => job.id).join("|");
+
+  useEffect(() => {
+    let active = true;
+    const videoJobIds = localVideoProbeIds ? localVideoProbeIds.split("|") : [];
+    void Promise.all(videoJobIds.map(async (jobId) => ({ jobId, available: await hasLocalVideoFileForJob(jobId) })))
+      .then((results) => {
+        if (!active) return;
+        setMissingLocalVideoJobIds(new Set(results.filter((result) => !result.available).map((result) => result.jobId)));
+      });
+    return () => { active = false; };
+  }, [localVideoProbeIds]);
 
   useEffect(() => {
     void loadJobs();
@@ -680,6 +695,11 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}>
                       {statusLabel.startsWith("job.status.") ? job.status : statusLabel}
                     </span>
+                    {missingLocalVideoJobIds.has(job.id) ? (
+                      <span role="status" className="w-full rounded-lg border border-amber-300/30 bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-100">
+                        {t["library.localVideoMissing"]}
+                      </span>
+                    ) : null}
                     {job.mode === "PRO" && job.sourceSeconds && job.outputSeconds ? (
                       <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[11px] text-[var(--alice-link)]">
                         {Math.round(job.sourceSeconds)}s → {Math.round(job.outputSeconds)}s recap
@@ -808,10 +828,10 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     </a>
                   ) : null}
                   <a
-                    href={`/studio?job=${encodeURIComponent(job.id)}`}
-                    className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"
+                    href={`/studio?jobId=${encodeURIComponent(job.id)}`}
+                    className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/25"
                   >
-                    {t["studio.openJob"]}
+                    {t["library.continueInStudio"]}
                   </a>
                   <button
                     type="button"
