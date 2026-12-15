@@ -26,8 +26,9 @@ describe("landing and hub language selection", () => {
     const nav = readFileSync(path.resolve(process.cwd(), "apps/web/components/UnifiedNav.tsx"), "utf8");
     expect(root).toContain("cookieStore.get(LOCALE_COOKIE)?.value");
     expect(root).toContain("<HeroInteractive locale={locale} />");
-    expect(nav).toContain("router.refresh()");
-    expect(nav).not.toContain("window.location.reload()");
+    expect(nav).toContain('new CustomEvent("alice-locale-change"');
+    expect(nav).toContain("window.location.reload()");
+    expect(nav).not.toContain("useRouter");
   });
 
   it("keeps the default Studio route clean and exposes explicit job continuation and reattach guidance", () => {
