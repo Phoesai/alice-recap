@@ -7,6 +7,28 @@ import type { Segment } from "../types";
 
 export const TRANSLATE_BATCH_SIZE = 45;
 
+/** Shared Burmese natural-storytelling guidance for recap and subtitle prompts. */
+export function buildBurmeseHumanizerInstruction(style: "recap" | "literal" = "recap"): string {
+  const rules = [
+    "BURMESE HUMANIZER STORYTELLING RULES (Myanmar Unicode):",
+    ...(style === "recap"
+      ? [
+          "Ban robotic AI openers and closers. Never greet the audience or announce the recap, and never use clichés such as \"ဒီနေ့မှာတော့ ကျွန်တော်တို့ ကြည့်ရှုသွားမှာကတော့...\", \"မင်္ဂလာပါ ပရိသတ်ကြီးခင်ဗျာ...\", or \"နိဂုံးချုပ်အနေနဲ့ ပြောရမယ်ဆိုရင်...\".",
+          "Open immediately on the central conflict, intrigue, or concrete scene action; end on the story beat itself, not a formulaic summary.",
+        ]
+      : []),
+    "Write natural spoken Burmese (စကားပြေ cadence): concise, punchy clauses with clear meaning, natural ။ stops and ၊ breath pauses, suitable for Edge TTS Nilar / Thiha pacing.",
+    ...(style === "recap"
+      ? ["Do not follow rigid English word order or translate English passive constructions word for word; prefer vivid, direct Burmese phrasing while preserving concrete facts and events."]
+      : []),
+    "Vary sentence and cue openings. Do not repeat formal connectors such as ထို့အပြင်, ၎င်းနောက်, တစ်ဖန်, or အဆုံးသတ်တွင် in consecutive lines or cues when the source meaning allows it.",
+  ];
+  if (style === "literal") {
+    rules.push("For literal subtitle translation, preserve the source meaning and information without adding, omitting, or inventing story details; make only the Burmese wording natural and speakable.");
+  }
+  return rules.join(" ");
+}
+
 const translatedBatchSchema = z.object({
   segments: z.array(
     z.object({
@@ -57,6 +79,7 @@ export function buildTranslationSystemPrompt(
     `You are a professional subtitle translator. Translate into ${to}.`,
     styleHint,
     burmeseRules,
+    ...(to === "my" ? [buildBurmeseHumanizerInstruction(style)] : []),
     ...(povInstruction ? [povInstruction] : []),
     ...contextParts,
     "Keep segment count and timings identical. Do not merge or split segments.",

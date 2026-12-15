@@ -87,6 +87,7 @@ export interface RecapScriptAdapter {
       movieContext?: MovieContext;
       targetLength?: TargetLength;
       narrativePov?: NarrativePov;
+      keepNames?: readonly string[];
     },
     opts?: { signal?: AbortSignal },
   ): Promise<RecapPlan>;

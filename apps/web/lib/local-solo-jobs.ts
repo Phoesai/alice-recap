@@ -1161,6 +1161,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               titleHint: cleanTitle,
               movieContext: resolvedMovieContext ?? undefined,
               targetLength: look.targetLength,
+              keepNames,
             },
             { providerPreference: currentScript.aiProvider, signal: controller.signal },
           );
