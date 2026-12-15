@@ -388,6 +388,28 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(stageFiveHtml).toMatch(/<button[^>]*>Retry Render<\/button>/);
     });
 
+    it("shows inline original-video re-attach recovery only when requested for Stage 5", () => {
+      const recoverable = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, {
+          locale: "en",
+          jobId: "audio-job",
+          status: "AWAITING_BROWSER_RENDER",
+          stage: "render",
+          showVideoReattach: true,
+          onReattachVideo: () => {},
+        }),
+      );
+      expect(recoverable).toContain('data-testid="stage-five-video-reattach"');
+      expect(recoverable).toContain("Re-attach Original Video (.mp4) &amp; Render");
+      expect(recoverable).toContain('accept="video/mp4,.mp4"');
+      expect(recoverable).toContain("Stages 1–4 will not run again");
+
+      const ordinary = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, { locale: "en", status: "RUNNING" }),
+      );
+      expect(ordinary).not.toContain('data-testid="stage-five-video-reattach"');
+    });
+
     it("keeps the Stage 4 Ready Assets & Quick Edit bar visible during Stage 5 rendering", () => {
       const html = renderToStaticMarkup(
         React.createElement(PipelineProgressPanel, {
