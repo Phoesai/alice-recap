@@ -60,8 +60,8 @@ export function resolveFfmpegCoreFileUrl(file: string, assets: FfmpegCoreAssetUr
   return `${assets.js.slice(0, assets.js.lastIndexOf("/") + 1)}${filename}`;
 }
 const BURMESE_FONT_URL = "/vendor/fonts/PT16_Burmese-Bold.ttf";
-const MAX_WASM_SOURCE_BYTES = 128 * 1024 * 1024;
-const MAX_WASM_SOURCE_SECONDS = 10 * 60;
+const MAX_WASM_SOURCE_BYTES = 1024 * 1024 * 1024;
+const MAX_WASM_SOURCE_SECONDS = 60 * 60;
 
 function oversizedSourceError(): ApiError {
   return new ApiError(
@@ -580,6 +580,7 @@ export async function renderWithFfmpegWasmCore(
       recapClips: input.recapClips,
       hasSourceAudio: hasSourceAudio ?? true,
       includeSubtitles: Boolean(assName),
+      copyVideo: input.copyVideo,
       collageTopImageName,
       collageBottomImageName,
       posterBackgroundImageName,

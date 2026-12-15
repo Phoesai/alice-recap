@@ -194,6 +194,19 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
     expect(bundle.assUrl).toBeTruthy();
     expect(bundle.srtUrl).toBeTruthy();
 
+    for (const status of ["PAUSED", "FAILED", "DONE"] as const) {
+      await mockPrisma.job.update({ where: { id: jobId }, data: { status } });
+      const availableAssets = await sourceUrlGET(
+        new NextRequest(`http://localhost:3000/api/jobs/${jobId}/source-url`, { headers }),
+        { params: Promise.resolve({ id: jobId }) },
+      );
+      expect(availableAssets.status).toBe(200);
+      const payload = (await availableAssets.json()) as { audioUrl: string; srtUrl: string };
+      expect(payload.audioUrl).toBeTruthy();
+      expect(payload.srtUrl).toBeTruthy();
+    }
+    await mockPrisma.job.update({ where: { id: jobId }, data: { status: "AWAITING_BROWSER_RENDER" } });
+
     const rangeRes = await sourceMediaGET(
       new NextRequest(`http://localhost:3000${bundle.videoUrl}`, {
         headers: { ...headers, Range: "bytes=0-15" },

@@ -1910,6 +1910,8 @@ export function buildBrowserFfmpegWasmArgs(params: {
   sourceAudioGain?: number;
   narrationGain?: number;
   bgmVolume?: number;
+  /** Caller asserts the source dimensions already match output and no video transform is needed. */
+  copyVideo?: boolean;
 }): string[] {
   const hasNarration = Boolean(params.narrationName);
   const hasSourceAudio = params.hasSourceAudio !== false;
@@ -1934,6 +1936,23 @@ export function buildBrowserFfmpegWasmArgs(params: {
   }
   const bgmVolume = Math.max(0, Math.min(1, params.bgmVolume ?? params.look.bgm.volume));
   const useBgm = bgmVolume > 0 && (Boolean(params.bgmName) || params.look.bgm.preset !== "none");
+  const copySourceAudioGain = Math.max(0, Math.min(1, params.sourceAudioGain ?? mix.sourceGain));
+  const isCopySafeLook = params.look.layout === "standard" &&
+    params.look.frameBorder.enabled === false && !params.look.mirror &&
+    !params.look.blurSourceSubs && Math.abs((params.look.speed || 1) - 1) <= 0.01;
+  const canCopyVideo = params.copyVideo === true && isCopySafeLook &&
+    !timeline.isClipped && !hasNarration && !useBgm &&
+    !(params.includeSubtitles !== false && Boolean(params.assName));
+  if (canCopyVideo) {
+    const copyArgs = ["-y", "-i", params.inputName, "-map", "0:v:0"];
+    if (params.hasSourceAudio !== false && copySourceAudioGain === 1) {
+      copyArgs.push("-map", "0:a?", "-c:a", "copy");
+    } else {
+      copyArgs.push("-an");
+    }
+    copyArgs.push("-c:v", "copy", "-movflags", "+faststart", params.outputName);
+    return copyArgs;
+  }
   const bgmInputIndex = useBgm ? (params.narrationName ? 2 : 1) : null;
   if (useBgm && params.bgmName) {
     args.push("-stream_loop", "-1", "-i", params.bgmName);
