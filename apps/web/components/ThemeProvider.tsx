@@ -34,10 +34,23 @@ function writePreferenceCookie(name: string, value: string) {
   }
 }
 
+function readLocaleCookie(): AppPreferences["language"] | null {
+  try {
+    const entry = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${LOCALE_COOKIE}=`));
+    const value = entry ? decodeURIComponent(entry.slice(LOCALE_COOKIE.length + 1)) : "";
+    return value === "en" || value === "my" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 function readStoredPreferences(): AppPreferences | null {
   try {
     const raw = window.localStorage.getItem(APP_PREFERENCES_STORAGE_KEY);
-    return raw ? normalizeAppPreferences(JSON.parse(raw)) : null;
+    if (!raw) return null;
+    const stored = normalizeAppPreferences(JSON.parse(raw));
+    const cookieLocale = readLocaleCookie();
+    return cookieLocale ? { ...stored, language: cookieLocale } : stored;
   } catch {
     return null;
   }
@@ -96,14 +109,18 @@ export function ThemeProvider({
         result.data.preferences,
         stored ?? normalizedInitial,
       );
+      const cookieLocale = readLocaleCookie();
+      const persistedPreferences = cookieLocale
+        ? { ...serverPreferences, language: cookieLocale }
+        : serverPreferences;
 
       // Authenticated and LOCAL_SOLO_MODE preferences are authoritative across devices.
       // Anonymous visits retain their localStorage choice rather than resetting to defaults.
       if (source === "user" || source === "local" || !stored) {
         const shouldReloadForLanguage =
-          serverPreferences.language !== document.documentElement.lang &&
+          persistedPreferences.language !== document.documentElement.lang &&
           (source === "user" || source === "local");
-        applyPreferences(serverPreferences);
+        applyPreferences(persistedPreferences);
         if (shouldReloadForLanguage) window.location.reload();
       }
     }).catch(() => {

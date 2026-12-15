@@ -80,6 +80,8 @@ export const captionStyleSchema = z.object({
 const fbPosterSettingsSchema = z.object({
   hookLine1: z.string().max(80).default(""),
   hookLine2: z.string().max(80).default(""),
+  hookLinesEnabled: z.boolean().default(true),
+  titleTagEnabled: z.boolean().default(true),
   hookLine1Size: z.number().int().min(14).max(44).default(28),
   hookLine1YPercent: z.number().min(4).max(92).default(10),
   hookLine1Color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#FACC15"),

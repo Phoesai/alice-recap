@@ -149,9 +149,7 @@ export function UnifiedNav({
     document.cookie = `${LOCALE_COOKIE}=${next}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
     setLocale(next);
     await updatePreferences({ language: next });
-    if (typeof window !== "undefined") {
-      window.location.reload();
-    }
+    if (typeof window !== "undefined") window.location.reload();
   }
 
   async function handleLogout() {

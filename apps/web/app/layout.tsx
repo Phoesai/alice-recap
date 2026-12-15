@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
-import { DEFAULT_APP_PREFERENCES } from "@alice/core/theme";
+import { cookies } from "next/headers";
+import { LOCALE_COOKIE, type Locale } from "@alice/core/i18n";
+import { DEFAULT_APP_PREFERENCES, normalizeAppPreferences } from "@alice/core/theme";
 import { Footer } from "@/components/Footer";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { UnifiedNav } from "@/components/UnifiedNav";
@@ -28,10 +30,16 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
-  // Keep the root layout statically renderable; ThemeProvider restores saved preferences client-side.
-  const initialPreferences = DEFAULT_APP_PREFERENCES;
-  const locale = initialPreferences.language;
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Read the persisted locale on the server so navigation/footer labels and page props
+  // agree immediately after switching languages.
+  const cookieStore = await cookies();
+  const cookieLocale = cookieStore.get(LOCALE_COOKIE)?.value;
+  const locale: Locale = cookieLocale === "en" ? "en" : "my";
+  const initialPreferences = normalizeAppPreferences({
+    ...DEFAULT_APP_PREFERENCES,
+    language: locale,
+  });
 
   return (
     <html
