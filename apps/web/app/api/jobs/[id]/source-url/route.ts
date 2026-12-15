@@ -7,6 +7,7 @@ import { resolveEffectiveRenderDimensions } from "@alice/core/render";
 import { requireAuth } from "@/lib/auth";
 import { createDownloadToken } from "@/lib/download-token";
 import { jsonError } from "@/lib/http";
+import { isServerFfmpegEnabled } from "@/lib/env";
 import { storage } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +54,14 @@ export async function GET(
       ? createDownloadToken({ jobId: job.id, userId: ctx.user.id, kind: "srt", ttlSeconds })
       : null;
 
-    const look = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+    const parsedLook = lookSchema.parse(job.look ?? DEFAULT_LOOK);
+    const look = job.lang === "my" && hasNarration
+      ? {
+          ...parsedLook,
+          originalAudio: "mute" as const,
+          dubbingVoices: { ...parsedLook.dubbingVoices, duckOriginalAudio: false },
+        }
+      : parsedLook;
     const dimensions = resolveEffectiveRenderDimensions(look);
     const script = (job.script as {
       recap?: RecapPlan | null;
@@ -108,6 +116,7 @@ export async function GET(
         durationSeconds: script?.narrationSeconds ?? job.sourceSeconds ?? 30,
         sourceSeconds: job.sourceSeconds ?? null,
         sourceSize: job.sourceSize == null ? null : Number(job.sourceSize),
+        serverFfmpegEnabled: isServerFfmpegEnabled(),
         recapClips,
         dubbingCues: script?.dubbingCues ?? null,
         script,

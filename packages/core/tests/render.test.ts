@@ -176,6 +176,13 @@ describe("@alice/core/render", () => {
     expect(cleanAss).not.toContain("Style: TitleTag,");
     expect(cleanAss).not.toContain("Lucky Strike (2026)");
 
+    const hookLineOneDisabled = segmentsToAss([], {
+      ...fbLook,
+      fbPoster: { ...fbLook.fbPoster, hookLine1Enabled: false },
+    }, "my", dims, 30);
+    expect(hookLineOneDisabled).not.toContain("Style: HookTop,");
+    expect(hookLineOneDisabled).toContain("Style: HookPunch,");
+
     const posterFilter = buildServerFfmpegFilter({
       look: fbLook,
       dims,

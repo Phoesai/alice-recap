@@ -42,6 +42,7 @@ export type SourceBundlePayload = {
   durationSeconds: number;
   sourceSeconds?: number | null;
   sourceSize?: number | null;
+  serverFfmpegEnabled?: boolean;
   hasSourceAudio?: boolean | null;
   recapClips?: RecapKeepRange[] | null;
   dubbingCues?: DubbingCue[] | null;
@@ -329,6 +330,8 @@ export async function runRenderLadder(opts: {
     let lastReason = "BROWSER_UNAVAILABLE";
 
     const hasNarration = Boolean(bundle.audioUrl);
+    const mayUploadLocalVideoForFallback = localVideoFile !== null && localVideoFile.size <= 50 * 1024 * 1024;
+    const serverFfmpegEnabled = bundle.serverFfmpegEnabled !== false;
     // An AUDIO source without a local video has no video track to render. When a
     // local browser video is attached, however, the local video is the render
     // source; don't infer a source-audio sidechain requirement from the job's
@@ -376,14 +379,15 @@ export async function runRenderLadder(opts: {
 
       // Prefer the direct Canvas/WebCodecs compositor for local video files and
       // Auto/Hardware selections; the WASM tier is only a fallback when requested.
-      if (!forceWasm && opts.preferredEngine !== "wasm") {
+      if ((!forceWasm || opts.preferredEngine === "webcodecs") && opts.preferredEngine !== "wasm") {
         try {
           opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
           clientResult = await tryHw(renderInput);
           attempts.push({ path: "browser-hw", ok: true });
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
-          const reason = err instanceof Error ? err.message : "HW render failed";
+          const reason = err instanceof Error ? err.message : String(err ?? "Unknown WebCodecs error");
+          opts.onStatus?.(`WebCodecs render failed: ${reason}`);
           lastFailedPath = "browser-hw";
           lastReason = reason;
           attempts.push({ path: "browser-hw", ok: false, reason });
@@ -398,7 +402,8 @@ export async function runRenderLadder(opts: {
           attempts.push({ path: "browser-wasm", ok: true });
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
-          const reason = err instanceof Error ? err.message : "WASM render failed";
+          const reason = err instanceof Error ? err.message : String(err ?? "Unknown ffmpeg.wasm error");
+          opts.onStatus?.(`Browser WASM render failed: ${reason}`);
           lastFailedPath = "browser-wasm";
           lastReason = reason;
           attempts.push({ path: "browser-wasm", ok: false, reason });
@@ -459,7 +464,10 @@ export async function runRenderLadder(opts: {
         return { path: clientResult.engine, status: "DONE", attempts };
       }
 
-      if (!bundle.videoUrl && localVideoFile && transport.uploadFallbackVideo) {
+      if (!serverFfmpegEnabled) {
+        throw new Error(`Browser render completed but server FFmpeg fallback is disabled. Browser error: ${lastReason}`);
+      }
+      if (!bundle.videoUrl && mayUploadLocalVideoForFallback && transport.uploadFallbackVideo) {
         await transport
           .uploadFallbackVideo(opts.jobId, localVideoFile, opts.csrfToken, opts.signal)
           .catch(() => {});
@@ -473,8 +481,14 @@ export async function runRenderLadder(opts: {
       return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
     }
 
-    // Path 3: Server fallback — if only audio was uploaded earlier and local video exists,
-    // send local video to server only as a last resort before server FFmpeg runs.
+    // Never transfer a potentially large local source video to a server that cannot
+    // render it, or when it exceeds the source-upload safety threshold.
+    if (!serverFfmpegEnabled) {
+      throw new Error(`Browser rendering failed and server FFmpeg fallback is disabled. ${lastFailedPath}: ${lastReason}`);
+    }
+    if (!bundle.videoUrl && localVideoFile && !mayUploadLocalVideoForFallback) {
+      throw new Error(`Browser rendering failed (${lastFailedPath}: ${lastReason}); local source is over 50 MB and cannot be uploaded for server fallback.`);
+    }
     if (!bundle.videoUrl && localVideoFile && transport.uploadFallbackVideo) {
       opts.onStatus?.("Uploading local video for server fallback...", 84);
       await transport
