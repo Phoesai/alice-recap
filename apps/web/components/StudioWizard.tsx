@@ -305,6 +305,7 @@ export function StudioWizard({
   batchItemsRef.current = batchItems;
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [reattachBeforeSubmit, setReattachBeforeSubmit] = useState(false);
   const [previewClipUrl, setPreviewClipUrl] = useState<string | null>(null);
   const [previewClipBusy, setPreviewClipBusy] = useState(false);
   const [previewClipProgress, setPreviewClipProgress] = useState(0);
@@ -428,7 +429,7 @@ export function StudioWizard({
   const hasActivePollJob = jobs.some((job) => ACTIVE_POLL_STATUSES.has(job.status));
   const jobsRef = useRef<JobItem[]>(jobs);
   jobsRef.current = jobs;
-  const localVideoProbeIds = jobs.filter((job) => job.sourceKind === "VIDEO").map((job) => job.id).join("|");
+  const localVideoProbeIds = jobs.filter((job) => job.sourceKind === "VIDEO" || (job.sourceKind === "AUDIO" && (job.status === "AWAITING_BROWSER_RENDER" || job.errorCode === "NO_BROWSER_VIDEO_SOURCE"))).map((job) => job.id).join("|");
   useEffect(() => {
     let active = true;
     const videoJobIds = localVideoProbeIds ? localVideoProbeIds.split("|") : [];
@@ -497,6 +498,8 @@ export function StudioWizard({
   const renderAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const sourcePrepInFlightRef = useRef<Set<string>>(new Set());
   const sourcePrepControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const sourcePrepPollControllerRef = useRef<AbortController | null>(null);
+  const jobStartedRef = useRef(false);
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
   const draftHydratedRef = useRef(false);
   const didRestoreDraftRef = useRef(false);
@@ -754,14 +757,12 @@ export function StudioWizard({
     const hasCastConfig = Boolean(jobLookObj && Object.prototype.hasOwnProperty.call(jobLookObj, "castVoices"));
     setReviewMultiCharacter(parsedReviewLook.narrativePov === "multi_character");
     setReviewCastEnabled(hasCastConfig);
-    setReviewSpeechRate(
-      typeof jobLookObj?.speechRate === "number" ? jobLookObj.speechRate : 1,
-    );
+    setReviewSpeechRate(parsedReviewLook.speechRate ?? 1);
     setReviewDurationFitMode(jobLookObj?.durationFitMode ?? "auto");
     setReviewTitle(recap?.title ?? fresh.sourceName ?? "Video Recap");
     setReviewHook(recap?.hook ?? "");
     const fallbackVoiceId = voicesRes.ok ? voicesRes.data.voices[0]?.id : undefined;
-    setReviewVoiceId(fresh.voiceId ?? fallbackVoiceId ?? "my-nilar");
+    setReviewVoiceId(fresh.voiceId ?? fallbackVoiceId ?? "");
 
     const beats = (recap?.keep ?? [])
       .map((k, idx) => ({
@@ -1124,8 +1125,11 @@ export function StudioWizard({
   function abortPendingSourcePrepRequests() {
     for (const controller of sourcePrepControllersRef.current.values()) controller.abort();
     sourcePrepControllersRef.current.clear();
+    sourcePrepPollControllerRef.current?.abort();
+    sourcePrepPollControllerRef.current = null;
     sourcePrepInFlightRef.current.clear();
     setPreparingSourceId(null);
+    setSourcePrep(null);
   }
 
   const triggerSourcePrep = useCallback(
@@ -1139,7 +1143,7 @@ export function StudioWizard({
     ) => {
       const effectiveEngine = prepEngine ?? aiProvider;
       const key = `${srcId}:${prepMode}:${prepLang}:${effectiveEngine}:${narrativePov}`;
-      if (activeJobId || sourcePrepInFlightRef.current.has(srcId)) return;
+      if (jobStartedRef.current || activeJobId || sourcePrepInFlightRef.current.has(srcId)) return;
       if (!retry && lastPrepKeyRef.current === key) return;
       sourcePrepInFlightRef.current.add(srcId);
       lastPrepKeyRef.current = key;
@@ -1170,9 +1174,12 @@ export function StudioWizard({
         }
         setPreparingSourceId((current) => current === srcId ? null : current);
       });
+      if (controller.signal.aborted || jobStartedRef.current) return;
       if (res.ok && res.data.prep) {
-        appendClientProgressLog("prepare", `Preparation ${res.data.prep.status}: stage=${res.data.prep.stage}, progress=${res.data.prep.progressPct ?? 0}%.`, res.data.prep.status === "FAILED" ? "error" : "info");
-        if (res.data.prep.status === "FAILED") {
+        if (!jobStartedRef.current) {
+          appendClientProgressLog("prepare", `Preparation ${res.data.prep.status}: stage=${res.data.prep.stage}, progress=${res.data.prep.progressPct ?? 0}%.`, res.data.prep.status === "FAILED" ? "error" : "info");
+        }
+        if (res.data.prep.status === "FAILED" && !jobStartedRef.current) {
           appendClientProgressLog("prepare-error", `Preparation failed: code=${res.data.prep.errorCode ?? "unknown"}; reason=${res.data.prep.errorMessage ?? "No error details returned."}`, "error");
         }
         setSourcePrep(res.data.prep);
@@ -1188,14 +1195,14 @@ export function StudioWizard({
           setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
         }
       } else if (!res.ok) {
-        if (res.status === 499 || res.error.code === "ABORTED") {
-          appendClientProgressLog("prepare", "Preparation request was cancelled; keeping the source ready and preventing an automatic retry loop.", "warn");
+        if (res.status === 499 || res.error.code === "ABORTED" || controller.signal.aborted) {
+          if (!jobStartedRef.current) appendClientProgressLog("prepare", "Preparation request was cancelled; keeping the source ready and preventing an automatic retry loop.", "warn");
           return;
         }
-        if (!activeJobId) {
+        if (!jobStartedRef.current && !activeJobId) {
           appendClientProgressLog("prepare-error", `POST /api/sources/${srcId}/prepare failed: HTTP ${res.status}; payload=${JSON.stringify(res.error)}`, "error");
         }
-        if (res.status === 0) {
+        if (res.status === 0 && !jobStartedRef.current) {
           // The POST may have reached Render even when its response socket closed.
           // Reconcile against the persisted manifest before telling the user to retry.
           const check = await apiFetch<{ prep: SourcePrepState | null }>(
@@ -1236,9 +1243,14 @@ export function StudioWizard({
   useEffect(() => {
     if (!preparedSource?.sourceId || sourcePrep?.status !== "RUNNING") return;
     const timer = setInterval(() => {
+      sourcePrepPollControllerRef.current?.abort();
+      const controller = new AbortController();
+      sourcePrepPollControllerRef.current = controller;
       void apiFetch<{ prep: SourcePrepState | null }>(
         `/api/sources/${encodeURIComponent(preparedSource.sourceId)}/prepare`,
+        { signal: controller.signal },
       ).then((res) => {
+        if (controller.signal.aborted || jobStartedRef.current) return;
         if (!res.ok) {
           if (isMissingSourceNotFound(res)) {
             recoverFromStaleDraftSource(preparedSource.sourceId);
@@ -1263,9 +1275,15 @@ export function StudioWizard({
             setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
           }
         }
+      }).finally(() => {
+        if (sourcePrepPollControllerRef.current === controller) sourcePrepPollControllerRef.current = null;
       });
     }, 2000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      sourcePrepPollControllerRef.current?.abort();
+      sourcePrepPollControllerRef.current = null;
+    };
   }, [preparedSource?.sourceId, sourcePrep?.status, appendClientProgressLog, recoverFromStaleDraftSource]);
 
   useEffect(() => {
@@ -1993,6 +2011,7 @@ export function StudioWizard({
   }
 
   async function handleSelectFile(nextFile: File | null) {
+    jobStartedRef.current = false;
     abortRef.current?.abort();
     if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
     if (
@@ -2278,6 +2297,7 @@ export function StudioWizard({
   }
 
   async function handleStartLinkDownload(overrideUrl?: string) {
+    jobStartedRef.current = false;
     const targetUrl = (overrideUrl ?? linkInspect?.url ?? linkUrl).trim();
     if (!targetUrl || linkSubmitting) return;
     setErrorText(null);
@@ -3050,7 +3070,8 @@ export function StudioWizard({
   }
 
   async function submitPreparedJob(src: PreparedSource, signal?: AbortSignal) {
-    // Source preparation is an optional preview/cache path; let it finish independently while the job starts.
+    // A ready source is the authoritative preparation result; cancel any stale optional preview/prep request.
+    abortPendingSourcePrepRequests();
     if (!(await ensureStudioSubmitAccess(signal)) || signal?.aborted) return;
     setErrorText(null);
     setInfoText(null);
@@ -3101,7 +3122,7 @@ export function StudioWizard({
         lang,
         narrativePov,
         aiProvider,
-        voiceId: resolvedVoice,
+        voiceId: resolvedVoice ?? (voiceId && voiceId !== "none" ? voiceId : undefined),
         fontId: look.fontId,
         look: { ...look, narrativePov },
         ...(mode === "DUBBING" ? { dubbingVoices: look.dubbingVoices } : {}),
@@ -3132,6 +3153,8 @@ export function StudioWizard({
             )
           : undefined;
         if (existing) {
+          jobStartedRef.current = true;
+          abortPendingSourcePrepRequests();
           setActiveJobId(existing.id);
           setSelectedJobEventsId(existing.id);
           appendClientProgressLog("probe", `Job ${existing.id} was created; reconnecting to its progress…`, "ok");
@@ -3159,6 +3182,9 @@ export function StudioWizard({
       return;
     }
 
+    // A 202 confirms job creation: stop optional source preparation immediately so it cannot emit stale failures.
+    jobStartedRef.current = true;
+    abortPendingSourcePrepRequests();
     // Update the recent-jobs list and progress tracker as soon as the server confirms creation.
     setActiveJobId(res.data.job.id);
     setSelectedJobEventsId(res.data.job.id);
@@ -3188,6 +3214,16 @@ export function StudioWizard({
   }
 
   async function handleStart() {
+    jobStartedRef.current = false;
+    if (preparedSource?.status === "READY" && preparedSource.sourceKind === "AUDIO" && look.exportMode === "full_mp4") {
+      const browserVideo = file ?? await getLocalVideoFileForSource(preparedSource.sourceId);
+      if (!browserVideo) {
+        setReattachBeforeSubmit(true);
+        setInfoText("This audio-only source needs its original local video for MP4 rendering. Re-attach the original .mp4 to continue; audio/SRT/script-only exports do not require it.");
+        return;
+      }
+      setReattachBeforeSubmit(false);
+    }
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -3275,7 +3311,7 @@ export function StudioWizard({
         lang,
         narrativePov,
         aiProvider,
-        voiceId: resolvedVoice,
+        voiceId: resolvedVoice ?? (voiceId && voiceId !== "none" ? voiceId : undefined),
         fontId: look.fontId,
         look: { ...look, narrativePov },
         ...(mode === "DUBBING" ? { dubbingVoices: look.dubbingVoices } : {}),
@@ -3306,6 +3342,8 @@ export function StudioWizard({
             )
           : undefined;
         if (existing) {
+          jobStartedRef.current = true;
+          abortPendingSourcePrepRequests();
           setActiveJobId(existing.id);
           setSelectedJobEventsId(existing.id);
           appendClientProgressLog("probe", `Job ${existing.id} was created; reconnecting to its progress…`, "ok");
@@ -3329,6 +3367,8 @@ export function StudioWizard({
       return;
     }
 
+    jobStartedRef.current = true;
+    abortPendingSourcePrepRequests();
     appendClientProgressLog("submit", `POST /api/jobs succeeded: jobId=${res.data.job.id}, status=${res.data.job.status}.`, "ok");
     setLinkUrl("");
     setLinkInspect(null);
@@ -3545,6 +3585,31 @@ export function StudioWizard({
       await loadJobs();
       await loadEvents(job.id);
     } finally { setBusyJobIds((prev) => ({ ...prev, [job.id]: false })); }
+  }
+
+  async function handleStageFiveVideoReattach(selected: File, job?: JobItem) {
+    if (!job || !selected.name.toLowerCase().endsWith(".mp4")) {
+      setErrorText("Please select the original .mp4 video file.");
+      return;
+    }
+    await saveLocalVideo(jobVideoKey(job.id), selected);
+    setFile(selected);
+    setActiveJobId(job.id);
+    setSelectedJobEventsId(job.id);
+    setMissingLocalVideoJobIds((current) => {
+      const next = new Set(current);
+      next.delete(job.id);
+      return next;
+    });
+    renderingJobsRef.current.delete(job.id);
+    failedBrowserRendersRef.current.delete(job.id);
+    setErrorText(null);
+    setInfoText("Original video attached. Starting Stage 5 render without rerunning Stages 1–4.");
+    if (job.status === "AWAITING_BROWSER_RENDER") {
+      setRenderRetryNonce((nonce) => nonce + 1);
+    } else if (job.status === "FAILED") {
+      await handleResumeJob(job, true);
+    }
   }
 
   function handleStageFiveRetry(engine: "webcodecs" | "wasm", job?: JobItem) {
@@ -6179,6 +6244,33 @@ export function StudioWizard({
           </section>
         ) : null}
 
+        {step === 3 && reattachBeforeSubmit && preparedSource?.sourceKind === "AUDIO" && look.exportMode === "full_mp4" ? (
+          <aside role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-amber-300/60 bg-amber-400/10 p-4">
+            <div>
+              <p className="text-sm font-bold text-brand-foreground">Original video required for MP4 rendering</p>
+              <p className="mt-1 text-xs text-brand-muted">Re-select the local .mp4 used to create this audio source. This only attaches the browser render source; it does not repeat upload or preparation.</p>
+            </div>
+            <label className="studio-btn-secondary cursor-pointer !px-3 !py-2 !text-xs">
+              Re-attach Original Video (.mp4)
+              <input type="file" accept="video/mp4,.mp4" className="sr-only" onChange={(event) => {
+                const selected = event.target.files?.[0] ?? null;
+                event.currentTarget.value = "";
+                if (!selected || !preparedSource) return;
+                if (!selected.name.toLowerCase().endsWith(".mp4")) {
+                  setErrorText("Please select the original .mp4 video file.");
+                  return;
+                }
+                void saveLocalVideoForSource(preparedSource.sourceId, selected).then(() => {
+                  setFile(selected);
+                  setReattachBeforeSubmit(false);
+                  setErrorText(null);
+                  setInfoText("Original video attached. Start processing to continue.");
+                });
+              }} />
+            </label>
+          </aside>
+        ) : null}
+
         {/* Step Navigation Footer */}
         <div className="flex items-center justify-between border-t border-white/10 pt-4">
           <button
@@ -6278,6 +6370,12 @@ export function StudioWizard({
           onResume={trackedProgressJob ? () => void handleResumeJob(trackedProgressJob) : undefined}
           onPause={() => void handlePipelinePause(trackedProgressJob ?? undefined)}
           onRetryRender={(engine) => handleStageFiveRetry(engine, trackedProgressJob ?? undefined)}
+          onReattachVideo={(selected) => void handleStageFiveVideoReattach(selected, trackedProgressJob ?? undefined)}
+          showVideoReattach={Boolean(trackedProgressJob && trackedProgressJob.sourceKind === "AUDIO" && (
+            (trackedProgressJob.status === "AWAITING_BROWSER_RENDER" && missingLocalVideoJobIds.has(trackedProgressJob.id)) ||
+            trackedProgressJob.errorCode === "NO_BROWSER_VIDEO_SOURCE" ||
+            (trackedProgressJob.status === "FAILED" && /NO_BROWSER_VIDEO_SOURCE|AWAITING_BROWSER_RENDER/i.test(trackedProgressJob.errorMessage ?? ""))
+          ))}
           renderEngine={trackedProgressJob?.engine ?? trackedProgressJob?.renderPath ?? renderOverride}
           stage4AssetsReady={Boolean(trackedProgressJob && (trackedProgressJob.status === "AWAITING_BROWSER_RENDER" || (trackedProgressJob.stage ?? "").toLowerCase() === "render" || trackedProgressJob.status === "DONE"))}
           hasNarration={Boolean(trackedProgressJob?.hasAudio)}

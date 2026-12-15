@@ -50,6 +50,8 @@ export type PipelineProgressPanelProps = {
   onResume?: () => void;
   onPause?: () => void;
   onRetryRender?: (engine: "webcodecs" | "wasm") => void;
+  onReattachVideo?: (file: File) => void;
+  showVideoReattach?: boolean;
   renderEngine?: string | null;
   stage4AssetsReady?: boolean;
   hasNarration?: boolean;
@@ -84,6 +86,8 @@ export function PipelineProgressPanel({
   onResume,
   onPause,
   onRetryRender,
+  onReattachVideo,
+  showVideoReattach = false,
   renderEngine,
   stage4AssetsReady = false,
   hasNarration = false,
@@ -439,6 +443,21 @@ export function PipelineProgressPanel({
           </div>
         )}
       </div>
+
+      {showVideoReattach && jobId && onReattachVideo ? (
+        <section role="alert" data-testid="stage-five-video-reattach" className="rounded-xl border-2 border-amber-300/60 bg-amber-400/10 p-4">
+          <h4 className="text-sm font-bold text-brand-foreground">Stage 5 needs the original video</h4>
+          <p className="mt-1 text-xs text-brand-muted">The source was processed as audio, but its local video file is no longer available. Re-attach the original MP4 to render now. Stages 1–4 will not run again.</p>
+          <label className="mt-3 inline-flex cursor-pointer items-center rounded-lg border border-amber-200/50 bg-amber-300/15 px-3 py-2 text-xs font-bold text-brand-foreground hover:bg-amber-300/25">
+            Re-attach Original Video (.mp4) &amp; Render
+            <input type="file" accept="video/mp4,.mp4" className="sr-only" onChange={(event) => {
+              const selected = event.target.files?.[0] ?? null;
+              if (selected) onReattachVideo(selected);
+              event.currentTarget.value = "";
+            }} />
+          </label>
+        </section>
+      ) : null}
 
       {stage4AssetsReady && jobId ? (
         <section
