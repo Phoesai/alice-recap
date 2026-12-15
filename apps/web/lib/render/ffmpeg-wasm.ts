@@ -5,7 +5,7 @@ import {
   resolveRecapTimelinePlan,
   segmentsToAss,
 } from "@alice/core/render";
-import type { SubtitleCue } from "@alice/core";
+import type { SubtitleCue } from "@alice/core/subtitle-split";
 import type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
 export type AliceFfmpegWasmBridge = {
