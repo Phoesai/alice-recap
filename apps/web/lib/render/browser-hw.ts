@@ -242,9 +242,11 @@ function drawVideoFrameWithLook(
       look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage.naturalHeight : vh, bottomY, height - bottomY,
       look.fbPoster.bottomFill !== "upload" || !collageBottomImage ? "blur" : "none");
     ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.fillRect(0, bottomY, width, height - bottomY);
-    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
-    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
-    if (look.fbPoster.seriesTitle.trim()) {
+    if (look.fbPoster.hookLinesEnabled !== false) {
+      drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
+      drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
+    }
+    if (look.fbPoster.titleTagEnabled !== false && look.fbPoster.seriesTitle.trim()) {
       ctx.save();
       ctx.textAlign = "left";
       ctx.font = `700 ${Math.max(10, Math.round(width * 0.025))}px sans-serif`;
@@ -294,9 +296,11 @@ function drawVideoFrameWithLook(
     });
     applyBottomSubBlur({ x: 0, y: stripY, width, height: stripH });
 
-    drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
-    drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
-    if (look.fbPoster.titleTag.trim()) {
+    if (look.fbPoster.hookLinesEnabled !== false) {
+      drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop);
+      drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop);
+    }
+    if (look.fbPoster.titleTagEnabled !== false && look.fbPoster.titleTag.trim()) {
       const tSize = Math.max(18, Math.round((width / 720) * 24));
       ctx.save();
       ctx.font = `700 ${tSize}px "${resolveFontFamily(look.fontId)}", "Noto Sans Myanmar", sans-serif`;

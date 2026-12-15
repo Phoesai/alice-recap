@@ -158,6 +158,9 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
     }));
     expect(collageHtml).toContain("Hook accent color");
     expect(collageHtml).toContain("Middle clip style");
+    expect(collageHtml).toContain('role="switch" aria-checked="true" aria-label="Hook Lines (Line 1 &amp; Line 2)"');
+    expect(collageHtml).toContain('role="switch" aria-checked="true" aria-label="Movie Title Tag"');
+    expect(collageHtml).not.toContain("Export Mode");
     expect(collageHtml).toContain("Series title badge");
     expect(collageHtml).toContain("Top Image");
     expect(collageHtml).toContain("Bottom Image");
@@ -371,6 +374,11 @@ describe("Studio stale 404 draft auto-recovery & decluttered 3-step Cloud-First 
       /useEffect\(\(\)\s*=>\s*\{\s*if\s*\(didRestoreDraftRef\.current\)\s*return;\s*didRestoreDraftRef\.current\s*=\s*true;/,
     );
     expect(src).toContain("const activeJobIdRef = useRef<string | null>(null);");
+    const startHandler = src.slice(src.indexOf("async function handleStart()"), src.indexOf("function handleAddLexiconRule()"));
+    expect(startHandler.indexOf('preparedSource?.status === "READY"')).toBeLessThan(startHandler.indexOf("if (file)"));
+    expect(src).not.toContain("setTimeout(() => controller.abort(), 10_000)");
+    expect(src).toContain('res.status === 499 || res.error.code === "ABORTED"');
+    expect(src).toContain('name="studio-export-mode"');
     expect(src).toMatch(
       /const loadJobs = useCallback\(async \(\) => \{[\s\S]*?activeJobIdRef\.current[\s\S]*?\}, \[\]\);/,
     );

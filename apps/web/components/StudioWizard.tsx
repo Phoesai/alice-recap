@@ -1129,7 +1129,6 @@ export function StudioWizard({
       sourcePrepInFlightRef.current.add(srcId);
       lastPrepKeyRef.current = key;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10_000);
       sourcePrepControllersRef.current.set(srcId, controller);
       setPreparingSourceId(srcId);
       const currentLocalByok = accountMode === "byok" || prepMode === "MANUAL" ? readLocalByokKeys() : undefined;
@@ -1150,7 +1149,6 @@ export function StudioWizard({
           signal: controller.signal,
         },
       ).finally(() => {
-        clearTimeout(timeout);
         sourcePrepInFlightRef.current.delete(srcId);
         if (sourcePrepControllersRef.current.get(srcId) === controller) {
           sourcePrepControllersRef.current.delete(srcId);
@@ -1175,7 +1173,10 @@ export function StudioWizard({
           setMovieContext((prev) => prev ?? res.data.prep!.movieContext ?? null);
         }
       } else if (!res.ok) {
-        lastPrepKeyRef.current = null;
+        if (res.status === 499 || res.error.code === "ABORTED") {
+          appendClientProgressLog("prepare", "Preparation request was cancelled; keeping the source ready and preventing an automatic retry loop.", "warn");
+          return;
+        }
         if (!activeJobId) {
           appendClientProgressLog("prepare-error", `POST /api/sources/${srcId}/prepare failed: HTTP ${res.status}; payload=${JSON.stringify(res.error)}`, "error");
         }
@@ -3001,8 +3002,7 @@ export function StudioWizard({
   }
 
   async function submitPreparedJob(src: PreparedSource, signal?: AbortSignal) {
-    // Source preparation is an optional preview/cache path; the job pipeline owns probe and can proceed now.
-    abortPendingSourcePrepRequests();
+    // Source preparation is an optional preview/cache path; let it finish independently while the job starts.
     if (!(await ensureStudioSubmitAccess(signal)) || signal?.aborted) return;
     setErrorText(null);
     setInfoText(null);
@@ -3111,6 +3111,10 @@ export function StudioWizard({
       return;
     }
 
+    // Update the recent-jobs list and progress tracker as soon as the server confirms creation.
+    setActiveJobId(res.data.job.id);
+    setSelectedJobEventsId(res.data.job.id);
+    void loadJobs();
     if (hasLocalBrowserFile) {
       await bindLocalVideoToJob(src.sourceId, res.data.job.id, retainedLocalFile);
     }
@@ -3130,10 +3134,7 @@ export function StudioWizard({
     dubbingCuesSourceRef.current = null;
     lastPrepKeyRef.current = null;
     appendClientProgressLog("submit", `POST /api/jobs succeeded: jobId=${res.data.job.id}, status=${res.data.job.status}.`, "ok");
-    setActiveJobId(res.data.job.id);
-    setSelectedJobEventsId(res.data.job.id);
     appendClientProgressLog("probe", `Job ${res.data.job.id} queued — polling live telemetry…`, "ok");
-    await loadJobs();
     await loadEvents(res.data.job.id);
     window.dispatchEvent(new Event("alice-auth-change"));
   }
@@ -4043,11 +4044,11 @@ export function StudioWizard({
           {mode === "MANUAL" ? t["studio.modeManualNotice"] : t[`studio.modeTitle.${mode}`]}
         </span>
         <button type="button" data-testid="studio-quick-modes-trigger" onClick={() => setQuickModesOpen(true)} className="studio-btn-secondary !px-3 !py-2 !text-xs"><IconSparkles className="h-3.5 w-3.5" />{t["quickModes.navLabel"]}</button>
-        <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" disabled={submitting || uploading || extracting || (!file && !linkUrl.trim() && preparedSource?.status !== "READY" && activeJob?.status !== "DONE")} onClick={() => {
-          if (activeJob?.status === "DONE") {
-            handleDownloadOutputs(activeJob);
-          } else { setStep(2); void handleStart(); }
-        }}>{activeJob?.status === "DONE" ? "Download Outputs" : submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}</button>
+        {activeJob?.status === "DONE" ? (
+          <button type="button" className="studio-btn-primary !px-4 !py-2 !text-xs" onClick={() => handleDownloadOutputs(activeJob)}>
+            Download Outputs
+          </button>
+        ) : null}
       </header>
 
       <section className="studio-workbench-inspector studio-card min-w-0 space-y-4 p-3.5 sm:space-y-6 sm:p-5 lg:p-7">
@@ -4120,7 +4121,7 @@ export function StudioWizard({
                 revokePreviewClipUrl(previewClipUrl);
                 setPreviewClipUrl(null);
               }}
-              hideActivityLog={showPipelineProgressPanel}
+              hideActivityLog
             />
             {!showPipelineProgressPanel ? (
               <div className="studio-subcard mt-3 space-y-2 p-3.5 text-xs">
@@ -5920,14 +5921,6 @@ export function StudioWizard({
                         </div>
                       </div>
                     ) : null}
-                    exportContent={
-                      <RenderEnginePicker
-                        locale={locale}
-                        value={renderOverride}
-                        onChange={setRenderOverride}
-                        isLinkSource={sourceTab === "link" || preparedSource?.kind === "LINK"}
-                      />
-                    }
                   />
             </div>
           </div>
@@ -6062,6 +6055,55 @@ export function StudioWizard({
 
 
           </div>
+        ) : null}
+
+        {step === 3 ? (
+          <section className="studio-subcard space-y-4 p-4" aria-label={t["studio.exportModeLabel"]}>
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold text-brand-foreground">{t["studio.exportModeLabel"]}</h3>
+              <div role="radiogroup" aria-label={t["studio.exportModeLabel"]} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {([
+                  ["full_mp4", t["studio.exportModeFullMp4"]],
+                  ["3min_parts", t["studio.splitParts3Min"]],
+                  ["audio_srt", t["studio.exportModeAudioSrt"]],
+                  ["script_srt", t["studio.exportModeScriptSrt"]],
+                ] as const).map(([choice, label]) => {
+                  const selected = choice === "audio_srt"
+                    ? look.exportMode === "audio_srt"
+                    : choice === "script_srt"
+                      ? look.exportMode === "script_srt"
+                      : choice === "3min_parts"
+                        ? look.exportMode === "full_mp4" && look.splitMode === "3min"
+                        : look.exportMode === "full_mp4" && look.splitMode !== "3min";
+                  return (
+                    <label key={choice} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs ${selected ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/15 text-brand-foreground" : "border-white/10 text-brand-muted hover:bg-[var(--alice-surface-raised)]"}`}>
+                      <input
+                        type="radio"
+                        name="studio-export-mode"
+                        value={choice}
+                        checked={selected}
+                        onChange={() => setLook((prev) => choice === "3min_parts"
+                          ? { ...prev, exportMode: "full_mp4", splitMode: "3min", chunkSeconds: 180 }
+                          : choice === "audio_srt" || choice === "script_srt"
+                            ? { ...prev, exportMode: choice, splitMode: "none", chunkSeconds: 0 }
+                            : { ...prev, exportMode: "full_mp4", splitMode: "none", chunkSeconds: 0 })}
+                        className="h-4 w-4 accent-rose-500"
+                      />
+                      <span>{label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="border-t border-white/10 pt-3">
+              <RenderEnginePicker
+                locale={locale}
+                value={renderOverride}
+                onChange={setRenderOverride}
+                isLinkSource={sourceTab === "link" || preparedSource?.kind === "LINK"}
+              />
+            </div>
+          </section>
         ) : null}
 
         {/* Step Navigation Footer */}

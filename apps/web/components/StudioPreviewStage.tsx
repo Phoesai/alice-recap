@@ -391,7 +391,7 @@ export function StudioPreviewStage({
               ) : null}
               {isPosterBg && posterImageSelected ? <div className="absolute inset-0 bg-black/10" /> : null}
               {isCollage ? <div className="absolute inset-0 bg-black/10" /> : null}
-              {isPosterBg && look.fbPoster.titleTag.trim() ? (
+              {isPosterBg && look.fbPoster.titleTagEnabled !== false && look.fbPoster.titleTag.trim() ? (
                 <span className="absolute left-1/2 top-[31%] z-20 max-w-[88%] -translate-x-1/2 truncate rounded-lg bg-black/75 px-2 py-1 text-center text-[10px] font-semibold text-yellow-200">
                   {look.fbPoster.titleTag.trim()}
                 </span>
@@ -424,7 +424,7 @@ export function StudioPreviewStage({
                       />
                     ) : previewThumbUrl ? <img src={previewThumbUrl} alt="Collage middle scene" className="h-full w-full object-cover" /> : null}
                   </div>
-                  {look.fbPoster.seriesTitle.trim() ? <span className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">{look.fbPoster.seriesTitle}</span> : null}
+                  {look.fbPoster.titleTagEnabled !== false && look.fbPoster.seriesTitle.trim() ? <span className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded bg-black/75 px-2 py-1 text-[10px] font-semibold text-white">{look.fbPoster.seriesTitle}</span> : null}
                 </>
               )}
             </div>
@@ -503,7 +503,7 @@ export function StudioPreviewStage({
           {isStackLayout ? ([
             {
               line: 1 as const,
-              text: look.fbPoster.hookLine1,
+              text: look.fbPoster.hookLinesEnabled === false ? "" : look.fbPoster.hookLine1,
               size: look.fbPoster.hookLine1Size,
               y: look.fbPoster.hookLine1YPercent,
               color: look.fbPoster.hookLine1Color,
@@ -511,7 +511,7 @@ export function StudioPreviewStage({
             },
             {
               line: 2 as const,
-              text: look.fbPoster.hookLine2,
+              text: look.fbPoster.hookLinesEnabled === false ? "" : look.fbPoster.hookLine2,
               size: look.fbPoster.hookLine2Size,
               y: look.fbPoster.hookLine2YPercent,
               color: look.fbPoster.hookLine2Color,

@@ -485,8 +485,10 @@ export function segmentsToAss(
 
   if (isPosterBg || isCollage3Stack) {
     const hookStyles = ([
-      { name: "HookTop", size: look.fbPoster.hookLine1Size, color: look.fbPoster.hookLine1Color, backdrop: look.fbPoster.hookLine1Backdrop },
-      { name: "HookPunch", size: look.fbPoster.hookLine2Size, color: look.fbPoster.hookLine2Color, backdrop: look.fbPoster.hookLine2Backdrop },
+      ...(look.fbPoster.hookLinesEnabled === false ? [] : [
+        { name: "HookTop" as const, size: look.fbPoster.hookLine1Size, color: look.fbPoster.hookLine1Color, backdrop: look.fbPoster.hookLine1Backdrop },
+        { name: "HookPunch" as const, size: look.fbPoster.hookLine2Size, color: look.fbPoster.hookLine2Color, backdrop: look.fbPoster.hookLine2Backdrop },
+      ]),
     ] as const).map(({ name, size, color, backdrop }) => {
       const scaledSize = Math.max(14, Math.round((dims.width / 720) * size));
       const outline = backdrop ? Math.max(10, Math.round(scaledSize * 0.42)) : Math.max(2, Math.round(scaledSize * 0.1));
@@ -498,9 +500,11 @@ export function segmentsToAss(
     const titleSize = Math.max(22, Math.round((dims.width / 720) * 28));
     styles.push(...hookStyles);
     // Bold Yellow movie title pill right above centered strip
-    styles.push(
-      `Style: TitleTag,${font},${titleSize},&H0047E0FD,&H000000FF,&H00000000,&HAA000000,1,0,0,0,100,100,0,0,1,3,2,5,36,36,20,1`,
-    );
+    if (look.fbPoster.titleTagEnabled !== false) {
+      styles.push(
+        `Style: TitleTag,${font},${titleSize},&H0047E0FD,&H000000FF,&H00000000,&HAA000000,1,0,0,0,100,100,0,0,1,3,2,5,36,36,20,1`,
+      );
+    }
   }
 
   if (look.logo.enabled) {
@@ -559,9 +563,9 @@ export function segmentsToAss(
 
   if (isPosterBg || isCollage3Stack) {
     const cx = Math.round(dims.width / 2);
-    const line1 = look.fbPoster.hookLine1.trim();
-    const line2 = look.fbPoster.hookLine2.trim();
-    const titleTag = (isCollage3Stack ? look.fbPoster.seriesTitle : look.fbPoster.titleTag).trim();
+    const line1 = look.fbPoster.hookLinesEnabled === false ? "" : look.fbPoster.hookLine1.trim();
+    const line2 = look.fbPoster.hookLinesEnabled === false ? "" : look.fbPoster.hookLine2.trim();
+    const titleTag = (look.fbPoster.titleTagEnabled === false ? "" : isCollage3Stack ? look.fbPoster.seriesTitle : look.fbPoster.titleTag).trim();
     if (line1) {
       const wrapped1 = wrapAssCaptionLines(line1, lang === "my" ? 26 : 30, 2, lang)
         .map(escapeAssText)

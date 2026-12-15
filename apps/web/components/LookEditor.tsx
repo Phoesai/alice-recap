@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { type Locale } from "@alice/core/i18n";
 import {
   CAPTION_POSITIONS,
@@ -47,7 +47,6 @@ export function LookEditor({
   proClipCount,
   onActiveTabChange,
   advancedContent,
-  exportContent,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -62,12 +61,9 @@ export function LookEditor({
   proClipCount?: number | null;
   onActiveTabChange?: (tab: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced") => void;
   advancedContent?: ReactNode;
-  exportContent?: ReactNode;
 }) {
   const t = dictionary(locale);
   const [activeTab, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
-  const [exportOpen, setExportOpen] = useState(true);
-  const exportRadioName = useId();
   const setActiveTab = (tab: typeof activeTab) => { setActiveTabState(tab); onActiveTabChange?.(tab); };
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
@@ -229,6 +225,32 @@ export function LookEditor({
       fbPoster: { ...fb, ...patch },
     });
   }
+
+  const bannerToggles = (
+    <div className="flex flex-wrap gap-2 sm:col-span-2">
+      {([
+        ["hookLinesEnabled", "look.hookLinesToggle"],
+        ["titleTagEnabled", "look.titleTagToggle"],
+      ] as const).map(([key, labelKey]) => {
+        const label = t[labelKey];
+        const enabled = fb[key] !== false;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label={label}
+            onClick={() => patchFbPoster({ [key]: !enabled })}
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${enabled ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200" : "border-white/15 bg-black/25 text-brand-muted"}`}
+          >
+            <span>{label}</span>
+            <span className="rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-bold">{enabled ? t["common.on"] : t["common.off"]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   function setCaptionVerticalPct(pct: number) {
     const clamped = Math.max(8, Math.min(92, Math.round(pct)));
@@ -425,23 +447,6 @@ export function LookEditor({
     return t["studio.origAudioMute"];
   };
 
-  const selectedExportChoice = look.exportMode === "audio_srt"
-    ? "audio_srt"
-    : look.exportMode === "script_srt"
-      ? "script_srt"
-      : look.splitMode === "3min"
-        ? "3min_parts"
-        : "full_mp4";
-  const setExportChoice = (choice: "full_mp4" | "3min_parts" | "audio_srt" | "script_srt") => {
-    if (choice === "3min_parts") {
-      onChange({ ...look, exportMode: "full_mp4", splitMode: "3min", chunkSeconds: 180 });
-    } else if (choice === "audio_srt" || choice === "script_srt") {
-      onChange({ ...look, exportMode: choice, splitMode: "none", chunkSeconds: 0 });
-    } else {
-      onChange({ ...look, exportMode: "full_mp4", splitMode: "none", chunkSeconds: 0 });
-    }
-  };
-
   return (
     <div data-testid="look-editor" className="alice-look-editor w-full min-w-0">
       <nav aria-label="Video settings" role="tablist" className="sticky top-2 z-20 flex flex-wrap gap-1 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-card)] p-1.5">
@@ -561,6 +566,7 @@ export function LookEditor({
 
           {isCollage3Stack ? (
             <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              {bannerToggles}
               {(["top", "bottom"] as const).map((side) => {
                 const fill = side === "top" ? fb.topFill : fb.bottomFill;
                 const imagePath = side === "top" ? fb.topImagePath : fb.bottomImagePath;
@@ -584,6 +590,7 @@ export function LookEditor({
               })}
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine1"]}</span><input className="studio-input !py-1.5" value={fb.hookLine1} onChange={(e) => patchFbPoster({ hookLine1: e.target.value })} maxLength={80} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.hookLine2"]}</span><input className="studio-input !py-1.5" value={fb.hookLine2} onChange={(e) => patchFbPoster({ hookLine2: e.target.value })} maxLength={80} /></label>
+              <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.titleTag"]}</span><input className="studio-input !py-1.5" value={fb.titleTag} onChange={(e) => patchFbPoster({ titleTag: e.target.value })} maxLength={60} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageAccent"]}</span><input type="color" className="h-9 w-full rounded border border-white/15 bg-black" value={fb.accentColor} onChange={(e) => patchFbPoster({ accentColor: e.target.value.toUpperCase() })} /></label>
               <label className="space-y-1 text-xs"><span className="text-brand-muted">{t["look.collageClipStyle"]}</span><select className="studio-input !py-1.5 w-full min-w-0 truncate pr-8" value={fb.collageClipStyle} onChange={(e) => patchFbPoster({ collageClipStyle: e.target.value as Look["fbPoster"]["collageClipStyle"] })}>{COLLAGE_CLIP_STYLES.map((style) => <option key={style} value={style}>{t[style === "natural" ? "look.collageStyleNatural" : style === "bw_contrast" ? "look.collageStyleBw" : style === "warm_film" ? "look.collageStyleWarm" : "look.collageStyleZoom"]}</option>)}</select></label>
               <label className="space-y-1 text-xs sm:col-span-2"><span className="text-brand-muted">{t["look.collageSeriesTitle"]}</span><input className="studio-input !py-1.5" value={fb.seriesTitle} onChange={(e) => patchFbPoster({ seriesTitle: e.target.value })} maxLength={60} /></label>
@@ -694,6 +701,7 @@ export function LookEditor({
                       {hooksGenerating ? t["look.regeneratingHooks"] : t["look.regenerateHooksBtn"]}
                     </button>
                   </div>
+                  {bannerToggles}
                   <div className="grid w-full min-w-0 gap-2 sm:grid-cols-2">
                     <input
                       type="text"
@@ -1515,46 +1523,7 @@ export function LookEditor({
           </>
         ) : null}
       </div>
-      <section className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
-        <button
-          type="button"
-          aria-expanded={exportOpen}
-          aria-controls="look-export-options"
-          onClick={() => setExportOpen((open) => !open)}
-          className="flex w-full items-center justify-between text-left text-xs font-semibold text-brand-foreground"
-        >
-          <span>{t["studio.exportModeLabel"]}</span>
-          <span aria-hidden="true">{exportOpen ? "−" : "+"}</span>
-        </button>
-        {exportOpen ? (
-          <div id="look-export-options" className="space-y-3">
-            <fieldset>
-              <legend className="sr-only">{t["studio.exportModeLabel"]}</legend>
-              <div role="radiogroup" aria-label={t["studio.exportModeLabel"]} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {([
-                  ["full_mp4", t["studio.exportModeFullMp4"]],
-                  ["3min_parts", t["studio.splitParts3Min"]],
-                  ["audio_srt", t["studio.exportModeAudioSrt"]],
-                  ["script_srt", t["studio.exportModeScriptSrt"]],
-                ] as const).map(([choice, label]) => (
-                  <label key={choice} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs ${selectedExportChoice === choice ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/15 text-brand-foreground" : "border-white/10 text-brand-muted hover:bg-[var(--alice-surface-raised)]"}`}>
-                    <input
-                      type="radio"
-                      name={exportRadioName}
-                      value={choice}
-                      checked={selectedExportChoice === choice}
-                      onChange={() => setExportChoice(choice)}
-                      className="h-4 w-4 accent-rose-500"
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            {exportContent ? <div className="border-t border-white/10 pt-3">{exportContent}</div> : null}
-          </div>
-        ) : null}
-      </section>
+
     </div>
   );
 }
