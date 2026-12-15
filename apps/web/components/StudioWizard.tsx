@@ -6196,6 +6196,13 @@ export function StudioWizard({
           onPause={() => void handlePipelinePause(trackedProgressJob ?? undefined)}
           onRetryRender={(engine) => handleStageFiveRetry(engine, trackedProgressJob ?? undefined)}
           renderEngine={trackedProgressJob?.engine ?? trackedProgressJob?.renderPath ?? renderOverride}
+          stage4AssetsReady={Boolean(trackedProgressJob && (trackedProgressJob.status === "AWAITING_BROWSER_RENDER" || (trackedProgressJob.stage ?? "").toLowerCase() === "render" || trackedProgressJob.status === "DONE"))}
+          hasNarration={Boolean(trackedProgressJob?.hasAudio)}
+          hasSubtitles={Boolean(trackedProgressJob?.hasSrt)}
+          hasScript={Boolean(trackedProgressJob?.hasScript)}
+          onDownloadAsset={(kind) => {
+            if (trackedProgressJob) void handleDownloadArtifact(trackedProgressJob.id, kind);
+          }}
           controlBusy={Boolean(trackedProgressJob && busyJobIds[trackedProgressJob.id])}
         />
       ) : null}

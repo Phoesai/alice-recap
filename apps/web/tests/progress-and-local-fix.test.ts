@@ -388,6 +388,29 @@ describe("PipelineProgressPanel, Local Solo Mode & yt-dlp Helper Fixes", () => {
       expect(stageFiveHtml).toMatch(/<button[^>]*>Retry Render<\/button>/);
     });
 
+    it("keeps the Stage 4 Ready Assets & Quick Edit bar visible during Stage 5 rendering", () => {
+      const html = renderToStaticMarkup(
+        React.createElement(PipelineProgressPanel, {
+          locale: "en",
+          jobId: "stage-four-job",
+          status: "AWAITING_BROWSER_RENDER",
+          stage: "render",
+          stage4AssetsReady: true,
+          hasNarration: true,
+          hasSubtitles: true,
+          hasScript: true,
+          onDownloadAsset: () => {},
+        }),
+      );
+      expect(html).toContain('data-testid="stage-four-assets-action-bar"');
+      expect(html).toContain("Download TTS Audio (.wav)");
+      expect(html).toContain("Download Subtitles (.srt)");
+      expect(html).toContain("Download Script (script.txt)");
+      expect(html).toContain('href="/editor?jobId=stage-four-job"');
+      expect(html).toContain("Open Web Video Editor");
+      expect(html).toContain("Editor URL settings");
+    });
+
     it("renders Burmese localization & clear error diagnostics in MY when stalled or failed", () => {
       const myDict = dictionary("my");
       const html = renderToStaticMarkup(
