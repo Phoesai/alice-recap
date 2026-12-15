@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_LOOK, lookSchema, type Look } from "@alice/core/look";
 import type { Locale } from "@alice/core/i18n";
-import type { SubtitleCue } from "@alice/core";
 import { getLocalVideoFileForJob, jobVideoKey, saveLocalVideo } from "@/lib/local-video-store";
 import { renderQuickTimelineWithFfmpegWasm } from "@/lib/render/ffmpeg-wasm";
 import {

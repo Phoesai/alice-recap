@@ -1,15 +1,58 @@
-import {
-  formatSrtTimestampFromMs,
-  parseSrtDocument,
-  stringifySrtDocument,
-  type SubtitleCue,
-} from "@alice/core";
+export type QuickTimelineCue = {
+  startMs: number;
+  endMs: number;
+  text: string;
+};
 
-export type QuickTimelineCue = SubtitleCue;
 export type CueTimeField = "startMs" | "endMs";
 
+function parseSrtTimestampToMs(timestamp: string): number {
+  const match = /(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/.exec(timestamp.trim());
+  if (!match) return 0;
+  return (
+    Number(match[1]) * 3_600_000 +
+    Number(match[2]) * 60_000 +
+    Number(match[3]) * 1_000 +
+    Number(match[4])
+  );
+}
+
+export function formatSrtTimestampFromMs(ms: number): string {
+  const clamped = Math.max(0, Math.round(ms));
+  const hours = Math.floor(clamped / 3_600_000);
+  const minutes = Math.floor((clamped % 3_600_000) / 60_000);
+  const seconds = Math.floor((clamped % 60_000) / 1_000);
+  const milliseconds = clamped % 1_000;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")},${String(milliseconds).padStart(3, "0")}`;
+}
+
+function normalizeCueText(text: string): string {
+  return text
+    .replace(/([\u1000-\u109F])[ \t]*\r?\n+[ \t]*([\u1000-\u109F])/g, "$1$2")
+    .replace(/\s*\r?\n+\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Browser-safe SRT parser; intentionally independent of the Node-capable core barrel. */
 export function parseQuickTimelineSrt(source: string): QuickTimelineCue[] {
-  return parseSrtDocument(source).map((cue) => ({ ...cue }));
+  const blocks = source.split(/\r?\n\r?\n+/).filter((block) => block.trim().length > 0);
+  const cues: QuickTimelineCue[] = [];
+
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/);
+    const timestampLineIndex = lines.findIndex((line) => line.includes("-->"));
+    if (timestampLineIndex < 0) continue;
+    const timestampLine = lines[timestampLineIndex];
+    if (!timestampLine) continue;
+    const [startTimestamp = "", endTimestamp = ""] = timestampLine.split("-->").map((part) => part.trim());
+    const startMs = parseSrtTimestampToMs(startTimestamp);
+    const endMs = Math.max(startMs + 1, parseSrtTimestampToMs(endTimestamp));
+    const text = normalizeCueText(lines.slice(timestampLineIndex + 1).join("\n"));
+    if (text) cues.push({ startMs, endMs, text });
+  }
+
+  return cues;
 }
 
 export function shiftQuickTimelineCues(
@@ -43,11 +86,13 @@ export function updateQuickTimelineCueTime(
 }
 
 export function serializeQuickTimelineSrt(cues: readonly QuickTimelineCue[]): string {
-  return stringifySrtDocument(cues.map((cue) => ({
-    startMs: Math.max(0, Math.round(cue.startMs)),
-    endMs: Math.max(Math.max(0, Math.round(cue.startMs)) + 1, Math.round(cue.endMs)),
-    text: cue.text,
-  })));
+  return cues
+    .map((cue, index) => {
+      const startMs = Math.max(0, Math.round(cue.startMs));
+      const endMs = Math.max(startMs + 1, Math.round(cue.endMs));
+      return `${index + 1}\n${formatSrtTimestampFromMs(startMs)} --> ${formatSrtTimestampFromMs(endMs)}\n${cue.text}\n`;
+    })
+    .join("\n");
 }
 
 export function formatCueSeconds(ms: number): string {
@@ -58,5 +103,3 @@ export function parseCueSeconds(value: string): number | null {
   const seconds = Number(value);
   return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : null;
 }
-
-export { formatSrtTimestampFromMs };
