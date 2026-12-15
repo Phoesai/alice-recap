@@ -799,6 +799,14 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       {t["studio.rerender"]}
                     </button>
                   ) : null}
+                  {job.hasSrt ? (
+                    <a
+                      href={`/editor?jobId=${encodeURIComponent(job.id)}`}
+                      className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/20"
+                    >
+                      Quick Timeline Editor →
+                    </a>
+                  ) : null}
                   <a
                     href={`/studio?job=${encodeURIComponent(job.id)}`}
                     className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40 hover:text-brand-foreground"

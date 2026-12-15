@@ -1,9 +1,11 @@
 import { ApiError } from "@alice/core/errors";
+import type { Look } from "@alice/core/look";
 import {
   buildBrowserFfmpegWasmArgs,
   resolveRecapTimelinePlan,
   segmentsToAss,
 } from "@alice/core/render";
+import type { SubtitleCue } from "@alice/core";
 import type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
 export type AliceFfmpegWasmBridge = {
@@ -586,5 +588,134 @@ export async function renderWithFfmpegWasmCore(
       throw new ApiError("RENDER_OOM", "Browser WASM ran out of memory");
     }
     throw new ApiError("RENDER_UNSUPPORTED_BROWSER", msg);
+  }
+}
+
+
+export type QuickTimelineWasmInput = {
+  video: Blob;
+  narration?: Blob | null;
+  bgm?: Blob | null;
+  look: Look;
+  cues: readonly SubtitleCue[];
+  lang: string;
+  width: number;
+  height: number;
+  durationSeconds: number;
+  sourceAudioGain: number;
+  narrationGain: number;
+  bgmGain: number;
+  onProgress?: (pct: number, detail: string) => void;
+  signal?: AbortSignal;
+};
+
+function audioFileName(blob: Blob, fallback: string): string {
+  const type = blob.type.toLowerCase();
+  const ext = type.includes("mpeg") ? "mp3" : type.includes("ogg") ? "ogg" : type.includes("mp4") ? "m4a" : type.includes("webm") ? "webm" : "wav";
+  return `${fallback}.${ext}`;
+}
+
+/** Render user-edited timeline assets locally; original source audio defaults to zero. */
+export async function renderQuickTimelineWithFfmpegWasm(
+  input: QuickTimelineWasmInput,
+): Promise<Blob> {
+  if (typeof window === "undefined") {
+    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Quick Timeline export requires a browser environment");
+  }
+  if (input.video.size > MAX_WASM_SOURCE_BYTES || input.durationSeconds > MAX_WASM_SOURCE_SECONDS) {
+    throw oversizedSourceError();
+  }
+  if (input.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  const runner = await getSelfHostedCoreRunner();
+  if (!runner) {
+    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "ffmpeg.wasm is unavailable in this browser");
+  }
+
+  input.onProgress?.(10, "Loading source video and edit tracks...");
+  const files: Record<string, Uint8Array> = {
+    "input.mp4": new Uint8Array(await input.video.arrayBuffer()),
+  };
+  let narrationName: string | null = null;
+  if (input.narration) {
+    narrationName = audioFileName(input.narration, "narration");
+    files[narrationName] = new Uint8Array(await input.narration.arrayBuffer());
+  }
+  const bgmName = input.bgm && input.bgmGain > 0 ? audioFileName(input.bgm, "user-bgm") : null;
+  if (bgmName && input.bgm) files[bgmName] = new Uint8Array(await input.bgm.arrayBuffer());
+
+  let assName: string | null = null;
+  if (input.cues.length > 0) {
+    const segments = input.cues.map((cue) => ({
+      start: Math.max(0, cue.startMs) / 1000,
+      end: Math.max(cue.startMs + 1, cue.endMs) / 1000,
+      text: cue.text,
+      translated: cue.text,
+    }));
+    files["captions.ass"] = new TextEncoder().encode(
+      segmentsToAss(segments, input.look, input.lang, { width: input.width, height: input.height }, input.durationSeconds),
+    );
+    assName = "captions.ass";
+    if (input.lang !== "en") {
+      const font = await fetch(BURMESE_FONT_URL, { credentials: "same-origin", signal: input.signal });
+      if (!font.ok) throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Bundled Burmese font is unavailable for subtitles");
+      files["PT16_Burmese-Bold.ttf"] = new Uint8Array(await font.arrayBuffer());
+    }
+  }
+
+  let hasSourceAudio = false;
+  if (input.sourceAudioGain > 0) {
+    try {
+      await runner.exec([
+        "-y", "-i", "input.mp4", "-map", "0:a:0", "-t", "0.05", "-ac", "1", "-ar", "8000",
+        "-c:a", "pcm_s16le", "-f", "wav", "quick-editor-audio-probe.wav",
+      ], files, "quick-editor-audio-probe.wav");
+      hasSourceAudio = true;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      hasSourceAudio = false;
+    }
+  }
+
+  const editorLook: Look = {
+    ...input.look,
+    originalAudio: input.sourceAudioGain > 0 ? input.look.originalAudio : "mute",
+    bgm: {
+      ...input.look.bgm,
+      preset: bgmName ? "none" : input.look.bgm.preset,
+      volume: input.bgmGain,
+    },
+  };
+  const args = buildBrowserFfmpegWasmArgs({
+    inputName: "input.mp4",
+    narrationName,
+    bgmName,
+    assName,
+    fontsDirName: assName && input.lang !== "en" ? "." : null,
+    outputName: "quick-timeline-output.mp4",
+    mode: "AI",
+    look: editorLook,
+    dims: { width: input.width, height: input.height },
+    durationSeconds: input.durationSeconds,
+    sourceVideoSeconds: input.durationSeconds,
+    hasSourceAudio,
+    includeSubtitles: Boolean(assName),
+    sourceAudioGain: input.sourceAudioGain,
+    narrationGain: input.narrationGain,
+    bgmVolume: input.bgmGain,
+  });
+
+  input.onProgress?.(40, "Rendering MP4 with subtitles and audio mix in ffmpeg.wasm...");
+  try {
+    const bytes = await runner.exec(args, files, "quick-timeline-output.mp4");
+    if (input.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (!bytes.byteLength) throw new Error("ffmpeg.wasm returned an empty MP4");
+    input.onProgress?.(100, "Quick Timeline export is ready.");
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    return new Blob([copy.buffer], { type: "video/mp4" });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", `Quick Timeline ffmpeg.wasm export failed: ${detail}`);
   }
 }

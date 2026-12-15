@@ -1870,6 +1870,10 @@ export function buildBrowserFfmpegWasmArgs(params: {
   collageTopImageName?: string | null;
   collageBottomImageName?: string | null;
   posterBackgroundImageName?: string | null;
+  bgmName?: string | null;
+  sourceAudioGain?: number;
+  narrationGain?: number;
+  bgmVolume?: number;
 }): string[] {
   const hasNarration = Boolean(params.narrationName);
   const hasSourceAudio = params.hasSourceAudio !== false;
@@ -1892,9 +1896,12 @@ export function buildBrowserFfmpegWasmArgs(params: {
   if (params.narrationName) {
     args.push("-i", params.narrationName);
   }
-  const useBgm = params.look.bgm.preset !== "none" && params.look.bgm.volume > 0;
+  const bgmVolume = Math.max(0, Math.min(1, params.bgmVolume ?? params.look.bgm.volume));
+  const useBgm = bgmVolume > 0 && (Boolean(params.bgmName) || params.look.bgm.preset !== "none");
   const bgmInputIndex = useBgm ? (params.narrationName ? 2 : 1) : null;
-  if (useBgm) {
+  if (useBgm && params.bgmName) {
+    args.push("-stream_loop", "-1", "-i", params.bgmName);
+  } else if (useBgm) {
     const bgmSpec = buildBgmLavfiSpec(params.look.bgm.preset, params.durationSeconds);
     if (bgmSpec) args.push("-f", "lavfi", "-i", bgmSpec);
   }
@@ -1925,7 +1932,9 @@ export function buildBrowserFfmpegWasmArgs(params: {
   const filters: string[] = [];
   let videoLabel = "[vo]";
   let audioLabel: string | null = null;
-  const keepSourceAudio = mix.sourceGain > 0 && hasSourceAudio;
+  const sourceGain = Math.max(0, Math.min(1, params.sourceAudioGain ?? mix.sourceGain));
+  const narrationGain = Math.max(0, Math.min(1, params.narrationGain ?? mix.narrationGain));
+  const keepSourceAudio = sourceGain > 0 && hasSourceAudio;
   const duckSourceAudio = keepSourceAudio && hasNarration && mix.originalAudioMode === "duck";
 
   if (timeline.isClipped && timeline.clips.length > 0) {
@@ -1966,17 +1975,17 @@ export function buildBrowserFfmpegWasmArgs(params: {
       }
       if (hasNarration) {
         if (duckSourceAudio) {
-          filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo,asplit=2[anar][anar_sc]`);
-          filters.push(`[acat]volume=${mix.sourceGain},${SOURCE_VOCAL_SUPPRESS_FILTER},aresample=44100,aformat=channel_layouts=stereo[asrc_pre]`);
+          filters.push(`[1:a]volume=${narrationGain},aresample=44100,aformat=channel_layouts=stereo,asplit=2[anar][anar_sc]`);
+          filters.push(`[acat]volume=${sourceGain},${SOURCE_VOCAL_SUPPRESS_FILTER},aresample=44100,aformat=channel_layouts=stereo[asrc_pre]`);
           filters.push(`[asrc_pre][anar_sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=300[asrc]`);
         } else {
-          filters.push(`[acat]volume=${mix.sourceGain},aresample=44100,aformat=channel_layouts=stereo[asrc]`);
-          filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo[anar]`);
+          filters.push(`[acat]volume=${sourceGain},aresample=44100,aformat=channel_layouts=stereo[asrc]`);
+          filters.push(`[1:a]volume=${narrationGain},aresample=44100,aformat=channel_layouts=stereo[anar]`);
         }
         filters.push(`[asrc][anar]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.96[ao]`);
         audioLabel = "[ao]";
       } else {
-        filters.push(`[acat]volume=${mix.sourceGain}[ao]`);
+        filters.push(`[acat]volume=${sourceGain}[ao]`);
         audioLabel = "[ao]";
       }
     } else {
@@ -1991,7 +2000,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
         filters.push(`[vcat]format=yuv420p[vo]`);
       }
       if (hasNarration) {
-        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[ao]`);
+        filters.push(`[1:a]volume=${narrationGain},aresample=44100[ao]`);
         audioLabel = "[ao]";
       }
     }
@@ -2013,20 +2022,20 @@ export function buildBrowserFfmpegWasmArgs(params: {
 
     if (keepSourceAudio && hasNarration) {
       if (duckSourceAudio) {
-        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo,asplit=2[anar][anar_sc]`);
-        filters.push(`[0:a]volume=${mix.sourceGain},${SOURCE_VOCAL_SUPPRESS_FILTER},aresample=44100,aformat=channel_layouts=stereo[asrc_pre]`);
+        filters.push(`[1:a]volume=${narrationGain},aresample=44100,aformat=channel_layouts=stereo,asplit=2[anar][anar_sc]`);
+        filters.push(`[0:a]volume=${sourceGain},${SOURCE_VOCAL_SUPPRESS_FILTER},aresample=44100,aformat=channel_layouts=stereo[asrc_pre]`);
         filters.push(`[asrc_pre][anar_sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=300[asrc]`);
       } else {
-        filters.push(`[0:a]volume=${mix.sourceGain},aresample=44100,aformat=channel_layouts=stereo[asrc]`);
-        filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100,aformat=channel_layouts=stereo[anar]`);
+        filters.push(`[0:a]volume=${sourceGain},aresample=44100,aformat=channel_layouts=stereo[asrc]`);
+        filters.push(`[1:a]volume=${narrationGain},aresample=44100,aformat=channel_layouts=stereo[anar]`);
       }
       filters.push(`[asrc][anar]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.96[ao]`);
       audioLabel = "[ao]";
     } else if (hasNarration) {
-      filters.push(`[1:a]volume=${mix.narrationGain},aresample=44100[ao]`);
+      filters.push(`[1:a]volume=${narrationGain},aresample=44100[ao]`);
       audioLabel = "[ao]";
     } else if (keepSourceAudio) {
-      filters.push(`[0:a]volume=${mix.sourceGain},aresample=44100[ao]`);
+      filters.push(`[0:a]volume=${sourceGain},aresample=44100[ao]`);
       audioLabel = "[ao]";
     }
   }
@@ -2089,8 +2098,8 @@ export function buildBrowserFfmpegWasmArgs(params: {
   }
 
   if (useBgm && bgmInputIndex !== null) {
-    const bgmVol = Math.max(0.02, Math.min(1, params.look.bgm.volume)).toFixed(2);
-    filters.push(`[${bgmInputIndex}:a]volume=${bgmVol},lowpass=f=2400,aresample=44100,aformat=channel_layouts=stereo[wasm_bgm_raw]`);
+    const bgmVol = bgmVolume.toFixed(2);
+    filters.push(`[${bgmInputIndex}:a]volume=${bgmVol},lowpass=f=2400,atrim=duration=${Math.max(0.1, params.durationSeconds).toFixed(3)},aresample=44100,aformat=channel_layouts=stereo[wasm_bgm_raw]`);
     if (hasNarration && params.look.bgm.autoDuck !== false) {
       filters.push(`[wasm_bgm_raw][1:a]sidechaincompress=threshold=0.03:ratio=8:attack=25:release=350[wasm_bgm]`);
     } else {
