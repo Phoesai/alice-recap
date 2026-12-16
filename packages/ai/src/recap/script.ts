@@ -139,7 +139,7 @@ export function buildRecapSystemInstruction(input: {
     : "Use natural spoken prose paced for Edge TTS. The opening-hook narration should be about 120–140 words for 60 seconds; each later body beat should be about 55–65 words for 25–27 seconds. Preserve character names exactly in original spelling.";
 
   return [
-    "Select engaging chronological story intervals and write a complete, human-sounding recap narration with a useful creator post kit.",
+    "Select the most engaging intervals in chronological order and write a complete, human-sounding recap narration with a useful creator post kit.",
     `Target language for title, hook, narration, commentary, and post-kit copy: ${targetLang}.`,
     `CRITICAL OUTPUT LANGUAGE REQUIREMENT: Write title, hook, every keep[i].narration, suggestedPersonalTake, and Burmese social copy in the requested target language. Keep all locked character names, person names, and proper nouns exactly as supplied; never transliterate them.`,
     ...ctxLines,
@@ -155,7 +155,8 @@ export function buildRecapSystemInstruction(input: {
     "Do NOT translate dialogue literally. Use a natural spoken-storytelling cadence and specific human motivations; vary cadence, use breath-friendly clauses, and avoid robotic AI clichés.",
     ...(humanizerInstruction ? [humanizerInstruction] : []),
     ...(povLine ? [povLine] : []),
-    `Recap clip-selection budget (${guide.label}): total selected source clip duration ${target.minSec}–${target.maxSec}s (target ~${target.targetSec}s; never exceed 58% of source). Choose 4–14 chronological, non-overlapping intervals (>=3s each, >=2s for short sources). The requested spoken hook/beat durations are narration pacing targets; do not fabricate or mislabel source timestamps to satisfy them.`,
+    `Recap clip-selection budget (${guide.label}): choose between ${target.minSec}s and ${target.maxSec}s of total selected source clip duration (target ~${target.targetSec}s; never exceed 58% of source). Choose 4–14 chronological, non-overlapping intervals (>=3s each, >=2s for short sources). The requested spoken hook/beat durations are narration pacing targets; do not fabricate or mislabel source timestamps to satisfy them.`,
+    "For English 3–5 minute recaps, aim for ~450–750 words total; use spoken-duration and Burmese character guidance for Burmese narration.",
     paceHint,
     "Create one coherent narration arc. `hook` is a concise title-card hook; `keep[0].narration` contains the actual 60-second spoken opener, and subsequent keep narrations are 25–27 second body beats.",
     `Return strict JSON only: { "keep":[{"start":0,"end":30,"narration":"..."}], "order":[0], "title":"...", "hook":"...", "endingStyle":"human-nature", "suggestedPersonalTake":"...", "postKit":{"youtubeTitles":["...","...","..."],"youtubeDescription":"...","youtubeChapters":[{"timestamp":"00:00","title":"..."}],"socialCaption":"...","hashtags":["#MovieRecapMyanmar","#ဇာတ်ကားအကျဉ်း"],"thumbnailTexts":["...","...","..."]}}.`,
@@ -361,7 +362,13 @@ export function createGeminiRecapAdapter(opts: {
             title: parsedRaw.title || fallbackTitle,
             hook: parsedRaw.hook || "",
             endingStyle: parsedRaw.endingStyle ?? input.endingStyle ?? "human-nature",
-            suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || undefined,
+            suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || buildFallbackRecapPlan(
+              input.durationSeconds,
+              parsedRaw.title || fallbackTitle,
+              targetLength,
+              parsedRaw.endingStyle ?? input.endingStyle,
+              input.lang,
+            ).suggestedPersonalTake,
             postKit: postKitSchema.safeParse(parsedRaw.postKit).success
               ? postKitSchema.parse(parsedRaw.postKit)
               : buildFallbackCreatorPostKit({ title: parsedRaw.title || fallbackTitle, hook: parsedRaw.hook, keep: parsedRaw.keep, lang: input.lang }),
@@ -520,7 +527,13 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
         title: parsedRaw.title || fallbackTitle,
         hook: parsedRaw.hook || "",
         endingStyle: parsedRaw.endingStyle ?? input.endingStyle ?? "human-nature",
-        suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || undefined,
+        suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || buildFallbackRecapPlan(
+          input.durationSeconds,
+          parsedRaw.title || fallbackTitle,
+          targetLength,
+          parsedRaw.endingStyle ?? input.endingStyle,
+          input.lang,
+        ).suggestedPersonalTake,
         postKit: postKitSchema.safeParse(parsedRaw.postKit).success
           ? postKitSchema.parse(parsedRaw.postKit)
           : buildFallbackCreatorPostKit({ title: parsedRaw.title || fallbackTitle, hook: parsedRaw.hook, keep: parsedRaw.keep, lang: input.lang }),
