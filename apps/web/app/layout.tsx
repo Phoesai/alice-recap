@@ -5,13 +5,19 @@ import { DEFAULT_APP_PREFERENCES, normalizeAppPreferences } from "@alice/core/th
 import { Footer } from "@/components/Footer";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { UnifiedNav } from "@/components/UnifiedNav";
+import { InstallAppBanner } from "@/components/pwa/InstallAppBanner";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "ALICE Recap — AI Video Recap & Subtitle Studio",
   description: "Burmese and English recaps and subtitles from any video.",
   applicationName: "ALICE Recap",
-  manifest: "/manifest.webmanifest",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "ALICE Recap",
+  },
   icons: {
     icon: [
       { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -24,7 +30,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0248C1",
+  themeColor: "#e11d48",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -49,6 +55,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body className="flex min-h-screen flex-col antialiased">
         <ThemeProvider initialPreferences={initialPreferences}>
           <UnifiedNav initialLocale={locale} />
+          <InstallAppBanner />
           <main className="alice-app-main mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6 sm:py-10 md:pb-10">
             {children}
           </main>
