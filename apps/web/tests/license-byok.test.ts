@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { approveLicense, effectiveLicenseStatus, formatLicenseCountdown, registerDevice, type RegisteredDevice } from "@/lib/license/policy";
 import { getBrowserDeviceId } from "@/lib/license/device-client";
-import { BYOK_VAULT_STORAGE_KEY, EMPTY_BYOK_VAULT, readByokVault, writeByokVault } from "@/lib/byok/vault";
+import { BYOK_VAULT_STORAGE_KEY, CANONICAL_BYOK_STORAGE_KEY, EMPTY_BYOK_VAULT, readByokVault, writeByokVault } from "@/lib/byok/vault";
+import { readLocalByokKeys } from "@/lib/byok-local";
 import { tryWithKeyFailover } from "@/lib/byok/vault";
 
 function memoryStorage() {
@@ -40,6 +41,8 @@ describe("local BYOK vault", () => {
     writeByokVault(next, storage);
     expect(storage.values.has(BYOK_VAULT_STORAGE_KEY)).toBe(true);
     expect(readByokVault(storage)).toEqual(next);
+    expect(JSON.parse(storage.values.get(CANONICAL_BYOK_STORAGE_KEY)!)).toMatchObject({ geminiApiKey: "primary-secret", geminiBackupApiKey: "backup-secret" });
+    expect(readLocalByokKeys(storage)).toMatchObject({ geminiApiKey: "primary-secret", geminiBackupApiKey: "backup-secret" });
   });
   it("fails over from Tier 1 to Tier 2 on 429 quota exhaustion", async () => {
     const attempts: string[] = [];

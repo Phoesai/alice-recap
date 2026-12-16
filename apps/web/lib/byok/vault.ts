@@ -1,4 +1,5 @@
 export const BYOK_VAULT_STORAGE_KEY = "alice.byok.vault.v1";
+export const CANONICAL_BYOK_STORAGE_KEY = "alice_byok_keys_v1";
 export type VaultProvider = "gemini" | "groq" | "assemblyai" | "openrouter";
 export type VaultKeyId = "geminiPrimary" | "geminiBackup" | "sttPrimary" | "sttBackup" | "openrouter";
 export type VaultKey = { provider: VaultProvider; value: string };
@@ -23,10 +24,23 @@ export function readByokVault(storage?: VaultStorage | null): ByokVault {
     })) as ByokVault;
   } catch { return structuredClone(EMPTY_BYOK_VAULT); }
 }
-export function writeByokVault(vault: ByokVault, storage?: VaultStorage | null): ByokVault {
+export function writeByokVault(vault: ByokVault, storage?: VaultStorage | null, mirrorCanonical = true): ByokVault {
   const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
   const cleaned = Object.fromEntries(Object.entries(vault).map(([id, entry]) => [id, { provider: entry.provider, value: entry.value.trim() }])) as ByokVault;
-  if (target) target.setItem(BYOK_VAULT_STORAGE_KEY, JSON.stringify(cleaned));
+  if (target) {
+    target.setItem(BYOK_VAULT_STORAGE_KEY, JSON.stringify(cleaned));
+    if (mirrorCanonical) {
+      const flat = {
+        geminiApiKey: cleaned.geminiPrimary.value,
+        sttProvider: cleaned.sttPrimary.provider,
+        sttApiKey: cleaned.sttPrimary.value,
+        ...(cleaned.openrouter.value ? { openrouterKey: cleaned.openrouter.value } : {}),
+        ...(cleaned.geminiBackup.value ? { geminiBackupApiKey: cleaned.geminiBackup.value } : {}),
+        ...(cleaned.sttBackup.value ? { sttBackupProvider: cleaned.sttBackup.provider, sttBackupApiKey: cleaned.sttBackup.value } : {}),
+      };
+      target.setItem(CANONICAL_BYOK_STORAGE_KEY, JSON.stringify(flat));
+    }
+  }
   return cleaned;
 }
 export async function tryWithKeyFailover<T>(keys: Array<{ tier: 1 | 2; id: string; run: () => Promise<T> }>, isRetryable: (error: unknown) => boolean = (e) => /429|quota|temporar|503/i.test(String(e))): Promise<{ value: T; keyId: string; tier: 1 | 2 }> {
