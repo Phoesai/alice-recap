@@ -77,7 +77,10 @@ async function readVideoResponseBounded(response: Response): Promise<Uint8Array>
   }
 
   if (!response.body) {
-    throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Video response cannot be streamed safely in browser WASM");
+    throw new ApiError(
+      "RENDER_UNSUPPORTED_BROWSER",
+      "Source exceeds browser WASM size or duration limits — video response cannot be streamed safely in browser WASM",
+    );
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
