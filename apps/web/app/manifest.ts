@@ -4,18 +4,19 @@ export const dynamic = "force-static";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    id: "/studio",
-    name: "ALICE Recap Studio",
-    short_name: "ALICE Recap",
-    description: "Burmese and English video recap, subtitles, and creator tools.",
-    start_url: "/studio",
+    id: "/",
+    name: "ALICE Recap",
+    short_name: "ALICE",
+    description: "Burmese and English video recap, voiceover and creator tools.",
+    start_url: "/hub",
     scope: "/",
     display: "standalone",
     background_color: "#0b0d12",
     theme_color: "#e11d48",
     icons: [
+      { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
       { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
     ],
   };
 }

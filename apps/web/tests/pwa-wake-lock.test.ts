@@ -4,23 +4,27 @@ import { describe, expect, it, vi } from "vitest";
 import { createScreenWakeLockController } from "@/lib/pwa/use-screen-wake-lock";
 
 describe("PWA manifest and wake lock", () => {
-  it("ships a valid install manifest for ALICE Recap Studio", () => {
+  it("ships a valid install manifest with canonical ALICE Recap metadata", () => {
     const manifestPath = path.resolve(process.cwd(), "apps/web/public/manifest.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
-      name: string; short_name: string; start_url: string; display: string;
+      id: string; name: string; short_name: string; start_url: string; display: string;
       background_color: string; theme_color: string; icons: Array<{ src: string; sizes: string; type: string }>;
     };
     expect(manifest).toMatchObject({
-      name: "ALICE Recap Studio",
-      short_name: "ALICE Recap",
-      start_url: "/studio",
+      id: "/",
+      name: "ALICE Recap",
+      short_name: "ALICE",
+      start_url: "/hub",
       display: "standalone",
       background_color: "#0b0d12",
       theme_color: "#e11d48",
     });
     expect(manifest.icons.length).toBeGreaterThanOrEqual(2);
     for (const icon of manifest.icons) {
-      expect(fs.existsSync(path.resolve(process.cwd(), "apps/web/public", icon.src.slice(1)))).toBe(true);
+      const iconPath = icon.src.slice(1);
+      const staticAsset = path.resolve(process.cwd(), "apps/web/public", iconPath);
+      const appIconRoute = path.resolve(process.cwd(), "apps/web/app", iconPath);
+      expect(fs.existsSync(staticAsset) || fs.existsSync(appIconRoute)).toBe(true);
     }
     const layout = fs.readFileSync(path.resolve(process.cwd(), "apps/web/app/layout.tsx"), "utf8");
     expect(layout).toContain('manifest: "/manifest.json"');
