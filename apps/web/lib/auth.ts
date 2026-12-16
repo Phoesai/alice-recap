@@ -14,6 +14,7 @@ import {
   randomToken,
   sessionCookieOptions,
 } from "@/lib/session";
+import { effectiveLicenseStatus, registerDevice, type RegisteredDevice } from "@/lib/license/policy";
 
 export type PublicUser = {
   id: string;
@@ -27,6 +28,10 @@ export type PublicUser = {
   locale: string;
   emailVerified: Date | null;
   prefs: unknown;
+  licenseStatus: "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED";
+  licensePlan: "NONE" | "PASS_30D" | "LIFETIME";
+  licenseExpiresAt: Date | null;
+  registeredDevices: unknown;
 };
 
 export type WalletSummary = {
@@ -61,6 +66,10 @@ export function toPublicUser(user: {
   locale: string;
   emailVerified: Date | null;
   prefs: unknown;
+  licenseStatus: PublicUser["licenseStatus"];
+  licensePlan: PublicUser["licensePlan"];
+  licenseExpiresAt: Date | null;
+  registeredDevices: unknown;
 }): PublicUser {
   return {
     id: user.id,
@@ -74,6 +83,10 @@ export function toPublicUser(user: {
     locale: user.locale,
     emailVerified: user.emailVerified,
     prefs: user.prefs,
+    licenseStatus: effectiveLicenseStatus(user, new Date()),
+    licensePlan: user.licensePlan,
+    licenseExpiresAt: user.licenseExpiresAt,
+    registeredDevices: user.registeredDevices,
   };
 }
 
@@ -129,6 +142,10 @@ export const LOCAL_SOLO_AUTH_CONTEXT: AuthContext = {
     locale: "en",
     emailVerified: null,
     prefs: null,
+    licenseStatus: "ACTIVE",
+    licensePlan: "LIFETIME",
+    licenseExpiresAt: null,
+    registeredDevices: [],
   },
   wallet: {
     credits: 999,
@@ -212,6 +229,18 @@ export async function getAuthContext(
       throw new ApiError("ACCOUNT_BANNED", "This account has been suspended.");
     }
 
+    const licenseStatus = effectiveLicenseStatus(session.user, new Date());
+    if (licenseStatus === "EXPIRED" && session.user.licenseStatus !== "EXPIRED") {
+      await prisma.user.update({ where: { id: session.user.id }, data: { licenseStatus: "EXPIRED" } }).catch(() => {});
+    }
+    const presentedDevice = request.headers.get("x-alice-device-id")?.trim();
+    if (presentedDevice && session.user.role !== "ADMIN") {
+      const stored = Array.isArray(session.user.registeredDevices) ? session.user.registeredDevices as RegisteredDevice[] : [];
+      const result = registerDevice(stored, presentedDevice, request.headers.get("user-agent") ?? "Browser");
+      if (!result.ok) throw new ApiError("DEVICE_LIMIT_REACHED", "Device limit reached (max 2 devices). Contact Admin to reset devices.");
+      await prisma.user.update({ where: { id: session.user.id }, data: { registeredDevices: result.devices } }).catch(() => {});
+    }
+
     const plan = await prisma.plan.findUnique({ where: { id: session.user.planId } });
     const unlimited = isUnlimitedAdmin(session.user);
 
@@ -255,6 +284,19 @@ export async function requireAuth(request: NextRequest | Request): Promise<AuthC
   const ctx = await getAuthContext(request);
   if (!ctx) {
     throw new ApiError("AUTH_REQUIRED", "Please sign in first.");
+  }
+  return ctx;
+}
+
+export async function requireActiveLicense(request: NextRequest | Request): Promise<AuthContext> {
+  const ctx = await requireAuth(request);
+  if (ctx.user.role === "ADMIN") return ctx;
+  const status = effectiveLicenseStatus(ctx.user, new Date());
+  if (status !== "ACTIVE") {
+    const message = status === "EXPIRED"
+      ? "License expired — contact Admin to activate. / လိုင်စင်သက်တမ်းကုန်ဆုံးပါပြီ — Admin ကို ဆက်သွယ်ပါ။"
+      : "License pending — contact Admin to activate. / လိုင်စင်အတည်ပြုရန် စောင့်ဆိုင်းနေပါသည် — Admin ကို ဆက်သွယ်ပါ။";
+    throw new ApiError("LICENSE_REQUIRED", message, { licenseStatus: status });
   }
   return ctx;
 }

@@ -14,7 +14,7 @@ async function toBuffer(input: Buffer | Readable): Promise<Buffer> {
 
 export function createAssemblyAiSttAdapter(opts: {
   apiKey: string;
-  id?: "assemblyai" | "user-assemblyai";
+  id?: "assemblyai" | "user-assemblyai" | `user-assemblyai-backup-${number}`;
   fetchImpl?: typeof fetch;
   pollIntervalMs?: number;
 }): SttAdapter {

@@ -111,16 +111,23 @@ async function main() {
           name: displayName,
           passwordHash: hashedDefaultPassword,
           role: "ADMIN",
+          licenseStatus: "ACTIVE",
+          licensePlan: "LIFETIME",
+          licenseExpiresAt: null,
+          registeredDevices: [],
           planId: "studio",
           credits: 0,
         },
       });
       console.log(`created admin ${email}`);
-    } else if (existing.role !== "ADMIN" || existing.planId !== "studio" || process.env.SEED_ADMIN_PASSWORD) {
+    } else if (existing.role !== "ADMIN" || existing.planId !== "studio" || existing.licenseStatus !== "ACTIVE" || existing.licensePlan !== "LIFETIME" || process.env.SEED_ADMIN_PASSWORD) {
       await prisma.user.update({
         where: { id: existing.id },
         data: {
           role: "ADMIN",
+          licenseStatus: "ACTIVE",
+          licensePlan: "LIFETIME",
+          licenseExpiresAt: null,
           planId: "studio",
           ...(process.env.SEED_ADMIN_PASSWORD ? { passwordHash: hashedDefaultPassword } : {}),
         },

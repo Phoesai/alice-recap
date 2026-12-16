@@ -53,6 +53,7 @@ export async function PATCH(
         data: {
           banned: body.banned !== undefined ? body.banned : target.banned,
           role: body.role !== undefined ? body.role : target.role,
+          ...(body.role === "ADMIN" ? { licenseStatus: "ACTIVE", licensePlan: "LIFETIME", licenseExpiresAt: null } : body.role === "USER" && target.role === "ADMIN" ? { licenseStatus: "PENDING", licensePlan: "NONE", licenseExpiresAt: null } : {}),
           beta: body.beta !== undefined ? body.beta : target.beta,
           planId: body.planId !== undefined ? body.planId : target.planId,
         },

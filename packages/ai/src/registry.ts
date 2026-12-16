@@ -81,6 +81,19 @@ import type {
   TtsAdapter,
 } from "./types";
 
+export async function withUserKeyFailover<T>(keys: string[], run: (key: string, index: number) => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let index = 0; index < keys.length; index += 1) {
+    try { return await run(keys[index]!, index); }
+    catch (error) {
+      lastError = error;
+      const detail = error instanceof Error ? error.message : String(error);
+      if (!/(429|quota|temporar|503|502|timeout|network|unavailable)/i.test(detail)) throw error;
+    }
+  }
+  throw lastError ?? new Error("No user API key available");
+}
+
 export type ProviderRegistryConfig = {
   aiMock?: boolean;
   groqApiKey?: string;
@@ -441,7 +454,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
   function resolveSttChain(opts?: {
     mode?: string;
-    userKeys?: { groq?: string; assemblyai?: string; gemini?: string };
+    userKeys?: { groq?: string; groqKeys?: string[]; assemblyai?: string; assemblyaiKeys?: string[]; gemini?: string; geminiKeys?: string[] };
     providerPreference?: string | null;
   }): SttAdapter[] {
     if (config?.sttAdapters && config.sttAdapters.length > 0) {
@@ -459,25 +472,15 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       }
       return [mockSttAdapter];
     }
-    if (opts?.mode === "MANUAL") {
+    if (opts?.mode === "MANUAL" || opts?.userKeys?.groq || opts?.userKeys?.assemblyai || opts?.userKeys?.gemini) {
       const chain: SttAdapter[] = [];
       if (opts.userKeys?.groq) {
-        chain.push(
-          createGroqSttAdapter({
-            apiKey: opts.userKeys.groq,
-            id: "user-groq",
-            fetchImpl: registryFetch,
-          }),
-        );
+        const keys = [...new Set([opts.userKeys.groq, ...(opts.userKeys.groqKeys ?? [])].filter(Boolean))];
+        keys.forEach((apiKey, index) => chain.push(createGroqSttAdapter({ apiKey, id: index ? `user-groq-backup-${index}` : "user-groq", fetchImpl: registryFetch })));
       }
       if (opts.userKeys?.assemblyai) {
-        chain.push(
-          createAssemblyAiSttAdapter({
-            apiKey: opts.userKeys.assemblyai,
-            id: "user-assemblyai",
-            fetchImpl: registryFetch,
-          }),
-        );
+        const keys = [...new Set([opts.userKeys.assemblyai, ...(opts.userKeys.assemblyaiKeys ?? [])].filter(Boolean))];
+        keys.forEach((apiKey, index) => chain.push(createAssemblyAiSttAdapter({ apiKey, id: index ? `user-assemblyai-backup-${index}` : "user-assemblyai", fetchImpl: registryFetch })));
       }
       if (opts.userKeys?.gemini) {
         chain.push(
@@ -527,6 +530,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     mode?: string;
     userKeys?: {
       gemini?: string;
+      geminiKeys?: string[];
+      groqKeys?: string[];
       openrouter?: string;
       groq?: string;
       openai?: string;
@@ -566,13 +571,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       const chain: TranslateAdapter[] = [];
       for (const p of ordered) {
         if (p === "gemini" && opts.userKeys?.gemini) {
-          chain.push(
-            createGeminiTranslateAdapter({
-              apiKey: opts.userKeys.gemini,
-              id: "user-gemini",
-              fetchImpl: registryFetch,
-            }),
-          );
+          const keys = [...new Set([opts.userKeys.gemini, ...(opts.userKeys.geminiKeys ?? [])].filter(Boolean))];
+          keys.forEach((apiKey, index) => chain.push(createGeminiTranslateAdapter({ apiKey, id: index ? `user-gemini-backup-${index}` : "user-gemini", fetchImpl: registryFetch })));
         } else if (p === "groq" && opts.userKeys?.groq) {
           chain.push(
             createGroqTranslateAdapter({
@@ -608,7 +608,10 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
 
     const chain: TranslateAdapter[] = [];
     for (const p of ordered) {
-      if (p === "gemini" && opts?.userKeys?.gemini) chain.push(createGeminiTranslateAdapter({ apiKey: opts.userKeys.gemini, id: "user-gemini", fetchImpl: registryFetch }));
+      if (p === "gemini" && opts?.userKeys?.gemini) {
+        const keys = [...new Set([opts.userKeys.gemini, ...(opts.userKeys.geminiKeys ?? [])].filter(Boolean))];
+        keys.forEach((apiKey, index) => chain.push(createGeminiTranslateAdapter({ apiKey, id: index ? `user-gemini-backup-${index}` : "user-gemini", fetchImpl: registryFetch })));
+      }
       if (p === "gemini" && geminiPool.size > 0) chain.push(createPoolBackedGeminiTranslateAdapter());
       if (p === "groq" && opts?.userKeys?.groq) chain.push(createGroqTranslateAdapter({ apiKey: opts.userKeys.groq, id: "user-groq", fetchImpl: registryFetch }));
       if (p === "groq" && groqPool.size > 0) chain.push(createPoolBackedGroqTranslateAdapter());
@@ -656,7 +659,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     input: Parameters<SttAdapter["transcribe"]>[0],
     opts?: {
       mode?: string;
-      userKeys?: { groq?: string; assemblyai?: string; gemini?: string };
+      userKeys?: { groq?: string; groqKeys?: string[]; assemblyai?: string; assemblyaiKeys?: string[]; gemini?: string; geminiKeys?: string[] };
       providerPreference?: string | null;
       onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
       signal?: AbortSignal;
@@ -762,6 +765,8 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       mode?: string;
       userKeys?: {
         gemini?: string;
+        geminiKeys?: string[];
+        groqKeys?: string[];
         openrouter?: string;
         groq?: string;
         openai?: string;
@@ -1002,7 +1007,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     input: Parameters<RecapScriptAdapter["plan"]>[0],
     opts?: {
       mode?: string;
-      userKeys?: { gemini?: string; groq?: string; openrouter?: string; openai?: string; openaiBaseUrl?: string };
+      userKeys?: { gemini?: string; geminiKeys?: string[]; groq?: string; groqKeys?: string[]; openrouter?: string; openai?: string; openaiBaseUrl?: string };
       providerPreference?: string | null;
       onProviderEvent?: (ev: AiProviderDiagnosticEvent) => void;
       signal?: AbortSignal;
@@ -1062,11 +1067,13 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       try {
         let planOut: RecapPlan | undefined;
         if (provider === "gemini" && opts?.userKeys?.gemini) {
-          planOut = await createGeminiRecapAdapter({
-            apiKey: opts.userKeys.gemini,
-            fetchImpl: registryFetch,
-            throwOnHttpError: true,
-          }).plan(input, opts);
+          const keys = [...new Set([opts.userKeys.gemini, ...(opts.userKeys.geminiKeys ?? [])].filter(Boolean))];
+          let usedTier = 1;
+          planOut = await withUserKeyFailover(keys, async (apiKey, index) => {
+            usedTier = index + 1;
+            return createGeminiRecapAdapter({ apiKey, fetchImpl: registryFetch, throwOnHttpError: true }).plan(input, opts);
+          });
+          if (usedTier > 1) emitDiagnostic(opts?.onProviderEvent, { operation: "recap-script", provider: "gemini", status: "success", reason: "rate_limit", message: `Tier ${usedTier} Gemini backup key used after primary failure` });
         } else if (provider === "gemini") {
           planOut = await executeWithKeyPool({
             pool: geminiPool,

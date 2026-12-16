@@ -345,6 +345,15 @@ export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
     const ctx = await requireLocalSoloOrAuth(request);
+    if (ctx.user.role !== "ADMIN") {
+      const currentStatus = ctx.user.licenseStatus ?? "ACTIVE";
+      const status = currentStatus === "ACTIVE" && ctx.user.licenseExpiresAt && new Date(ctx.user.licenseExpiresAt).getTime() <= Date.now()
+        ? "EXPIRED"
+        : currentStatus;
+      if (status !== "ACTIVE") throw new ApiError("LICENSE_REQUIRED", status === "EXPIRED"
+        ? "License expired — contact Admin to activate. / လိုင်စင်သက်တမ်းကုန်ဆုံးပါပြီ — Admin ကို ဆက်သွယ်ပါ။"
+        : "License pending — contact Admin to activate. / လိုင်စင်အတည်ပြုရန် စောင့်ဆိုင်းနေပါသည် — Admin ကို ဆက်သွယ်ပါ။", { licenseStatus: status });
+    }
     await requireNotMaintenance();
 
     const body = await parseJson(request, createJobSchema);
@@ -451,8 +460,9 @@ export async function POST(request: NextRequest) {
           },
         });
 
+        const isLicensed = freshUser.licenseStatus === "ACTIVE" && (!freshUser.licenseExpiresAt || freshUser.licenseExpiresAt.getTime() > Date.now());
         const cost =
-          isUnlimitedAdmin(freshUser) || body.mode === "MANUAL" || byokAccess
+          isUnlimitedAdmin(freshUser) || isLicensed || body.mode === "MANUAL" || byokAccess
             ? 0
             : body.sttSegments?.length
               ? creditsForJobWithSubtitleSegments(effectiveSeconds ?? 60, body.mode)
@@ -463,12 +473,12 @@ export async function POST(request: NextRequest) {
           credits: freshUser.credits,
           cost,
           planId: freshUser.planId,
-          dailyJobsCount,
-          freeJobsPerDay,
+          dailyJobsCount: isLicensed ? 0 : dailyJobsCount,
+          freeJobsPerDay: isLicensed ? Number.MAX_SAFE_INTEGER : freeJobsPerDay,
           concurrentJobs,
           maxConcurrentJobs: cfg.CONCURRENT_JOBS_PER_USER,
           mode: body.mode,
-          byok: byokAccess,
+          byok: byokAccess || isLicensed,
         });
 
         if (!admission.ok) {

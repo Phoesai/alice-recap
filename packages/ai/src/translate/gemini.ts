@@ -11,7 +11,7 @@ const DEFAULT_MODEL = "gemini-2.5-flash-lite";
 export function createGeminiTranslateAdapter(opts: {
   apiKey: string;
   model?: string;
-  id?: "gemini" | "user-gemini";
+  id?: "gemini" | "user-gemini" | `user-gemini-backup-${number}`;
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;
