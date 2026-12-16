@@ -34,7 +34,7 @@ export const FRAME_BORDER_COLORS = ["#FACC15", "#FFFFFF", "#E11D48", "#22D3EE"] 
 export const FRAME_BGS = ["crop", "blur_fill"] as const;
 export const FB_BG_MODES = ["auto_blur", "poster_image", "ai_cover"] as const;
 export const CLIP_GRADES = ["natural", "noir_bw", "cinematic"] as const;
-export const SPLIT_MODES = ["none", "3min"] as const;
+export const SPLIT_MODES = ["none", "60s", "3min"] as const;
 export const DEFAULT_SPLIT_SECONDS_3MIN = 180;
 
 export type TargetLength = (typeof TARGET_LENGTHS)[number];
@@ -390,6 +390,11 @@ export function resolveLookSplitSeconds(
     return typeof look.chunkSeconds === "number" && look.chunkSeconds > 0
       ? Math.max(10, Math.round(look.chunkSeconds))
       : DEFAULT_SPLIT_SECONDS_3MIN;
+  }
+  if (look.splitMode === "60s") {
+    return typeof look.chunkSeconds === "number" && look.chunkSeconds > 0
+      ? Math.max(10, Math.round(look.chunkSeconds))
+      : 60;
   }
   if (look.splitMode === "none") {
     return 0;

@@ -373,15 +373,18 @@ export async function createLocalSoloJob(opts: {
   preparedSourceId?: string | null;
   preparedMediaRel?: string | null;
   preparedBytes?: number | null;
+  sttSegments?: TranscriptSegment[];
+  subtitleOnly?: boolean;
 }): Promise<LocalSoloJobRecord> {
   const jobId = `local_${randomToken(10)}`;
   const nowIso = new Date().toISOString();
   const isPrepared = Boolean(opts.preparedMediaRel && opts.preparedBytes != null);
-  const hasDirectSource = isPrepared || opts.sourceKind === "LINK";
+  const hasDirectSource = isPrepared || opts.sourceKind === "LINK" || Boolean(opts.subtitleOnly && opts.sttSegments?.length);
   const initialStatus = hasDirectSource ? "QUEUED" : "AWAITING_VIDEO";
   const initialStage = initialStatus === "QUEUED" ? "probe" : "upload";
-  const sourcePath =
-    isPrepared || opts.sourceKind !== "LINK" ? `jobs/${jobId}/source.bin` : null;
+  const sourcePath = opts.subtitleOnly
+    ? null
+    : isPrepared || opts.sourceKind !== "LINK" ? `jobs/${jobId}/source.bin` : null;
 
   const explicitBlurSourceSubs = Boolean(
     opts.look &&
@@ -400,6 +403,13 @@ export async function createLocalSoloJob(opts: {
   const normalizedAiProvider =
     opts.aiProvider !== undefined ? normalizeAiEnginePreference(opts.aiProvider) : undefined;
   const initialScript: JobScriptData = {
+    ...(opts.sttSegments?.length
+      ? {
+          sttSegments: opts.sttSegments,
+          sourceLanguage: opts.sourceLang ?? "en",
+          ...(opts.subtitleOnly ? { subtitleOnly: true } : {}),
+        }
+      : {}),
     ...(normalizedAiProvider ? { aiProvider: normalizedAiProvider } : {}),
     ...(opts.movieTitle ? { movieTitle: opts.movieTitle } : {}),
     ...(opts.movieContext ? { movieContext: opts.movieContext } : {}),
@@ -741,15 +751,17 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             {
               ...rec,
               status: "RUNNING",
-              stage: "extract",
+              stage: job?.script?.sttSegments?.length ? "transcribe" : "extract",
               progress: Math.max(rec.progress, 28),
               sourceSeconds: sourceDurationSec,
             },
             {
-              stage: "extract",
+              stage: job?.script?.sttSegments?.length ? "transcribe" : "extract",
               status: "RUNNING",
               level: "info",
-              message: "Extracting 16 kHz audio track…",
+              message: job?.script?.sttSegments?.length
+                ? "Provided SRT detected — skipping audio extraction and STT (0 Credits)."
+                : "Extracting 16 kHz audio track…",
             },
           ),
         );
@@ -769,7 +781,9 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
               stage: "transcribe",
               status: "RUNNING",
               level: "info",
-              message: "Transcribing dialogue & timing cues…",
+              message: (job?.script?.sttSegments?.length ?? 0) > 0
+                ? `Using ${job?.script?.sttSegments?.length ?? 0} provided SRT cues — skipped audio extraction and STT (0 Credits).`
+                : "Transcribing dialogue & timing cues…",
             },
           ),
         );
@@ -944,15 +958,17 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
           {
             ...rec,
             status: "RUNNING",
-            stage: "extract",
+            stage: job?.script?.sttSegments?.length ? "transcribe" : "extract",
             progress: Math.max(rec.progress, 22),
             sourceSeconds: sourceDurationSec,
           },
           {
-            stage: "extract",
+            stage: job?.script?.sttSegments?.length ? "transcribe" : "extract",
             status: "RUNNING",
             level: "info",
-            message: "Extracting 16 kHz mono audio track via FFmpeg…",
+            message: job?.script?.sttSegments?.length
+              ? "Provided SRT detected — skipping audio extraction and STT (0 Credits)."
+              : "Extracting 16 kHz mono audio track via FFmpeg…",
           },
         ),
       );
@@ -964,7 +980,7 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
         ? await ensureLocalInputFile(sourceRel).catch(() => null)
         : null;
 
-      if (sourceAbsPath) {
+      if (sourceAbsPath && !job.script?.sttSegments?.length) {
         const extractWork =
           storage.driver === "r2" ? await createScopedTempDir("alice-local-ext-") : null;
         try {
@@ -1007,15 +1023,19 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
             stage: "transcribe",
             status: "RUNNING",
             level: "info",
-            message: "Transcribing speech & timestamps…",
+            message: (job?.script?.sttSegments?.length ?? 0) > 0
+              ? `Using ${job?.script?.sttSegments?.length ?? 0} provided SRT cues — skipped STT (0 Credits).`
+              : "Transcribing speech & timestamps…",
           },
         ),
       );
 
       let currentScript: JobScriptData = { ...(job.script ?? {}) };
-      let segments: TranscriptSegment[] = Array.isArray(currentScript.segments)
-        ? currentScript.segments
-        : [];
+        let segments: TranscriptSegment[] = Array.isArray(currentScript.segments)
+          ? currentScript.segments
+          : Array.isArray(currentScript.sttSegments)
+            ? currentScript.sttSegments
+            : [];
       let sourceLanguage = job.sourceLang ?? currentScript.sourceLanguage ?? "en";
 
       if (segments.length === 0 && wavBuffer && wavBuffer.byteLength > 0) {

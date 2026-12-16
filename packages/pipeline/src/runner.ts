@@ -679,6 +679,10 @@ export type BurmeseLexiconRule = {
 
 export type JobScriptData = {
   sourceLanguage?: string;
+  /** Timed cues supplied by the user; these bypass audio extraction and STT. */
+  sttSegments?: TranscriptSegment[];
+  /** SRT-only jobs have no source media to probe or render. */
+  subtitleOnly?: boolean;
   aiProvider?: AiEnginePreference;
   movieTitle?: string | null;
   movieContext?: MovieContext | null;
@@ -2020,6 +2024,8 @@ async function executeStageBody(
   switch (stage) {
     case "probe": {
       let probeResult;
+      const probeScript = (job.script as JobScriptData | null) ?? {};
+      const hasProvidedSubtitleSegments = Boolean(probeScript.sttSegments?.length);
       let resolvedSourcePath = job.sourcePath ?? `jobs/${job.id}/source.bin`;
       const writeProbeCheckpoint = async (progress: number, message: string) => {
         throwIfAborted();
@@ -2046,7 +2052,27 @@ async function executeStageBody(
       const maxLenMin = isUnlimitedAdmin(user)
         ? Math.max(baseMaxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
         : baseMaxLenMin;
-      const preparedSourceId = (job.script as JobScriptData | null)?.preparedSourceId;
+      if (probeScript.subtitleOnly && hasProvidedSubtitleSegments) {
+        if (!job.sourceSeconds || job.sourceSeconds > maxLenMin * 60) {
+          throw new ApiError("PLAN_LIMIT_VIDEO_LENGTH", `SRT duration exceeds your plan limit of ${maxLenMin} minutes.`);
+        }
+        await db.job.update({
+          where: { id: job.id },
+          data: { progress: cumulativeProgress("probe", 1) },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "probe",
+            status: "RUNNING",
+            level: "info",
+            message: `Using ${probeScript.sttSegments?.length ?? 0} provided SRT cues — skipped media probe, audio extraction, and STT (0 Credits).`,
+          },
+        });
+        return { nextStage: "transcribe", status: "RUNNING" };
+      }
+
+      const preparedSourceId = probeScript.preparedSourceId;
       if (!preparedSourceId) {
         await writeProbeCheckpoint(7, "[probe] Plan resolved; reading preparation metadata...");
       }
@@ -2103,7 +2129,7 @@ async function executeStageBody(
           },
         });
         throwIfAborted();
-        return { nextStage: "extract", status: "RUNNING" };
+        return { nextStage: hasProvidedSubtitleSegments ? "transcribe" : "extract", status: "RUNNING" };
       }
 
       await writeProbeCheckpoint(7, preparedSourceId
@@ -2154,7 +2180,7 @@ async function executeStageBody(
           },
         });
         throwIfAborted();
-        return { nextStage: "extract", status: "RUNNING" };
+        return { nextStage: hasProvidedSubtitleSegments ? "transcribe" : "extract", status: "RUNNING" };
       }
 
       if (job.sourceKind === "LINK") {
@@ -2182,7 +2208,7 @@ async function executeStageBody(
               message: `Reused previously downloaded link media (${Math.round(job.sourceSeconds ?? 0)}s)`,
             },
           });
-          return { nextStage: "extract", status: "RUNNING" };
+          return { nextStage: hasProvidedSubtitleSegments ? "transcribe" : "extract", status: "RUNNING" };
         }
         const cookiePlatform = detectCookiePlatformForUrl(job.sourceUrl);
         const ephemeralCandidates = [
@@ -2304,7 +2330,7 @@ async function executeStageBody(
         },
       });
       throwIfAborted();
-      return { nextStage: "extract", status: "RUNNING" };
+      return { nextStage: hasProvidedSubtitleSegments ? "transcribe" : "extract", status: "RUNNING" };
     }
 
     case "extract": {
@@ -2368,6 +2394,66 @@ async function executeStageBody(
     }
 
     case "transcribe": {
+      const providedScript = (job.script as JobScriptData | null) ?? {};
+      if (providedScript.sttSegments?.length) {
+        const sourceLanguage = job.sourceLang ?? providedScript.sourceLanguage ?? "en";
+        const segments = providedScript.sttSegments;
+        const nextScript: JobScriptData = {
+          ...providedScript,
+          sourceLanguage,
+          sourceSegments: providedScript.sourceSegments ?? segments,
+          segments,
+        };
+        if (job.mode === "MANUAL") {
+          const srtRel = `jobs/${job.id}/subtitles.srt`;
+          await store.writeFile(srtRel, segmentsToSrt(segments, sourceLanguage));
+          await db.job.update({
+            where: { id: job.id },
+            data: {
+              status: "AWAITING_TRANSLATION",
+              stage: "translate",
+              progress: cumulativeProgress("transcribe", 1),
+              sourceLang: sourceLanguage,
+              srtPath: srtRel,
+              script: nextScript as object,
+            },
+          });
+          await db.jobEvent.create({
+            data: {
+              jobId: job.id,
+              stage: "transcribe",
+              status: "AWAITING_TRANSLATION",
+              level: "info",
+              message: `Accepted ${segments.length} provided SRT cues — skipped audio extraction and STT (0 Credits).`,
+            },
+          });
+          return { nextStage: null, status: "AWAITING_TRANSLATION" };
+        }
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            progress: cumulativeProgress("transcribe", 1),
+            sourceLang: sourceLanguage,
+            script: nextScript as object,
+          },
+        });
+        await db.jobEvent.create({
+          data: {
+            jobId: job.id,
+            stage: "transcribe",
+            status: "RUNNING",
+            level: "info",
+            message: `Accepted ${segments.length} provided SRT cues — skipped audio extraction and STT (0 Credits).`,
+          },
+        });
+        const proCanDirect =
+          job.mode === "PRO" &&
+          (aiMock || hasProDirectLlmKey() || Boolean(opts?.deps?.ai));
+        return {
+          nextStage: proCanDirect || job.mode === "DUBBING" ? "recap-script" : "translate",
+          status: "RUNNING",
+        };
+      }
       const prep = await readJobPrepCache(store, job.id);
       if (
         prep?.completedStages?.includes("transcribe") &&

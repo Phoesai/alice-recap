@@ -298,6 +298,48 @@ describe("Real Progress Bars, Local Solo Jobs & Fast YouTube Downloads", () => {
       expect(srtBody).toContain("-->");
     });
 
+    it("accepts provided SRT segments through POST /api/jobs and bypasses media/STT for subtitle-only jobs", async () => {
+      process.env.LOCAL_SOLO_MODE = "true";
+      dbMock.throwConnectivityError = true;
+      const sttSegments = [
+        { start: 0, end: 2.2, text: "A supplied subtitle cue." },
+        { start: 3.1, end: 8.25, text: "Another supplied cue." },
+      ];
+      const response = await jobsPOST(buildJsonPost("http://localhost:3000/api/jobs", {
+        mode: "SUBTITLE",
+        sourceKind: "AUDIO",
+        sourceName: "provided.srt",
+        sourceSeconds: 8.25,
+        sourceLang: "en",
+        lang: "my",
+        sttSegments,
+        subtitleOnly: true,
+      }));
+      expect(response.status).toBe(201);
+      const payload = await response.json() as { job: { id: string; status: string; stage: string } };
+      expect(payload.job.status).toBe("QUEUED");
+      expect(payload.job.stage).toBe("probe");
+      const recordPath = path.join(
+        process.env.STORAGE_ROOT!,
+        "local-jobs",
+        LOCAL_SOLO_USER_ID,
+        `${payload.job.id}.json`,
+      );
+      const saved = JSON.parse(await fs.readFile(recordPath, "utf8")) as {
+        sourcePath: string | null;
+        script: { sttSegments?: typeof sttSegments; subtitleOnly?: boolean };
+        logs: Array<{ message: string }>;
+      };
+      expect(saved.sourcePath).toBeNull();
+      expect(saved.script.subtitleOnly).toBe(true);
+      expect(saved.script.sttSegments).toEqual(sttSegments);
+      await vi.waitFor(async () => {
+        const latest = JSON.parse(await fs.readFile(recordPath, "utf8")) as typeof saved;
+        expect(latest.logs.some((entry) => entry.message.includes("provided SRT cues"))).toBe(true);
+        expect(latest.logs.some((entry) => /Extracting 16 kHz|Transcribing dialogue/i.test(entry.message))).toBe(false);
+      }, { timeout: 1_000 });
+    });
+
     it("fails a Local Solo video-link job when downloading the source fails", async () => {
       process.env.LOCAL_SOLO_MODE = "true";
       dbMock.throwConnectivityError = true;
