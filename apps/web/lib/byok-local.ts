@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { readByokVault, writeByokVault } from "@/lib/byok/vault";
+import { CANONICAL_BYOK_STORAGE_KEY, readByokVault, writeByokVault } from "@/lib/byok/vault";
 import {
   normalizeOpenAiCompatBaseUrl,
   sanitizeEnvValue,
   type AiGatewayKeys,
 } from "@alice/core/ai-gateway";
 
-export const BYOK_LOCAL_STORAGE_KEY = "alice_byok_keys_v1";
+export const BYOK_LOCAL_STORAGE_KEY = CANONICAL_BYOK_STORAGE_KEY;
 
 export const LOCAL_STT_PROVIDERS = ["groq", "assemblyai", "none"] as const;
 export type LocalSttProvider = (typeof LOCAL_STT_PROVIDERS)[number];
@@ -105,38 +105,28 @@ export function readLocalByokKeys(storage?: LocalByokStorageLike | null): LocalB
   if (!target) return { ...DEFAULT_LOCAL_BYOK_KEYS };
   try {
     const raw = target.getItem(BYOK_LOCAL_STORAGE_KEY);
-    if (!raw) {
-      const vault = readByokVault(target);
-      return sanitizeLocalByokKeys({
-        geminiApiKey: vault.geminiPrimary.value,
-        geminiBackupApiKey: vault.geminiBackup.value,
-        sttProvider: vault.sttPrimary.provider === "assemblyai" ? "assemblyai" : "groq",
-        sttApiKey: vault.sttPrimary.value,
-        sttBackupProvider: vault.sttBackup.provider === "groq" ? "groq" : "assemblyai",
-        sttBackupApiKey: vault.sttBackup.value,
-        openrouterKey: vault.openrouter.value,
-      });
-    }
-    const parsed = JSON.parse(raw) as Partial<LocalByokKeys> & { geminiKey?: string };
-    const vault = readByokVault(target);
-    if (Object.values(parsed).some((value) => typeof value === "string" && value.trim())) {
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LocalByokKeys> & { geminiKey?: string };
+      const clean = sanitizeLocalByokKeys(parsed);
+      const currentVault = readByokVault(target);
       writeByokVault({
-        ...vault,
-        geminiPrimary: { provider: "gemini", value: parsed.geminiApiKey || parsed.geminiKey || vault.geminiPrimary.value || "" },
-        sttPrimary: { provider: parsed.sttProvider === "assemblyai" ? "assemblyai" : "groq", value: parsed.sttApiKey || vault.sttPrimary.value || "" },
-        openrouter: { provider: "openrouter", value: parsed.openrouterKey || vault.openrouter.value || "" },
-      }, target);
-      target.removeItem(BYOK_LOCAL_STORAGE_KEY);
+        ...currentVault,
+        geminiPrimary: { provider: "gemini", value: clean.geminiApiKey },
+        geminiBackup: { provider: "gemini", value: clean.geminiBackupApiKey ?? "" },
+        sttPrimary: { provider: clean.sttProvider === "assemblyai" ? "assemblyai" : "groq", value: clean.sttApiKey },
+        sttBackup: { provider: clean.sttBackupProvider ?? "assemblyai", value: clean.sttBackupApiKey ?? "" },
+        openrouter: { provider: "openrouter", value: clean.openrouterKey ?? "" },
+      }, target, false);
+      return clean;
     }
+    const vault = readByokVault(target);
     return sanitizeLocalByokKeys({
-      ...parsed,
-      geminiApiKey: vault.geminiPrimary.value || parsed.geminiApiKey || parsed.geminiKey,
-      geminiBackupApiKey: vault.geminiBackup.value || parsed.geminiBackupApiKey,
-      sttProvider: vault.sttPrimary.provider === "assemblyai" ? "assemblyai" : (parsed.sttProvider ?? "groq"),
-      sttApiKey: vault.sttPrimary.value || parsed.sttApiKey,
-      sttBackupProvider: vault.sttBackup.provider === "groq" ? "groq" : parsed.sttBackupProvider,
-      sttBackupApiKey: vault.sttBackup.value || parsed.sttBackupApiKey,
-      openrouterKey: vault.openrouter.value || parsed.openrouterKey,
+      geminiApiKey: vault.geminiPrimary.value,
+      geminiBackupApiKey: vault.geminiBackup.value,
+      sttProvider: vault.sttPrimary.provider,
+      sttApiKey: vault.sttPrimary.value,
+      ...(vault.sttBackup.value ? { sttBackupProvider: vault.sttBackup.provider, sttBackupApiKey: vault.sttBackup.value } : {}),
+      openrouterKey: vault.openrouter.value,
     });
   } catch {
     return { ...DEFAULT_LOCAL_BYOK_KEYS };
@@ -160,8 +150,8 @@ export function writeLocalByokKeys(
         sttPrimary: { provider: merged.sttProvider === "assemblyai" ? "assemblyai" : "groq", value: merged.sttApiKey },
         sttBackup: { provider: merged.sttBackupProvider ?? "assemblyai", value: merged.sttBackupApiKey ?? "" },
         openrouter: { provider: "openrouter", value: merged.openrouterKey ?? "" },
-      }, target);
-      target.removeItem(BYOK_LOCAL_STORAGE_KEY);
+      }, target, false);
+      target.setItem(BYOK_LOCAL_STORAGE_KEY, JSON.stringify(merged));
     } catch {
       // ignore storage quota errors
     }
