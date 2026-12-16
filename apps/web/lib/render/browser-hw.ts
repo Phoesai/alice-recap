@@ -208,11 +208,27 @@ function drawVideoFrameWithLook(
     ctx.beginPath();
     ctx.rect(region.x, bandY, region.width, bandH);
     ctx.clip();
-    ctx.filter = "blur(18px) brightness(0.65)";
-    ctx.drawImage(ctx.canvas, region.x, bandY, region.width, bandH, region.x, bandY, region.width, bandH);
-    ctx.filter = "none";
-    ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
-    ctx.fillRect(region.x, bandY, region.width, bandH);
+    if (look.blurSourceSubsStyle === "solid") {
+      ctx.fillStyle = "rgba(16, 19, 29, 0.92)";
+      ctx.fillRect(region.x, bandY, region.width, bandH);
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.28)";
+      ctx.lineWidth = Math.max(1, Math.round(width / 720));
+      ctx.beginPath();
+      ctx.moveTo(region.x, bandY + ctx.lineWidth / 2);
+      ctx.lineTo(region.x + region.width, bandY + ctx.lineWidth / 2);
+      ctx.moveTo(region.x, bandY + bandH - ctx.lineWidth / 2);
+      ctx.lineTo(region.x + region.width, bandY + bandH - ctx.lineWidth / 2);
+      ctx.stroke();
+    } else {
+      ctx.filter = "blur(18px) brightness(0.65)";
+      ctx.drawImage(ctx.canvas, region.x, bandY, region.width, bandH, region.x, bandY, region.width, bandH);
+      ctx.filter = "none";
+      ctx.fillStyle = "rgba(12, 16, 25, 0.38)";
+      ctx.fillRect(region.x, bandY, region.width, bandH);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.lineWidth = Math.max(1, Math.round(width / 900));
+      ctx.strokeRect(region.x, bandY, region.width, bandH);
+    }
     ctx.restore();
   };
 

@@ -934,6 +934,7 @@ export function buildSourceSubsBlurGraph(
   trailingFilters?: string,
   blurBandY = 78,
   blurBandHeight = 18,
+  coverStyle: "blur" | "solid" = "blur",
 ): string {
   const safeY = Math.max(0, Math.min(98, Number.isFinite(blurBandY) ? blurBandY : 78));
   const safeHeight = Math.max(
@@ -948,7 +949,7 @@ export function buildSourceSubsBlurGraph(
   const tail = trailingFilters ? `,${trailingFilters}` : "";
   return [
     `[${inputPad}]split=2[vsub_base][vsub_band]`,
-    `[vsub_band]${prefix}crop=iw:ih*${heightRatio}:0:ih*${yRatio},boxblur=24:4,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill${suffix}[vsub_blur]`,
+    `[vsub_band]${prefix}crop=iw:ih*${heightRatio}:0:ih*${yRatio},${coverStyle === "solid" ? "drawbox=x=0:y=0:w=iw:h=ih:color=0x10131d@0.92:t=fill" : "boxblur=24:4,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill"}${suffix}[vsub_blur]`,
     `[vsub_base][vsub_blur]overlay=0:H*${yRatio}${tail}[${outputPad}]`,
   ].join(";");
 }
@@ -1001,7 +1002,7 @@ function buildPosterCompositeVideoFilter(params: {
   const fgGraph = look.blurSourceSubs
     ? [
         `[0:v]${fgExpr}[vfg_raw]`,
-        buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height, undefined, look.blurBandY, look.blurBandHeight),
+        buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height, undefined, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur"),
       ]
     : [`[0:v]${fgExpr}[vfg]`];
 
@@ -1036,7 +1037,7 @@ function buildPosterCompositeVideoFilter(params: {
     ...(look.blurSourceSubs
       ? [
           `[vsrc_fg]${fgExpr}[vfg_raw]`,
-          buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height, undefined, look.blurBandY, look.blurBandHeight),
+          buildSourceSubsBlurGraph("vfg_raw", "vfg", stripDims.height, undefined, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur"),
         ]
       : [`[vsrc_fg]${fgExpr}[vfg]`]),
     `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,${assExpr},fps=30,format=yuv420p[vo]`,
@@ -1114,7 +1115,7 @@ export function buildServerFfmpegFilter(params: {
           : `,scale=${dims.width}:${middleHeight}:force_original_aspect_ratio=increase,crop=${dims.width}:${middleHeight}`;
     const speedSteps = [speedFilter, padFilter].filter(Boolean).join(",");
     const collagePre = look.blurSourceSubs
-      ? [`[0:v]null[collage_pre]`, buildSourceSubsBlurGraph("collage_pre", "collage_clean", dims.height, undefined, look.blurBandY, look.blurBandHeight)]
+      ? [`[0:v]null[collage_pre]`, buildSourceSubsBlurGraph("collage_pre", "collage_clean", dims.height, undefined, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur")]
       : [];
     const collageSource = look.blurSourceSubs ? "[collage_clean]" : "[0:v]";
     const bgPanel = (fill: string, idx: number | null, src: string, h: number, label: string) => {
@@ -1175,7 +1176,7 @@ export function buildServerFfmpegFilter(params: {
       ...(look.blurSourceSubs
         ? [
             `[vsrc_fg]${fgSteps.join(",")}[vfg_raw]`,
-            buildSourceSubsBlurGraph("vfg_raw", "vfg", 0, undefined, look.blurBandY, look.blurBandHeight),
+            buildSourceSubsBlurGraph("vfg_raw", "vfg", 0, undefined, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur"),
           ]
         : [`[vsrc_fg]${fgSteps.join(",")}[vfg]`]),
       `[vbg][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,${assExpr},fps=30[vo]`,
@@ -1192,7 +1193,7 @@ export function buildServerFfmpegFilter(params: {
       const preAss = vChain.length > 0 ? vChain.join(",") : "null";
       videoFilter = [
         `[0:v]${preAss}[vsub_src]`,
-        buildSourceSubsBlurGraph("vsub_src", "vo", dims.height, `${assExpr},fps=30`, look.blurBandY, look.blurBandHeight),
+        buildSourceSubsBlurGraph("vsub_src", "vo", dims.height, `${assExpr},fps=30`, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur"),
       ].join(";");
     } else {
       vChain.push(assExpr);
@@ -1302,7 +1303,7 @@ export function buildClipExtractFfmpegArgs(params: {
       ...timingSteps,
     ].join(",");
     const fgBranch = look.blurSourceSubs
-      ? `[vsrc_fg]${fgScale}[vfg_raw];${buildSourceSubsBlurGraph("vfg_raw", "vfg", 0, undefined, look.blurBandY, look.blurBandHeight)}`
+      ? `[vsrc_fg]${fgScale}[vfg_raw];${buildSourceSubsBlurGraph("vfg_raw", "vfg", 0, undefined, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur")}`
       : `[vsrc_fg]${fgScale}[vfg]`;
     args.push(
       "-filter_complex",
@@ -1468,7 +1469,7 @@ export function buildFinalConcatFfmpegArgs(params: {
       const midH = Math.max(2, Math.floor((targetDims.height * 0.38) / 2) * 2);
       const botH = Math.max(2, targetDims.height - topH - midH);
       const midGrade = look.fbPoster.collageClipStyle === "bw_contrast" ? ",hue=s=0,eq=contrast=1.2" : look.fbPoster.collageClipStyle === "warm_film" ? ",colorbalance=rs=.08:gs=.02:bs=-.06,eq=saturation=1.15" : look.fbPoster.collageClipStyle === "zoom_crop" ? `,scale=${Math.round(targetDims.width * 1.2)}:${Math.round(midH * 1.2)}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${midH}` : `,scale=${targetDims.width}:${midH}:force_original_aspect_ratio=increase,crop=${targetDims.width}:${midH}`;
-      const concatCollagePre = look.blurSourceSubs ? ["[0:v]null[concat_pre]", buildSourceSubsBlurGraph("concat_pre", "concat_clean", targetDims.height, undefined, look.blurBandY, look.blurBandHeight)] : [];
+      const concatCollagePre = look.blurSourceSubs ? ["[0:v]null[concat_pre]", buildSourceSubsBlurGraph("concat_pre", "concat_clean", targetDims.height, undefined, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur")] : [];
       const source = look.blurSourceSubs ? "[concat_clean]" : "[0:v]";
       const topSrc = collageTopIdx === null ? "[concat_top_src]" : `[${collageTopIdx}:v]`;
       const botSrc = collageBottomIdx === null ? "[concat_bottom_src]" : `[${collageBottomIdx}:v]`;
@@ -1498,7 +1499,7 @@ export function buildFinalConcatFfmpegArgs(params: {
       if (vChain.length > 0) {
         videoFilter = [
           `[0:v]${vChain.join(",")}[vsub_src]`,
-          buildSourceSubsBlurGraph("vsub_src", "vo", targetDims.height, `${assExpr},fps=30,format=yuv420p`, look.blurBandY, look.blurBandHeight),
+          buildSourceSubsBlurGraph("vsub_src", "vo", targetDims.height, `${assExpr},fps=30,format=yuv420p`, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle ?? "blur"),
         ].join(";");
       } else {
         videoFilter = buildSourceSubsBlurGraph(
@@ -1508,6 +1509,7 @@ export function buildFinalConcatFfmpegArgs(params: {
           `${assExpr},fps=30,format=yuv420p`,
           look.blurBandY,
           look.blurBandHeight,
+          look.blurSourceSubsStyle ?? "blur",
         );
       }
     } else {
@@ -2021,7 +2023,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
       filters.push(`${pairInputs}concat=n=${timeline.clips.length}:v=1:a=1[vcat][acat]`);
       if (params.look.blurSourceSubs) {
         filters.push(
-          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight),
+          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight, params.look.blurSourceSubsStyle ?? "blur"),
         );
       } else if (assStep) {
         filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
@@ -2047,7 +2049,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
       filters.push(`${vPads.join("")}concat=n=${timeline.clips.length}:v=1:a=0[vcat]`);
       if (params.look.blurSourceSubs) {
         filters.push(
-          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight),
+          buildSourceSubsBlurGraph("vcat", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight, params.look.blurSourceSubsStyle ?? "blur"),
         );
       } else if (assStep) {
         filters.push(`[vcat]${assStep.slice(1)},format=yuv420p[vo]`);
@@ -2067,7 +2069,7 @@ export function buildBrowserFfmpegWasmArgs(params: {
     if (params.look.blurSourceSubs) {
       filters.push(`[0:v]${baseScale}${mirrorStep}${speedStep}[vsub_src]`);
       filters.push(
-        buildSourceSubsBlurGraph("vsub_src", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}fps=24,format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight),
+        buildSourceSubsBlurGraph("vsub_src", "vo", h, `${assStep ? `${assStep.slice(1)},` : ""}fps=24,format=yuv420p`, params.look.blurBandY, params.look.blurBandHeight, params.look.blurSourceSubsStyle ?? "blur"),
       );
     } else {
       filters.push(

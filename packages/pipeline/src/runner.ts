@@ -937,6 +937,8 @@ export async function synthesizeJobNarration(params: {
     signal,
   } = params;
   const voice = resolveVoiceConfig(voiceId, lang);
+  const moodRate = Math.max(0.5, Math.min(2, look.ttsRate ?? 1));
+  const moodPitch = Math.max(-8, Math.min(8, look.ttsPitch ?? 0));
   if (mode === "AI" || mode === "PRO") {
     const recapLines = approvedRecapNarrationLines(script);
     if (recapLines.length === 0) {
@@ -945,7 +947,7 @@ export async function synthesizeJobNarration(params: {
   }
   const prosody = resolveVoiceProsody({
     voiceGenre: look.voiceGenre,
-    speechRate: look.speechRate,
+    speechRate: look.speechRate * moodRate,
     movieTone: script.movieContext?.suggestedTone,
     preserveExactRate: look.durationFitMode === "speed_up",
     lang,
@@ -1151,7 +1153,7 @@ export async function synthesizeJobNarration(params: {
         orderedEntries,
         TTS_SEGMENT_CONCURRENCY,
         async (entry) => {
-          const beatRate = script.partSpeechRates?.[String(entry.keepIdx)] ?? look.speechRate;
+          const beatRate = (script.partSpeechRates?.[String(entry.keepIdx)] ?? look.speechRate) * moodRate;
           const beatProsody = resolveVoiceProsody({
             voiceGenre: look.voiceGenre,
             speechRate: beatRate,
@@ -1166,7 +1168,7 @@ export async function synthesizeJobNarration(params: {
             lang,
             userVoiceProfiles,
             rate: beatProsody.effectiveRate,
-            pitch: beatProsody.pitchHz,
+            pitch: moodPitch !== 0 ? moodPitch : beatProsody.pitchHz,
             genre: beatProsody.resolvedGenre,
           });
           return {
@@ -1253,7 +1255,7 @@ export async function synthesizeJobNarration(params: {
       const prev = grouped[grouped.length - 1];
       const gapFromPrev = prev ? seg.start - prev.end : 999;
       const combinedLen = prev ? `${prev.text} ${line}`.length : line.length;
-      const segmentSpeechRate = script.partSpeechRates?.[String(idx)] ?? look.speechRate;
+      const segmentSpeechRate = (script.partSpeechRates?.[String(idx)] ?? look.speechRate) * moodRate;
       if (prev && prev.speechRate === segmentSpeechRate && gapFromPrev <= 1.2 && combinedLen <= 220 && prev.segIndices.length < 3) {
         prev.text = `${prev.text} ${line}`.trim();
         prev.end = Math.max(prev.end, seg.end);
@@ -1300,7 +1302,7 @@ export async function synthesizeJobNarration(params: {
             lang,
             userVoiceProfiles,
             rate: cueProsody.effectiveRate,
-            pitch: cueProsody.pitchHz,
+            pitch: moodPitch !== 0 ? moodPitch : cueProsody.pitchHz,
             genre: cueProsody.resolvedGenre,
           });
           return { cue, res };
@@ -1394,7 +1396,7 @@ export async function synthesizeJobNarration(params: {
       lang,
       userVoiceProfiles,
       rate: prosody.effectiveRate,
-      pitch: prosody.pitchHz,
+      pitch: moodPitch !== 0 ? moodPitch : prosody.pitchHz,
       genre: prosody.resolvedGenre,
     },
   );

@@ -584,7 +584,7 @@ export function StudioPreviewStage({
                 e.currentTarget.setPointerCapture(e.pointerId);
                 setDragMode({ type: "blur-move", startY: e.clientY, origY: blurY });
               }}
-              className="touch-none absolute inset-x-0 z-10 cursor-ns-resize border-y border-amber-400/80 bg-amber-400/20 backdrop-blur-sm"
+              className={`touch-none absolute inset-x-0 z-10 cursor-ns-resize border-y ${look.blurSourceSubsStyle === "solid" ? "border-[var(--alice-accent)]/80 bg-slate-950/90" : "border-amber-200/80 bg-white/20 backdrop-blur-md"}`}
             >
               {/* Top resize handle */}
               <div

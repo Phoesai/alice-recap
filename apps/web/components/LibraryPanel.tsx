@@ -706,6 +706,11 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       </span>
                     ) : null}
                     {rendererLabel(job.engine, job.renderPath) ? <span data-testid="library-renderer-badge" className="text-[10px] text-brand-muted">{rendererLabel(job.engine, job.renderPath)}</span> : null}
+                    {job.hasAudio && job.hasSrt ? (
+                      <span data-testid="library-stage-four-ready-badge" className="w-full rounded-lg border border-emerald-300/45 bg-emerald-400/15 px-3 py-1.5 text-[11px] font-bold text-emerald-100">
+                        Stage 4 Ready — Open in Editor / Continue
+                      </span>
+                    ) : null}
                     {job.status === "DONE" ? (
                       <span data-testid="library-artifact-summary" className="w-full text-[11px] text-brand-muted">
                         Available: {availableArtifactLabels({ ...job, splitPartCount: job.splitParts?.length }).join(" · ") || "No downloadable artifacts"}
@@ -750,6 +755,9 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     >
                       {t["nav.manual"]} →
                     </a>
+                  ) : null}
+                  {job.hasAudio && job.hasSrt ? (
+                    <a data-testid="library-stage-four-ready-action" href={`/studio?jobId=${encodeURIComponent(job.id)}`} className="studio-btn-primary !px-3 !py-1.5 !text-xs">Open in Editor / Continue →</a>
                   ) : null}
                   {job.hasAudio ? (
                     <button type="button" onClick={() => void handleDownload(job.id, "narration")} className="studio-btn-secondary !px-2.5 !py-1.5 !text-xs">Download Narration WAV</button>

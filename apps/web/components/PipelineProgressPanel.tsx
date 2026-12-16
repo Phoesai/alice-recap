@@ -457,6 +457,13 @@ export function PipelineProgressPanel({
         )}
       </div>
 
+      {["QUEUED", "RUNNING", "AWAITING_BROWSER_RENDER"].includes(normalizedStatus) ? (
+        <aside data-testid="background-processing-safe-notice" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--alice-accent)]/60 bg-[var(--alice-accent)]/15 px-4 py-3 text-brand-foreground shadow-[0_0_24px_rgba(250,204,21,0.08)]">
+          <p className="max-w-3xl text-xs font-medium leading-relaxed">Long scripts &amp; voiceovers continue safely in the background — you can open Library anytime to resume or download.</p>
+          <a href="/library" className="shrink-0 rounded-lg border border-[var(--alice-accent)]/70 bg-black/35 px-3 py-2 text-xs font-bold text-[var(--alice-link)] hover:bg-black/50">Open Library →</a>
+        </aside>
+      ) : null}
+
       {stage4AssetsReady && jobId ? (
         <section
           data-testid="stage-four-assets-action-bar"

@@ -10,6 +10,8 @@ export const RATIOS = ["16:9", "9:16", "1:1", "4:5", "original"] as const;
 export const QUALITIES = ["720p", "1080p"] as const;
 export const TARGET_LENGTHS = ["short", "standard", "extended"] as const;
 export const VOICE_GENRES = ["auto", "horror", "romance", "action", "mystery"] as const;
+export const VOICE_MOOD_PRESET_IDS = ["recap-male", "fast-recap-female", "suspense-male", "documentary-male", "drama-female"] as const;
+export const SOURCE_SUBTITLE_COVER_STYLES = ["blur", "solid"] as const;
 export const SUBTITLE_LANGUAGES = ["same", "my", "en", "dual", "none"] as const;
 export const GENRE_BGM_PRESETS = [
   "none",
@@ -298,12 +300,17 @@ export const lookSchema = z.object({
   mirror: z.boolean().default(false),
   randCropPx: z.number().int().min(0).max(20).default(0),
   blurSourceSubs: z.boolean().default(false),
-  /** Original-subtitle blur band coordinates in final-source-frame percentages. */
+  /** Optional until an editor explicitly selects a style, preserving legacy blur behavior. */
+  blurSourceSubsStyle: z.enum(SOURCE_SUBTITLE_COVER_STYLES).optional(),
+  /** Original-subtitle blur / cover band coordinates in final-source-frame percentages. */
   blurBandY: z.number().min(0).max(98).default(78),
   blurBandHeight: z.number().min(2).max(100).default(18),
   speed: z.number().min(0.5).max(2).default(1),
   voiceGenre: z.enum(VOICE_GENRES).default("auto"),
   speechRate: z.number().min(0.75).max(1.75).default(1),
+  voiceMoodPreset: z.enum(VOICE_MOOD_PRESET_IDS).optional(),
+  ttsRate: z.number().min(0.5).max(2).default(1),
+  ttsPitch: z.number().min(-8).max(8).default(0),
   subtitleLang: z.enum(SUBTITLE_LANGUAGES).default("same"),
   targetLength: z.enum(TARGET_LENGTHS).default("standard"),
   endingStyle: z.enum(ENDING_STYLES).default("human-nature"),
