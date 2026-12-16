@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { creditsForJob } from "@alice/core/credit";
+import { creditsForJob, creditsForJobWithSubtitleSegments } from "@alice/core/credit";
 import { parseKeepNamesGlossary } from "@alice/core/glossary";
 import { type Locale } from "@alice/core/i18n";
 import {
@@ -138,6 +138,8 @@ import {
 import { BatchQueuePanel } from "./BatchQueuePanel";
 import { StudioPreviewStage } from "./StudioPreviewStage";
 import { applyStudioDefaultPreset, loadStudioDefaultPreset } from "@/lib/studio/default-preset";
+import { parseSrtFile, type ParsedSrt } from "@/lib/studio/srt";
+import { applyQuickPlatformPreset, matchQuickPlatformPreset, QUICK_PLATFORM_PRESETS, type QuickPlatformPresetId } from "@/lib/studio/platform-presets";
 
 type FontOption = { id: string; label: string; family: string };
 type VoiceOption = {
@@ -308,6 +310,8 @@ export function StudioWizard({
   batchItemsRef.current = batchItems;
   const [file, setFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [subtitleAttachment, setSubtitleAttachment] = useState<{ file: File; parsed: ParsedSrt } | null>(null);
+  const [safeZoneOverlay, setSafeZoneOverlay] = useState(true);
   const [reattachBeforeSubmit, setReattachBeforeSubmit] = useState(false);
   const [previewClipUrl, setPreviewClipUrl] = useState<string | null>(null);
   const [previewClipBusy, setPreviewClipBusy] = useState(false);
@@ -1793,14 +1797,17 @@ export function StudioWizard({
     if (wallet?.unlimited) {
       return `0 ${t["common.credits"]} (${t["admin.adminUnlimitedBadge"]})`;
     }
-    const sec = Math.max(10, probedDuration || 60);
+    const seconds = Math.max(10, file ? probedDuration || 60 : subtitleAttachment?.parsed.durationSeconds ?? probedDuration ?? 60);
     if (mode === "MANUAL") {
-      const q = estimateManualSelfCost(sec);
+      const q = estimateManualSelfCost(seconds);
       return `0 ${t["common.credits"]} (~$${q.selfCostUsd})`;
     }
-    const c = creditsForJob(sec, mode);
-    return `${c} ${t["common.credits"]}`;
-  }, [mode, probedDuration, t, wallet?.unlimited]);
+    const credits = subtitleAttachment
+      ? creditsForJobWithSubtitleSegments(seconds, mode)
+      : creditsForJob(seconds, mode);
+    return `${credits} ${t["common.credits"]}`;
+  }, [file, mode, probedDuration, subtitleAttachment, t, wallet?.unlimited]);
+  const activePlatformPreset = matchQuickPlatformPreset(look, safeZoneOverlay);
 
   function formatApiError(code: string, fallbackMessage: string, details?: Record<string, unknown>) {
     if ((code === "LINK_UNREACHABLE" || code === "LINK_IP_BLOCKED") && fallbackMessage.trim()) {
@@ -1912,6 +1919,7 @@ export function StudioWizard({
     durationSeconds: number,
     useAudioOnly: boolean,
     providedController?: AbortController,
+    forceVideo = false,
   ): Promise<PreparedUploadSource | null> {
     const ownsController = !providedController;
     const controller = providedController ?? new AbortController();
@@ -1928,7 +1936,7 @@ export function StudioWizard({
       let payload: Blob = targetFile;
       let sourceKind: "AUDIO" | "VIDEO" = "VIDEO";
       const browserFirstRender = renderOverride === "auto" || renderOverride === "webcodecs";
-      const uploadAudioOnly = useAudioOnly || browserFirstRender;
+      const uploadAudioOnly = !forceVideo && !subtitleAttachment && (useAudioOnly || browserFirstRender);
 
       if (uploadAudioOnly) {
         setExtracting(true);
@@ -2043,6 +2051,19 @@ export function StudioWizard({
       if (ownsController && abortRef.current === controller) {
         abortRef.current = null;
       }
+    }
+  }
+
+  async function handleSelectSrt(nextFile: File | null) {
+    if (!nextFile) return;
+    try {
+      const parsed = await parseSrtFile(nextFile);
+      setSubtitleAttachment({ file: nextFile, parsed });
+      setErrorText(null);
+      setInfoText(`${parsed.segments.length} subtitle cues ready · STT skipped (0 Credits).`);
+    } catch (error) {
+      setSubtitleAttachment(null);
+      setErrorText(error instanceof Error ? error.message : "Could not read this SRT file.");
     }
   }
 
@@ -3162,6 +3183,7 @@ export function StudioWizard({
         voiceId: resolvedVoice ?? (voiceId && voiceId !== "none" ? voiceId : undefined),
         fontId: look.fontId,
         look: { ...look, narrativePov },
+        ...(subtitleAttachment ? { sttSegments: subtitleAttachment.parsed.segments } : {}),
         ...(mode === "DUBBING" ? { dubbingVoices: look.dubbingVoices } : {}),
         ...(mode === "DUBBING" && dubbingCues.length > 0 ? { dubbingCues } : {}),
         ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
@@ -3250,9 +3272,62 @@ export function StudioWizard({
     window.dispatchEvent(new Event("alice-auth-change"));
   }
 
+  async function submitSubtitleOnlyJob(signal?: AbortSignal) {
+    const attachment = subtitleAttachment;
+    if (!attachment || !(await ensureStudioSubmitAccess(signal)) || signal?.aborted) return;
+    setSubmitting(true);
+    setErrorText(null);
+    setInfoText(null);
+    const resolvedVoice = mode === "AI" || mode === "PRO" || (mode === "MANUAL" && voiceId !== "none")
+      ? voiceId
+      : undefined;
+    const localKeys = accountMode === "byok" || mode === "MANUAL" ? readLocalByokKeys() : undefined;
+    const subtitleOnlyLook: Look = { ...look, exportMode: "audio_srt", splitMode: "none", chunkSeconds: 0 };
+    const result = await apiFetch<{ job: JobItem }>("/api/jobs", {
+      method: "POST",
+      body: JSON.stringify({
+        mode,
+        accountMode,
+        sourceKind: "AUDIO",
+        sourceName: attachment.file.name,
+        sourceSeconds: Math.max(1, attachment.parsed.durationSeconds),
+        sourceLang: "en",
+        lang,
+        sttSegments: attachment.parsed.segments,
+        subtitleOnly: true,
+        aiProvider,
+        voiceId: resolvedVoice,
+        fontId: look.fontId,
+        look: subtitleOnlyLook,
+        narrativePov,
+        ...(localKeys ? { localByokKeys: localKeys } : {}),
+        ...(parsedKeepNames.length ? { keepNames: parsedKeepNames } : {}),
+        ...(sanitizeBurmeseLexiconRules(burmeseLexicon).length
+          ? { burmeseLexicon: sanitizeBurmeseLexiconRules(burmeseLexicon) }
+          : {}),
+        ...(movieTitle.trim() ? { movieTitle: movieTitle.trim() } : {}),
+        ...(movieContext ? { movieContext } : {}),
+      }),
+      signal,
+    });
+    setSubmitting(false);
+    if (signal?.aborted) return;
+    if (!result.ok) {
+      setErrorText(formatApiError(result.error.code, result.error.error, result.error.details));
+      return;
+    }
+    jobStartedRef.current = true;
+    setActiveJobId(result.data.job.id);
+    setSelectedJobEventsId(result.data.job.id);
+    setStep(3);
+    await loadJobs();
+    await loadEvents(result.data.job.id);
+    window.dispatchEvent(new Event("alice-auth-change"));
+  }
+
   async function handleStart() {
     jobStartedRef.current = false;
-    if (preparedSource?.status === "READY" && preparedSource.sourceKind === "AUDIO" && look.exportMode === "full_mp4") {
+    if (!subtitleAttachment && preparedSource?.status === "READY" && preparedSource.sourceKind === "AUDIO" && look.exportMode === "full_mp4") {
       const browserVideo = file ?? await getLocalVideoFileForSource(preparedSource.sourceId);
       if (!browserVideo) {
         setReattachBeforeSubmit(true);
@@ -3275,6 +3350,22 @@ export function StudioWizard({
       message: "[start] Starting pipeline...",
     }]);
     try {
+      if (subtitleAttachment && !file && preparedSource?.status !== "READY") {
+        await submitSubtitleOnlyJob(controller.signal);
+        return;
+      }
+      if (
+        subtitleAttachment && file && preparedSource?.status === "READY" &&
+        preparedSource.sourceKind === "AUDIO"
+      ) {
+        const oldSource = preparedSource;
+        const uploadedVideo = await startStep1FileUpload(file, probedDuration, false, controller, true);
+        if (!controller.signal.aborted && uploadedVideo?.status === "READY") {
+          void apiFetch(`/api/sources/upload/${encodeURIComponent(oldSource.sourceId)}`, { method: "DELETE" });
+          await submitPreparedJob({ ...uploadedVideo, errorCode: null, errorMessage: null }, controller.signal);
+        }
+        return;
+      }
       if (preparedSource?.status === "READY") {
         await submitPreparedJob(preparedSource, controller.signal);
         return;
@@ -4277,6 +4368,36 @@ export function StudioWizard({
           ) : null}
         </div>
 
+        {step <= 2 ? (
+          <section data-testid="quick-platform-presets" aria-label="Quick Platform Presets" className="rounded-2xl border border-white/10 bg-black/20 p-3 sm:p-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-brand-foreground">Quick Platform Preset</h2>
+              <span data-testid="active-platform-preset" className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[10px] text-brand-muted">
+                {QUICK_PLATFORM_PRESETS.find((preset) => preset.id === activePlatformPreset)?.label ?? "Custom"}
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {QUICK_PLATFORM_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`platform-preset-${preset.id}`}
+                  aria-pressed={activePlatformPreset === preset.id}
+                  onClick={() => {
+                    const applied = applyQuickPlatformPreset(look, preset.id as QuickPlatformPresetId);
+                    setLook(applied.look);
+                    setSafeZoneOverlay(applied.safeZoneOverlay);
+                  }}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition ${activePlatformPreset === preset.id ? "border-[var(--alice-primary)]/60 bg-[var(--alice-primary)]/15" : "border-white/10 bg-black/20 hover:border-white/25"}`}
+                >
+                  <span className="block text-xs font-semibold text-brand-foreground">{preset.label}</span>
+                  <span className="mt-1 block text-[10px] leading-relaxed text-brand-muted">{preset.description}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         {/* Split-Pane Studio Workbench: Left Inspector (6 cols) + Right Sticky Preview (6 cols) */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
           <div className="order-2 lg:order-2 lg:col-span-6 min-w-0 lg:sticky lg:top-20 z-10">
@@ -4308,6 +4429,8 @@ export function StudioWizard({
                 setPreviewClipUrl(null);
               }}
               hideActivityLog
+              safeZoneOverlay={safeZoneOverlay}
+              onSafeZoneOverlayChange={setSafeZoneOverlay}
             />
             {!showPipelineProgressPanel ? (
               <div className="studio-subcard mt-3 space-y-2 p-3.5 text-xs">
@@ -4326,7 +4449,7 @@ export function StudioWizard({
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
                     <span className="block text-[10px] uppercase tracking-wide">Parts</span>
-                    <strong className="text-brand-foreground">{look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</strong>
+                    <strong className="text-brand-foreground">{look.splitMode === "60s" ? "1 Min Parts (60s)" : look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</strong>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
                     <span className="block text-[10px] uppercase tracking-wide">Sync</span>
@@ -4565,6 +4688,29 @@ export function StudioWizard({
                 </span>
               ) : null}
             </div>
+
+            <section data-testid="srt-attachment" className="rounded-2xl border border-[var(--alice-accent)]/40 bg-[var(--alice-accent)]/[0.08] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-brand-foreground">Attach Existing Subtitles (.srt) — Skip STT (0 Credit)</h3>
+                  <p className="mt-1 text-xs text-brand-muted">Upload captions with a local video, or use the SRT alone if a video link cannot be downloaded.</p>
+                </div>
+                <label className="studio-btn-secondary cursor-pointer !px-3 !py-2 !text-xs">
+                  {subtitleAttachment ? "Replace .srt" : "Choose .srt"}
+                  <input type="file" accept=".srt,application/x-subrip,application/srt" className="sr-only" onChange={(event) => {
+                    const selected = event.currentTarget.files?.[0] ?? null;
+                    event.currentTarget.value = "";
+                    void handleSelectSrt(selected);
+                  }} />
+                </label>
+              </div>
+              {subtitleAttachment ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-xs">
+                  <span className="min-w-0 truncate text-brand-foreground">{subtitleAttachment.file.name} · {subtitleAttachment.parsed.segments.length} cues · {formatClockMmSs(subtitleAttachment.parsed.durationSeconds)}</span>
+                  <button type="button" onClick={() => setSubtitleAttachment(null)} className="studio-btn-secondary !px-2.5 !py-1 !text-[11px]">Remove</button>
+                </div>
+              ) : null}
+            </section>
 
             {sourceTab === "file" ? (
               <div className="space-y-4">
@@ -6195,6 +6341,13 @@ export function StudioWizard({
               <div>
                 <span className="text-brand-muted">{t["studio.estCost"]}</span>
                 <p className="mt-0.5 font-semibold text-[var(--alice-link)]">{costEstimate}</p>
+                {subtitleAttachment ? (
+                  <p data-testid="srt-stt-cost-breakdown" className="mt-1 text-[10px] leading-relaxed text-emerald-200">
+                    {locale === "my"
+                      ? "စာတန်းဖိုင် ပါပြီးသားဖြစ်၍ STT (အသံဖမ်းခ) 0 Credit"
+                      : "STT (Speech-to-Text): 0 Credits (Subtitles provided)"}
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -6238,6 +6391,7 @@ export function StudioWizard({
               <div role="radiogroup" aria-label={t["studio.exportModeLabel"]} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {([
                   ["full_mp4", t["studio.exportModeFullMp4"]],
+                  ["60s_parts", "1 Min Parts (60s)"],
                   ["3min_parts", t["studio.splitParts3Min"]],
                   ["audio_srt", t["studio.exportModeAudioSrt"]],
                   ["script_srt", t["studio.exportModeScriptSrt"]],
@@ -6248,7 +6402,9 @@ export function StudioWizard({
                       ? look.exportMode === "script_srt"
                       : choice === "3min_parts"
                         ? look.exportMode === "full_mp4" && look.splitMode === "3min"
-                        : look.exportMode === "full_mp4" && look.splitMode !== "3min";
+                        : choice === "60s_parts"
+                          ? look.exportMode === "full_mp4" && look.splitMode === "60s"
+                          : look.exportMode === "full_mp4" && look.splitMode === "none";
                   return (
                     <label key={choice} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs ${selected ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/15 text-brand-foreground" : "border-white/10 text-brand-muted hover:bg-[var(--alice-surface-raised)]"}`}>
                       <input
@@ -6258,9 +6414,11 @@ export function StudioWizard({
                         checked={selected}
                         onChange={() => setLook((prev) => choice === "3min_parts"
                           ? { ...prev, exportMode: "full_mp4", splitMode: "3min", chunkSeconds: 180 }
-                          : choice === "audio_srt" || choice === "script_srt"
-                            ? { ...prev, exportMode: choice, splitMode: "none", chunkSeconds: 0 }
-                            : { ...prev, exportMode: "full_mp4", splitMode: "none", chunkSeconds: 0 })}
+                          : choice === "60s_parts"
+                            ? { ...prev, exportMode: "full_mp4", splitMode: "60s", chunkSeconds: 60 }
+                            : choice === "audio_srt" || choice === "script_srt"
+                              ? { ...prev, exportMode: choice, splitMode: "none", chunkSeconds: 0 }
+                              : { ...prev, exportMode: "full_mp4", splitMode: "none", chunkSeconds: 0 })}
                         className="h-4 w-4 accent-rose-500"
                       />
                       <span>{label}</span>
@@ -6318,18 +6476,19 @@ export function StudioWizard({
             ← {t["common.back"]}
           </button>
           {step === 3 ? (
-            <button type="button" disabled={submitting || uploading || extracting || (sourceTab === "link" && preparedSource?.status === "DOWNLOADING") || (!file && sourceTab === "file" && preparedSource?.status !== "READY") || (sourceTab === "link" && !linkUrl.trim() && preparedSource?.status !== "READY")} onClick={() => void handleStart()} className="studio-btn-primary !text-xs">
+            <button type="button" disabled={submitting || uploading || extracting || (sourceTab === "link" && preparedSource?.status === "DOWNLOADING" && !subtitleAttachment) || (!file && sourceTab === "file" && preparedSource?.status !== "READY" && !subtitleAttachment) || (sourceTab === "link" && !linkUrl.trim() && preparedSource?.status !== "READY" && !subtitleAttachment)} onClick={() => void handleStart()} className="studio-btn-primary !text-xs">
               <IconSparkles className="h-4 w-4" />{submitting ? t["studio.startingPipeline"] : t["studio.startProcessing"]}
             </button>
           ) : <button
             type="button"
-            disabled={step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING"}
+            disabled={step === 1 && sourceTab === "link" && preparedSource?.status === "DOWNLOADING" && !subtitleAttachment}
             onClick={() => {
               if (
                 step === 1 &&
                 sourceTab === "link" &&
                 linkUrl.trim() &&
-                preparedSource?.status !== "READY"
+                preparedSource?.status !== "READY" &&
+                !subtitleAttachment
               ) {
                 setInfoText(t["studio.linkNeedDownloadFirst"]);
                 if (preparedSource?.status !== "DOWNLOADING") {

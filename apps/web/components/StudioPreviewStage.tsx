@@ -66,6 +66,8 @@ export function StudioPreviewStage({
   onGeneratePreview8s,
   onClearPreviewClip,
   hideActivityLog = false,
+  safeZoneOverlay,
+  onSafeZoneOverlayChange,
 }: {
   locale: Locale;
   filePreviewUrl: string | null;
@@ -91,12 +93,15 @@ export function StudioPreviewStage({
   onGeneratePreview8s?: () => void;
   onClearPreviewClip?: () => void;
   hideActivityLog?: boolean;
+  safeZoneOverlay?: boolean;
+  onSafeZoneOverlayChange?: (enabled: boolean) => void;
 }) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const backgroundVideoRef = useRef<HTMLVideoElement | null>(null);
   const foregroundVideoRef = useRef<HTMLVideoElement | null>(null);
   const [dragMode, setDragMode] = useState<DragMode>(null);
   const [showSafeZone, setShowSafeZone] = useState(true);
+  const safeZoneVisible = safeZoneOverlay ?? showSafeZone;
   const [logsOpen, setLogsOpen] = useState(false);
   const [previewTimeSec, setPreviewTimeSec] = useState(0);
   const animationClass = getTextAnimationCssClass(look.textAnimation);
@@ -330,14 +335,18 @@ export function StudioPreviewStage({
           ) : null}
           <button
             type="button"
-            onClick={() => setShowSafeZone((v) => !v)}
+            onClick={() => {
+              const next = !safeZoneVisible;
+              setShowSafeZone(next);
+              onSafeZoneOverlayChange?.(next);
+            }}
             className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
-              showSafeZone
+              safeZoneVisible
                 ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 text-[var(--alice-link)]"
                 : "border-white/10 bg-white/5 text-brand-muted hover:text-brand-foreground"
             }`}
           >
-            Safe-Zone {showSafeZone ? "On" : "Off"}
+            Safe-Zone {safeZoneVisible ? "On" : "Off"}
           </button>
         </div>
       </div>
@@ -570,7 +579,7 @@ export function StudioPreviewStage({
           })) : null}
 
           {/* Safe-Zone Guide */}
-          {showSafeZone ? (
+          {safeZoneVisible ? (
             <div className="pointer-events-none absolute inset-[6%] rounded-lg border border-dashed border-white/20" />
           ) : null}
 

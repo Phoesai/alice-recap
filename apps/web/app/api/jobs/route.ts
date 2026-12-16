@@ -2,7 +2,7 @@ import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
-import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
+import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, creditsForJobWithSubtitleSegments, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { sanitizeKeepNamesList } from "@alice/core/glossary";
 import { DEFAULT_LOOK, dubbingVoicesSchema, lookSchema } from "@alice/core/look";
@@ -59,6 +59,12 @@ const burmeseLexiconRuleSchema = z.object({
   to: z.string().trim().max(200),
 });
 
+const providedSubtitleSegmentSchema = z.object({
+  start: z.number().finite().min(0),
+  end: z.number().finite().positive().max(86_400),
+  text: z.string().trim().min(1).max(10_000),
+}).refine((segment) => segment.end > segment.start, "Subtitle cue end must follow its start.");
+
 const createJobSchema = z.object({
   mode: z.enum(["AI", "PRO", "SUBTITLE", "MANUAL", "DUBBING"]),
   accountMode: z.enum(["byok", "credits"]).optional(),
@@ -66,6 +72,8 @@ const createJobSchema = z.object({
   sourceName: z.string().trim().min(1).max(255).optional(),
   sourceSize: z.number().int().positive().optional(),
   sourceSeconds: z.number().positive().max(86_400).optional(),
+  sttSegments: z.array(providedSubtitleSegmentSchema).min(1).max(5000).optional(),
+  subtitleOnly: z.boolean().optional(),
   sourceUrl: z.string().trim().url().max(2048).optional(),
   preparedSourceId: z.string().regex(LINK_SOURCE_ID_RE).optional(),
   hasLocalBrowserFile: z.boolean().optional(),
@@ -84,6 +92,10 @@ const createJobSchema = z.object({
   movieContext: movieContextSchema.optional(),
   aiProvider: z.string().trim().max(64).optional(),
   localByokKeys: localByokKeysSchema.optional(),
+}).superRefine((body, ctx) => {
+  if (body.subtitleOnly && (!body.sttSegments?.length || body.sourceKind !== "AUDIO" || body.preparedSourceId)) {
+    ctx.addIssue({ code: "custom", path: ["sttSegments"], message: "Subtitle-only jobs require pre-parsed subtitle cues and no prepared media source." });
+  }
 });
 
 export async function GET(request: NextRequest) {
@@ -280,7 +292,9 @@ async function createLocalSoloJobResponse(input: {
     aiProvider: body.aiProvider as Parameters<typeof createLocalSoloJob>[0]["aiProvider"],
     voiceId: body.voiceId ?? null,
     fontId: body.fontId ?? null,
-    look: body.look,
+    look: body.subtitleOnly
+      ? { ...(body.look ?? DEFAULT_LOOK), exportMode: "audio_srt", splitMode: "none", chunkSeconds: 0 }
+      : body.look,
     dubbingVoices: body.dubbingVoices,
     dubbingCues: body.dubbingCues,
     movieTitle: cleanMovieTitle,
@@ -292,6 +306,8 @@ async function createLocalSoloJobResponse(input: {
     preparedSourceId: prepared?.sourceId ?? null,
     preparedMediaRel,
     preparedBytes,
+    sttSegments: body.sttSegments,
+    subtitleOnly: body.subtitleOnly,
   });
 
   // BYOK keys apply to every Local Solo mode: the DB-less pipeline builds its AI
@@ -311,11 +327,13 @@ async function createLocalSoloJobResponse(input: {
   return NextResponse.json(
     {
       job: toPublicLocalSoloJob(localJob),
-      upload: prepared
-        ? { mode: "prepared" }
-        : body.sourceKind === "LINK"
-          ? { mode: "link" }
-          : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
+      upload: body.subtitleOnly
+        ? { mode: "subtitle-only" }
+        : prepared
+          ? { mode: "prepared" }
+          : body.sourceKind === "LINK"
+            ? { mode: "link" }
+            : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
       ok: true,
       offlineDbFallback: true,
     },
@@ -381,7 +399,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const effectiveSeconds = prepared?.durationSeconds ?? body.sourceSeconds;
+    const providedSubtitleDuration = body.sttSegments?.reduce(
+      (duration, segment) => Math.max(duration, segment.end),
+      0,
+    );
+    const effectiveSeconds = prepared?.durationSeconds ?? body.sourceSeconds ?? providedSubtitleDuration;
     const isAdminUser = isUnlimitedAdmin(ctx.user);
     const maxLenMin = isAdminUser
       ? Math.max(ctx.wallet.maxLenMin, ADMIN_UNLIMITED_MAX_LEN_MIN)
@@ -432,7 +454,9 @@ export async function POST(request: NextRequest) {
         const cost =
           isUnlimitedAdmin(freshUser) || body.mode === "MANUAL" || byokAccess
             ? 0
-            : creditsForJob(effectiveSeconds ?? 60, body.mode);
+            : body.sttSegments?.length
+              ? creditsForJobWithSubtitleSegments(effectiveSeconds ?? 60, body.mode)
+              : creditsForJob(effectiveSeconds ?? 60, body.mode);
 
         const admission = checkJobAdmission({
           role: freshUser.role,
@@ -453,12 +477,16 @@ export async function POST(request: NextRequest) {
 
         const jobId = `job_${randomToken(12)}`;
         const isPrepared = Boolean(prepared && preparedBytes !== null);
-        const initialStatus = isPrepared || body.sourceKind === "LINK" ? "QUEUED" : "AWAITING_VIDEO";
-        const sourcePath = isPrepared
-          ? `jobs/${jobId}/source.bin`
-          : body.sourceKind === "LINK"
-            ? null
-            : `jobs/${jobId}/source.bin`;
+        const initialStatus = isPrepared || body.sourceKind === "LINK" || body.subtitleOnly
+          ? "QUEUED"
+          : "AWAITING_VIDEO";
+        const sourcePath = body.subtitleOnly
+          ? null
+          : isPrepared
+            ? `jobs/${jobId}/source.bin`
+            : body.sourceKind === "LINK"
+              ? null
+              : `jobs/${jobId}/source.bin`;
 
         if (cost > 0) {
           const debited = await tx.user.updateMany({
@@ -494,6 +522,7 @@ export async function POST(request: NextRequest) {
           : undefined;
         const resolvedLook = lookSchema.parse({
           ...(body.look ?? DEFAULT_LOOK),
+          ...(body.subtitleOnly ? { exportMode: "audio_srt", splitMode: "none", chunkSeconds: 0 } : {}),
           ...(body.dubbingVoices ? { dubbingVoices: body.dubbingVoices } : {}),
         });
         const initialDubbingCues =
@@ -517,8 +546,16 @@ export async function POST(request: NextRequest) {
           prepared?.sourceId ||
           preferServerRender ||
           cleanKeepNames.length > 0 ||
+          body.sttSegments?.length ||
           (cleanBurmeseLexicon && cleanBurmeseLexicon.length > 0)
             ? {
+                ...(body.sttSegments?.length
+                  ? {
+                      sttSegments: body.sttSegments,
+                      sourceLanguage: body.sourceLang ?? "en",
+                      ...(body.subtitleOnly ? { subtitleOnly: true } : {}),
+                    }
+                  : {}),
                 ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
                 ...(body.movieContext ? { movieContext: body.movieContext } : {}),
                 ...(clientLocalVideo ? { clientLocalVideo: true } : {}),
@@ -657,6 +694,12 @@ export async function POST(request: NextRequest) {
           const mergedScript = copied.script
             ? {
                 ...copied.script,
+                ...(body.sttSegments?.length
+                  ? {
+                      sttSegments: body.sttSegments,
+                      sourceLanguage: body.sourceLang ?? copied.script.sourceLanguage ?? "en",
+                    }
+                  : {}),
                 ...(cleanMovieTitle ? { movieTitle: cleanMovieTitle } : {}),
                 ...(body.movieContext ? { movieContext: body.movieContext } : {}),
                 ...(body.hasLocalBrowserFile ? { clientLocalVideo: true } : {}),
@@ -677,7 +720,7 @@ export async function POST(request: NextRequest) {
         }
         await deleteLinkSource(ctx.user.id, prepared.sourceId);
         await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true", ephemeralKeys: localEphemeralKeys });
-      } else if (job.sourceKind === "LINK") {
+      } else if (job.sourceKind === "LINK" || (body.subtitleOnly && body.sttSegments?.length)) {
         await enqueuePipelineStart(job.id, "probe", { forceInline: process.env.RENDER === "true", ephemeralKeys: localEphemeralKeys });
       }
 
@@ -701,11 +744,13 @@ export async function POST(request: NextRequest) {
       {
         ok: true,
         job: toPublicJob(job),
-        upload: prepared
-          ? { mode: "prepared" }
-          : job.sourceKind === "LINK"
-            ? { mode: "link" }
-            : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
+        upload: body.subtitleOnly
+          ? { mode: "subtitle-only" }
+          : prepared
+            ? { mode: "prepared" }
+            : job.sourceKind === "LINK"
+              ? { mode: "link" }
+              : { mode: "chunked", chunkSize: CLIENT_CHUNK_SIZE },
       },
       { status: process.env.NODE_ENV === "test" ? 201 : 202, headers: { "Cache-Control": "no-store" } },
     );

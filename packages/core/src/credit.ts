@@ -51,6 +51,34 @@ export function creditsForJob(sourceSeconds: number, mode: JobMode): number {
   return Math.max(1, raw);
 }
 
+/**
+ * Studio's bundled per-minute estimate allocates one fifth to speech-to-text.
+ * When users provide timed subtitle cues, waive that allocated STT portion only.
+ */
+export function sttCreditPortionForJob(sourceSeconds: number, mode: JobMode): number {
+  if (mode === "MANUAL") return 0;
+  return Math.floor(creditsForJob(sourceSeconds, mode) / 5);
+}
+
+export function estimateJobCreditBreakdown(
+  sourceSeconds: number,
+  mode: JobMode,
+  subtitlesProvided = false,
+): { totalCredits: number; sttCredits: number } {
+  const bundledTotal = creditsForJob(sourceSeconds, mode);
+  const sttCredits = subtitlesProvided ? 0 : sttCreditPortionForJob(sourceSeconds, mode);
+  return {
+    totalCredits: subtitlesProvided
+      ? Math.max(0, bundledTotal - sttCreditPortionForJob(sourceSeconds, mode))
+      : bundledTotal,
+    sttCredits,
+  };
+}
+
+export function creditsForJobWithSubtitleSegments(sourceSeconds: number, mode: JobMode): number {
+  return estimateJobCreditBreakdown(sourceSeconds, mode, true).totalCredits;
+}
+
 /** How many minutes of video a credit balance buys at a given rate. */
 export function minutesForCredits(credits: number, creditsPerMinute = 1): number {
   if (creditsPerMinute <= 0) throw new RangeError("creditsPerMinute must be > 0");
