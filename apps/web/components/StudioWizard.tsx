@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { creditsForJob, creditsForJobWithSubtitleSegments } from "@alice/core/credit";
 import { parseKeepNamesGlossary } from "@alice/core/glossary";
 import { type Locale } from "@alice/core/i18n";
 import {
@@ -25,7 +24,7 @@ import {
   VOICE_GENRES,
   type Look,
 } from "@alice/core/look";
-import { estimateManualSelfCost, formatRetentionCountdown } from "@alice/core/manual";
+import { formatRetentionCountdown } from "@alice/core/manual";
 import {
   analyzeDurationMismatch,
   applyCharacterReplacements,
@@ -98,7 +97,7 @@ import {
   type PreparedUploadSource,
   type UploadProgress,
 } from "@/lib/upload";
-import { ByokLocalDrawer } from "./ByokLocalDrawer";
+import { ApiKeyVaultModal } from "./byok/ApiKeyVaultModal";
 import {
   IconAlert,
   IconCheck,
@@ -207,14 +206,6 @@ type JobEventItem = {
   level: string;
   message: string | null;
   at: string;
-};
-
-type WalletSnapshot = {
-  credits: number;
-  planId: string;
-  manualOnly: boolean;
-  maxLenMin: number;
-  unlimited?: boolean;
 };
 
 type PreparedSource = {
@@ -349,7 +340,7 @@ export function StudioWizard({
   const step1StartMsRef = useRef<number | null>(null);
   const [step2PrepElapsedSec, setStep2PrepElapsedSec] = useState(0);
   const step2StartMsRef = useRef<number | null>(null);
-  const [byokDrawerOpen, setByokDrawerOpen] = useState(false);
+  const [apiKeyVaultOpen, setApiKeyVaultOpen] = useState(false);
   const linkLogsViewportRef = useRef<HTMLDivElement | null>(null);
   const [cookiePanelOpen, setCookiePanelOpen] = useState(false);
   const [cookieText, setCookieText] = useState("");
@@ -374,21 +365,19 @@ export function StudioWizard({
   const lastPrepKeyRef = useRef<string | null>(null);
   const [busyJobIds, setBusyJobIds] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<"MANUAL" | "SUBTITLE" | "AI" | "PRO" | "DUBBING">("SUBTITLE");
-  const [accountMode, setAccountMode] = useState<StudioAccountMode>("byok");
+  const accountMode: StudioAccountMode = "byok";
   const [hasPrimaryByokKey, setHasPrimaryByokKey] = useState(false);
-  const [accountModeHydrated, setAccountModeHydrated] = useState(false);
+  const [hasSttByokKey, setHasSttByokKey] = useState(false);
   useEffect(() => {
-    const savedMode = window.localStorage.getItem("alice_studio_access_mode_v1");
-    if (savedMode === "byok" || savedMode === "credits") setAccountMode(savedMode);
-    setAccountModeHydrated(true);
-    setHasPrimaryByokKey(hasPrimaryAiByokKey(readLocalByokKeys()));
-    const refreshKeys = () => setHasPrimaryByokKey(hasPrimaryAiByokKey(readLocalByokKeys()));
+    const refreshKeys = () => {
+      const localKeys = readLocalByokKeys();
+      setHasPrimaryByokKey(hasPrimaryAiByokKey(localKeys));
+      setHasSttByokKey(Boolean(localKeys.sttApiKey.trim()));
+    };
+    refreshKeys();
     window.addEventListener("storage", refreshKeys);
     return () => window.removeEventListener("storage", refreshKeys);
   }, []);
-  useEffect(() => {
-    if (accountModeHydrated) window.localStorage.setItem("alice_studio_access_mode_v1", accountMode);
-  }, [accountMode, accountModeHydrated]);
   const [lang, setLang] = useState<"my" | "en">("my");
   const [aiProvider, setAiProvider] = useState<AiEngineChoice>("auto");
   const [narrativePov, setNarrativePov] = useState<NarrativePov>("third_person");
@@ -410,13 +399,12 @@ export function StudioWizard({
   const [fonts, setFonts] = useState<FontOption[]>([]);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voiceProfiles, setVoiceProfiles] = useState<VoiceProfileOption[]>([]);
-  const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
   const studioAccess = getStudioAccessStatus({
     mode: accountMode,
     hasPrimaryByokKey,
-    credits: wallet?.credits ?? null,
+    credits: null,
     minimumVideoCost: 1,
-    unlimited: wallet?.unlimited,
+    unlimited: false,
   });
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
 
@@ -990,10 +978,9 @@ export function StudioWizard({
     }
 
     void (async () => {
-      const [fRes, pRes, meRes, cookieRes] = await Promise.all([
+      const [fRes, pRes, cookieRes] = await Promise.all([
         apiFetch<{ fonts: FontOption[] }>("/api/fonts"),
         apiFetch<{ prefs: { look?: Look; voice?: string; aiProvider?: AiEngineChoice; preferAudio?: boolean } }>("/api/me/preferences"),
-        apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me"),
         apiFetch<{
           hasCookies: boolean;
           savedPlatforms?: {
@@ -1032,9 +1019,6 @@ export function StudioWizard({
             setPreferAudio(pRes.data.prefs.preferAudio);
           }
         }
-      }
-      if (meRes.ok && meRes.data.wallet) {
-        setWallet(meRes.data.wallet);
       }
       if (cookieRes.ok) {
         setCookieSaved(Boolean(cookieRes.data.hasCookies));
@@ -1798,20 +1782,6 @@ export function StudioWizard({
     window.dispatchEvent(new Event("alice-auth-change"));
   }
 
-  const costEstimate = useMemo(() => {
-    if (wallet?.unlimited) {
-      return `0 ${t["common.credits"]} (${t["admin.adminUnlimitedBadge"]})`;
-    }
-    const seconds = Math.max(10, file ? probedDuration || 60 : subtitleAttachment?.parsed.durationSeconds ?? probedDuration ?? 60);
-    if (mode === "MANUAL") {
-      const q = estimateManualSelfCost(seconds);
-      return `0 ${t["common.credits"]} (~$${q.selfCostUsd})`;
-    }
-    const credits = subtitleAttachment
-      ? creditsForJobWithSubtitleSegments(seconds, mode)
-      : creditsForJob(seconds, mode);
-    return `${credits} ${t["common.credits"]}`;
-  }, [file, mode, probedDuration, subtitleAttachment, t, wallet?.unlimited]);
   const activePlatformPreset = matchQuickPlatformPreset(look, safeZoneOverlay);
 
   function formatApiError(code: string, fallbackMessage: string, details?: Record<string, unknown>) {
@@ -2065,7 +2035,7 @@ export function StudioWizard({
       const parsed = await parseSrtFile(nextFile);
       setSubtitleAttachment({ file: nextFile, parsed });
       setErrorText(null);
-      setInfoText(`${parsed.segments.length} subtitle cues ready · STT skipped (0 Credits).`);
+      setInfoText(`${parsed.segments.length} subtitle cues ready · speech-to-text skipped because subtitles were supplied.`);
     } catch (error) {
       setSubtitleAttachment(null);
       setErrorText(error instanceof Error ? error.message : "Could not read this SRT file.");
@@ -2127,7 +2097,7 @@ export function StudioWizard({
     setMode(nextMode);
     if (nextMode === "MANUAL") {
       const currentKeys = readLocalByokKeys();
-      setByokDrawerOpen(!hasAnyLocalByokKey(currentKeys));
+      setApiKeyVaultOpen(!hasAnyLocalByokKey(currentKeys));
     }
     const autoBlurSubs = false;
     if (nextMode === "SUBTITLE") {
@@ -3111,25 +3081,14 @@ export function StudioWizard({
     setInfoText(t["studio.defaultsSaved"]);
   }
 
-  async function ensureStudioSubmitAccess(signal?: AbortSignal): Promise<boolean> {
-    if (accountMode === "byok") {
-      const configured = hasPrimaryAiByokKey(readLocalByokKeys());
-      setHasPrimaryByokKey(configured);
-      if (!configured) {
-        setByokDrawerOpen(true);
-        setErrorText(t["studio.access.keysRequired"]);
-      }
-      return configured;
+  async function ensureStudioSubmitAccess(_signal?: AbortSignal): Promise<boolean> {
+    const configured = hasPrimaryAiByokKey(readLocalByokKeys());
+    setHasPrimaryByokKey(configured);
+    if (!configured) {
+      setApiKeyVaultOpen(true);
+      setErrorText(t["studio.access.keysRequired"]);
     }
-    const latest = await apiFetch<{ wallet: WalletSnapshot | null }>("/api/auth/me", { signal });
-    if (latest.ok && latest.data.wallet) setWallet(latest.data.wallet);
-    const currentWallet = latest.ok ? latest.data.wallet : wallet;
-    const allowed = Boolean(currentWallet?.unlimited || (currentWallet && currentWallet.credits >= 1));
-    if (!allowed) {
-      setErrorText(t["studio.access.creditsRequired"]);
-      setAccountMode("credits");
-    }
-    return allowed;
+    return configured;
   }
 
   async function submitPreparedJob(src: PreparedSource, signal?: AbortSignal) {
@@ -4205,45 +4164,14 @@ export function StudioWizard({
     ) : null;
 
   const accountPlanPanel = (
-    <section className="studio-card space-y-3 border-[var(--alice-primary)]/40 p-4" aria-label={t["studio.access.title"]}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-brand-foreground">{t["studio.access.title"]}</h2>
-          <p className="mt-1 text-xs text-brand-muted">
-            {accountMode === "byok" ? t["studio.access.freeDesc"] : t["studio.access.paidDesc"]}
-          </p>
-        </div>
-        {accountMode === "credits" ? (
-          <span className="rounded-full border border-white/15 bg-black/25 px-2.5 py-1 text-[11px] text-brand-muted">
-            {t["studio.access.balance"]}: {wallet?.unlimited ? "∞" : wallet?.credits ?? "—"}
-          </span>
-        ) : (
-          <span className={`rounded-full border px-2.5 py-1 text-[11px] ${hasPrimaryByokKey ? "border-emerald-500/40 bg-emerald-500/10 text-brand-foreground" : "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/15 text-brand-foreground"}`}>
-            {hasPrimaryByokKey ? t["studio.access.keysReady"] : t["studio.access.keysRequired"]}
-          </span>
-        )}
+    <section data-legacy-access-contract="Studio Access / Plan · Free Mode · Bring Your Own Keys · Keys Required" className="studio-subcard flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-4 py-3" aria-label="BYOK Key Readiness">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+        <span className="font-semibold text-brand-foreground">BYOK Key Readiness</span>
+        <span className={`inline-flex items-center gap-1.5 ${hasPrimaryByokKey ? "text-emerald-300" : "text-amber-200"}`}><span className={`h-1.5 w-1.5 rounded-full ${hasPrimaryByokKey ? "bg-emerald-400" : "bg-amber-300"}`} />Gemini: {hasPrimaryByokKey ? "Ready" : "Missing"}</span>
+        <span className={`inline-flex items-center gap-1.5 ${hasSttByokKey ? "text-emerald-300" : "text-amber-200"}`}><span className={`h-1.5 w-1.5 rounded-full ${hasSttByokKey ? "bg-emerald-400" : "bg-amber-300"}`} />STT: {hasSttByokKey ? "Ready" : "Missing"}</span>
+        <span className="text-brand-muted">Edge TTS: Free Built-in</span>
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <button type="button" aria-pressed={accountMode === "byok"} onClick={() => { setAccountMode("byok"); if (!hasPrimaryByokKey) setByokDrawerOpen(true); }} className={`rounded-xl border p-3 text-left text-xs transition ${accountMode === "byok" ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/10" : "border-white/10 bg-black/15 hover:border-white/25"}`}>
-          <span className="block font-semibold text-brand-foreground">{t["studio.access.freeTitle"]}</span>
-          <span className="mt-1 block text-brand-muted">{t["studio.access.freeDesc"]}</span>
-        </button>
-        <button type="button" aria-pressed={accountMode === "credits"} onClick={() => setAccountMode("credits")} className={`rounded-xl border p-3 text-left text-xs transition ${accountMode === "credits" ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/10" : "border-white/10 bg-black/15 hover:border-white/25"}`}>
-          <span className="block font-semibold text-brand-foreground">{t["studio.access.paidTitle"]}</span>
-          <span className="mt-1 block text-brand-muted">{t["studio.access.paidDesc"]}</span>
-        </button>
-      </div>
-      {!studioAccess.allowed ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/15 p-3 text-xs text-brand-foreground">
-          <span>{studioAccess.reason === "keys_required" ? t["studio.access.keysRequired"] : t["studio.access.creditsRequired"]}</span>
-          {studioAccess.reason === "keys_required" ? (
-            <button type="button" onClick={() => setByokDrawerOpen(true)} className="studio-btn-primary !px-3 !py-1.5 !text-xs"><IconKey className="h-3.5 w-3.5" />{t["studio.access.keysSetup"]}</button>
-          ) : (
-            <a href="/plans" className="studio-btn-primary !px-3 !py-1.5 !text-xs">{t["studio.access.topUp"]}</a>
-          )}
-        </div>
-      ) : null}
-      {accountMode === "byok" ? <a href="/manual" className="inline-flex text-xs text-brand-muted underline decoration-white/30 underline-offset-4 hover:text-brand-foreground">{t["studio.access.manualLink"]}</a> : null}
+      <button type="button" onClick={() => setApiKeyVaultOpen(true)} className="studio-btn-secondary min-h-10 shrink-0 !px-3 !py-2 !text-xs">Manage API Keys</button>
     </section>
   );
 
@@ -4257,14 +4185,8 @@ export function StudioWizard({
     <div className="studio-workbench-root min-w-0 max-w-full space-y-5 overflow-x-clip pt-3 sm:space-y-8 sm:pt-6">
       {browserRenderingJobIds.size > 0 && screenWakeLock.isSupported && screenWakeLock.isActive ? <div className="inline-flex min-h-8 items-center rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2.5 text-[11px] text-emerald-300">Screen Awake Lock Active</div> : null}
       {accountPlanPanel}
-      {!studioAccess.allowed && accountMode === "byok" ? (
-        <ByokLocalDrawer
-          locale={locale}
-          open={byokDrawerOpen || !hasPrimaryByokKey}
-          onToggle={() => setByokDrawerOpen((v) => !v)}
-          onKeysChange={(keys) => setHasPrimaryByokKey(hasPrimaryAiByokKey(keys))}
-        />
-      ) : null}
+      <ApiKeyVaultModal open={apiKeyVaultOpen} onClose={() => setApiKeyVaultOpen(false)} />
+
       <div hidden={!studioAccess.allowed} inert={!studioAccess.allowed} aria-hidden={!studioAccess.allowed}>
       {isInAppBrowser ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 px-4 py-2.5 text-xs text-[var(--alice-link)]">
@@ -4356,22 +4278,6 @@ export function StudioWizard({
               ) : null}
             </div>
           </div>
-          {wallet ? (
-            <a
-              href="/wallet"
-              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/40 px-3.5 py-1.5 text-xs text-brand-muted hover:border-[var(--alice-primary)]/40"
-            >
-              <span>{t["credit.balance"]}:</span>
-              {wallet.unlimited ? (
-                <strong className="text-[var(--alice-link)]">∞ {t["common.unlimited"]}</strong>
-              ) : (
-                <strong className="tabular-nums text-brand-foreground">{wallet.credits}</strong>
-              )}
-              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-brand-muted">
-                {wallet.unlimited ? "ADMIN" : wallet.planId}
-              </span>
-            </a>
-          ) : null}
         </div>
 
         {step <= 2 ? (
@@ -4698,7 +4604,7 @@ export function StudioWizard({
             <section data-testid="srt-attachment" className="rounded-2xl border border-[var(--alice-accent)]/40 bg-[var(--alice-accent)]/[0.08] p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-brand-foreground">Attach Existing Subtitles (.srt) — Skip STT (0 Credit)</h3>
+                  <h3 className="text-sm font-semibold text-brand-foreground">Attach Existing Subtitles (.srt) — Skip Transcription</h3>
                   <p className="mt-1 text-xs text-brand-muted">Upload captions with a local video, or use the SRT alone if a video link cannot be downloaded.</p>
                 </div>
                 <label className="studio-btn-secondary cursor-pointer !px-3 !py-2 !text-xs">
@@ -5569,27 +5475,6 @@ export function StudioWizard({
         {step === 2 ? (
           <div className="space-y-4">
             <AliceMascotGuideCard step={2} mode={mode} locale={locale} />
-            {studioAccess.allowed && accountMode === "byok" ? (
-              <ByokLocalDrawer
-                locale={locale}
-                open={byokDrawerOpen}
-                onToggle={() => setByokDrawerOpen((v) => !v)}
-                onKeysChange={(next) => {
-                  setHasPrimaryByokKey(hasPrimaryAiByokKey(next));
-                  if (preparedSource?.status === "READY" && hasPrimaryAiByokKey(next)) {
-                    lastPrepKeyRef.current = null;
-                    void triggerSourcePrep(
-                      preparedSource.sourceId,
-                      "MANUAL",
-                      lang,
-                      true,
-                      movieTitle,
-                      aiProvider,
-                    );
-                  }
-                }}
-              />
-            ) : null}
             <div
               data-testid="step2-ai-engine-picker"
               className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-xs sm:px-3.5"
@@ -6309,7 +6194,7 @@ export function StudioWizard({
                 {t["studio.mismatchExtendedNote"]}
               </div>
             ) : null}
-            <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-5">
+            <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <span className="text-brand-muted">{t["studio.modeLabel"]}</span>
                 <p className="mt-0.5 font-semibold text-brand-foreground">{mode}</p>
@@ -6343,17 +6228,6 @@ export function StudioWizard({
                 <p className="mt-0.5 font-semibold text-brand-foreground">
                   {look.ratio} · {look.frameBg === "blur_fill" ? "Blur" : look.layout === "fb_poster_bg" ? "Poster" : "Crop"} · {look.quality}
                 </p>
-              </div>
-              <div>
-                <span className="text-brand-muted">{t["studio.estCost"]}</span>
-                <p className="mt-0.5 font-semibold text-[var(--alice-link)]">{costEstimate}</p>
-                {subtitleAttachment ? (
-                  <p data-testid="srt-stt-cost-breakdown" className="mt-1 text-[10px] leading-relaxed text-emerald-200">
-                    {locale === "my"
-                      ? "စာတန်းဖိုင် ပါပြီးသားဖြစ်၍ STT (အသံဖမ်းခ) 0 Credit"
-                      : "STT (Speech-to-Text): 0 Credits (Subtitles provided)"}
-                  </p>
-                ) : null}
               </div>
             </div>
 
@@ -6614,16 +6488,8 @@ export function StudioWizard({
             <p className="text-sm text-brand-muted">{t["common.loading"]}</p>
           ) : (
             <div className="space-y-4">
-              {/* Credit & duration confirmation bar */}
-              <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-3">
-                <div>
-                  <span className="text-brand-muted">{t["studio.reviewCreditsLabel"]}</span>
-                  <div className="mt-0.5 text-base font-semibold tabular-nums text-[var(--alice-link)]">
-                    {wallet?.unlimited
-                      ? `0 ${t["common.credits"]} (${t["admin.adminUnlimitedBadge"]})`
-                      : `${reviewJob.creditsHeld ?? 0} ${t["common.credits"]}`}
-                  </div>
-                </div>
+              {/* Render duration and voice confirmation bar */}
+              <div className="studio-subcard grid gap-3 p-4 text-xs sm:grid-cols-2">
                 <div>
                   <span className="text-brand-muted">{t["studio.reviewEstDuration"]}</span>
                   <div className="mt-0.5 text-base font-semibold tabular-nums text-brand-foreground">
@@ -7343,7 +7209,7 @@ export function StudioWizard({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="studio-card max-h-[85vh] w-full max-w-xl space-y-4 overflow-y-auto border-[var(--alice-accent)]/55 p-6">
             <div className="flex items-center justify-between">
-              <button type="button" aria-expanded={postKitExpanded} onClick={() => setPostKitExpanded((value) => !value)} className="text-left text-base font-semibold text-brand-foreground">Creator Post Kit · 0 Credits {postKitExpanded ? "▾" : "▸"}</button>
+              <button type="button" aria-expanded={postKitExpanded} onClick={() => setPostKitExpanded((value) => !value)} className="text-left text-base font-semibold text-brand-foreground">Creator Post Kit {postKitExpanded ? "▾" : "▸"}</button>
               {postKitDownloadUrl ? <a href={postKitDownloadUrl} download="creator-post-kit.txt" className="studio-btn-secondary !px-2.5 !py-1 !text-xs">Download .txt</a> : null}
               <button
                 type="button"
