@@ -10,6 +10,7 @@ import {
   buildFinalConcatFfmpegArgs,
   buildSegmentSplitFfmpegArgs,
   buildServerFfmpegFilter,
+  buildSourceSubsBlurGraph,
   generatePostKit,
   mapOutputTimeToSourceTime,
   resolveAudioMixPlan,
@@ -24,6 +25,19 @@ import {
 } from "@alice/core/render";
 
 describe("@alice/core/render", () => {
+  it("serializes solid source-subtitle cover mode into the render graph", () => {
+    const look = JSON.parse(JSON.stringify({
+      ...DEFAULT_LOOK,
+      blurSourceSubs: true,
+      blurSourceSubsStyle: "solid",
+      blurBandY: 76,
+      blurBandHeight: 12,
+    }));
+    const graph = buildSourceSubsBlurGraph("source", "covered", 1080, undefined, look.blurBandY, look.blurBandHeight, look.blurSourceSubsStyle);
+    expect(graph).toContain("color=0x10131d@0.92");
+    expect(graph).not.toContain("boxblur=");
+  });
+
   it("adds independently styled editor hook overlays to ASS output for standard video layouts", () => {
     const ass = segmentsToAss([], DEFAULT_LOOK, "my", { width: 720, height: 1280 }, 12, {
       line1: { text: "Hook one", enabled: true, color: "#FACC15", size: 28, yPercent: 12, backdrop: true },

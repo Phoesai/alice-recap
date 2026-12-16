@@ -151,8 +151,20 @@ export async function generateBrowserPreviewClip(opts: {
         const blurY = ((opts.look.blurBandY ?? 78) / 100) * height;
         const blurH = ((opts.look.blurBandHeight ?? 18) / 100) * height;
         ctx.save();
-        ctx.fillStyle = "rgba(15, 18, 26, 0.72)";
-        ctx.fillRect(0, blurY, width, blurH);
+        ctx.beginPath();
+        ctx.rect(0, blurY, width, blurH);
+        ctx.clip();
+        if (opts.look.blurSourceSubsStyle === "solid") {
+          ctx.fillStyle = "rgba(16, 19, 29, 0.94)";
+          ctx.fillRect(0, blurY, width, blurH);
+        } else {
+          // Repaint the source video through a blur inside the selected band.
+          ctx.filter = "blur(14px) brightness(0.68)";
+          ctx.drawImage(video, drawX, drawY, drawW, drawH);
+          ctx.filter = "none";
+          ctx.fillStyle = "rgba(12, 16, 25, 0.35)";
+          ctx.fillRect(0, blurY, width, blurH);
+        }
         ctx.restore();
       }
 

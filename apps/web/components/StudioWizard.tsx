@@ -19,7 +19,6 @@ import {
   DEFAULT_CAST_VOICE_SLOTS,
   DEFAULT_LOOK,
   applyStudioLookPreset,
-  defaultBlurSourceSubsForMode,
   lookSchema,
   type CastVoiceSlot,
   TARGET_LENGTHS,
@@ -138,6 +137,7 @@ import {
 } from "@/lib/batch-queue";
 import { BatchQueuePanel } from "./BatchQueuePanel";
 import { StudioPreviewStage } from "./StudioPreviewStage";
+import { applyStudioDefaultPreset, loadStudioDefaultPreset } from "@/lib/studio/default-preset";
 
 type FontOption = { id: string; label: string; family: string };
 type VoiceOption = {
@@ -517,6 +517,8 @@ export function StudioWizard({
   const autoOpenedReviewRef = useRef<Set<string>>(new Set());
   const draftHydratedRef = useRef(false);
   const didRestoreDraftRef = useRef(false);
+  const defaultPresetAppliedRef = useRef(false);
+  const resumingUrlJobRef = useRef(false);
   const userEditedBlurSubsRef = useRef(false);
   const skipNextDraftSaveRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
@@ -898,6 +900,16 @@ export function StudioWizard({
         }
         setDraftRestored(true);
       }
+      resumingUrlJobRef.current = Boolean(urlJob);
+      if (!urlJob && !urlDraftId) {
+        const defaultPreset = loadStudioDefaultPreset();
+        if (defaultPreset) {
+          setLook((current) => applyStudioDefaultPreset(current, defaultPreset));
+          userEditedBlurSubsRef.current = true;
+          setVoiceId(defaultPreset.voiceId);
+          defaultPresetAppliedRef.current = true;
+        }
+      }
       if (!urlJob && (urlSource || urlDraftId)) {
         void apiFetch<{ sources: PreparedSource[] }>("/api/sources/upload").then((srcRes) => {
           if (!srcRes.ok) {
@@ -993,7 +1005,7 @@ export function StudioWizard({
       ]);
       if (fRes.ok) setFonts(fRes.data.fonts);
       if (pRes.ok) {
-        if (pRes.data.prefs?.look && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
+        if (pRes.data.prefs?.look && !defaultPresetAppliedRef.current && !resumingUrlJobRef.current && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
           setLook({
             ...DEFAULT_LOOK,
             ...pRes.data.prefs.look,
@@ -1004,7 +1016,7 @@ export function StudioWizard({
             },
           });
         }
-        if (pRes.data.prefs?.voice && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
+        if (pRes.data.prefs?.voice && !defaultPresetAppliedRef.current && !resumingUrlJobRef.current && !window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
           setVoiceId(pRes.data.prefs.voice);
         }
         if (!window.localStorage.getItem(STUDIO_DRAFT_STORAGE_KEY)) {
@@ -2091,7 +2103,7 @@ export function StudioWizard({
       const currentKeys = readLocalByokKeys();
       setByokDrawerOpen(!hasAnyLocalByokKey(currentKeys));
     }
-    const autoBlurSubs = defaultBlurSourceSubsForMode(nextMode);
+    const autoBlurSubs = false;
     if (nextMode === "SUBTITLE") {
       setLook((prev) => ({
         ...prev,
@@ -3019,7 +3031,8 @@ export function StudioWizard({
           } : {}),
           lang,
           voiceGenre: look.voiceGenre ?? "auto",
-          speechRate: look.speechRate ?? 1,
+          speechRate: (look.speechRate ?? 1) * (look.ttsRate ?? 1),
+          pitchOffset: look.ttsPitch ?? 0,
           movieTone: movieContext?.suggestedTone,
         }),
       });
@@ -5982,6 +5995,8 @@ export function StudioWizard({
                     locale={locale}
                     lang={lang}
                     look={look}
+                    voiceId={voiceId}
+                    onVoiceIdChange={setVoiceId}
                     onChange={(nextLook) => {
                       if (nextLook.blurSourceSubs !== look.blurSourceSubs) {
                         userEditedBlurSubsRef.current = true;

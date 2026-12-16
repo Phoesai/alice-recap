@@ -22,6 +22,8 @@ import {
 import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
 import { FONTS_CATALOG } from "@alice/core/render";
 import { ENDING_STYLE_LABELS, ENDING_STYLES } from "@alice/core/studio";
+import { resetStudioDefaultPreset, saveStudioDefaultPreset } from "@/lib/studio/default-preset";
+import { VOICE_MOOD_PRESETS, type VoiceMoodPreset } from "@/lib/studio/voice-moods";
 import { ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { CSRF_HEADER } from "@/lib/session";
@@ -49,6 +51,8 @@ export function LookEditor({
   proClipCount,
   onActiveTabChange,
   advancedContent,
+  voiceId,
+  onVoiceIdChange,
 }: {
   locale: Locale;
   lang: "my" | "en";
@@ -63,6 +67,8 @@ export function LookEditor({
   proClipCount?: number | null;
   onActiveTabChange?: (tab: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced") => void;
   advancedContent?: ReactNode;
+  voiceId?: string;
+  onVoiceIdChange?: (voiceId: string) => void;
 }) {
   const t = dictionary(locale);
   const [activeTab, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
@@ -76,6 +82,10 @@ export function LookEditor({
   const [aiCoverProvider, setAiCoverProvider] = useState<string | null>(null);
   const [bgmPreviewPlaying, setBgmPreviewPlaying] = useState(false);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const moodAudioRef = useRef<HTMLAudioElement | null>(null);
+  const moodAudioUrlRef = useRef<string | null>(null);
+  const [previewingMoodId, setPreviewingMoodId] = useState<string | null>(null);
+  const [defaultPresetFeedback, setDefaultPresetFeedback] = useState("");
   const autoHooksKeyRef = useRef<string | null>(null);
   const lookRef = useRef(look);
   lookRef.current = look;
@@ -135,6 +145,9 @@ export function LookEditor({
     return () => {
       bgmAudioRef.current?.pause();
       bgmAudioRef.current = null;
+      moodAudioRef.current?.pause();
+      if (moodAudioUrlRef.current) URL.revokeObjectURL(moodAudioUrlRef.current);
+      if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     };
   }, []);
 
@@ -193,6 +206,79 @@ export function LookEditor({
     bgmAudioRef.current = audio;
     setBgmPreviewPlaying(true);
     void audio.play().catch(() => setBgmPreviewPlaying(false));
+  }
+
+  function stopMoodPreview() {
+    moodAudioRef.current?.pause();
+    moodAudioRef.current = null;
+    if (moodAudioUrlRef.current) URL.revokeObjectURL(moodAudioUrlRef.current);
+    moodAudioUrlRef.current = null;
+    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
+    setPreviewingMoodId(null);
+  }
+
+  async function previewVoiceMood(preset: VoiceMoodPreset) {
+    if (previewingMoodId === preset.id) {
+      stopMoodPreview();
+      return;
+    }
+    stopMoodPreview();
+    setPreviewingMoodId(preset.id);
+    const sample = "ဒီဇာတ်လမ်းမှာ မထင်မှတ်ထားတဲ့ အလှည့်အပြောင်းတစ်ခုက အရာအားလုံးကို ပြောင်းလဲစေခဲ့တယ်။";
+    try {
+      const csrfToken = await ensureCsrfToken();
+      const response = await fetch("/api/voices/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [CSRF_HEADER]: csrfToken },
+        body: JSON.stringify({
+          voiceId: preset.voiceId,
+          lang: "my",
+          text: sample,
+          voiceGenre: look.voiceGenre ?? "auto",
+          speechRate: (look.speechRate ?? 1) * preset.ttsRate,
+          pitchOffset: preset.ttsPitch,
+        }),
+      });
+      if (response.ok) {
+        const url = URL.createObjectURL(await response.blob());
+        moodAudioUrlRef.current = url;
+        const audio = new Audio(url);
+        moodAudioRef.current = audio;
+        audio.onended = () => setPreviewingMoodId(null);
+        audio.onerror = () => setPreviewingMoodId(null);
+        await audio.play();
+        return;
+      }
+    } catch {
+      // Use the browser's local Burmese voice when the preview endpoint is offline.
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      const utterance = new SpeechSynthesisUtterance(sample);
+      utterance.lang = "my-MM";
+      utterance.rate = Math.max(0.5, Math.min(2, (look.speechRate ?? 1) * preset.ttsRate));
+      utterance.pitch = Math.max(0.5, Math.min(2, 1 + preset.ttsPitch / 10));
+      utterance.onend = () => setPreviewingMoodId(null);
+      utterance.onerror = () => setPreviewingMoodId(null);
+      window.speechSynthesis.speak(utterance);
+    } else {
+      setPreviewingMoodId(null);
+    }
+  }
+
+  function selectVoiceMood(preset: VoiceMoodPreset) {
+    stopMoodPreview();
+    onChange({ ...look, voiceMoodPreset: preset.id, ttsRate: preset.ttsRate, ttsPitch: preset.ttsPitch });
+    onVoiceIdChange?.(preset.voiceId);
+  }
+
+  function saveAsDefaultPreset() {
+    const success = saveStudioDefaultPreset(look, voiceId ?? "my-nilar");
+    setDefaultPresetFeedback(success ? "Saved as default preset" : "Could not save preset in this browser");
+  }
+
+  function resetDefaultPreset() {
+    const success = resetStudioDefaultPreset();
+    setDefaultPresetFeedback(success ? "Default preset reset" : "Could not reset preset in this browser");
   }
 
   const normalizedBgm = normalizeBgmPreset(look.bgm.preset);
@@ -1211,25 +1297,32 @@ export function LookEditor({
               <span>{t["look.captionBoxBg"]}</span>
             </label>
 
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={Boolean(look.blurSourceSubs)}
-                onChange={(e) => {
-                  const enabled = e.target.checked;
-                  onChange({
-                    ...look,
-                    blurSourceSubs: enabled,
-                    captionStyle: {
-                      ...look.captionStyle,
-                      ...(enabled ? {} : { subOverBlur: false }),
-                    },
-                  });
-                }}
-                className="h-4 w-4 accent-rose-500"
-              />
-              <span>{t["studio.blurSourceSubsLabel"]}</span>
-            </label>
+            <div className="w-full space-y-2 sm:col-span-2">
+              <div className="text-xs font-semibold text-brand-foreground">Original Subtitle Blur / Cover Box <span className="font-normal text-brand-muted">(မူရင်း စာတန်း Blur / Cover Box)</span></div>
+              <label className="flex items-center gap-2 text-xs text-brand-muted">
+                <input
+                  type="checkbox"
+                  checked={Boolean(look.blurSourceSubs)}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    onChange({
+                      ...look,
+                      blurSourceSubs: enabled,
+                      ...(enabled ? {
+                        blurSourceSubsStyle: look.blurSourceSubsStyle ?? "blur",
+                        blurBandHeight: look.blurSourceSubsStyle ? look.blurBandHeight : 12,
+                      } : {}),
+                      captionStyle: {
+                        ...look.captionStyle,
+                        ...(enabled ? {} : { subOverBlur: false }),
+                      },
+                    });
+                  }}
+                  className="h-4 w-4 accent-rose-500"
+                />
+                <span>{look.blurSourceSubs ? "On" : "Off"} · {t["studio.blurSourceSubsLabel"]}</span>
+              </label>
+            </div>
 
             {!compact ? (
               <label className="flex items-center gap-2">
@@ -1250,37 +1343,41 @@ export function LookEditor({
           </div>
           {look.blurSourceSubs ? (
             <div data-testid="blur-band-controls" className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+              <div className="space-y-1.5 text-xs sm:col-span-2">
+                <span className="text-brand-muted">Style Mode / ပုံစံ</span>
+                <div className="flex flex-wrap gap-2">
+                  {([ ["blur", "Blur · frosted"], ["solid", "Solid Cover Box"] ] as const).map(([style, label]) => (
+                    <button key={style} type="button" aria-pressed={(look.blurSourceSubsStyle ?? "blur") === style} onClick={() => onChange({ ...look, blurSourceSubsStyle: style })} className={`rounded-lg border px-3 py-1.5 text-xs ${(look.blurSourceSubsStyle ?? "blur") === style ? "border-[var(--alice-primary)]/55 bg-[var(--alice-primary)]/15 text-brand-foreground" : "border-white/15 bg-black/30 text-brand-muted"}`}>{label}</button>
+                  ))}
+                </div>
+              </div>
               <label className="block min-w-0 space-y-1.5 text-xs">
                 <span className="flex items-center justify-between gap-2 text-brand-muted">
-                  <span>{t["studio.blurBandTopLabel"]}</span>
-                  <span className="shrink-0 tabular-nums text-brand-muted">{blurBandY}%</span>
+                  <span>Vertical Position · Bottom Offset %</span>
+                  <span className="shrink-0 tabular-nums text-brand-muted">{Math.round(100 - blurBandY - blurBandHeight)}%</span>
                 </span>
                 <input
                   type="range"
                   min={0}
-                  max={98}
+                  max={Math.max(0, 98 - blurBandHeight)}
                   step={1}
-                  value={blurBandY}
+                  value={Math.round(100 - blurBandY - blurBandHeight)}
                   onChange={(e) => {
-                    const nextY = Number(e.target.value);
-                    onChange({
-                      ...look,
-                      blurBandY: nextY,
-                      blurBandHeight: Math.min(look.blurBandHeight ?? 18, 100 - nextY),
-                    });
+                    const bottomOffset = Number(e.target.value);
+                    onChange({ ...look, blurBandY: Math.max(0, 100 - bottomOffset - blurBandHeight) });
                   }}
                   className="w-full touch-pan-x accent-rose-500"
                 />
               </label>
               <label className="block min-w-0 space-y-1.5 text-xs">
                 <span className="flex items-center justify-between gap-2 text-brand-muted">
-                  <span>{t["studio.blurBandHeightLabel"]}</span>
+                  <span>Box Height %</span>
                   <span className="shrink-0 tabular-nums text-brand-muted">{blurBandHeight}%</span>
                 </span>
                 <input
                   type="range"
                   min={2}
-                  max={Math.max(2, 100 - blurBandY)}
+                  max={Math.max(30, Math.min(100, 100 - blurBandY))}
                   step={1}
                   value={blurBandHeight}
                   onChange={(e) => onChange({ ...look, blurBandHeight: Number(e.target.value) })}
@@ -1296,6 +1393,11 @@ export function LookEditor({
           <>
             {activeTab === "Advanced" ? <div id="look-advanced" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2 lg:col-span-4">Advanced</h3>
+              <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
+                <button type="button" onClick={saveAsDefaultPreset} className="studio-btn-secondary !text-xs">Save as Default Preset · ဒါကို default အဖြစ် သိမ်းမယ်</button>
+                <button type="button" onClick={resetDefaultPreset} className="studio-btn-secondary !text-xs">Reset Default</button>
+                {defaultPresetFeedback ? <span role="status" className="text-xs text-emerald-200">{defaultPresetFeedback}</span> : null}
+              </div>
               {(mode === "AI" || mode === "PRO") ? (
                 <label className="block space-y-1 text-xs sm:col-span-2 lg:col-span-4">
                   <span className="text-brand-muted">ဇာတ်သိမ်းပုံစံ / Ending style</span>
@@ -1380,6 +1482,29 @@ export function LookEditor({
             {activeTab === "Voice & BGM" && mode !== "SUBTITLE" ? (
               <div id="look-voice-bgm" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
                 <h3 className="text-xs font-semibold text-brand-foreground">Voice &amp; BGM</h3>
+                {lang === "my" ? (
+                  <section data-testid="voice-mood-presets" className="space-y-2">
+                    <h4 className="text-xs font-semibold text-brand-foreground">Burmese Voice Mood Presets</h4>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {VOICE_MOOD_PRESETS.map((preset) => {
+                        const selected = look.voiceMoodPreset === preset.id;
+                        return (
+                          <article key={preset.id} className={`rounded-xl border p-3 ${selected ? "border-[var(--alice-primary)]/60 bg-[var(--alice-primary)]/10" : "border-white/10 bg-black/25"}`}>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <h5 className="text-xs font-semibold text-brand-foreground">{preset.label}</h5>
+                                <p className="mt-1 text-[10px] leading-relaxed text-brand-muted">{preset.description}</p>
+                                <p className="mt-1 font-mono text-[10px] text-brand-muted">rate {preset.rateLabel} · pitch {preset.pitchLabel}</p>
+                              </div>
+                              <button type="button" aria-pressed={selected} onClick={() => selectVoiceMood(preset)} className="shrink-0 rounded-lg border border-[var(--alice-primary)]/45 bg-[var(--alice-primary)]/10 px-2.5 py-1.5 text-[10px] font-semibold text-brand-foreground">{selected ? "Selected" : "Select"}</button>
+                            </div>
+                            <button type="button" onClick={() => void previewVoiceMood(preset)} className="mt-2 rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-[10px] font-semibold text-brand-foreground hover:border-[var(--alice-primary)]/50">{previewingMoodId === preset.id ? "■ Stop sample" : "▶ Sample Preview"}</button>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null}
                 <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="min-w-0 space-y-2 sm:col-span-2">
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs">
