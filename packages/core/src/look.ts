@@ -4,6 +4,7 @@
  * Facebook 9:16 Poster-Background Anti-Copyright composite layout (`layout: "fb_poster_bg"`).
  */
 import { z } from "zod";
+import { ENDING_STYLES } from "./studio";
 
 export const RATIOS = ["16:9", "9:16", "1:1", "4:5", "original"] as const;
 export const QUALITIES = ["720p", "1080p"] as const;
@@ -305,6 +306,7 @@ export const lookSchema = z.object({
   speechRate: z.number().min(0.75).max(1.75).default(1),
   subtitleLang: z.enum(SUBTITLE_LANGUAGES).default("same"),
   targetLength: z.enum(TARGET_LENGTHS).default("standard"),
+  endingStyle: z.enum(ENDING_STYLES).default("human-nature"),
   durationFitMode: z.enum(DURATION_FIT_MODES).default("auto"),
   fontId: z.string().min(1).default("noto-sans-myanmar"),
   captionStyle: captionStyleSchema.default({}),

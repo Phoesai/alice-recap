@@ -5,6 +5,7 @@ import { ApiError } from "@alice/core/errors";
 import { autoAssignDubbingCuesToCast, castVoiceSlotsSchema, DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import {
   analyzeDurationMismatch,
+  appendApprovedRecapCommentary,
   applyCharacterReplacements,
   assertValidTransition,
   dubbingCueSchema,
@@ -29,6 +30,9 @@ export const dynamic = "force-dynamic";
 const reviewSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   hook: z.string().trim().max(400).optional(),
+  personalTake: z.string().trim().max(800).optional(),
+  originalMovieCredit: z.string().trim().max(500).optional(),
+  endingStyle: z.enum(["human-nature", "transformation", "question", "true-fact", "lighthearted"]).optional(),
   voiceId: z.string().trim().min(1).max(64).optional(),
   speechRate: z.number().min(0.75).max(1.75).optional(),
   durationFitMode: z.enum(["auto", "speed_up", "condense", "extend_video"]).optional(),
@@ -102,6 +106,9 @@ export async function POST(
     if (nextPlan) {
       if (body.title !== undefined) nextPlan.title = body.title;
       if (body.hook !== undefined) nextPlan.hook = body.hook;
+      if (body.endingStyle !== undefined) nextPlan.endingStyle = body.endingStyle;
+      if (body.personalTake !== undefined) nextPlan.personalTake = body.personalTake;
+      if (body.originalMovieCredit !== undefined) nextPlan.originalMovieCredit = body.originalMovieCredit;
 
       if (body.beats && body.beats.length > 0) {
         for (const b of body.beats) {
@@ -172,6 +179,21 @@ export async function POST(
     ) {
       nextSegments = remapSegmentsToRecapTimeline(nextPlan, sourceSegments, job.lang);
       nextPlan.narrationSegments = nextSegments;
+    }
+
+    if (body.action === "approve") {
+      nextSegments = appendApprovedRecapCommentary(
+        nextPlan,
+        nextSegments,
+        nextPlan?.personalTake,
+        nextPlan?.originalMovieCredit,
+      );
+      if (nextPlan?.keep.some((beat) => Boolean(beat.narration?.trim())) && !(body.segments && body.segments.length > 0)) {
+        nextSegments = remapSegmentsToRecapTimeline(nextPlan, sourceSegments, job.lang);
+        nextPlan.narrationSegments = nextSegments;
+      } else if (body.segments && body.segments.length > 0) {
+        nextSegments = appendApprovedRecapCommentary(undefined, nextSegments, nextPlan?.personalTake, nextPlan?.originalMovieCredit);
+      }
     }
 
     const nextVoiceId = body.voiceId

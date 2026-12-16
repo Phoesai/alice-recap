@@ -2,9 +2,11 @@ import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import type { TargetLength } from "@alice/core/look";
+import { ENDING_STYLE_LABELS, type EndingStyle } from "@alice/core/studio";
 import { buildKeepNamesPromptInstruction } from "@alice/core/glossary";
 import { narrativePovPromptInstruction, type NarrativePov } from "@alice/core/studio";
 import {
+  buildFallbackCreatorPostKit,
   buildFallbackRecapPlan,
   computeTargetRecapDuration,
   getTargetLengthGuide,
@@ -22,6 +24,16 @@ import { buildBurmeseHumanizerInstruction, extractJsonObject } from "../translat
 const DEFAULT_AI_MODEL = "gemini-2.5-flash";
 const DEFAULT_PRO_MODEL = "gemini-2.5-flash";
 
+const endingStyleSchema = z.enum(["human-nature", "transformation", "question", "true-fact", "lighthearted"]);
+const postKitSchema = z.object({
+  youtubeTitles: z.tuple([z.string().trim().min(1), z.string().trim().min(1), z.string().trim().min(1)]),
+  youtubeDescription: z.string().trim().min(1),
+  youtubeChapters: z.array(z.object({ timestamp: z.string().trim().min(1), title: z.string().trim().min(1) })),
+  socialCaption: z.string().trim().min(1),
+  hashtags: z.array(z.string().trim().min(1)),
+  thumbnailTexts: z.tuple([z.string().trim().min(1), z.string().trim().min(1), z.string().trim().min(1)]),
+});
+
 const recapPlanSchema = z.object({
   keep: z.array(
     z.object({
@@ -33,6 +45,9 @@ const recapPlanSchema = z.object({
   order: z.array(z.coerce.number().int()).optional(),
   title: z.string().default("Video Recap"),
   hook: z.string().default(""),
+  endingStyle: endingStyleSchema.optional(),
+  suggestedPersonalTake: z.string().optional(),
+  postKit: z.unknown().nullable().optional(),
 });
 
 function formatTimestampMmSs(sec: number): string {
@@ -92,6 +107,7 @@ export function buildRecapSystemInstruction(input: {
   movieContext?: MovieContext;
   targetLength?: TargetLength;
   narrativePov?: NarrativePov;
+  endingStyle?: EndingStyle;
   keepNames?: readonly string[];
 }): string {
   const povLine = input.narrativePov
@@ -107,53 +123,43 @@ export function buildRecapSystemInstruction(input: {
         `Main characters (ALWAYS preserve these exact names verbatim in original spelling): ${input.movieContext.characters.join(", ")}.`,
       );
     }
-    if (input.movieContext.plotContext) {
-      ctxLines.push(`Plot context: ${input.movieContext.plotContext}`);
-    }
+    if (input.movieContext.plotContext) ctxLines.push(`Plot context: ${input.movieContext.plotContext}`);
   }
   const keepNamesInstruction = buildKeepNamesPromptInstruction(input.keepNames);
   if (keepNamesInstruction) ctxLines.push(keepNamesInstruction);
   const humanizerInstruction = input.lang === "my" ? buildBurmeseHumanizerInstruction("recap") : null;
-
-  if (input.mode !== "PRO") {
-    return [
-      "Select the most engaging intervals for a short video recap.",
-      `Target language for title and hook: ${languageDisplayName(input.lang)}.`,
-      ...(humanizerInstruction ? [humanizerInstruction] : []),
-      ...(povLine ? [povLine] : []),
-      ...ctxLines,
-      'Return strict JSON: { "keep": [{"start":0,"end":10}], "order":[0], "title":"...", "hook":"..." }.',
-      "Rules: total kept duration <= 60% of source, each segment >= 2s, no duplicates. Never output raw filenames or .mp4 extensions in title or hook.",
-    ].join(" ");
-  }
-
+  const endingStyle = input.endingStyle ?? "human-nature";
+  const endingLabel = ENDING_STYLE_LABELS[endingStyle];
   const targetLength = input.targetLength ?? "standard";
   const target = computeTargetRecapDuration(input.durationSeconds, targetLength);
   const guide = getTargetLengthGuide(targetLength);
   const targetLang = languageDisplayName(input.lang);
-  const paceHint =
-    input.lang === "my"
-      ? `Write roughly 10-12 characters of narration per second of clip length (${guide.myCharRange} total). CRITICAL MYANMAR RULES: Keep ALL English/foreign character names, person names, and proper nouns in their original English spelling (e.g. Alex, Sarah, John, Emma) — NEVER translate or transliterate names into Burmese script. Use accurate standard Myanmar Unicode spelling and warm, expressive spoken storytelling phrasing punctuated with clear ။ sentence stops and ၊ breath pauses (never robotic run-on text or Zawgyi).`
-      : `Write roughly 2.2 words of narration per second of clip length (${guide.wordRange} total). Keep character names in original spelling.`;
+  const paceHint = input.lang === "my"
+    ? "Use natural spoken Burmese prose (စကားပြေ), correctly punctuated with ။ and ၊ for Edge TTS Nilar/Thiha. Aim for about 10–12 Myanmar characters per spoken second: the opening-hook narration is about 600–720 characters for 60 seconds; each later body beat is about 250–325 characters for 25–27 seconds. Preserve locked names exactly in original spelling and honor supplied custom lexicon replacements."
+    : "Use natural spoken prose paced for Edge TTS. The opening-hook narration should be about 120–140 words for 60 seconds; each later body beat should be about 55–65 words for 25–27 seconds. Preserve character names exactly in original spelling.";
 
   return [
-    "Select the most engaging intervals for a short video recap and write a true visual storytelling movie recap script.",
-    `Target language: ${targetLang}.`,
-    `CRITICAL OUTPUT LANGUAGE REQUIREMENT: You MUST write "title", "hook", AND every "keep[i].narration" in ${targetLang}. Do NOT leave "title" or "hook" in English when the target language is Burmese, and NEVER use raw filenames or extensions like .mp4/.mkv as the title or hook.`,
+    "Select engaging chronological story intervals and write a complete, human-sounding recap narration with a useful creator post kit.",
+    `Target language for title, hook, narration, commentary, and post-kit copy: ${targetLang}.`,
+    `CRITICAL OUTPUT LANGUAGE REQUIREMENT: Write title, hook, every keep[i].narration, suggestedPersonalTake, and Burmese social copy in the requested target language. Keep all locked character names, person names, and proper nouns exactly as supplied; never transliterate them.`,
     ...ctxLines,
     input.hasVisualFrames
-      ? "You are given timestamped video keyframes AND the spoken dialogue transcript. Look closely at the visual scenes (characters, actions, emotions, locations, twists) together with the dialogue."
-      : "Use the timestamped dialogue transcript to reconstruct the complete story arc (setup, conflict, climax, resolution).",
-    "Do NOT literally translate dialogue line-by-line. Instead, narrate what happens in the story in engaging third-person storytelling prose (like a movie recap narrator).",
-    "Humanize the narration: use natural spoken-storytelling cadence, varied sentence openings, and direct, specific phrasing; avoid robotic AI clichés, repetitive transitions, and stiff wording.",
+      ? "Analyze the timestamped video keyframes together with the dialogue transcript: use visible actions, locations, emotion, and turning points, and never invent facts absent from the material."
+      : "Use the timestamped dialogue transcript to reconstruct the story world, rules, protagonist, goal, obstacle, stakes, transformation, climax, and resolution without inventing facts.",
+    "OPENING 60-SECOND HOOK: The first keep[0].narration is a complete opening hook lasting about 60 spoken seconds. From its very first sentence establish the story world's rules, the protagonist's concrete goal, the main obstacle, and immediate stakes. Start in the action or with a specific dilemma; do not waste time on greetings or generic setup.",
+    `STRICTLY FORBIDDEN robotic openings (never use these phrases or close variants): "ဒီနေ့မှာတော့ ကျွန်တော်တို့ ကြည့်ရှုသွားမှာကတော့..." and "မင်္ဂလာပါ ပရိသတ်ကြီးခင်ဗျာ...". No channel greetings, AI self-introductions, or promises to explain the movie.`,
+    "25–27 SECOND NARRATIVE BEATS: Every keep[i].narration after keep[0] is one tight 25–27 second spoken story beat. Each beat advances cause-and-effect, varies its sentence opening, avoids repetitive transitions, and ends on a meaningful reveal, decision, or consequence. The final beat must close according to the selected ending style.",
+    `SELECTED ENDING STYLE: ${endingStyle} — Burmese label “${endingLabel.my}” / English “${endingLabel.en}”. Tailor the last narration beat to this style without claiming unsupported facts.`,
+    `ENDING STYLE GUIDE: human-nature = compare the character's choice with a relatable human impulse; transformation = summarize how the character changed; question = end on one provocative audience question; true-fact = add a verified real-world/behind-the-scenes fact only if explicitly supported by the supplied context, otherwise use a cautious contextual observation; lighthearted = finish with a gentle witty wrap-up that fits the story.`,
+    "Return suggestedPersonalTake as exactly one natural Burmese creator-commentary sentence (for English narration, still write this creator take in Burmese) that adds a clearly personal/transformative interpretation rather than retelling plot.",
+    "Do NOT translate dialogue literally. Use a natural spoken-storytelling cadence and specific human motivations; vary cadence, use breath-friendly clauses, and avoid robotic AI clichés.",
     ...(humanizerInstruction ? [humanizerInstruction] : []),
     ...(povLine ? [povLine] : []),
-    `Recap length preset (${guide.label}): keep total selected clip duration concise between ${target.minSec}s and ${target.maxSec}s (target ~${target.targetSec}s; ~${guide.wordRange}; never exceed 58% of source duration, even for 20+ minute source films, so output stays punchy in 3-5 parts).`,
-    "Choose 4 to 14 key visual scenes (`keep`), each >= 3s (or >= 2s for short clips), chronological, non-overlapping, within [0, duration].",
-    "For each kept clip, write `narration` in the target language describing what unfolds visually and dramatically during that clip.",
+    `Recap clip-selection budget (${guide.label}): total selected source clip duration ${target.minSec}–${target.maxSec}s (target ~${target.targetSec}s; never exceed 58% of source). Choose 4–14 chronological, non-overlapping intervals (>=3s each, >=2s for short sources). The requested spoken hook/beat durations are narration pacing targets; do not fabricate or mislabel source timestamps to satisfy them.`,
     paceHint,
-    "Optionally use `order` to put a dramatic hook scene first (e.g. [2, 0, 1, 3]), otherwise [0, 1, 2, ...].",
-    'Return strict JSON only: { "keep": [{"start":0,"end":15,"narration":"..."}], "order":[0], "title":"...", "hook":"..." }.',
+    "Create one coherent narration arc. `hook` is a concise title-card hook; `keep[0].narration` contains the actual 60-second spoken opener, and subsequent keep narrations are 25–27 second body beats.",
+    `Return strict JSON only: { "keep":[{"start":0,"end":30,"narration":"..."}], "order":[0], "title":"...", "hook":"...", "endingStyle":"human-nature", "suggestedPersonalTake":"...", "postKit":{"youtubeTitles":["...","...","..."],"youtubeDescription":"...","youtubeChapters":[{"timestamp":"00:00","title":"..."}],"socialCaption":"...","hashtags":["#MovieRecapMyanmar","#ဇာတ်ကားအကျဉ်း"],"thumbnailTexts":["...","...","..."]}}.`,
+    "postKit requirements: exactly 3 high-CTR Burmese or bilingual YouTube titles; SEO-ready Burmese description; timestamped chapters aligned to the concatenated recap timeline starting at 00:00; ready-to-post TikTok/Facebook Reels caption; relevant Burmese and English hashtags; exactly 3 thumbnail overlays, each 3–5 short words. Produce this in the same response/call as the recap, at no extra generation or credit cost. Never include unsupported copyright/ownership claims.",
   ].join(" ");
 }
 
@@ -267,7 +273,7 @@ export function createGeminiRecapAdapter(opts: {
             provider: "gemini",
           });
         }
-        return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
+        return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength, input.endingStyle, input.lang);
       }
 
       const isPro = input.mode === "PRO";
@@ -282,6 +288,7 @@ export function createGeminiRecapAdapter(opts: {
         movieContext: input.movieContext,
         targetLength,
         narrativePov: input.narrativePov,
+        endingStyle: input.endingStyle,
         keepNames: input.keepNames,
       });
       const userParts = buildUserParts(input, isPro);
@@ -338,7 +345,7 @@ export function createGeminiRecapAdapter(opts: {
                 provider: "gemini", httpStatus: res.status, detail,
               });
             }
-            return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
+            return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength, input.endingStyle, input.lang);
           }
 
           const data = (await res.json()) as {
@@ -353,6 +360,11 @@ export function createGeminiRecapAdapter(opts: {
               : parsedRaw.keep.map((_, i) => i),
             title: parsedRaw.title || fallbackTitle,
             hook: parsedRaw.hook || "",
+            endingStyle: parsedRaw.endingStyle ?? input.endingStyle ?? "human-nature",
+            suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || undefined,
+            postKit: postKitSchema.safeParse(parsedRaw.postKit).success
+              ? postKitSchema.parse(parsedRaw.postKit)
+              : buildFallbackCreatorPostKit({ title: parsedRaw.title || fallbackTitle, hook: parsedRaw.hook, keep: parsedRaw.keep, lang: input.lang }),
             visualAnalyzed: hasVisualFrames,
           };
           const normalized = normalizeRecapPlan(candidate, input.durationSeconds, targetLength);
@@ -387,7 +399,7 @@ export function createGeminiRecapAdapter(opts: {
         );
       }
 
-      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
+      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength, input.endingStyle, input.lang);
     },
   };
 }
@@ -428,6 +440,7 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
         movieContext: input.movieContext,
         targetLength,
         narrativePov: input.narrativePov,
+        endingStyle: input.endingStyle,
         keepNames: input.keepNames,
       });
       const jsonText = buildJsonPayloadText(input, isPro);
@@ -506,6 +519,11 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
             : parsedRaw.keep.map((_, i) => i),
         title: parsedRaw.title || fallbackTitle,
         hook: parsedRaw.hook || "",
+        endingStyle: parsedRaw.endingStyle ?? input.endingStyle ?? "human-nature",
+        suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || undefined,
+        postKit: postKitSchema.safeParse(parsedRaw.postKit).success
+          ? postKitSchema.parse(parsedRaw.postKit)
+          : buildFallbackCreatorPostKit({ title: parsedRaw.title || fallbackTitle, hook: parsedRaw.hook, keep: parsedRaw.keep, lang: input.lang }),
         visualAnalyzed: hasVisualFrames,
       };
       const normalized = normalizeRecapPlan(candidate, input.durationSeconds, targetLength);
@@ -517,7 +535,7 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
           provider: opts.id,
         });
       }
-      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength);
+      return buildFallbackRecapPlan(input.durationSeconds, fallbackTitle, targetLength, input.endingStyle, input.lang);
     },
   };
 }

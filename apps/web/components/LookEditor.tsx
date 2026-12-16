@@ -21,6 +21,7 @@ import {
 } from "@alice/core/look";
 import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
 import { FONTS_CATALOG } from "@alice/core/render";
+import { ENDING_STYLE_LABELS, ENDING_STYLES } from "@alice/core/studio";
 import { ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { CSRF_HEADER } from "@/lib/session";
@@ -1295,6 +1296,18 @@ export function LookEditor({
           <>
             {activeTab === "Advanced" ? <div id="look-advanced" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2 lg:col-span-4">Advanced</h3>
+              {(mode === "AI" || mode === "PRO") ? (
+                <label className="block space-y-1 text-xs sm:col-span-2 lg:col-span-4">
+                  <span className="text-brand-muted">ဇာတ်သိမ်းပုံစံ / Ending style</span>
+                  <select
+                    value={look.endingStyle ?? "human-nature"}
+                    onChange={(event) => onChange({ ...look, endingStyle: event.target.value as Look["endingStyle"] })}
+                    className="w-full rounded-md border border-brand-border bg-brand-surface px-2 py-2 text-brand-foreground"
+                  >
+                    {ENDING_STYLES.map((style) => <option key={style} value={style}>{ENDING_STYLE_LABELS[style].my} / {ENDING_STYLE_LABELS[style].en}</option>)}
+                  </select>
+                </label>
+              ) : null}
               <label className="block space-y-1 text-xs">
                 <span className="text-brand-muted">
                   {t["studio.zoomLabel"]} ({look.zoom.toFixed(2)}x)

@@ -10,6 +10,8 @@ import { canRerenderJob } from "@alice/core/manual";
 import {
   applyCharacterReplacements,
   assertValidTransition,
+  buildFallbackCreatorPostKit,
+  creatorPostKitToText,
   buildSubtitleSegmentsForLook,
   dubbingCuesToSegments,
   getOrderedRecapClips,
@@ -2957,6 +2959,7 @@ async function executeStageBody(
           movieContext: resolvedMovieContext ?? undefined,
           targetLength: look.targetLength,
           narrativePov: look.narrativePov,
+          endingStyle: look.endingStyle,
           keepNames: currentScript.keepNames,
         },
         { mode: job.mode, userKeys: recapUserKeys, providerPreference: currentScript.aiProvider, signal },
@@ -3188,12 +3191,14 @@ async function executeStageBody(
       const assText = segmentsToAss(subSegments, look, job.lang, dims, totalAssDuration);
       await store.writeFile(`jobs/${job.id}/captions.ass`, assText);
 
-      const postKitText = generatePostKit({
-        title: currentScript.recap?.title ?? job.sourceName ?? "Video Recap",
+      const recapTitle = currentScript.recap?.title ?? job.sourceName ?? "Video Recap";
+      const postKit = currentScript.recap?.postKit ?? buildFallbackCreatorPostKit({
+        title: recapTitle,
         hook: currentScript.recap?.hook,
-        segments,
+        keep: currentScript.recap?.keep,
         lang: job.lang,
       });
+      const postKitText = creatorPostKitToText(postKit);
       const postKitRel = `jobs/${job.id}/postkit.txt`;
       await store.writeFile(postKitRel, postKitText);
 

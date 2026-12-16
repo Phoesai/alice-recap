@@ -40,6 +40,13 @@ describe("Burmese Humanizer recap and subtitle prompts", () => {
     expect(recapPrompt).toContain("ထို့အပြင်, ၎င်းနောက်, တစ်ဖန်, or အဆုံးသတ်တွင်");
     expect(recapPrompt).toContain("Alice, Yangon");
     expect(recapPrompt).toContain('Return strict JSON only: { "keep":');
+    expect(recapPrompt).toContain("OPENING 60-SECOND HOOK");
+    expect(recapPrompt).toContain("25–27 SECOND NARRATIVE BEATS");
+    expect(recapPrompt).toContain('"ဒီနေ့မှာတော့ ကျွန်တော်တို့ ကြည့်ရှုသွားမှာကတော့..."');
+    expect(recapPrompt).toContain('"မင်္ဂလာပါ ပရိသတ်ကြီးခင်ဗျာ..."');
+    expect(recapPrompt).toContain("suggestedPersonalTake");
+    expect(recapPrompt).toContain("thumbnail overlays");
+    expect(recapPrompt).toContain("Burmese label");
 
     const subtitlePrompt = buildTranslationSystemPrompt("my", "recap", undefined, ["Alice"]);
     expect(subtitlePrompt).toContain("စကားပြေ");
@@ -49,6 +56,39 @@ describe("Burmese Humanizer recap and subtitle prompts", () => {
     const literalPrompt = buildTranslationSystemPrompt("my", "literal");
     expect(literalPrompt).toContain("preserve the source meaning and information");
     expect(literalPrompt).not.toContain("ဒီနေ့မှာတော့ ကျွန်တော်တို့ ကြည့်ရှုသွားမှာကတော့...");
+  });
+
+  it("parses same-call Creator Post Kit payloads while retaining their full structured fields", async () => {
+    const postKit = {
+      youtubeTitles: ["တစ်", "နှစ်", "သုံး"],
+      youtubeDescription: "SEO မြန်မာဖော်ပြချက်",
+      youtubeChapters: [{ timestamp: "00:00", title: "အစ" }],
+      socialCaption: "TikTok နှင့် Facebook caption",
+      hashtags: ["#မြန်မာ", "#MovieRecap"],
+      thumbnailTexts: ["စကား တစ် နှစ်", "စကား သုံး လေး", "စကား ငါး ခြောက်"],
+    };
+    const adapter = createGeminiRecapAdapter({
+      apiKey: "AIzaSyStructuredPostKitTest123",
+      fetchImpl: (async () => new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          keep: [{ start: 10, end: 20, narration: "ဇာတ်လမ်းစတင်သည်။" }],
+          title: "ဇာတ်လမ်း",
+          hook: "ဘယ်လိုဖြစ်မလဲ။",
+          endingStyle: "question",
+          suggestedPersonalTake: "ကိုယ်ပိုင်အမြင်တစ်ကြောင်း။",
+          postKit,
+        }) }] } }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch,
+    });
+    const result = await adapter.plan({
+      segments: [{ start: 0, end: 100, text: "A story begins." }],
+      durationSeconds: 1_200,
+      mode: "AI",
+      lang: "my",
+    });
+    expect(result.endingStyle).toBe("question");
+    expect(result.suggestedPersonalTake).toBe("ကိုယ်ပိုင်အမြင်တစ်ကြောင်း။");
+    expect(result.postKit).toEqual(postKit);
   });
 
   it("parses Gemini's strict recap JSON and preserves valid clip timestamp ranges", async () => {
@@ -84,5 +124,8 @@ describe("Burmese Humanizer recap and subtitle prompts", () => {
     ]);
     expect(parsed.order).toEqual([0, 1]);
     expect(parsed.title).toBe("လျှို့ဝှက်အခန်း");
+    expect(parsed.endingStyle).toBe("human-nature");
+    expect(parsed.postKit?.youtubeTitles).toHaveLength(3);
+    expect(parsed.postKit?.youtubeChapters[0]?.timestamp).toBe("00:00");
   });
 });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ApiError } from "./errors";
 import { CAST_VOICE_SLOT_IDS, type CastVoiceSlot, type SubtitleLanguage, type TargetLength } from "./look";
+import type { EndingStyle } from "./studio";
 
 export const JOB_STATUSES = [
   "QUEUED",
@@ -420,11 +421,25 @@ export type RecapKeepRange = {
   targetSeconds?: number;
 };
 
+export type CreatorPostKit = {
+  youtubeTitles: [string, string, string];
+  youtubeDescription: string;
+  youtubeChapters: Array<{ timestamp: string; title: string }>;
+  socialCaption: string;
+  hashtags: string[];
+  thumbnailTexts: [string, string, string];
+};
+
 export type RecapPlan = {
   keep: RecapKeepRange[];
   order: number[];
   title: string;
   hook: string;
+  endingStyle?: EndingStyle;
+  suggestedPersonalTake?: string;
+  personalTake?: string;
+  originalMovieCredit?: string;
+  postKit?: CreatorPostKit | null;
   /** Provider ID that produced this plan (e.g. "gemini", "groq", "openrouter", "openai", "deepseek", "fallback"). */
   provider?: string;
   /** True when visual keyframes / video frames were analyzed (PRO mode). */
@@ -432,6 +447,93 @@ export type RecapPlan = {
   /** Storytelling narration segments aligned to the cut output timeline [0 .. recapSeconds]. */
   narrationSegments?: TranscriptSegment[];
 };
+
+export function creatorPostKitToText(kit: CreatorPostKit): string {
+  return [
+    "CREATOR POST KIT · 0 CREDITS",
+    "",
+    "YOUTUBE TITLES",
+    ...kit.youtubeTitles.map((title, index) => `${index + 1}. ${title}`),
+    "",
+    "YOUTUBE DESCRIPTION · SEO",
+    kit.youtubeDescription,
+    "",
+    "YOUTUBE CHAPTERS",
+    ...kit.youtubeChapters.map((chapter) => `${chapter.timestamp} ${chapter.title}`),
+    "",
+    "TIKTOK / FACEBOOK REELS CAPTION",
+    kit.socialCaption,
+    "",
+    "HASHTAGS",
+    kit.hashtags.join(" "),
+    "",
+    "THUMBNAIL OVERLAYS",
+    ...kit.thumbnailTexts.map((text, index) => `${index + 1}. ${text}`),
+    "",
+  ].join("\n");
+}
+
+export function appendApprovedRecapCommentary(
+  plan: RecapPlan | undefined,
+  segments: readonly TranscriptSegment[],
+  personalTake?: string | null,
+  originalMovieCredit?: string | null,
+): TranscriptSegment[] {
+  const additions = [personalTake?.trim(), originalMovieCredit?.trim()].filter(Boolean) as string[];
+  if (additions.length === 0) return segments.map((segment) => ({ ...segment }));
+  const suffix = additions.join(" ");
+  if (plan?.keep.length) {
+    const last = plan.keep[plan.keep.length - 1]!;
+    const narration = last.narration?.trim() ?? "";
+    if (!narration.endsWith(suffix)) last.narration = narration ? `${narration} ${suffix}` : suffix;
+    return segments.map((segment) => ({ ...segment }));
+  }
+  const out = segments.map((segment) => ({ ...segment }));
+  const last = out[out.length - 1];
+  if (!last) return out;
+  const caption = (last.translated ?? last.text ?? "").trim();
+  if (!caption.endsWith(suffix)) {
+    last.translated = caption ? `${caption} ${suffix}` : suffix;
+    last.text = last.text ? `${last.text} ${suffix}` : suffix;
+  }
+  return out;
+}
+
+function timestampMmSs(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** Deterministic, zero-credit Creator Post Kit used when providers are unavailable or return legacy JSON. */
+export function buildFallbackCreatorPostKit(input: {
+  title: string;
+  hook?: string;
+  keep?: readonly RecapKeepRange[];
+  lang?: string;
+}): CreatorPostKit {
+  const title = input.title.trim() || "Video Recap";
+  const hook = input.hook?.trim() || (input.lang === "en" ? "A story of choices, risk, and unexpected change." : "ရွေးချယ်မှု၊ စွန့်စားမှုနဲ့ မမျှော်လင့်ထားတဲ့ အပြောင်းအလဲတွေ ပါဝင်တဲ့ ဇာတ်လမ်း။");
+  const burmese = input.lang !== "en";
+  const youtubeTitles: [string, string, string] = burmese
+    ? [`🔥 ${title} — ဇာတ်လမ်းအကျဉ်း`, `ဒီဇာတ်လမ်းရဲ့ မထင်မှတ်ထားတဲ့ လှည့်ကွက် | ${title}`, `${title} ကို အစမှအဆုံး အကျဉ်းချုပ်`]
+    : [`🔥 ${title} — Story Recap`, `The unexpected turn in ${title}`, `${title} explained from start to finish`];
+  const chapters = (input.keep ?? []).slice(0, 5).map((clip, index, list) => {
+    const outStart = list.slice(0, index).reduce((sum, item) => sum + Math.max(0, item.targetSeconds ?? item.end - item.start), 0);
+    return { timestamp: timestampMmSs(outStart), title: clip.narration?.trim().slice(0, 64) || (burmese ? `ဇာတ်ကွက် ${index + 1}` : `Story beat ${index + 1}`) };
+  });
+  if (chapters.length === 0) chapters.push({ timestamp: "00:00", title: burmese ? "ဇာတ်လမ်းအစ" : "Story begins" });
+  const hashtags = burmese
+    ? ["#MovieRecapMyanmar", "#ဇာတ်ကားအကျဉ်း", "#Myanmar", "#BurmeseRecap", "#MovieRecap", "#ဇာတ်လမ်း", "#RecapMyanmar", "#Storytime", "#TikTokMyanmar", "#FacebookReels", "#YouTubeShorts", "#FilmStory", "#MovieExplained", "#ALICERecap", "#ReelsMM"]
+    : ["#MovieRecap", "#FilmRecap", "#StoryBreakdown", "#MovieExplained", "#YouTubeShorts", "#TikTok", "#FacebookReels", "#Creator", "#Storytime", "#Cinema", "#PlotTwist", "#FilmTok", "#Recap", "#ALICERecap", "#Shorts"];
+  return {
+    youtubeTitles,
+    youtubeDescription: `${hook}\n\n${burmese ? "ဇာတ်လမ်းအပြည့်အစုံကို ကြည့်ရှုပြီး သင့်အမြင်ကို မှတ်ချက်ပေးပါ။" : "Watch the complete recap and share your take in the comments."}`,
+    youtubeChapters: chapters,
+    socialCaption: `${hook}\n\n${burmese ? "ဒီဇာတ်လမ်းအပေါ် သင့်အမြင်က ဘာလဲ?" : "What would you have done in this story?"}`,
+    hashtags,
+    thumbnailTexts: burmese ? ["မထင်မှတ်တဲ့ ဇာတ်လမ်း လှည့်ကွက်", "ရွေးချယ်မှုနောက်က အကျိုးဆက်", "ဇာတ်သိမ်းကို အဆုံးထိ ကြည့်ပါ"] : ["One Impossible Choice", "The Hidden Twist", "Watch The Ending"],
+  };
+}
 
 export type RecapSplitPart = {
   index: number;
@@ -790,6 +892,11 @@ export function normalizeRecapPlan(
     order: nextOrder,
     title: (raw.title ?? "").trim() || "Video Recap",
     hook: (raw.hook ?? "").trim(),
+    ...(raw.endingStyle ? { endingStyle: raw.endingStyle } : {}),
+    ...(raw.suggestedPersonalTake ? { suggestedPersonalTake: raw.suggestedPersonalTake } : {}),
+    ...(raw.personalTake ? { personalTake: raw.personalTake } : {}),
+    ...(raw.originalMovieCredit ? { originalMovieCredit: raw.originalMovieCredit } : {}),
+    ...(raw.postKit !== undefined ? { postKit: raw.postKit } : {}),
     ...(raw.visualAnalyzed !== undefined ? { visualAnalyzed: raw.visualAnalyzed } : {}),
   };
 
@@ -938,21 +1045,32 @@ export function buildFallbackRecapPlan(
   sourceSeconds: number,
   title = "Video Recap",
   targetLength: TargetLength = "standard",
+  endingStyle: EndingStyle = "human-nature",
+  lang = "my",
 ): RecapPlan {
   const safeDur = Math.max(4, sourceSeconds);
   const guide = getTargetLengthGuide(targetLength);
+  const fallbackPlan = (keep: RecapKeepRange[]): RecapPlan => {
+    const hook = title;
+    return {
+      keep,
+      order: keep.map((_, index) => index),
+      title,
+      hook,
+      endingStyle,
+      suggestedPersonalTake: lang === "en"
+        ? "This story is a reminder that our choices can change more than we expect."
+        : "ဒီဇာတ်လမ်းက ကိုယ်ရွေးချယ်တဲ့လမ်းကြောင်းတွေဟာ မျှော်လင့်ထားတာထက် ပိုပြီး ဘဝကို ပြောင်းလဲစေနိုင်တယ်ဆိုတာ သတိပေးနေပါတယ်။",
+      postKit: buildFallbackCreatorPostKit({ title, hook, keep, lang }),
+    };
+  };
   const budget =
     safeDur >= 360
       ? Math.min(guide.targetSec, Number((safeDur * 0.55).toFixed(2)))
       : Math.max(2, safeDur * 0.55);
 
   if (safeDur < 12) {
-    return {
-      keep: [{ start: 0, end: Number(Math.min(safeDur, budget).toFixed(2)) }],
-      order: [0],
-      title,
-      hook: title,
-    };
+    return fallbackPlan([{ start: 0, end: Number(Math.min(safeDur, budget).toFixed(2)) }]);
   }
 
   if (safeDur >= 600) {
@@ -966,7 +1084,7 @@ export function buildFallbackRecapPlan(
         end: Number(Math.min(safeDur, start + clipDuration).toFixed(2)),
       };
     });
-    return { keep, order: keep.map((_, index) => index), title, hook: title };
+    return fallbackPlan(keep);
   }
 
   const s1Dur = Math.max(2, Number((budget * 0.4).toFixed(2)));
@@ -985,10 +1103,5 @@ export function buildFallbackRecapPlan(
     keep.push({ start: s3Start, end: Number(Math.min(safeDur, s3Start + s3Dur).toFixed(2)) });
   }
 
-  return {
-    keep,
-    order: keep.map((_, idx) => idx),
-    title,
-    hook: title,
-  };
+  return fallbackPlan(keep);
 }
