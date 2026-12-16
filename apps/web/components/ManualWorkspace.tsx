@@ -12,15 +12,8 @@ import { apiFetch, ensureCsrfToken } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import { getLocalVideoFileForJob, hasLocalVideoFileForJob } from "@/lib/local-video-store";
 import { runRenderLadder } from "@/lib/render/ladder";
-import { ByokLocalDrawer } from "./ByokLocalDrawer";
+import { ApiKeyVaultModal } from "./byok/ApiKeyVaultModal";
 import { IconCheck, IconDownload, IconKey, IconSparkles } from "./Icons";
-
-type QuoteRes = {
-  seconds: number;
-  sttMinutes: number;
-  selfCostUsd: number;
-  creditsIfManaged: number;
-};
 
 type UsageRes = {
   month: { jobs: number; totalJobs: number; sttMinutes: number; translateCalls: number };
@@ -63,8 +56,6 @@ export function ManualWorkspace({
   initialJobId?: string | null;
 }) {
   const t = dictionary(locale);
-  const [secondsInput, setSecondsInput] = useState("600");
-  const [quote, setQuote] = useState<QuoteRes | null>(null);
   const [usage, setUsage] = useState<UsageRes | null>(null);
   const [jobs, setJobs] = useState<ManualJobItem[]>([]);
   const [localVideoJobs, setLocalVideoJobs] = useState<Record<string, boolean>>({});
@@ -94,10 +85,9 @@ export function ManualWorkspace({
   );
 
   const loadData = useCallback(async () => {
-    const [uRes, jRes, qRes] = await Promise.all([
+    const [uRes, jRes] = await Promise.all([
       apiFetch<UsageRes>("/api/manual/usage"),
       apiFetch<{ items: ManualJobItem[] }>("/api/jobs?mode=MANUAL&limit=50"),
-      apiFetch<QuoteRes>(`/api/manual/quote?seconds=${encodeURIComponent(secondsInput || "600")}`),
     ]);
     if (uRes.ok) setUsage(uRes.data);
     if (jRes.ok) {
@@ -107,8 +97,7 @@ export function ManualWorkspace({
         if (waiting) setSelectedJobId(waiting.id);
       }
     }
-    if (qRes.ok) setQuote(qRes.data);
-  }, [secondsInput, selectedJobId]);
+  }, [selectedJobId]);
 
   useEffect(() => {
     void loadData();
@@ -223,13 +212,6 @@ export function ManualWorkspace({
       }
     }
   }, [jobs, loadData]);
-
-  async function refreshQuote(secStr: string) {
-    setSecondsInput(secStr);
-    const num = Math.max(10, Number.parseInt(secStr || "60", 10) || 60);
-    const qRes = await apiFetch<QuoteRes>(`/api/manual/quote?seconds=${num}`);
-    if (qRes.ok) setQuote(qRes.data);
-  }
 
   async function handleCopyPrompt(jobId: string) {
     setErrorText(null);
@@ -425,7 +407,8 @@ export function ManualWorkspace({
             <p className="text-xs text-brand-muted">{t["manual.subtitle"]}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setByokDrawerOpen(true)} className="studio-btn-primary min-h-11 !text-xs">Configure Local API Keys</button>
           <a href="/studio" className="studio-btn-secondary !text-xs">
             ← {t["nav.studio"]}
           </a>
@@ -593,13 +576,7 @@ export function ManualWorkspace({
         </label>
       </div>
 
-      {/* Local BYOK Key Drawer */}
-      <ByokLocalDrawer
-        locale={locale}
-        open={byokDrawerOpen}
-        onToggle={() => setByokDrawerOpen((v) => !v)}
-        onKeysChange={setLocalByokKeys}
-      />
+      <ApiKeyVaultModal open={byokDrawerOpen} onClose={() => { setByokDrawerOpen(false); setLocalByokKeys(readLocalByokKeys()); }} />
 
       {/* Step-by-step Manual Mode Guide */}
       <section className="studio-card border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.04] p-5">
@@ -624,67 +601,16 @@ export function ManualWorkspace({
         </div>
       ) : null}
 
-      {/* Quote + Usage cards */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <section className="studio-card space-y-4 p-6">
-          <h2 className="text-base font-semibold">{t["manual.quoteTitle"]}</h2>
-          <label className="block space-y-1.5 text-xs">
-            <span className="text-brand-muted">{t["manual.durationSec"]}</span>
-            <input
-              type="number"
-              min={10}
-              max={7200}
-              value={secondsInput}
-              onChange={(e) => void refreshQuote(e.target.value)}
-              className="studio-input"
-            />
-          </label>
-          {quote ? (
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="studio-subcard p-3.5">
-                <span className="text-brand-muted">{t["manual.estSelfCost"]}</span>
-                <p className="mt-1 text-lg font-bold tabular-nums text-[var(--alice-link)]">
-                  ${quote.selfCostUsd}{" "}
-                  <span className="text-xs font-normal text-brand-muted">({quote.sttMinutes} min)</span>
-                </p>
-              </div>
-              <div className="studio-subcard p-3.5">
-                <span className="text-brand-muted">{t["manual.managedCost"]}</span>
-                <p className="mt-1 text-lg font-bold tabular-nums text-brand-foreground">
-                  {quote.creditsIfManaged}{" "}
-                  <span className="text-xs font-normal text-brand-muted">{t["common.credits"]}</span>
-                </p>
-              </div>
-            </div>
-          ) : null}
-        </section>
-
-        <section className="studio-card space-y-4 p-6">
-          <h2 className="text-base font-semibold">{t["manual.usageTitle"]}</h2>
-          {usage ? (
-            <div className="grid grid-cols-3 gap-3 text-xs">
-              <div className="studio-subcard p-3.5">
-                <span className="text-brand-muted">{t["manual.monthJobs"]}</span>
-                <p className="mt-1 text-xl font-bold tabular-nums text-brand-foreground">{usage.month.jobs}</p>
-              </div>
-              <div className="studio-subcard p-3.5">
-                <span className="text-brand-muted">{t["manual.monthMinutes"]}</span>
-                <p className="mt-1 text-xl font-bold tabular-nums text-brand-foreground">
-                  {usage.month.sttMinutes}
-                </p>
-              </div>
-              <div className="studio-subcard p-3.5">
-                <span className="text-brand-muted">{t["manual.todayQuota"]}</span>
-                <p className="mt-1 text-xl font-bold tabular-nums text-[var(--alice-link)]">
-                  {usage.limits.usedToday} / {usage.limits.freeJobsPerDay}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <p className="text-xs text-brand-muted">{t["common.loading"]}</p>
-          )}
-        </section>
-      </div>
+      {/* BYOK usage summary: no daily quota or credit comparison */}
+      <section className="studio-card space-y-4 p-5 sm:p-6">
+        <h2 className="text-base font-semibold">{t["manual.usageTitle"]}</h2>
+        {usage ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="studio-subcard p-3.5"><span className="text-xs text-brand-muted">{t["manual.monthJobs"]}</span><p className="mt-1 text-xl font-bold tabular-nums text-brand-foreground">{usage.month.jobs}</p></div>
+            <div className="studio-subcard p-3.5"><span className="text-xs text-brand-muted">{t["manual.monthMinutes"]}</span><p className="mt-1 text-xl font-bold tabular-nums text-brand-foreground">{usage.month.sttMinutes}</p></div>
+          </div>
+        ) : <p className="text-xs text-brand-muted">{t["common.loading"]}</p>}
+      </section>
 
       {/* Running / browser-rendering jobs progress banner */}
       {runningJobs.length > 0 ? (

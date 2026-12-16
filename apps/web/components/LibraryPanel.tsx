@@ -689,7 +689,7 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-brand-muted">
                       {job.mode}
                     </span>
-                    <span className="max-w-xs truncate font-medium text-brand-foreground">
+                    <span className="min-w-0 flex-1 truncate font-medium text-brand-foreground">
                       {job.sourceName ?? job.id}
                     </span>
                     <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}>
@@ -707,8 +707,8 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                     ) : null}
                     {rendererLabel(job.engine, job.renderPath) ? <span data-testid="library-renderer-badge" className="text-[10px] text-brand-muted">{rendererLabel(job.engine, job.renderPath)}</span> : null}
                     {job.hasAudio && job.hasSrt ? (
-                      <span data-testid="library-stage-four-ready-badge" className="w-full rounded-lg border border-emerald-300/45 bg-emerald-400/15 px-3 py-1.5 text-[11px] font-bold text-emerald-100">
-                        Stage 4 Ready — Open in Editor / Continue
+                      <span data-testid="library-stage-four-ready-badge" className="inline-flex shrink-0 whitespace-nowrap rounded-full border border-emerald-300/45 bg-emerald-400/15 px-2.5 py-1 text-[10px] font-bold text-emerald-100">
+                        Stage 4 Ready
                       </span>
                     ) : null}
                     {job.status === "DONE" ? (
@@ -756,11 +756,11 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       {t["nav.manual"]} →
                     </a>
                   ) : null}
-                  {job.hasAudio && job.hasSrt ? (
-                    <a data-testid="library-stage-four-ready-action" href={`/studio?jobId=${encodeURIComponent(job.id)}`} className="studio-btn-primary !px-3 !py-1.5 !text-xs">Open in Editor / Continue →</a>
+                  {job.hasSrt ? (
+                    <a data-testid="library-stage-four-ready-action" href={`/editor?jobId=${encodeURIComponent(job.id)}`} className="studio-btn-primary !px-3 !py-1.5 !text-xs">Open in Editor →</a>
                   ) : null}
                   {job.hasAudio ? (
-                    <button type="button" onClick={() => void handleDownload(job.id, "narration")} className="studio-btn-secondary !px-2.5 !py-1.5 !text-xs">Download Narration WAV</button>
+                    <button type="button" onClick={() => void handleDownload(job.id, "narration")} className="studio-btn-secondary !px-2.5 !py-1.5 !text-xs">Download WAV</button>
                   ) : null}
                   {job.hasVideo ? (
                     <button
@@ -826,14 +826,6 @@ export function LibraryPanel({ locale }: { locale: Locale }) {
                       <IconSliders className="h-3.5 w-3.5" />
                       {t["studio.rerender"]}
                     </button>
-                  ) : null}
-                  {job.hasSrt ? (
-                    <a
-                      href={`/editor?jobId=${encodeURIComponent(job.id)}`}
-                      className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1.5 text-xs font-medium text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/20"
-                    >
-                      Quick Timeline Editor →
-                    </a>
                   ) : null}
                   <a
                     href={`/studio?jobId=${encodeURIComponent(job.id)}`}

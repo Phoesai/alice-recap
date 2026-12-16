@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { LOCALE_COOKIE, type Locale } from "@alice/core/i18n";
 import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
-import { IconCheck, IconShield, IconWallet } from "./Icons";
+import { IconCheck, IconShield } from "./Icons";
+import { LicenseDashboard } from "./LicenseDashboard";
 import { BRAND_THEMES, BRAND_THEME_META } from "@alice/core/theme";
 import { useThemePreferences } from "./ThemeProvider";
 
@@ -15,16 +16,10 @@ type MeData = {
     email: string;
     name: string | null;
     role: "USER" | "ADMIN";
-    planId: string;
-    credits: number;
-  } | null;
-  wallet: {
-    credits: number;
-    planId: string;
-    maxLenMin: number;
-    manualOnly: boolean;
-    perDay: number | null;
-    unlimited?: boolean;
+    licenseStatus: "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED";
+    licensePlan: "NONE" | "PASS_30D" | "LIFETIME";
+    licenseExpiresAt: string | null;
+    registeredDevices: unknown;
   } | null;
 };
 
@@ -92,6 +87,9 @@ export function AccountPanel({ locale }: { locale: Locale }) {
   }
 
   const initial = (me.user.name || me.user.email || "A").charAt(0).toUpperCase();
+  const registeredDevices = Array.isArray(me.user.registeredDevices)
+    ? me.user.registeredDevices.filter((device): device is { deviceId: string; label: string; lastSeenAt: string } => Boolean(device && typeof device === "object" && "deviceId" in device && "label" in device && "lastSeenAt" in device))
+    : [];
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -116,34 +114,16 @@ export function AccountPanel({ locale }: { locale: Locale }) {
           ) : null}
         </div>
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          <div className="studio-subcard p-3.5">
-            <p className="text-[11px] text-[var(--alice-muted)]">{t["auth.planLabel"]}</p>
-            <p className="mt-1 text-base font-semibold uppercase text-[var(--alice-fg)]">{me.user.planId}</p>
-          </div>
-          <div className="studio-subcard p-3.5">
-            <p className="flex items-center gap-1 text-[11px] text-[var(--alice-muted)]">
-              <IconWallet className="h-3.5 w-3.5 text-[var(--alice-primary)]" />
-              {t["credit.balance"]}
-            </p>
-            <p className="mt-1 text-base font-semibold tabular-nums text-[var(--alice-fg)]">
-              {me.wallet?.unlimited || me.user.role === "ADMIN" ? (
-                <span>∞ {t["admin.adminUnlimitedBadge"]}</span>
-              ) : (
-                `${me.user.credits} ${t["common.credits"]}`
-              )}
-            </p>
-          </div>
-          <div className="studio-subcard p-3.5">
-            <p className="text-[11px] text-[var(--alice-muted)]">{t["auth.roleLabel"]}</p>
-            <p className="mt-1 text-base font-semibold text-[var(--alice-fg)]">{me.user.role}</p>
-          </div>
-        </div>
-
-        {me.wallet?.manualOnly ? (
-          <p className="alice-accent-chip mt-3 inline-flex rounded-lg px-3 py-2 text-xs">{t["free.manualOnly"]}</p>
-        ) : null}
+        <span className="ml-auto rounded-full border border-white/10 px-3 py-1 text-xs text-brand-muted">{t["auth.roleLabel"]}: {me.user.role}</span>
       </section>
+
+      <LicenseDashboard
+        status={me.user.licenseStatus}
+        plan={me.user.licensePlan}
+        expiresAt={me.user.licenseExpiresAt}
+        devices={registeredDevices}
+        locale={locale === "my" ? "my" : "en"}
+      />
 
       <section className="studio-card space-y-4 p-6">
         <h2 className="text-base font-semibold">{t["auth.changePassword"]}</h2>

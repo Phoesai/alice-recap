@@ -46,7 +46,6 @@ type MeResponse = {
     name: string | null;
     role: "USER" | "ADMIN";
     planId: string;
-    credits: number;
     licenseStatus: "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED";
     licensePlan: "NONE" | "PASS_30D" | "LIFETIME";
     licenseExpiresAt: string | null;
@@ -332,9 +331,6 @@ export function UnifiedNav({
                                     {translate(locale, tool.i18nTitleKey)}
                                   </span>
                                 </span>
-                                <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-semibold text-brand-muted">
-                                  {tool.badge}
-                                </span>
                               </a>
                             );
                           })}
@@ -376,27 +372,11 @@ export function UnifiedNav({
           </div>
 
           {/* Right Controls (Desktop + Mobile Top Header) */}
-          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 xl:gap-2.5">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             {me?.user ? (
-              <div className="hidden min-w-0 items-center gap-2 sm:flex">
-                <a
-                  href="/wallet"
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-brand-muted hover:border-[var(--alice-primary)]/40 hover:bg-white/[0.08]"
-                >
-                  <IconWallet className="h-3.5 w-3.5 text-[var(--alice-link)]" />
-                  {me.user.role === "ADMIN" ? (
-                    <>
-                      <span className="font-semibold text-[var(--alice-link)]">∞</span>
-                      <span className="hidden text-[var(--alice-link)] sm:inline">{t["common.unlimited"]}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="tabular-nums font-semibold text-brand-foreground">{me.user.credits}</span>
-                      <span className="hidden text-brand-muted sm:inline">{t["common.credits"]}</span>
-                    </>
-                  )}
-                </a>
-              </div>
+              <>
+              <button type="button" onClick={() => setVaultOpen(true)} className="hidden min-h-9 shrink-0 whitespace-nowrap rounded-lg border border-[var(--alice-primary)]/30 px-2.5 py-1.5 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/10 sm:inline-flex" title="Open local API Key Vault">API Keys</button>
+              </>
             ) : (
               <div className="hidden items-center gap-2 lg:flex">
                 <a href="/login" className="studio-btn-secondary !px-3 !py-1.5 !text-xs">
@@ -410,9 +390,9 @@ export function UnifiedNav({
 
             {me?.user ? (
               <>
-              <button type="button" onClick={() => setVaultOpen(true)} className="hidden max-w-48 truncate rounded-lg border border-[var(--alice-primary)]/30 px-2 py-1.5 text-[10px] font-semibold text-[var(--alice-link)] sm:block" title="License countdown / API Key Vault">
+              <a href="/account" className="hidden max-w-48 shrink-0 truncate rounded-lg border border-white/10 px-2.5 py-1.5 text-[10px] font-semibold text-brand-muted hover:bg-white/[0.05] sm:block" title="License status and countdown">
                 {me.user.role === "ADMIN" ? "Admin · Lifetime" : hasActiveLicense ? formatLicenseCountdown(me.user.licenseExpiresAt, me.user.licensePlan, locale === "my" ? "my" : "en", new Date(clockNow)) : me.user.licenseStatus}
-              </button>
+              </a>
               <div ref={accountDropdownRef} className="relative shrink-0">
                 <button
                   type="button"
@@ -558,11 +538,11 @@ export function UnifiedNav({
                     {t["nav.manual"]}
                   </a>
                   <a
-                    href="/wallet"
+                    href="/billing"
                     onClick={() => setMobileMoreOpen(false)}
-                    className={`${navLinkClass("/wallet")} min-h-[44px]`}
+                    className={`${navLinkClass("/billing")} min-h-[44px]`}
                   >
-                    {t["nav.wallet"]}
+                    My License
                   </a>
                   <a
                     href="/settings"
@@ -685,9 +665,6 @@ export function UnifiedNav({
                             <span className="truncate font-semibold">
                               {translate(locale, tool.i18nTitleKey)}
                             </span>
-                          </span>
-                          <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-brand-muted">
-                            {tool.badge}
                           </span>
                         </a>
                       );
