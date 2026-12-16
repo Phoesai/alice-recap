@@ -31,6 +31,7 @@ const linkRequestSchema = z.object({
   action: z.enum(["inspect", "download"]).default("download"),
   cookiesText: z.string().max(MAX_COOKIE_TEXT_BYTES).optional(),
   cookieText: z.string().max(MAX_COOKIE_TEXT_BYTES).optional(),
+  cookies: z.string().max(MAX_COOKIE_TEXT_BYTES).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -71,16 +72,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const inlineCookies = (parsed.data.cookieText ?? parsed.data.cookiesText)?.trim() || null;
+    const requestCookiesText =
+      (parsed.data.cookiesText ?? parsed.data.cookieText ?? parsed.data.cookies)?.trim() || null;
     const canonicalUrl = canonicalizeMediaUrl(url);
     const e = env();
 
     if (action === "inspect") {
-      const dbCookies = inlineCookies
+      const dbCookies = requestCookiesText
         ? null
         : await readUserSourceCookies(ctx.user.id, canonicalUrl).catch(() => null);
       const effectiveCookies =
-        inlineCookies ?? dbCookies ?? resolvePlatformEnvCookies(canonicalUrl).cookiesText;
+        requestCookiesText ?? dbCookies ?? resolvePlatformEnvCookies(canonicalUrl).cookiesText;
 
       const inspectSignal = AbortSignal.timeout(8_000);
       const resolvedUrl = await resolveShortMediaUrl(canonicalUrl, {
@@ -131,14 +133,14 @@ export async function POST(request: NextRequest) {
       ? await (async () => {
           const response = await fetch(`${workerUrl.replace(/\/$/, "")}/api/internal/render-worker`, {
             method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${workerSecret}` },
-            body: JSON.stringify({ task: "link", userId: ctx.user.id, url: canonicalUrl, maxLenMin, cookiesText: inlineCookies, aiMock: e.AI_MOCK }),
+            body: JSON.stringify({ task: "link", userId: ctx.user.id, url: canonicalUrl, maxLenMin, cookiesText: requestCookiesText, aiMock: e.AI_MOCK }),
             signal: AbortSignal.timeout(8_000),
           });
           if (!response.ok) throw new ApiError("LINK_UNREACHABLE", "The Render media worker could not accept this link. Try again or upload the media file.");
           return await response.json() as Awaited<ReturnType<typeof startLinkSourceDownload>>;
         })()
       : await startLinkSourceDownload({
-          userId: ctx.user.id, url: canonicalUrl, maxLenMin, cookiesText: inlineCookies, aiMock: e.AI_MOCK,
+          userId: ctx.user.id, url: canonicalUrl, maxLenMin, cookiesText: requestCookiesText, aiMock: e.AI_MOCK,
           waitUntil: cloudflareExecutionContext()?.waitUntil,
         });
     const initialLogs = record.logs ?? [
