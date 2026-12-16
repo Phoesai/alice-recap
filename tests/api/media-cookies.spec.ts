@@ -272,7 +272,7 @@ describe("Persistent multi-platform UserMediaCookie DB storage & /api/sources/co
         }),
       );
       expect(resEnv.status).toBe(202);
-      await new Promise((r) => setTimeout(r, 80));
+      await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 1_000 });
       expect(calls.at(-1)?.cookiesText).toBeNull();
       expect(calls.at(-1)?.dbCookiesText).toBeNull();
 
@@ -300,7 +300,7 @@ describe("Persistent multi-platform UserMediaCookie DB storage & /api/sources/co
         }),
       );
       expect(resDb.status).toBe(202);
-      await new Promise((r) => setTimeout(r, 80));
+      await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 1_000 });
       expect(calls.at(-1)?.cookiesText).toBeNull();
       expect(calls.at(-1)?.dbCookiesText).toContain("db_tt_secret");
 
@@ -312,12 +312,12 @@ describe("Persistent multi-platform UserMediaCookie DB storage & /api/sources/co
           body: JSON.stringify({
             url: "https://www.tiktok.com/@creator/video/7400003",
             action: "download",
-            cookieText: "sessionid=oneoff_tt_req",
+            cookiesText: "  sessionid=oneoff_tt_req  ",
           }),
         }),
       );
       expect(resReq.status).toBe(202);
-      await new Promise((r) => setTimeout(r, 80));
+      await vi.waitFor(() => expect(calls).toHaveLength(3), { timeout: 1_000 });
       expect(calls.at(-1)?.cookiesText).toBe("sessionid=oneoff_tt_req");
       expect(calls.at(-1)?.dbCookiesText).toBeNull();
 
