@@ -60,12 +60,6 @@ vi.mock("@alice/db", () => ({
         return { key: "mock", value: {} };
       }),
     },
-    userKey: {
-      findMany: vi.fn(async () => {
-        if (dbMock.throwConnectivityError) throw dbMock.connectivityError;
-        return [];
-      }),
-    },
     job: {
       create: vi.fn(async () => {
         if (dbMock.throwConnectivityError) throw dbMock.connectivityError;
