@@ -173,19 +173,88 @@ function responseHeadersFromNode(response: IncomingMessage): Headers {
   return headers;
 }
 
+function streamNodeResponseBody(response: IncomingMessage): ReadableStream<Uint8Array> {
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let closed = false;
+  const cleanup = () => {
+    response.off("data", onData);
+    response.off("end", onEnd);
+    response.off("error", onError);
+  };
+  const onData = (chunk: Buffer | string) => {
+    if (closed || !controller) return;
+    try {
+      const bytes = Buffer.from(chunk);
+      controller.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      if (controller.desiredSize !== null && controller.desiredSize <= 0) response.pause();
+    } catch (error) {
+      closed = true;
+      cleanup();
+      response.destroy(error instanceof Error ? error : undefined);
+    }
+  };
+  const onEnd = () => {
+    if (closed) return;
+    closed = true;
+    cleanup();
+    controller?.close();
+  };
+  const onError = (error: Error) => {
+    if (closed) return;
+    closed = true;
+    cleanup();
+    controller?.error(error);
+  };
+
+  response.pause();
+  return new ReadableStream<Uint8Array>({
+    start(streamController) {
+      controller = streamController;
+      response.on("data", onData);
+      response.once("end", onEnd);
+      response.once("error", onError);
+    },
+    pull() {
+      if (!closed) response.resume();
+    },
+    cancel(reason) {
+      if (closed) return;
+      closed = true;
+      cleanup();
+      response.destroy(reason instanceof Error ? reason : undefined);
+    },
+  });
+}
+
 /**
- * Server-side fetch for provider calls. Every hostname is resolved, checked
- * against public-address policy, and pinned to the vetted IPs before connecting,
- * including built-in provider origins. On Cloudflare Workers, where Node socket
- * pinning is unavailable, only fixed provider origins use native fetch with
- * redirects disabled; custom endpoints fail closed. Do not import this Node-only
- * module into client components.
+ * Server-side fetch for provider calls and other trusted server egress. Every
+ * hostname is resolved, checked against public-address policy, and pinned to the
+ * vetted IPs before connecting, including built-in provider origins. Redirects
+ * are rejected unless the caller explicitly requests `manual`, in which case the
+ * caller must validate and pin every subsequent destination. `streamResponse`
+ * exposes the response as a backpressure-aware body stream; callers must enforce
+ * their own byte limit while consuming it. On Cloudflare Workers, where Node
+ * socket pinning is unavailable, only fixed provider origins use native fetch
+ * with redirects disabled; custom endpoints fail closed. Do not import this
+ * Node-only module into client components.
  */
 export async function fetchWithPublicDnsPinning(
   input: RequestInfo | URL,
   init: RequestInit = {},
-  options: { lookupImpl?: (hostname: string) => Promise<LookupAddress[]> } = {},
+  options: {
+    lookupImpl?: (hostname: string) => Promise<LookupAddress[]>;
+    maxResponseBytes?: number;
+    streamResponse?: boolean;
+  } = {},
 ): Promise<Response> {
+  const maxResponseBytes = options.maxResponseBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1 || maxResponseBytes > MAX_PROVIDER_RESPONSE_BYTES) {
+    throw new ApiError(
+      "VALIDATION_FAILED",
+      `Provider response limit must be between 1 and ${MAX_PROVIDER_RESPONSE_BYTES} bytes.`,
+    );
+  }
+
   const requestInput = input instanceof Request ? input : undefined;
   const rawUrl = input instanceof URL ? input.toString() : requestInput?.url ?? String(input);
   let url: URL;
@@ -202,8 +271,8 @@ export async function fetchWithPublicDnsPinning(
   if (url.username || url.password) {
     throw new ApiError("VALIDATION_FAILED", "Provider URLs cannot include embedded credentials.");
   }
-  if (init.redirect && init.redirect !== "error") {
-    throw new ApiError("VALIDATION_FAILED", "Provider redirects are disabled.");
+  if (init.redirect && init.redirect !== "error" && init.redirect !== "manual") {
+    throw new ApiError("VALIDATION_FAILED", "Automatic provider redirects are disabled.");
   }
 
   if (isCloudflareWorkerRuntime()) {
@@ -269,9 +338,26 @@ export async function fetchWithPublicDnsPinning(
     request.once("error", finishError);
     request.once("response", (nodeResponse) => {
       const status = nodeResponse.statusCode ?? 502;
-      if (status >= 300 && status < 400) {
-        nodeResponse.resume();
+      if (status === 101) {
+        nodeResponse.destroy();
+        finishError(new TypeError("Protocol upgrades are not supported for provider requests."));
+        return;
+      }
+      if (status >= 300 && status < 400 && init.redirect !== "manual") {
+        nodeResponse.destroy();
         finishError(new TypeError("Provider redirects are disabled."));
+        return;
+      }
+
+      const headers = responseHeadersFromNode(nodeResponse);
+      const bodylessStatus = status === 204 || status === 205 || status === 304;
+      if (options.streamResponse) {
+        if (bodylessStatus) nodeResponse.resume();
+        settled = true;
+        resolve(new Response(
+          bodylessStatus ? null : streamNodeResponseBody(nodeResponse),
+          { status, statusText: nodeResponse.statusMessage, headers },
+        ));
         return;
       }
 
@@ -280,7 +366,7 @@ export async function fetchWithPublicDnsPinning(
       nodeResponse.on("data", (chunk: Buffer | string) => {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         size += buffer.byteLength;
-        if (size > MAX_PROVIDER_RESPONSE_BYTES) {
+        if (size > maxResponseBytes) {
           nodeResponse.destroy(new Error("Provider response exceeded the configured size limit."));
           request.destroy();
           finishError(new Error("Provider response exceeded the configured size limit."));
@@ -292,13 +378,12 @@ export async function fetchWithPublicDnsPinning(
       nodeResponse.once("end", () => {
         if (settled) return;
         settled = true;
-        const bodylessStatus = status === 204 || status === 205 || status === 304;
         resolve(new Response(
           bodylessStatus ? null : Buffer.concat(chunks),
           {
             status,
             statusText: nodeResponse.statusMessage,
-            headers: responseHeadersFromNode(nodeResponse),
+            headers,
           },
         ));
       });

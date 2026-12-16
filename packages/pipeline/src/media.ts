@@ -10,6 +10,8 @@ import path from "node:path";
 import tls from "node:tls";
 import { promisify } from "node:util";
 import { ApiError } from "@alice/core/errors";
+import { isUnsafeOpenAiCompatHostname } from "@alice/core/ai-gateway";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { buildNarrationMasteringFilter } from "@alice/core/render";
 import {
   canonicalizeMediaUrl,
@@ -923,6 +925,30 @@ async function assertSafeResolvedHostname(
     if (err instanceof ApiError) throw err;
     // Ignore transient DNS lookup failures here; fetch() will fail/timeout and fall back safely
   }
+}
+
+export function isSafeCobaltHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === "https:" &&
+      isSafeExternalHttpUrl(rawUrl) &&
+      !isUnsafeOpenAiCompatHostname(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function fetchPinnedCobaltStream(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  return fetchWithPublicDnsPinning(
+    input,
+    { ...init, redirect: "manual" },
+    { streamResponse: true },
+  );
 }
 
 export async function resolveShortMediaUrl(
@@ -3394,27 +3420,31 @@ export const defaultMediaTools: MediaTools = {
         if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
         try {
           const cobaltBase = process.env.COBALT_API_URL.trim().replace(/\/$/, "");
-          if (isSafeExternalHttpUrl(cobaltBase)) {
+          if (isSafeCobaltHttpsUrl(cobaltBase)) {
             emitDownloadLog(onLog, "info", "cobalt", `Trying Cobalt API fallback (${new URL(cobaltBase).hostname})...`);
-            await assertSafeResolvedHostname(cobaltBase);
             const cobaltAbort = AbortSignal.timeout(45_000);
             const cobaltSignal = signal ? AbortSignal.any([signal, cobaltAbort]) : cobaltAbort;
-            const cRes = await fetch(cobaltBase, {
-              method: "POST",
-              headers: {
-                Accept: "application/json",
-                "Content-Type": "application/json",
+            const cRes = await fetchWithPublicDnsPinning(
+              cobaltBase,
+              {
+                method: "POST",
+                headers: {
+                  Accept: "application/json",
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  url: effectiveUrl,
+                  videoQuality: "720",
+                  downloadMode: includeVideo ? "auto" : "audio",
+                }),
+                redirect: "error",
+                signal: cobaltSignal,
               },
-              body: JSON.stringify({
-                url: effectiveUrl,
-                videoQuality: "720",
-                downloadMode: includeVideo ? "auto" : "audio",
-              }),
-              signal: cobaltSignal,
-            });
+              { maxResponseBytes: 1024 * 1024 },
+            );
             if (cRes.ok) {
-              const cData = (await cRes.json()) as { status?: string; url?: string };
-              if (cData.url && isSafeExternalHttpUrl(cData.url)) {
+              const cData = (await cRes.json()) as { status?: unknown; url?: unknown };
+              if (typeof cData.url === "string" && isSafeCobaltHttpsUrl(cData.url)) {
                 downloaded = await downloadStreamWithRangeResume({
                   streamUrl: cData.url,
                   outAbsPath,
@@ -3426,7 +3456,8 @@ export const defaultMediaTools: MediaTools = {
                   maxBytes: maxLinkDownloadBytes(),
                   maxAttempts: 3,
                   label: "Cobalt stream",
-                  validateStreamUrl: isSafeExternalHttpUrl,
+                  validateStreamUrl: isSafeCobaltHttpsUrl,
+                  fetchImpl: fetchPinnedCobaltStream,
                   signal,
                   onLog,
                   verifyWithFfprobe: true,

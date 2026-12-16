@@ -98,7 +98,17 @@ describe("DNS-pinned provider egress policy", () => {
     const server = createServer((request, response) => {
       if (request.url === "/redirect") {
         response.writeHead(302, { Location: "/final" });
-        response.end();
+        response.end("redirect body");
+        return;
+      }
+      if (request.url === "/too-large") {
+        response.writeHead(200);
+        response.end(Buffer.alloc(2048, 0x61));
+        return;
+      }
+      if (request.url === "/stream") {
+        response.writeHead(200);
+        response.end(Buffer.alloc(4096, 0x62));
         return;
       }
       const chunks: Buffer[] = [];
@@ -148,6 +158,29 @@ describe("DNS-pinned provider egress policy", () => {
       await expect(
         fetchWithPublicDnsPinning(`${baseUrl}/redirect`, {}, { lookupImpl }),
       ).rejects.toThrow(/redirects are disabled/i);
+
+      const manualRedirect = await fetchWithPublicDnsPinning(
+        `${baseUrl}/redirect`,
+        { redirect: "manual" },
+        { lookupImpl, streamResponse: true },
+      );
+      expect(manualRedirect.status).toBe(302);
+      expect(manualRedirect.headers.get("location")).toBe("/final");
+      expect(await manualRedirect.text()).toBe("redirect body");
+
+      await expect(
+        fetchWithPublicDnsPinning(`${baseUrl}/too-large`, {}, {
+          lookupImpl,
+          maxResponseBytes: 1024,
+        }),
+      ).rejects.toThrow(/size limit/i);
+
+      const streamed = await fetchWithPublicDnsPinning(`${baseUrl}/stream`, {}, {
+        lookupImpl,
+        maxResponseBytes: 1024,
+        streamResponse: true,
+      });
+      expect((await streamed.arrayBuffer()).byteLength).toBe(4096);
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
