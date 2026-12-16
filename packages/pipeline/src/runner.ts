@@ -241,6 +241,9 @@ export type EphemeralUserKeys = {
   openrouter?: string;
   openai?: string;
   openaiBaseUrl?: string;
+  geminiKeys?: string[];
+  groqKeys?: string[];
+  assemblyaiKeys?: string[];
 };
 
 export const EPHEMERAL_KEYS_TTL_MS = 60 * 60 * 1000;
@@ -283,6 +286,9 @@ export function registerEphemeralJobKeys(
     ...(keys.openrouter?.trim() ? { openrouter: keys.openrouter.trim() } : {}),
     ...(keys.openai?.trim() ? { openai: keys.openai.trim() } : {}),
     ...(keys.openaiBaseUrl?.trim() ? { openaiBaseUrl: keys.openaiBaseUrl.trim() } : {}),
+    ...(keys.geminiKeys?.length ? { geminiKeys: keys.geminiKeys.map((key) => key.trim()).filter(Boolean) } : {}),
+    ...(keys.groqKeys?.length ? { groqKeys: keys.groqKeys.map((key) => key.trim()).filter(Boolean) } : {}),
+    ...(keys.assemblyaiKeys?.length ? { assemblyaiKeys: keys.assemblyaiKeys.map((key) => key.trim()).filter(Boolean) } : {}),
   };
   if (Object.keys(cleaned).length === 0) return;
   ephemeralJobKeys.set(jobId, {

@@ -1,4 +1,4 @@
-﻿import type { Readable } from "node:stream";
+import type { Readable } from "node:stream";
 import type { TargetLength, VoiceGenre } from "@alice/core/look";
 import type { MovieContext, RecapPlan } from "@alice/core/pipeline";
 import type { EndingStyle, NarrativePov } from "@alice/core/studio";
@@ -19,6 +19,8 @@ export interface SttAdapter {
     | "user-groq"
     | "user-assemblyai"
     | "user-gemini"
+    | `user-groq-backup-${number}`
+    | `user-assemblyai-backup-${number}`
     | "mock";
   transcribe(
     input: { audio: Buffer | Readable; languageCode?: string; durationHintSec?: number },
@@ -38,6 +40,7 @@ export interface TranslateAdapter {
     | "user-openrouter"
     | "user-groq"
     | "user-openai"
+    | `user-gemini-backup-${number}`
     | "mock";
   translate(
     input: {

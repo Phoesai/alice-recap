@@ -34,7 +34,7 @@ function sniffUploadAudio(buf: Buffer): { mime: string; filename: string } {
 
 export function createGroqSttAdapter(opts: {
   apiKey: string;
-  id?: "groq" | "user-groq";
+  id?: "groq" | "user-groq" | `user-groq-backup-${number}`;
   fetchImpl?: typeof fetch;
 }): SttAdapter {
   const fetchFn = opts.fetchImpl ?? fetch;

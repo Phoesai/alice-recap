@@ -70,6 +70,19 @@ enum KeyProvider {
   OPENROUTER
 }
 
+enum LicenseStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+}
+
+enum LicensePlan {
+  NONE
+  PASS_30D
+  LIFETIME
+}
+
 model User {
   id             String    @id @default(cuid())
   email          String    @unique
@@ -81,6 +94,10 @@ model User {
   planId         String    @default("free")
   planSince      DateTime?
   credits        Int       @default(0)
+  licenseStatus  LicenseStatus @default(PENDING)
+  licensePlan    LicensePlan @default(NONE)
+  licenseExpiresAt DateTime?
+  registeredDevices Json @default("[]")
   banned         Boolean   @default(false)
   beta           Boolean   @default(false)
   locale         String    @default("my")

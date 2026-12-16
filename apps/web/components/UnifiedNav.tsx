@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/client-api";
 import { dictionary, translate } from "@/lib/i18n";
 import {
   groupToolsByCategory,
+  CREATOR_TOOLS,
   isRouteActive,
   recordRecentTool,
   TOOL_CATEGORIES,
@@ -35,6 +36,8 @@ import { ThemeQuickControls } from "./ThemeQuickControls";
 import { QuickModesDrawer } from "./QuickModesDrawer";
 import { AliceLogo } from "./AliceLogo";
 import { useThemePreferences } from "./ThemeProvider";
+import { ApiKeyVaultModal } from "./byok/ApiKeyVaultModal";
+import { formatLicenseCountdown } from "@/lib/license/policy";
 
 type MeResponse = {
   user: {
@@ -44,6 +47,9 @@ type MeResponse = {
     role: "USER" | "ADMIN";
     planId: string;
     credits: number;
+    licenseStatus: "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED";
+    licensePlan: "NONE" | "PASS_30D" | "LIFETIME";
+    licenseExpiresAt: string | null;
   } | null;
   flags: { maintenance: boolean; banner: string };
   adminTesting?: boolean;
@@ -93,15 +99,24 @@ export function UnifiedNav({
   const [quickModesOpen, setQuickModesOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const accountDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const t = dictionary(locale);
+  const licenseExpired = Boolean(me?.user?.licenseExpiresAt && new Date(me.user.licenseExpiresAt).getTime() <= clockNow);
+  const hasActiveLicense = Boolean(me?.user && (me.user.role === "ADMIN" || (me.user.licenseStatus === "ACTIVE" && !licenseExpired)));
   const grouped = useMemo(() => groupToolsByCategory(), []);
 
   useEffect(() => {
     setLocale(preferences.language);
   }, [preferences.language]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const loadMe = useCallback(async () => {
     const res = await apiFetch<MeResponse>("/api/auth/me");
@@ -394,6 +409,10 @@ export function UnifiedNav({
             )}
 
             {me?.user ? (
+              <>
+              <button type="button" onClick={() => setVaultOpen(true)} className="hidden max-w-48 truncate rounded-lg border border-[var(--alice-primary)]/30 px-2 py-1.5 text-[10px] font-semibold text-[var(--alice-link)] sm:block" title="License countdown / API Key Vault">
+                {me.user.role === "ADMIN" ? "Admin · Lifetime" : hasActiveLicense ? formatLicenseCountdown(me.user.licenseExpiresAt, me.user.licensePlan, locale === "my" ? "my" : "en", new Date(clockNow)) : me.user.licenseStatus}
+              </button>
               <div ref={accountDropdownRef} className="relative shrink-0">
                 <button
                   type="button"
@@ -415,6 +434,12 @@ export function UnifiedNav({
                   inert={!accountOpen}
                   className="alice-menu-surface alice-popover-panel absolute right-0 top-full z-50 mt-2 w-52 max-w-[calc(100vw-1.5rem)] rounded-xl border p-2 shadow-xl"
                 >
+                    <div className="px-3 py-2 text-[11px] font-semibold text-[var(--alice-link)]" data-testid="license-countdown">
+                      {hasActiveLicense
+                        ? formatLicenseCountdown(me.user.licenseExpiresAt, me.user.licensePlan, locale === "my" ? "my" : "en", new Date(clockNow))
+                        : `${me.user.licenseStatus === "EXPIRED" || licenseExpired ? "License Expired" : "License Pending"} — Contact Admin`}
+                    </div>
+                    <button role="menuitem" type="button" onClick={() => { setAccountOpen(false); setVaultOpen(true); }} className="block w-full rounded-lg px-3 py-2 text-left text-xs text-brand-muted hover:bg-white/[0.06]">API Key Vault / API Key သိမ်းဆည်းရန်</button>
                     <a role="menuitem" href="/account" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.account"]}</a>
                     <a role="menuitem" href="/manual" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.manual"]}</a>
                     <a role="menuitem" href="/help" onClick={() => setAccountOpen(false)} className="block rounded-lg px-3 py-2 text-xs text-brand-muted hover:bg-white/[0.06] hover:text-brand-foreground">{t["nav.help"]}</a>
@@ -430,6 +455,7 @@ export function UnifiedNav({
                     </button>
                 </div>
               </div>
+              </>
             ) : null}
 
             <span
@@ -729,6 +755,19 @@ export function UnifiedNav({
           </a>
         </div>
       </nav>
+      {me?.user && me.user.role !== "ADMIN" && !hasActiveLicense && CREATOR_TOOLS.map((tool) => tool.href).some((route) => pathname === route || pathname.startsWith(`${route}/`)) ? (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 p-5 text-center backdrop-blur-sm" role="alert">
+          <div className="max-w-lg rounded-2xl border border-white/15 bg-[var(--alice-surface)] p-8 shadow-2xl">
+            <IconShield className="mx-auto h-10 w-10 text-[var(--alice-primary)]" />
+            <h1 className="mt-4 text-2xl font-bold">{locale === "my"
+              ? licenseExpired || me.user.licenseStatus === "EXPIRED" ? "လိုင်စင်သက်တမ်းကုန်ဆုံးပါပြီ" : "လိုင်စင်အတည်ပြုရန် စောင့်ဆိုင်းနေပါသည်"
+              : licenseExpired || me.user.licenseStatus === "EXPIRED" ? "License Expired" : "License Pending"}</h1>
+            <p className="mt-3 text-sm text-brand-muted">{locale === "my" ? "Studio နှင့် Tool များအသုံးပြုရန် Admin ကို ဆက်သွယ်၍ လိုင်စင်ဖွင့်ပါ။" : "Studio and tools are locked. Contact Admin to activate your license."}</p>
+            <a href="mailto:admin@alice-recap.com" className="mt-5 inline-flex rounded-lg bg-[var(--alice-primary)] px-4 py-2 font-semibold text-black">Contact Admin / Admin ကို ဆက်သွယ်ရန်</a>
+          </div>
+        </div>
+      ) : null}
+      <ApiKeyVaultModal open={vaultOpen} onClose={() => setVaultOpen(false)} />
     </>
   );
 }

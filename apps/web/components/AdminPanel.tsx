@@ -106,6 +106,10 @@ type AdminUser = {
   role: "USER" | "ADMIN";
   planId: string;
   credits: number;
+  licenseStatus?: "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED";
+  licensePlan?: "NONE" | "PASS_30D" | "LIFETIME";
+  licenseExpiresAt?: string | null;
+  registeredDevices?: unknown;
   banned?: boolean;
   beta?: boolean;
   jobsCount?: number;
@@ -1057,6 +1061,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     <th className="px-4 py-3">Plan</th>
                     <th className="px-4 py-3">Jobs</th>
                     <th className="px-4 py-3">Credits</th>
+                    <th className="px-4 py-3">License / Devices</th>
                     <th className="px-4 py-3">Actions</th>
                   </tr>
                 </thead>
@@ -1092,6 +1097,16 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                         ) : (
                           u.credits
                         )}
+                      </td>
+                      <td className="px-4 py-3 text-brand-muted">
+                        <div>{u.licenseStatus ?? "PENDING"} · {u.licensePlan ?? "NONE"}</div>
+                        <div className="mt-1 text-[10px]">Devices: {Array.isArray(u.registeredDevices) ? u.registeredDevices.length : 0}/2</div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          <button type="button" onClick={async () => { await apiFetch("/api/admin/licenses", { method: "POST", body: JSON.stringify({ userId: u.id, action: "approve", plan: "PASS_30D" }) }); await loadUsers(userSearch); }} className="rounded border border-white/15 px-2 py-1 text-[10px]">Approve 30 ရက်</button>
+                          <button type="button" onClick={async () => { await apiFetch("/api/admin/licenses", { method: "POST", body: JSON.stringify({ userId: u.id, action: "approve", plan: "LIFETIME" }) }); await loadUsers(userSearch); }} className="rounded border border-white/15 px-2 py-1 text-[10px]">Lifetime</button>
+                          <button type="button" onClick={async () => { await apiFetch("/api/admin/licenses", { method: "POST", body: JSON.stringify({ userId: u.id, action: "suspend" }) }); await loadUsers(userSearch); }} className="rounded border border-rose-400/30 px-2 py-1 text-[10px]">Suspend</button>
+                          <button type="button" onClick={async () => { await apiFetch("/api/admin/licenses", { method: "POST", body: JSON.stringify({ userId: u.id, action: "reset-devices" }) }); await loadUsers(userSearch); }} className="rounded border border-white/15 px-2 py-1 text-[10px]">Reset Devices</button>
+                        </div>
                       </td>
                       <td className="flex flex-wrap gap-1.5 px-4 py-3">
                         <button

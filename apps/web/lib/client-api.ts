@@ -2,6 +2,7 @@
 
 import { type LinkDownloadLogEntry } from "@alice/core/upload";
 import { CSRF_COOKIE, CSRF_HEADER } from "@/lib/session";
+import { getBrowserDeviceId } from "@/lib/license/device-client";
 
 export type ApiErrorPayload = {
   error: string;
@@ -45,6 +46,8 @@ export async function apiFetch<T>(
  ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; error: ApiErrorPayload }> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
+  const deviceId = getBrowserDeviceId();
+  if (deviceId) headers.set("x-alice-device-id", deviceId);
 
   try {
     if (method !== "GET" && method !== "HEAD") {
