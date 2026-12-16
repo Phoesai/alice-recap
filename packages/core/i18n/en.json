@@ -319,6 +319,7 @@
   "admin.approve": "Approve",
   "admin.reject": "Reject",
   "admin.notePlaceholder": "Approval / rejection note (required for reject)",
+  "admin.retiredCreditOrder": "Legacy credit purchases are retired. Use Users → Licenses to manage account access.",
   "admin.viewSlip": "View slip",
   "admin.adjustCredits": "Adjust credits",
   "admin.creditDelta": "Amount (+ or -)",

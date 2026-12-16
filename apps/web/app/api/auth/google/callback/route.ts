@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { isAdminEmail } from "@alice/core/credit";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { ApiError } from "@alice/core/errors";
 import {
   OAUTH_STATE_COOKIE,
@@ -62,8 +63,9 @@ export async function GET(request: NextRequest) {
     }
 
     const callbackUrl = new URL("/api/auth/google/callback", origin).toString();
-    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    const tokenRes = await fetchWithPublicDnsPinning("https://oauth2.googleapis.com/token", {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         code,
@@ -84,7 +86,8 @@ export async function GET(request: NextRequest) {
       throw new ApiError("AUTH_INVALID", "Google authentication failed.");
     }
 
-    const userRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    const userRes = await fetchWithPublicDnsPinning("https://openidconnect.googleapis.com/v1/userinfo", {
+      redirect: "error",
       headers: { Authorization: `Bearer ${tokens.access_token}` },
       signal: AbortSignal.timeout(10_000),
     });

@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { callGeminiGenerateContent } from "../gemini-models";
@@ -14,7 +15,7 @@ export function createGeminiTranslateAdapter(opts: {
   id?: "gemini" | "user-gemini" | `user-gemini-backup-${number}`;
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
-  const fetchFn = opts.fetchImpl ?? fetch;
+  const fetchFn = opts.fetchImpl ?? fetchWithPublicDnsPinning;
   const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {

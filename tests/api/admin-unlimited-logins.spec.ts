@@ -10,6 +10,10 @@ vi.mock("@alice/db", async () => {
   return { prisma: createMockPrisma() };
 });
 
+vi.mock("@alice/core/ai-gateway-server", () => ({
+  fetchWithPublicDnsPinning: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
+}));
+
 import { prisma } from "@alice/db";
 const mockPrisma = prisma as unknown as MockPrisma;
 
@@ -141,9 +145,10 @@ describe("Admin Unlimited Access & Login Activity Dashboard", () => {
     expect(freshAdmin?.credits).toBe(0);
   });
 
-  it("auto-promotes verified Google OAuth login for primary & backup admin emails", async () => {
+  it("grants admin status to a verified Google email explicitly listed in ADMIN_EMAILS", async () => {
     process.env.GOOGLE_CLIENT_ID = "mock-client-id";
     process.env.GOOGLE_CLIENT_SECRET = "mock-client-secret";
+    process.env.ADMIN_EMAILS = "phoesai999@gmail.com";
 
     const startRes = await googleStartGET(new NextRequest("http://localhost:3000/api/auth/google/start"));
     const authUrl = new URL(startRes.headers.get("location")!);
@@ -300,7 +305,39 @@ describe("Admin Unlimited Access & Login Activity Dashboard", () => {
     );
   });
 
-  it("auto-promotes previously registered USER accounts matching primary/backup admin emails on verified login", async () => {
+  it("does not promote an unverified password account listed in ADMIN_EMAILS", async () => {
+    process.env.ADMIN_EMAILS = "pending@example.com";
+    const pending = await mockPrisma.user.create({
+      data: {
+        email: "pending@example.com",
+        name: "Pending User",
+        passwordHash: await hashPassword("MyRealPassword123!"),
+        role: "USER",
+        planId: "free",
+        credits: 0,
+      },
+    });
+
+    const loginRes = await loginPOST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `${CSRF_COOKIE}=${CSRF}`,
+          [CSRF_HEADER]: CSRF,
+        },
+        body: JSON.stringify({ email: "pending@example.com", password: "MyRealPassword123!" }),
+      }),
+    );
+    expect(loginRes.status).toBe(200);
+    const body = (await loginRes.json()) as { user: { role: string; planId: string } };
+    expect(body.user.role).toBe("USER");
+    expect(body.user.planId).toBe("free");
+    expect((await mockPrisma.user.findUnique({ where: { id: pending.id } }))?.role).toBe("USER");
+  });
+
+  it("promotes a verified, previously registered USER only when the email is explicitly listed in ADMIN_EMAILS", async () => {
+    process.env.ADMIN_EMAILS = "starex9848@gmail.com";
     const legacy = await mockPrisma.user.create({
       data: {
         email: "starex9848@gmail.com",
@@ -309,6 +346,7 @@ describe("Admin Unlimited Access & Login Activity Dashboard", () => {
         role: "USER",
         planId: "free",
         credits: 0,
+        emailVerified: new Date(),
       },
     });
     expect(legacy.role).toBe("USER");

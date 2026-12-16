@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@alice/core/errors";
 import {
   __resetGeminiModelCache,
@@ -841,5 +841,78 @@ describe("@alice/ai registry, fallback, batching, breaker, & BYOK isolation", ()
       if (prevGroq2 === undefined) delete process.env.GROQ_API_KEY_2;
       else process.env.GROQ_API_KEY_2 = prevGroq2;
     }
+  });
+
+  it("keeps caller OpenAI-compatible endpoints in the user-key trust domain", async () => {
+    const requests: Array<{ url: string; authorization: string | null; redirect: RequestRedirect | undefined }> = [];
+    const fetchImpl = (async (input: unknown, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      requests.push({
+        url: String(input),
+        authorization: headers.get("authorization"),
+        redirect: init?.redirect,
+      });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify({ segments: [{ i: 0, text: "Hello in Burmese" }] }) } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const registry = createAiRegistry({
+      aiMock: false,
+      openaiApiKey: "server-openai-key",
+      openaiBaseUrl: "https://server-provider.example/v1",
+      providerOrder: ["openai"],
+      fetchImpl,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+
+    const result = await registry.translate(
+      { segments: [{ start: 0, end: 2, text: "Hello" }], from: "en", to: "my" },
+      {
+        mode: "MANUAL",
+        providerPreference: "openai",
+        userKeys: {
+          openai: "user-openai-key",
+          openaiBaseUrl: "https://user-provider.example/v1",
+        },
+      },
+    );
+
+    expect(result.provider).toBe("user-openai");
+    expect(requests).toEqual([
+      {
+        url: "https://user-provider.example/v1/chat/completions",
+        authorization: "Bearer user-openai-key",
+        redirect: "error",
+      },
+    ]);
+    expect(JSON.stringify(requests)).not.toContain("server-openai-key");
+  });
+
+  it("rejects a custom user OpenAI-compatible base URL without a user key", async () => {
+    const fetchImpl = vi.fn(async () => new Response("unexpected", { status: 200 })) as unknown as typeof fetch;
+    const registry = createAiRegistry({
+      aiMock: false,
+      openaiApiKey: "server-openai-key",
+      openaiBaseUrl: "https://server-provider.example/v1",
+      providerOrder: ["openai"],
+      fetchImpl,
+      cache: new MemoryTranslationCache(),
+      breaker: new CircuitBreaker(),
+    });
+
+    await expect(
+      registry.translate(
+        { segments: [{ start: 0, end: 2, text: "Hello" }], from: "en", to: "my" },
+        {
+          mode: "MANUAL",
+          providerPreference: "openai",
+          userKeys: { openaiBaseUrl: "https://user-provider.example/v1" },
+        },
+      ),
+    ).rejects.toMatchObject({ code: "BYOK_INVALID" });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

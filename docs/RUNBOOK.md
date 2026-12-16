@@ -16,7 +16,8 @@ Single 4 OCPU / 24 GB RAM VM running `docker-compose.prod.yml`:
 
 ```bash
 cp .env.example .env
-# Edit .env: strong SESSION_SECRET, ENCRYPTION_KEY, DOMAIN=recap.example.com, AI_MOCK=false + keys
+# Edit .env: strong SESSION_SECRET, ENCRYPTION_KEY, DOMAIN=recap.example.com, AI_MOCK=false + keys,
+# plus explicit SEED_ADMIN_EMAIL and a strong SEED_ADMIN_PASSWORD for the initial admin
 docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml exec web pnpm db:push
 docker compose -f docker-compose.prod.yml exec web pnpm db:seed
@@ -63,9 +64,9 @@ docker compose -f docker-compose.prod.yml exec -T postgres \
 2. Click **Dry run disk sweep** (`POST /api/admin/system/disk-sweep` `{ dryRun: true }`) to preview reclaimable space.
 3. Click **Run retention & disk sweep** (`dryRun: false`) to remove expired job outputs, > 24 h source files, and stale 48 h pending orders immediately.
 
-### D. Payment slip mismatch
-1. `/admin` → **Orders** → click **View slip** and verify sender name, reference ID, and amount.
-2. Approve (`POST /api/admin/orders/{id}/resolve` `{ action: "approve" }`) or Reject with mandatory note (`{ action: "reject", note: "..." }`).
+### D. Legacy credit order or license request
+1. Credit-pack purchases and Stripe checkout are retired; legacy order records are read-only and pending orders cannot be approved or rejected.
+2. For a license activation, verify the account and terms outside the retired credit-order flow, then use `/admin` → **Users** → **Licenses** to grant a 30-day or lifetime BYOK license.
 
 ### E. Credit ledger mismatch (Invariant I1)
 1. Run `pnpm ledger:audit` (or inspect **Ledger Audit (I1)** on `/admin` → **System & Ops**).

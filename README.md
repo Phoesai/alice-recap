@@ -68,7 +68,7 @@ service functions in `packages/*`. Keeps route handlers thin and testable.
 | **M2** | Resumable 10 MB upload + audio-only extract | ✅ done |
 | **M3** | Pipeline: probe → extract → transcribe → translate → SRT | ✅ done |
 | **M4** | Three render paths (WebCodecs → wasm → server) + fallback ladder | ✅ done |
-| **M5** | Credit ledger + KPay/WavePay/ThaiQR orders + admin resolve | ✅ done |
+| **M5** | Credit ledger; legacy credit-order and Stripe checkout routes retired in favor of BYOK licenses | ✅ updated |
 | **M6** | Studio 5-step wizard, Look live preview, re-render, Manual (BYOK) & retention | ✅ done |
 | **M7** | 9-screen Admin, ops & funnel, retention/ledger crons, Docker/Caddy deploy, k6 & hardening | ✅ done |
 
@@ -103,7 +103,7 @@ See [`docs/RUNBOOK.md`](docs/RUNBOOK.md) for nightly backups, incident playbooks
 | One Zod look schema shared by client and server | `packages/core/src/look.ts` |
 | Rate limiting skeleton (auth 10/min · job 6/min · upload 60/min) | `apps/web/lib/rate-limit.ts` |
 | Prisma schema with ledger/idempotency invariants | `packages/db/prisma/schema.prisma` |
-| Seed: 4 plans, settings, admin account | `packages/db/src/seed.ts` |
+| Seed: 4 plans/settings; admin bootstrap requires explicit `SEED_ADMIN_EMAIL` + `SEED_ADMIN_PASSWORD` | `packages/db/src/seed.ts` |
 | Ledger audit (invariant I1) | `pnpm ledger:audit` |
 | CI: prisma validate → migrate → seed → typecheck → test → audit → secret scan | `.github/workflows/ci.yml` |
 
@@ -139,7 +139,7 @@ This repo is designed to ship on free plans only:
 | TTS | Edge TTS — no key, no cost |
 | DB / queue | Docker on one always-free VM (Postgres + Redis) |
 | Storage | Local disk (`STORAGE_DRIVER=local`) or Cloudflare R2 free 10 GB |
-| Payments | KPay / WavePay / Thai QR + admin approval (Stripe off by default) |
+| Licensing | Admin-managed 30-day or lifetime BYOK licenses; legacy credit-order and Stripe checkout mutation routes return 410 |
 
 Upgrade triggers live in plan §24.4 — pay only when a real limit is hit.
 

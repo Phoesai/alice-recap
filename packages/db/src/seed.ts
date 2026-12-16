@@ -6,7 +6,7 @@
  * admin edits while safely upgrading payment method keys (KBZPay, AYA Pay, MMQR, Wave Money).
  */
 import { prisma } from "./client.js";
-import { getAdminEmailList, hashPassword } from "@alice/core";
+import { seedAdminAccount } from "./admin-bootstrap.js";
 
 const PLANS = [
   { id: "free", credits: 0, priceMmk: 0, priceThb: 0, priceUsd: 0, maxLenMin: 10, manualOnly: true, perDay: 3, popular: false, priority: false, sort: 0 },
@@ -87,60 +87,7 @@ async function main() {
   }
   console.log(`seeded ${SETTINGS.length + 1} settings`);
 
-  const primarySeed = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
-  const adminEmails = new Set<string>([
-    ...getAdminEmailList(process.env.ADMIN_EMAILS),
-    ...(primarySeed ? [primarySeed] : []),
-  ]);
-  const password = process.env.SEED_ADMIN_PASSWORD ?? "ChangeMe123!";
-  const hashedDefaultPassword = await hashPassword(password);
-
-  for (const email of adminEmails) {
-    const existing = await prisma.user.findUnique({ where: { email } });
-    const displayName =
-      email === "starex9848@gmail.com"
-        ? "ALICE Primary Admin"
-        : email === "phoesai999@gmail.com"
-          ? "ALICE Backup Admin"
-          : "ALICE Admin";
-
-    if (!existing) {
-      await prisma.user.create({
-        data: {
-          email,
-          name: displayName,
-          passwordHash: hashedDefaultPassword,
-          role: "ADMIN",
-          licenseStatus: "ACTIVE",
-          licensePlan: "LIFETIME",
-          licenseExpiresAt: null,
-          registeredDevices: [],
-          planId: "studio",
-          credits: 0,
-        },
-      });
-      console.log(`created admin ${email}`);
-    } else if (existing.role !== "ADMIN" || existing.planId !== "studio" || existing.licenseStatus !== "ACTIVE" || existing.licensePlan !== "LIFETIME" || process.env.SEED_ADMIN_PASSWORD) {
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: {
-          role: "ADMIN",
-          licenseStatus: "ACTIVE",
-          licensePlan: "LIFETIME",
-          licenseExpiresAt: null,
-          planId: "studio",
-          ...(process.env.SEED_ADMIN_PASSWORD ? { passwordHash: hashedDefaultPassword } : {}),
-        },
-      });
-      console.log(`promoted admin ${email}`);
-    } else {
-      console.log(`admin ${email} already exists (skipped)`);
-    }
-  }
-
-  if (!process.env.SEED_ADMIN_PASSWORD) {
-    console.warn("⚠️  default admin password used for newly created admins — change it before any public deployment");
-  }
+  await seedAdminAccount(prisma, process.env);
 }
 
 main()

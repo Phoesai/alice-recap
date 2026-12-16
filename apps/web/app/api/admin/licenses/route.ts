@@ -2,12 +2,14 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { requireAdmin } from "@/lib/auth";
+import { verifyCsrf } from "@/lib/csrf";
 import { approveLicense } from "@/lib/license/policy";
 import { jsonError, parseJson } from "@/lib/http";
 
 const bodySchema = z.object({ userId: z.string().min(1), action: z.enum(["approve", "suspend", "reset-devices"]), plan: z.enum(["PASS_30D", "LIFETIME"]).optional() });
 export async function POST(request: NextRequest) {
   try {
+    verifyCsrf(request);
     await requireAdmin(request);
     const body = await parseJson(request, bodySchema);
     if (body.action === "reset-devices") {

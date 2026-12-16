@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { ApiError } from "@alice/core/errors";
 import { redactSecrets } from "../key-pool";
 import { classifyTerminalProviderFailure } from "../provider-failure";
@@ -23,7 +24,7 @@ export function createElevenLabsTtsProvider(opts?: {
       }
       const voiceRef = encodeURIComponent(requestedVoiceId);
       const modelId = input.modelId ?? (input.lang === "my" ? "eleven_v3" : "eleven_multilingual_v2");
-      const fetchFn = opts?.fetchImpl ?? fetch;
+      const fetchFn = opts?.fetchImpl ?? fetchWithPublicDnsPinning;
       const res = await fetchFn(`https://api.elevenlabs.io/v1/text-to-speech/${voiceRef}`, {
         method: "POST",
         headers: {

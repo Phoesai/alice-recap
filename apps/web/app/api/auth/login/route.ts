@@ -78,7 +78,9 @@ export async function POST(request: NextRequest) {
     }
 
     const cfg = env();
-    const shouldBeAdmin = isAdminEmail(user.email, cfg.ADMIN_EMAILS);
+    // Password possession alone does not prove control of an allowlisted email;
+    // only verified identities may be promoted by ADMIN_EMAILS.
+    const shouldBeAdmin = Boolean(user.emailVerified) && isAdminEmail(user.email, cfg.ADMIN_EMAILS);
     const updates: {
       passwordHash?: string;
       deviceId?: string;

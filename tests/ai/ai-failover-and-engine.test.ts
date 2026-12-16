@@ -345,6 +345,7 @@ describe("AI Failover, AQ/Quoted Key Support & Pipeline Telemetry (Parts 1–2)"
         const registry = createAiRegistry({
           aiMock: false,
           breaker: new CircuitBreaker(),
+          fetchImpl: mockFetch,
           onProviderEvent: (ev) => events.push(ev),
         });
 
@@ -363,6 +364,7 @@ describe("AI Failover, AQ/Quoted Key Support & Pipeline Telemetry (Parts 1–2)"
         const groqRegistry = createAiRegistry({
           aiMock: false,
           breaker: new CircuitBreaker(),
+          fetchImpl: mockFetch,
           onProviderEvent: (ev) => events.push(ev),
         });
         const ctx = await groqRegistry.lookupMovieContext(
@@ -426,7 +428,7 @@ describe("AI Failover, AQ/Quoted Key Support & Pipeline Telemetry (Parts 1–2)"
       });
 
       const originalFetch = globalThis.fetch;
-      vi.stubGlobal("fetch", async (url: unknown) => {
+      const mockFetch: typeof fetch = async (url) => {
         const u = String(url);
         if (u.includes("googleapis.com")) {
           return new Response("Rate limit AQ.Ab8RN6RunnerLeakCheck01", { status: 429 });
@@ -448,13 +450,15 @@ describe("AI Failover, AQ/Quoted Key Support & Pipeline Telemetry (Parts 1–2)"
           );
         }
         return new Response("Unexpected", { status: 500 });
-      });
+      };
+      vi.stubGlobal("fetch", mockFetch);
 
       try {
         const stageOut = await runStage("translate", job.id, {
           deps: {
             db: mockDb as never,
             aiMock: false,
+            ai: createAiRegistry({ aiMock: false, fetchImpl: mockFetch }),
           },
           heartbeatIntervalMs: 0,
         });

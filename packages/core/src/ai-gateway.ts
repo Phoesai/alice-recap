@@ -1,3 +1,5 @@
+import { ApiError } from "./errors.js";
+
 export const AI_FAILOVER_PROVIDERS = [
   "gemini",
   "deepseek",
@@ -421,21 +423,184 @@ function collectNumberedEnvKeys(
   return list;
 }
 
-export function normalizeOpenAiCompatBaseUrl(raw?: string | null): string {
-  const clean = sanitizeEnvValue(raw) ?? "";
-  if (!clean) return DEFAULT_OPENAI_COMPAT_BASE_URL;
-  try {
-    const parsed = new URL(clean);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return DEFAULT_OPENAI_COMPAT_BASE_URL;
-    }
-    return parsed
-      .toString()
-      .replace(/\/+$/, "")
-      .replace(/\/chat\/completions$/i, "");
-  } catch {
-    return DEFAULT_OPENAI_COMPAT_BASE_URL;
+export interface OpenAiCompatUrlOptions {
+  /** Override NODE_ENV for deterministic validation in tests. */
+  nodeEnv?: string;
+  /** Explicitly permit http://localhost outside production only. */
+  allowHttpLocalhost?: boolean;
+}
+
+function parseIpv4(hostname: string): number[] | null {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) return null;
+  const parts = hostname.split(".").map(Number);
+  return parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255) ? parts : null;
+}
+
+function parseIpv6(hostname: string): number[] | null {
+  let value = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!value || value.includes("%")) return null;
+
+  let ipv4Tail: number[] | null = null;
+  if (value.includes(".")) {
+    const splitAt = value.lastIndexOf(":");
+    if (splitAt < 0) return null;
+    ipv4Tail = parseIpv4(value.slice(splitAt + 1));
+    if (!ipv4Tail) return null;
+    const high = ((ipv4Tail[0]! << 8) | ipv4Tail[1]!).toString(16);
+    const low = ((ipv4Tail[2]! << 8) | ipv4Tail[3]!).toString(16);
+    const prefix = value.slice(0, splitAt);
+    value = `${prefix}${prefix.endsWith(":") ? "" : ":"}${high}:${low}`;
   }
+
+  const halves = value.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0]!.split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1]!.split(":") : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  const missing = 8 - left.length - right.length;
+  if ((halves.length === 2 && missing < 1) || missing < 0) return null;
+  const words = [...left, ...Array.from({ length: missing }, () => "0"), ...right].map((word) => {
+    if (!/^[0-9a-f]{1,4}$/.test(word)) return Number.NaN;
+    return Number.parseInt(word, 16);
+  });
+  return words.length === 8 && words.every(Number.isFinite) ? words : null;
+}
+
+function isUnsafeIpv4(parts: number[]): boolean {
+  const [a, b, c] = parts;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b! >= 64 && b! <= 127) ||
+    (a === 168 && b === 63 && c === 129 && parts[3] === 16) || // Azure platform virtual IP
+    (a === 169 && b === 254) ||
+    (a === 172 && b! >= 16 && b! <= 31) ||
+    (a === 192 && b === 0) || // protocol assignments, documentation, and special-use
+    (a === 192 && b === 31 && c === 196) ||
+    (a === 192 && b === 52 && c === 193) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 175 && c === 48) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a! >= 224
+  );
+}
+
+/** True only for IP addresses that are not safe public-unicast provider targets. */
+export function isUnsafeOpenAiCompatIpAddress(rawAddress: string): boolean {
+  const address = rawAddress.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  const ipv4 = parseIpv4(address);
+  if (ipv4) return isUnsafeIpv4(ipv4);
+
+  const words = parseIpv6(address);
+  if (!words) return true;
+  const allZero = words.every((word) => word === 0);
+  const loopback = words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
+  if (allZero || loopback) return true;
+
+  const isIpv4Mapped = words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff;
+  const isIpv4Compatible = words.slice(0, 6).every((word) => word === 0);
+  const isWellKnownNat64 = words[0] === 0x0064 && words[1] === 0xff9b && words.slice(2, 6).every((word) => word === 0);
+  const isLocalUseNat64 = words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 1;
+  if (isIpv4Mapped || isIpv4Compatible || isWellKnownNat64) {
+    const embedded = [(words[6]! >> 8) & 0xff, words[6]! & 0xff, (words[7]! >> 8) & 0xff, words[7]! & 0xff];
+    if (isUnsafeIpv4(embedded)) return true;
+  }
+  if (isWellKnownNat64 || isLocalUseNat64) return true;
+
+  // Public global-unicast IPv6 currently lives in 2000::/3. Failing closed on
+  // every other range also blocks ULA, link-local, multicast, site-local,
+  // unspecified, IPv4-compatible, and reserved transition ranges.
+  if ((words[0]! & 0xe000) !== 0x2000) return true;
+  if (words[0] === 0x2001 && (words[1]! <= 0x01ff || words[1] === 0x0db8)) return true; // special-purpose and documentation ranges
+  if (words[0] === 0x2002) return true; // 6to4 transition addresses
+  if (words[0] === 0x3fff && (words[1]! & 0xf000) === 0) return true; // IPv6 documentation prefix
+  return false;
+}
+
+function isUnsafeIpLiteral(hostname: string): boolean {
+  const ipv4 = parseIpv4(hostname);
+  if (ipv4) return isUnsafeIpv4(ipv4);
+  return parseIpv6(hostname) !== null && isUnsafeOpenAiCompatIpAddress(hostname);
+}
+
+const BLOCKED_PROVIDER_HOSTNAMES = new Set([
+  "metadata",
+  "metadata.google",
+  "metadata.azure.com",
+  "instance-data",
+]);
+
+/** Reject known local/metadata names and unsafe IP literals before DNS resolution. */
+export function isUnsafeOpenAiCompatHostname(rawHostname: string): boolean {
+  const hostname = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  return (
+    !hostname ||
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    BLOCKED_PROVIDER_HOSTNAMES.has(hostname) ||
+    hostname.endsWith(".internal") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".localdomain") ||
+    hostname.endsWith(".home.arpa") ||
+    hostname.endsWith(".lan") ||
+    isUnsafeIpLiteral(hostname)
+  );
+}
+
+function validateOpenAiCompatUrl(
+  raw: string,
+  options: OpenAiCompatUrlOptions = {},
+): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ApiError("VALIDATION_FAILED", "OpenAI-compatible URL must be a valid absolute URL.");
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const nodeEnv = options.nodeEnv ?? (typeof process !== "undefined" ? process.env.NODE_ENV : undefined);
+  const allowHttpLocalhost = options.allowHttpLocalhost ?? nodeEnv !== "production";
+  const isAllowedLocalHttp = parsed.protocol === "http:" && allowHttpLocalhost && hostname === "localhost";
+
+  if (parsed.protocol !== "https:" && !isAllowedLocalHttp) {
+    throw new ApiError("VALIDATION_FAILED", "OpenAI-compatible URLs must use HTTPS (only non-production http://localhost is allowed).");
+  }
+  if (parsed.username || parsed.password) {
+    throw new ApiError("VALIDATION_FAILED", "OpenAI-compatible URLs cannot include embedded credentials.");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new ApiError("VALIDATION_FAILED", "OpenAI-compatible base URLs cannot include a query string or fragment.");
+  }
+  if (isUnsafeIpLiteral(hostname)) {
+    throw new ApiError("VALIDATION_FAILED", "OpenAI-compatible URLs cannot target loopback, private, link-local, or reserved IP addresses.");
+  }
+  if (isUnsafeOpenAiCompatHostname(hostname) && !isAllowedLocalHttp) {
+    throw new ApiError("VALIDATION_FAILED", "OpenAI-compatible URLs cannot target local or cloud metadata hostnames.");
+  }
+  return parsed.toString().replace(/\/+$/, "");
+}
+
+/** Validate an OpenAI-compatible URL while preserving its endpoint path. */
+export function validateOpenAiCompatRequestUrl(
+  raw?: string | null,
+  options: OpenAiCompatUrlOptions = {},
+): string {
+  const clean = sanitizeEnvValue(raw);
+  if (!clean) throw new TypeError("OpenAI-compatible URL is required.");
+  return validateOpenAiCompatUrl(clean, options);
+}
+
+export function normalizeOpenAiCompatBaseUrl(
+  raw?: string | null,
+  options: OpenAiCompatUrlOptions = {},
+): string {
+  const clean = sanitizeEnvValue(raw);
+  if (!clean) return DEFAULT_OPENAI_COMPAT_BASE_URL;
+  return validateOpenAiCompatUrl(clean, options).replace(/\/chat\/completions$/i, "");
 }
 
 export function resolveAiGatewayKeys(
@@ -455,10 +620,16 @@ export function resolveAiGatewayKeys(
     keys?.openrouterKey,
     ...(keys?.openrouterKeys ?? []),
   ]);
-  const openaiCompatKeys = collectNumberedEnvKeys(envMap, "OPENAI_API_KEY", [
+  const requestCompatBaseUrl = firstNonEmpty(keys?.openaiCompatBaseUrl);
+  const userCompatKeys = collectNumberedEnvKeys({}, "OPENAI_API_KEY", [
     keys?.openaiCompatKey,
     ...(keys?.openaiCompatKeys ?? []),
   ]);
+  // A caller-controlled base URL is a separate trust domain: never add any
+  // process/server OpenAI key to the request's key set.
+  const openaiCompatKeys = requestCompatBaseUrl
+    ? userCompatKeys
+    : collectNumberedEnvKeys(envMap, "OPENAI_API_KEY", userCompatKeys);
 
   const geminiKey = geminiKeys[0];
   const groqKey = groqKeys[0];
@@ -614,7 +785,7 @@ async function fetchWithAttemptTimeout(
   }, timeoutMs);
 
   try {
-    return await fetchFn(url, { ...init, signal: controller.signal });
+    return await fetchFn(url, { ...init, redirect: "error", signal: controller.signal });
   } catch (err) {
     if (timedOut) {
       const timeoutErr = new Error(`Request timeout after ${timeoutMs}ms`);
@@ -861,10 +1032,9 @@ function buildProviderPlan(
           : resolved.openaiCompatKey
             ? [resolved.openaiCompatKey]
             : [];
-      if (compatKeys.length > 0 || resolved.openaiCompatBaseUrl) {
+      if (compatKeys.length > 0) {
         const base = normalizeOpenAiCompatBaseUrl(resolved.openaiCompatBaseUrl);
-        const keysToUse = compatKeys.length > 0 ? compatKeys : ["local-compat"];
-        for (const apiKey of keysToUse) {
+        for (const apiKey of compatKeys) {
           pushOpenAiStyle({
             provider: "openai-compat",
             url: `${base}/chat/completions`,
@@ -892,6 +1062,18 @@ export async function generateTextWithFailover(
   const fetchFn = params.fetchImpl ?? fetch;
   const timeoutMs = Math.max(250, Math.min(120_000, params.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   const resolved = resolveAiGatewayKeys(params.keys, params.envMap);
+  const requestCompatBaseUrl = firstNonEmpty(params.keys?.openaiCompatBaseUrl);
+  const requestCompatKeys = collectNumberedEnvKeys({}, "OPENAI_API_KEY", [
+    params.keys?.openaiCompatKey,
+    ...(params.keys?.openaiCompatKeys ?? []),
+  ]);
+  if (requestCompatBaseUrl && requestCompatKeys.length === 0) {
+    throw new AiGatewayFailoverError(
+      "GEMINI_KEY_NEEDED",
+      "A user-supplied OpenAI-compatible API key is required when using a custom base URL.",
+      [],
+    );
+  }
   const plan = buildProviderPlan(resolved, params, fetchFn);
   const shouldValidateJson =
     params.validateJson ?? params.responseMimeType === "application/json";

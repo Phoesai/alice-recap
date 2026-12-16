@@ -4,6 +4,7 @@ import {
   resolveAiProviderOrder,
   sanitizeEnvValue,
 } from "@alice/core/ai-gateway";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import {
   movieContextSchema,
   sanitizeMovieTitle,
@@ -198,6 +199,7 @@ async function callOpenAiCompatibleJson(params: {
 }): Promise<{ ok: boolean; status: number; text: string | null; detail?: string }> {
   const res = await params.fetchFn(params.url, {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${params.apiKey}`,
       "Content-Type": "application/json",
@@ -275,7 +277,7 @@ export async function lookupMovieContext(params: {
     return mockCtx;
   }
 
-  const fetchFn = params.fetchImpl ?? fetch;
+  const fetchFn = params.fetchImpl ?? fetchWithPublicDnsPinning;
   const system = buildMovieContextPrompt();
   const user = JSON.stringify({ title: cleanTitle });
 
@@ -296,7 +298,7 @@ export async function lookupMovieContext(params: {
     if (p === "gemini" && params.geminiPool && params.geminiPool.size > 0) providers.push("gemini");
     else if (p === "groq" && params.groqPool && params.groqPool.size > 0) providers.push("groq");
     else if (p === "openrouter" && openrouterKey) providers.push("openrouter");
-    else if (p === "openai" && (openaiKey || sanitizeEnvValue(params.openaiBaseUrl))) providers.push("openai");
+    else if (p === "openai" && openaiKey) providers.push("openai");
   }
   if (deepseekKey && !providers.includes("deepseek")) providers.push("deepseek");
 
@@ -372,7 +374,7 @@ export async function lookupMovieContext(params: {
       } else if (provider === "openai") {
         const out = await callOpenAiCompatibleJson({
           url: `${compatBaseUrl}/chat/completions`,
-          apiKey: openaiKey || "local-compat",
+          apiKey: openaiKey!,
           model: sanitizeEnvValue(process.env.OPENAI_MODEL) ?? "gpt-4o-mini",
           system,
           user,

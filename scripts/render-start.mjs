@@ -21,10 +21,39 @@ export const WORKER_BACKOFF_MS = [2_000, 5_000, 10_000, 30_000];
 export const WORKER_STABLE_UPTIME_MS = 60_000;
 export const SHUTDOWN_FORCE_KILL_MS = 8_000;
 
+function seedAdminBootstrapIssue(rawEnv) {
+  const email = rawEnv.SEED_ADMIN_EMAIL?.trim().toLowerCase() ?? "";
+  const password = rawEnv.SEED_ADMIN_PASSWORD ?? "";
+  if (!email && !password) return "SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are required in production.";
+  if (!email || !password) return "SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be configured together.";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "SEED_ADMIN_EMAIL must be a valid email address.";
+  if (password.length < 12) return "SEED_ADMIN_PASSWORD must be at least 12 characters.";
+  const characterClasses = [/[a-z]/.test(password), /[A-Z]/.test(password), /\d/.test(password), /[^A-Za-z0-9]/.test(password)];
+  if (characterClasses.filter(Boolean).length < 3) return "SEED_ADMIN_PASSWORD must use at least three character classes.";
+  const compact = password.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const placeholders = new Set([
+    "changeme", "changeme123", "changeme1234", "changeit", "defaultpassword",
+    "defaultpassword123", "examplepassword", "password123", "password1234",
+    "password12345", "admin123456", "admin1234567", "testpassword123",
+    "yourpassword", "yourpasswordhere", "replacewithpassword",
+  ]);
+  if (placeholders.has(compact) || /^(?:change(?:me|it)?|default|placeholder|replace(?:me|this)?|yourpassword|password|admin|secret|example|sample|testpassword)\d{0,12}$/.test(compact)) {
+    return "SEED_ADMIN_PASSWORD cannot use a placeholder value.";
+  }
+  return null;
+}
+
 export function assertProductionSecrets(rawEnv = process.env) {
   if (rawEnv.NODE_ENV !== "production") return;
 
   const issues = [];
+  const localSoloMode = rawEnv.LOCAL_SOLO_MODE?.trim().toLowerCase();
+  if (localSoloMode === "true" || localSoloMode === "1") {
+    issues.push("LOCAL_SOLO_MODE must be disabled in production.");
+  }
+  const adminBootstrapIssue = seedAdminBootstrapIssue(rawEnv);
+  if (adminBootstrapIssue) issues.push(adminBootstrapIssue);
+
   const sessionSecret = rawEnv.SESSION_SECRET?.trim() ?? "";
   const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() ?? "";
 
@@ -499,7 +528,7 @@ export async function main() {
           console.warn(`[render-start] prisma db push exited with code ${pushRes.status ?? 1} (continuing startup)`);
         }
       }
-      console.log("[render-start] Syncing database plans & configured admin accounts...");
+      console.log("[render-start] Syncing database plans & optional bootstrap admin...");
       const seedRes = spawnSync(
         process.execPath,
         ["--import", "tsx", "packages/db/src/seed.ts"],

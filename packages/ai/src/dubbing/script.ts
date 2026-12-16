@@ -1,8 +1,9 @@
-﻿import {
+import {
   normalizeOpenAiCompatBaseUrl,
   resolveAiProviderOrder,
   sanitizeEnvValue,
 } from "@alice/core/ai-gateway";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { narrativePovPromptInstruction, type NarrativePov } from "@alice/core/studio";
 import {
   dubbingCueSchema,
@@ -183,6 +184,7 @@ async function callOpenAiCompatibleDubbing(params: {
 }): Promise<{ ok: boolean; status: number; text: string | null }> {
   const res = await params.fetchFn(params.url, {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${params.apiKey}`,
       "Content-Type": "application/json",
@@ -287,7 +289,7 @@ export async function generateDubbingScript(
     });
   }
 
-  const fetchFn = opts?.fetchImpl ?? fetch;
+  const fetchFn = opts?.fetchImpl ?? fetchWithPublicDnsPinning;
   const system = buildDubbingSystemPrompt(targetLang, movieContext, opts?.narrativePov);
   const userPayload = JSON.stringify({
     targetLang,
@@ -317,7 +319,7 @@ export async function generateDubbingScript(
     if (p === "gemini" && opts?.geminiPool && opts.geminiPool.size > 0) providers.push("gemini");
     else if (p === "groq" && opts?.groqPool && opts.groqPool.size > 0) providers.push("groq");
     else if (p === "openrouter" && openrouterKey) providers.push("openrouter");
-    else if (p === "openai" && (openaiKey || sanitizeEnvValue(opts?.openaiBaseUrl))) providers.push("openai");
+    else if (p === "openai" && openaiKey) providers.push("openai");
   }
   if (deepseekKey && !providers.includes("deepseek")) providers.push("deepseek");
 
@@ -393,7 +395,7 @@ export async function generateDubbingScript(
       } else if (provider === "openai") {
         const out = await callOpenAiCompatibleDubbing({
           url: `${compatBaseUrl}/chat/completions`,
-          apiKey: openaiKey || "local-compat",
+          apiKey: openaiKey!,
           model: sanitizeEnvValue(process.env.OPENAI_MODEL) ?? "gpt-4o-mini",
           system,
           user: userPayload,

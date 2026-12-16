@@ -7,6 +7,10 @@ import en from "@alice/core/i18n/en.json";
 import my from "@alice/core/i18n/my.json";
 import { hashPassword } from "@alice/core/passwords";
 
+vi.mock("@alice/core/ai-gateway-server", () => ({
+  fetchWithPublicDnsPinning: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
+}));
+
 type MockUserRow = {
   id: string;
   email: string;

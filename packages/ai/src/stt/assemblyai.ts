@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import type { Readable } from "node:stream";
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
@@ -18,7 +19,7 @@ export function createAssemblyAiSttAdapter(opts: {
   fetchImpl?: typeof fetch;
   pollIntervalMs?: number;
 }): SttAdapter {
-  const fetchFn = opts.fetchImpl ?? fetch;
+  const fetchFn = opts.fetchImpl ?? fetchWithPublicDnsPinning;
   const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
   const pollMs = opts.pollIntervalMs ?? 2000;
 

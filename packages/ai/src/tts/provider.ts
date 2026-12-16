@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { ApiError } from "@alice/core/errors";
 import type { VoiceGenre } from "@alice/core/look";
 import { classifyTerminalProviderFailure } from "../provider-failure";
@@ -144,7 +145,7 @@ export function createFishAudioTtsProvider(opts?: {
       if (!referenceId) {
         throw new ApiError("TTS_FAILED", "Fish Audio reference_id is required.");
       }
-      const fetchFn = opts?.fetchImpl ?? fetch;
+      const fetchFn = opts?.fetchImpl ?? fetchWithPublicDnsPinning;
       const res = await fetchFn("https://api.fish.audio/v1/tts", {
         method: "POST",
         headers: {
@@ -195,7 +196,7 @@ export function createCustomCloneTtsProvider(opts?: {
         );
       }
       const apiKey = (opts?.apiKey ?? process.env.CUSTOM_VOICE_CLONE_API_KEY ?? "").trim();
-      const fetchFn = opts?.fetchImpl ?? fetch;
+      const fetchFn = opts?.fetchImpl ?? fetchWithPublicDnsPinning;
       const res = await fetchFn(endpointUrl, {
         method: "POST",
         headers: {

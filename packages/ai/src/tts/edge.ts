@@ -1,3 +1,8 @@
+/**
+ * Node-only TTS adapters: Edge TTS launches an external binary and the module
+ * uses filesystem APIs. Keep this barrel on server/pipeline paths, never client components.
+ */
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -135,7 +140,7 @@ export function createEdgeTtsAdapter(opts?: {
 }
 
 /** OpenAI's neural speech endpoint, retaining the selected narrator gender. */
-export function createOpenAiTtsAdapter(fetchImpl: typeof fetch = fetch, configuredApiKey?: string): TtsAdapter {
+export function createOpenAiTtsAdapter(fetchImpl: typeof fetch = fetchWithPublicDnsPinning, configuredApiKey?: string): TtsAdapter {
   return {
     id: "openai",
     async synthesize(input, opts) {
@@ -166,7 +171,7 @@ export function createOpenAiTtsAdapter(fetchImpl: typeof fetch = fetch, configur
 }
 
 /** Last-resort HTTP speech endpoint; only used after Edge and neural providers fail. */
-export function createGoogleTranslateTtsAdapter(fetchImpl: typeof fetch = fetch): TtsAdapter {
+export function createGoogleTranslateTtsAdapter(fetchImpl: typeof fetch = fetchWithPublicDnsPinning): TtsAdapter {
   return {
     id: "http",
     async synthesize(input, opts) {
@@ -193,7 +198,7 @@ export function createGoogleTranslateTtsAdapter(fetchImpl: typeof fetch = fetch)
 }
 
 /** Backward-compatible helper preserving the quality-first OpenAI then Google order. */
-export function createHttpFallbackTtsAdapter(fetchImpl: typeof fetch = fetch, configuredApiKey?: string): TtsAdapter {
+export function createHttpFallbackTtsAdapter(fetchImpl: typeof fetch = fetchWithPublicDnsPinning, configuredApiKey?: string): TtsAdapter {
   return {
     id: "http",
     async synthesize(input, opts) {

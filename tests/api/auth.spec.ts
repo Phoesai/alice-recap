@@ -7,6 +7,10 @@ vi.mock("@alice/db", async () => {
   return { prisma: createMockPrisma() };
 });
 
+vi.mock("@alice/core/ai-gateway-server", () => ({
+  fetchWithPublicDnsPinning: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
+}));
+
 import { prisma } from "@alice/db";
 const mockPrisma = prisma as unknown as MockPrisma;
 
@@ -343,6 +347,16 @@ describe("M1 auth & session flows", () => {
           },
         },
       ),
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      1,
+      "https://oauth2.googleapis.com/token",
+      expect.objectContaining({ redirect: "error" }),
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      2,
+      "https://openidconnect.googleapis.com/v1/userinfo",
+      expect.objectContaining({ redirect: "error" }),
     );
     fetchSpy.mockRestore();
 
