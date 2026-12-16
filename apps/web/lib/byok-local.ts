@@ -11,6 +11,14 @@ export const BYOK_LOCAL_STORAGE_KEY = CANONICAL_BYOK_STORAGE_KEY;
 export const LOCAL_STT_PROVIDERS = ["groq", "assemblyai", "none"] as const;
 export type LocalSttProvider = (typeof LOCAL_STT_PROVIDERS)[number];
 
+export function toSttProvider(value: unknown): LocalSttProvider | undefined {
+  return value === "none" || value === "groq" || value === "assemblyai" ? value : undefined;
+}
+
+export function toSttBackupProvider(value: unknown): "groq" | "assemblyai" | undefined {
+  return value === "groq" || value === "assemblyai" ? value : undefined;
+}
+
 export interface LocalByokKeys {
   geminiApiKey: string;
   sttProvider: LocalSttProvider;
@@ -123,9 +131,11 @@ export function readLocalByokKeys(storage?: LocalByokStorageLike | null): LocalB
     return sanitizeLocalByokKeys({
       geminiApiKey: vault.geminiPrimary.value,
       geminiBackupApiKey: vault.geminiBackup.value,
-      sttProvider: vault.sttPrimary.provider,
+      sttProvider: toSttProvider(vault.sttPrimary.provider),
       sttApiKey: vault.sttPrimary.value,
-      ...(vault.sttBackup.value ? { sttBackupProvider: vault.sttBackup.provider, sttBackupApiKey: vault.sttBackup.value } : {}),
+      ...(vault.sttBackup.value && toSttBackupProvider(vault.sttBackup.provider)
+        ? { sttBackupProvider: toSttBackupProvider(vault.sttBackup.provider), sttBackupApiKey: vault.sttBackup.value }
+        : {}),
       openrouterKey: vault.openrouter.value,
     });
   } catch {
