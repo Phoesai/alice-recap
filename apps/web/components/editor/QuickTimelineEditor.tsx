@@ -26,6 +26,7 @@ import {
   type QuickTimelineCue,
 } from "@/lib/editor/quick-timeline";
 import type { EditorHookLines } from "@/lib/render/types";
+import { useScreenWakeLock } from "@/lib/pwa/use-screen-wake-lock";
 
 type RecentJob = {
   id: string;
@@ -116,6 +117,7 @@ export function QuickTimelineEditor({
   const [ttsPercent, setTtsPercent] = useState(100);
   const [bgmPercent, setBgmPercent] = useState(25);
   const [exporting, setExporting] = useState(false);
+  const screenWakeLock = useScreenWakeLock(exporting);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatus, setExportStatus] = useState("");
   const [exportLog, setExportLog] = useState<string[]>([]);
@@ -569,14 +571,14 @@ export function QuickTimelineEditor({
   }
 
   return (
-    <main lang={locale} className="mx-auto w-full max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+    <main lang={locale} className="mx-auto w-full max-w-7xl space-y-5 overflow-x-clip px-3 py-4 sm:px-6 sm:py-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--alice-link)]">ALICE Recap · Built-in editor</p>
           <h1 className="mt-1 text-2xl font-bold text-brand-foreground">Quick Timeline Editor</h1>
           <p className="mt-1 max-w-3xl text-sm text-brand-muted">Adjust Burmese subtitle timing, balance TTS and background music, then export an MP4 in your browser.</p>
         </div>
-        <nav className="flex gap-2 text-xs">
+        <nav className="flex flex-wrap gap-2 text-xs">
           <a href="/studio" className="rounded-lg border border-white/15 px-3 py-2 text-brand-muted hover:text-brand-foreground">Studio</a>
           <a href="/library" className="rounded-lg border border-white/15 px-3 py-2 text-brand-muted hover:text-brand-foreground">Library</a>
         </nav>
@@ -733,6 +735,7 @@ export function QuickTimelineEditor({
           <h2 className="font-semibold text-brand-foreground">Export</h2>
           <p className="text-xs text-brand-muted">Local browser export burns in the current styled subtitles and mixes TTS + BGM. Original audio starts at 0%.</p>
           {exportStatus ? <p role="status" className="mt-1 text-xs text-brand-muted">{exportStatus}{exporting ? ` · ${Math.round(exportProgress)}%` : ""}</p> : null}
+          {exporting && screenWakeLock.isSupported && screenWakeLock.isActive ? <p className="mt-2 inline-flex min-h-8 items-center rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2.5 text-[11px] text-emerald-300">Screen Awake Lock Active</p> : null}
           {exporting ? <progress aria-label="MP4 export progress" max={100} value={exportProgress} className="mt-2 h-2 w-full accent-[var(--alice-primary)]" /> : null}
           <div className="mt-3 w-full rounded-lg border border-white/10 bg-black/50 p-2.5">
             <h3 className="mb-1 text-[11px] font-semibold text-brand-foreground">Live Export Log</h3>
@@ -743,8 +746,8 @@ export function QuickTimelineEditor({
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={!cues.length} onClick={downloadEditedSrt} className="rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-brand-foreground disabled:opacity-45">Download Edited .srt</button>
-          <button type="button" disabled={!canExport} onClick={() => void exportMp4()} className="rounded-lg bg-[var(--alice-primary)] px-4 py-2.5 text-xs font-bold text-[var(--alice-primary-contrast)] disabled:cursor-not-allowed disabled:opacity-45">{exporting ? "Exporting MP4…" : "Export MP4 Video"}</button>
-          {exporting ? <button type="button" onClick={cancelExport} className="rounded-lg border border-[var(--alice-primary)]/55 bg-[var(--alice-primary)]/10 px-4 py-2.5 text-xs font-bold text-brand-foreground hover:bg-[var(--alice-primary)]/20">Cancel Export</button> : null}
+          <button type="button" disabled={!canExport} onClick={() => void exportMp4()} className="min-h-11 rounded-lg bg-[var(--alice-primary)] px-4 py-2.5 text-xs font-bold text-[var(--alice-primary-contrast)] disabled:cursor-not-allowed disabled:opacity-45">{exporting ? "Exporting MP4…" : "Export MP4 Video"}</button>
+          {exporting ? <button type="button" onClick={cancelExport} className="min-h-11 rounded-lg border border-[var(--alice-primary)]/55 bg-[var(--alice-primary)]/10 px-4 py-2.5 text-xs font-bold text-brand-foreground hover:bg-[var(--alice-primary)]/20">Cancel Export</button> : null}
         </div>
       </section>
     </main>

@@ -336,7 +336,7 @@ export function PipelineProgressPanel({
     <div
       data-testid="pipeline-progress-panel"
       data-pipeline-status={isErrorState ? "error" : isDone ? "done" : "running"}
-      className={`studio-subcard space-y-4 p-4 sm:p-5 ${
+      className={`studio-subcard min-w-0 max-w-full space-y-4 overflow-x-clip p-3 sm:p-5 ${
         isErrorState
           ? "border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15/[0.06]"
           : isDone
@@ -417,17 +417,17 @@ export function PipelineProgressPanel({
               type="button"
               disabled={!onPause || controlBusy || isDone || ["PAUSED", "FAILED", "CANCELLED", "EXPIRED"].includes(normalizedStatus)}
               onClick={onPause}
-              className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >Pause / Stop</button>
             <button
               type="button"
               disabled={!onResume || controlBusy || !(["PAUSED", "FAILED", "CANCELLED"].includes(normalizedStatus) || isStalled)}
               onClick={onResume}
-              className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-2 text-xs font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >Restart / Resume</button>
-            <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex w-full flex-wrap items-center gap-2 text-xs sm:ml-auto sm:w-auto">
               <span className="text-[11px] text-brand-muted">Render engine</span>
-              <div role="group" aria-label="Browser render engine" className="inline-flex rounded-lg border border-white/15 bg-black/20 p-0.5">
+              <div role="group" aria-label="Browser render engine" className="inline-flex max-w-full flex-wrap rounded-lg border border-white/15 bg-black/20 p-0.5">
                 {([["webcodecs", "Browser Hardware (WebCodecs)"], ["wasm", "Browser WASM (ffmpeg.wasm)"]] as const).map(([engine, label]) => (
                   <button key={engine} type="button" aria-pressed={selectedRenderEngine === engine} onClick={() => setSelectedRenderEngine(engine)} className={`rounded-md px-2.5 py-1.5 font-semibold transition ${selectedRenderEngine === engine ? "bg-[var(--alice-primary)]/25 text-brand-foreground ring-1 ring-[var(--alice-primary)]/50" : "text-brand-muted hover:text-brand-foreground"}`}>{label}</button>
                 ))}

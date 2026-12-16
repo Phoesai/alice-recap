@@ -139,6 +139,7 @@ import { BatchQueuePanel } from "./BatchQueuePanel";
 import { StudioPreviewStage } from "./StudioPreviewStage";
 import { applyStudioDefaultPreset, loadStudioDefaultPreset } from "@/lib/studio/default-preset";
 import { parseSrtFile, type ParsedSrt } from "@/lib/studio/srt";
+import { useScreenWakeLock } from "@/lib/pwa/use-screen-wake-lock";
 import { applyQuickPlatformPreset, matchQuickPlatformPreset, QUICK_PLATFORM_PRESETS, type QuickPlatformPresetId } from "@/lib/studio/platform-presets";
 
 type FontOption = { id: string; label: string; family: string };
@@ -456,6 +457,8 @@ export function StudioWizard({
   const [renderStatusByJob, setRenderStatusByJob] = useState<
     Record<string, { label: string; pct: number }>
   >({});
+  const [browserRenderingJobIds, setBrowserRenderingJobIds] = useState<Set<string>>(() => new Set());
+  const screenWakeLock = useScreenWakeLock(browserRenderingJobIds.size > 0);
 
   const [rerenderJob, setRerenderJob] = useState<JobItem | null>(null);
   const [rerenderLook, setRerenderLook] = useState<Look>(DEFAULT_LOOK);
@@ -1540,6 +1543,7 @@ export function StudioWizard({
         !failedBrowserRendersRef.current.has(job.id)
       ) {
         renderingJobsRef.current.add(job.id);
+        setBrowserRenderingJobIds((current) => new Set(current).add(job.id));
         const renderController = new AbortController();
         renderAbortControllersRef.current.set(job.id, renderController);
         void (async () => {
@@ -1589,6 +1593,7 @@ export function StudioWizard({
             if (renderAbortControllersRef.current.get(job.id) === renderController) {
               renderAbortControllersRef.current.delete(job.id);
               renderingJobsRef.current.delete(job.id);
+              setBrowserRenderingJobIds((current) => { const next = new Set(current); next.delete(job.id); return next; });
             }
             await loadJobs();
             await loadEvents(job.id);
@@ -4249,7 +4254,8 @@ export function StudioWizard({
   );
 
   return (
-    <div className="studio-workbench-root space-y-5 pt-4 sm:space-y-8 sm:pt-6">
+    <div className="studio-workbench-root min-w-0 max-w-full space-y-5 overflow-x-clip pt-3 sm:space-y-8 sm:pt-6">
+      {browserRenderingJobIds.size > 0 && screenWakeLock.isSupported && screenWakeLock.isActive ? <div className="inline-flex min-h-8 items-center rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2.5 text-[11px] text-emerald-300">Screen Awake Lock Active</div> : null}
       {accountPlanPanel}
       {!studioAccess.allowed && accountMode === "byok" ? (
         <ByokLocalDrawer
