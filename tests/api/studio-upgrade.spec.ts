@@ -19,6 +19,7 @@ import { GET as bgmPreviewGET } from "@/app/api/bgm/preview/route";
 import { POST as voicePreviewPOST } from "@/app/api/voices/preview/route";
 import { POST as jobsPOST } from "@/app/api/jobs/route";
 import { GET as jobDetailGET } from "@/app/api/jobs/[id]/route";
+import { GET as keysGET } from "@/app/api/keys/route";
 import { POST as jobCondensePOST } from "@/app/api/jobs/[id]/condense/route";
 import { POST as jobReviewPOST } from "@/app/api/jobs/[id]/review/route";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
@@ -215,7 +216,15 @@ describe("Studio UX & Pipeline Upgrade APIs", () => {
     expect(job.creditsHeld).toBe(0);
     expect((await mockPrisma.user.findUnique({ where: { id: auth.user.id } }))?.credits).toBe(0);
     expect(await mockPrisma.ledgerEntry.findMany({ where: { userId: auth.user.id } })).toHaveLength(0);
-    expect(await mockPrisma.userKey.findMany({ where: { userId: auth.user.id } })).toHaveLength(0);
+
+    const keysRes = await keysGET(
+      new NextRequest("http://localhost:3000/api/keys", { headers: auth.headers }),
+    );
+    expect(keysRes.status).toBe(200);
+    const keysData = await keysRes.json();
+    expect(keysData.storage).toBe("local-only");
+    expect(keysData.keys.gemini.set).toBe(false);
+    expect(JSON.stringify(keysData)).not.toContain("ephemeral-gemini-key-not-persisted");
   });
 
   it("detects duration mismatch in review, condenses script, and saves extend_video mode", async () => {

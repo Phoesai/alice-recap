@@ -54,12 +54,6 @@ vi.mock("@alice/db", () => ({
         return null;
       }),
     },
-    userKey: {
-      findMany: vi.fn(async () => {
-        if (dbMock.throwConnectivityError) throw dbMock.connectivityError;
-        return [];
-      }),
-    },
     userMediaCookie: {
       findMany: vi.fn(async () => []),
     },

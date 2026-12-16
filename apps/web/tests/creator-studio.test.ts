@@ -34,7 +34,6 @@ type MockSessionRow = {
 const dbState = vi.hoisted(() => ({
   users: new Map<string, MockUserRow>(),
   sessions: new Map<string, MockSessionRow>(),
-  userKeys: [] as Array<{ userId: string; provider: string }>,
 }));
 
 vi.mock("@alice/db", () => ({
@@ -85,24 +84,14 @@ vi.mock("@alice/db", () => ({
         perDay: 3,
       }),
     },
-    userKey: {
-      create: async (args: { data: { userId: string; provider: string } }) => {
-        dbState.userKeys.push(args.data);
-        return args.data;
-      },
-      upsert: async (args: { create: { userId: string; provider: string } }) => {
-        dbState.userKeys.push(args.create);
-        return args.create;
-      },
-      findMany: async ({ where }: { where: { userId: string } }) =>
-        dbState.userKeys.filter((k) => k.userId === where.userId),
-    },
   },
 }));
 
 import { prisma } from "@alice/db";
 
 import { POST as creatorGeneratePOST } from "@/app/api/creator/generate/route";
+import { GET as keysGET } from "@/app/api/keys/route";
+import { PUT as keyPUT } from "@/app/api/keys/[provider]/route";
 import { POST as storyToolGeneratePOST } from "@/app/api/tools/story/generate/route";
 import { POST as contentToolGeneratePOST } from "@/app/api/tools/content/generate/route";
 import { CreatorStudio } from "@/components/CreatorStudio";
@@ -161,7 +150,6 @@ describe("Story & Content Prompt Maker (/creator)", () => {
   beforeEach(() => {
     dbState.users.clear();
     dbState.sessions.clear();
-    dbState.userKeys.length = 0;
     process.env.AI_MOCK = "true";
   });
 
@@ -348,11 +336,32 @@ describe("Story & Content Prompt Maker (/creator)", () => {
     expect(socialData.result.hashtags.length).toBeGreaterThanOrEqual(4);
     expect(socialData.result.thumbnailTitle).toBeTruthy();
 
-    // Verify transient BYOK key was NEVER persisted to DB
-    const storedKeys = await prisma.userKey.findMany({
-      where: { userId: caller.user.id },
+    // Server-side BYOK persistence is retired; keys stay local to the browser.
+    const serverStorageAttempt = await keyPUT(
+      new NextRequest("http://localhost:3000/api/keys/gemini", {
+        method: "PUT",
+        headers: { ...caller.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ key: "test-server-storage-gemini-key" }),
+      }),
+    );
+    expect(serverStorageAttempt.status).toBe(410);
+    expect(await serverStorageAttempt.json()).toMatchObject({
+      code: "BYOK_LOCAL_ONLY",
+      storage: "local-only",
     });
-    expect(storedKeys.length).toBe(0);
+
+    const storedKeysRes = await keysGET(
+      new NextRequest("http://localhost:3000/api/keys", { headers: caller.headers }),
+    );
+    expect(storedKeysRes.status).toBe(200);
+    const storedKeys = (await storedKeysRes.json()) as {
+      keys: { gemini: { set: boolean; last4: string | null; lastTestedAt: string | null } };
+      storage: string;
+    };
+    expect(storedKeys.storage).toBe("local-only");
+    expect(storedKeys.keys.gemini).toEqual({ set: false, last4: null, lastTestedAt: null });
+    expect(JSON.stringify(storedKeys)).not.toContain("test-byok-gemini-body-key");
+    expect(JSON.stringify(storedKeys)).not.toContain("test-byok-gemini-header-key");
   });
 
   it("handles Gemini 429 rate limits gracefully without leaking keys", async () => {

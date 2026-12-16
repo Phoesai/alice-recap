@@ -34,7 +34,6 @@ type MockSessionRow = {
 const dbState = vi.hoisted(() => ({
   users: new Map<string, MockUserRow>(),
   sessions: new Map<string, MockSessionRow>(),
-  userKeys: [] as Array<{ userId: string; provider: string }>,
 }));
 
 vi.mock("@alice/db", () => ({
@@ -86,17 +85,11 @@ vi.mock("@alice/db", () => ({
         perDay: 3,
       }),
     },
-    userKey: {
-      create: async (args: { data: { userId: string; provider: string } }) => {
-        dbState.userKeys.push(args.data);
-        return args.data;
-      },
-      findMany: async () => dbState.userKeys,
-    },
   },
 }));
 
 import { prisma } from "@alice/db";
+import { GET as keysGET } from "@/app/api/keys/route";
 import { POST as transcribePOST } from "@/app/api/music-video/transcribe/route";
 import { MusicVideoStudio } from "@/components/MusicVideoStudio";
 import {
@@ -204,7 +197,6 @@ describe("Music Video Module 2 — Audio Compression, Burmese Karaoke & Gemini L
   beforeEach(() => {
     dbState.users.clear();
     dbState.sessions.clear();
-    dbState.userKeys.length = 0;
     process.env.AI_MOCK = "true";
   });
 
@@ -415,8 +407,15 @@ describe("Music Video Module 2 — Audio Compression, Burmese Karaoke & Gemini L
     expect(tJson.result.lyrics.length).toBeGreaterThanOrEqual(2);
     expect(tJson.result.youtubeSeo.titles.length).toBeGreaterThanOrEqual(1);
     expect(tJson.result.youtubeSeo.description).toContain("Prod. Kyaw Gyi");
-    // Ensure BYOK key was NEVER stored in DB
-    expect(dbState.userKeys.length).toBe(0);
+
+    const storedKeysRes = await keysGET(
+      new NextRequest("http://localhost:3000/api/keys", { headers }),
+    );
+    expect(storedKeysRes.status).toBe(200);
+    const storedKeys = await storedKeysRes.json();
+    expect(storedKeys.storage).toBe("local-only");
+    expect(storedKeys.keys.gemini.set).toBe(false);
+    expect(JSON.stringify(storedKeys)).not.toContain("AIzaTransientTestKey1234567890");
 
     // 4. Forced-Alignment Mode preserves raw Burmese & English lines
     const alignReq = new NextRequest("http://localhost:3000/api/music-video/transcribe", {

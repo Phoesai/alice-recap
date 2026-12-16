@@ -122,7 +122,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
   it("keeps BYOK keys browser-local, proves request BYOK is ephemeral, and completes Gemini copy-paste", async () => {
     const u = await seedSessionUser({ email: "byok@example.com", planId: "free", credits: 0 });
 
-    // 1. Reject invalid key immediately (§11.3)
+    // 1. The retired server-side save endpoint rejects BYOK persistence.
     const badPut = await keyPUT(
       new NextRequest("http://localhost:3000/api/keys/groq", {
         method: "PUT",
@@ -134,7 +134,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     expect(badPut.status).toBe(410);
     expect((await badPut.json()).code).toBe("BYOK_LOCAL_ONLY");
 
-    // 2. Save valid Groq & Gemini keys -> encrypted cipherText, masked last4 only in GET
+    // 2. Valid-looking server-side key saves are also rejected; GET remains empty.
     const putGroq = await keyPUT(
       new NextRequest("http://localhost:3000/api/keys/groq", {
         method: "PUT",
@@ -160,18 +160,21 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     );
     expect(listKeys.status).toBe(200);
     const listBody = (await listKeys.json()) as {
-      keys: { groq: { set: boolean; last4: string }; gemini: { set: boolean; last4: string } };
+      keys: {
+        groq: { set: boolean; last4: string | null };
+        gemini: { set: boolean; last4: string | null };
+      };
+      storage: string;
     };
+    expect(listBody.storage).toBe("local-only");
     expect(listBody.keys.groq.set).toBe(false);
     expect(listBody.keys.groq.last4).toBeNull();
+    expect(listBody.keys.gemini.set).toBe(false);
+    expect(listBody.keys.gemini.last4).toBeNull();
     expect(JSON.stringify(listBody)).not.toContain("gsk_userSecretKey9876");
+    expect(JSON.stringify(listBody)).not.toContain("AIzaSyUserGeminiKey4321");
 
-    // Ensure DB stores encrypted envelope rather than plaintext
-    const dbRow = await mockPrisma.userKey.findUnique({
-      where: { userId_provider: { userId: u.user.id, provider: "GROQ" } },
-    });
-    expect(dbRow).toBeNull();
-
+    // The current key-list API exposes no server-side BYOK rows or plaintext secrets.
     const testGroq = await keyTestPOST(
       new NextRequest("http://localhost:3000/api/keys/groq/test", {
         method: "POST",
@@ -303,11 +306,11 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       { params: Promise.resolve({ provider: "groq" }) },
     );
     expect(delGroq.status).toBe(200);
-    expect(
-      await mockPrisma.userKey.findUnique({
-        where: { userId_provider: { userId: u.user.id, provider: "GROQ" } },
-      }),
-    ).toBeNull();
+    const keysAfterDelete = await keysGET(
+      new NextRequest("http://localhost:3000/api/keys", { headers: u.rawHeaders }),
+    );
+    expect(keysAfterDelete.status).toBe(200);
+    expect((await keysAfterDelete.json()).keys.groq.set).toBe(false);
   });
 
   it("supports all modes and re-render without credit deductions", async () => {

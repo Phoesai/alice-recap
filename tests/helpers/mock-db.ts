@@ -146,16 +146,6 @@ export type MockFunnelEvent = {
   at: Date;
 };
 
-export type MockUserKey = {
-  id: string;
-  userId: string;
-  provider: string;
-  cipherText: string;
-  last4: string;
-  lastTestedAt: Date | null;
-  createdAt: Date;
-};
-
 export type MockUserMediaCookie = {
   id: string;
   userId: string;
@@ -335,7 +325,6 @@ export function createMockPrisma() {
     ["maintenance", { key: "maintenance", value: { on: false, message: "" }, updatedAt: new Date() }],
   ]);
   const funnelEvents: MockFunnelEvent[] = [];
-  const userKeys = new Map<string, MockUserKey>();
   const userMediaCookies = new Map<string, MockUserMediaCookie>();
   const userVoiceProfiles = new Map<string, MockUserVoiceProfile>();
 
@@ -350,7 +339,6 @@ export function createMockPrisma() {
       plans,
       settings,
       funnelEvents,
-      userKeys,
       userMediaCookies,
       userVoiceProfiles,
     },
@@ -369,7 +357,6 @@ export function createMockPrisma() {
         updatedAt: new Date(),
       });
       funnelEvents.length = 0;
-      userKeys.clear();
       userMediaCookies.clear();
       userVoiceProfiles.clear();
     },
@@ -1084,76 +1071,6 @@ export function createMockPrisma() {
       async count({ where }: { where?: { step?: { startsWith?: string } } } = {}) {
         if (!where?.step?.startsWith) return funnelEvents.length;
         return funnelEvents.filter((f) => f.step.startsWith(where.step!.startsWith!)).length;
-      },
-    },
-    userKey: {
-      async findUnique({
-        where,
-      }: {
-        where: { userId_provider?: { userId: string; provider: string } };
-      }) {
-        if (where.userId_provider) {
-          return (
-            userKeys.get(`${where.userId_provider.userId}:${where.userId_provider.provider}`) ??
-            null
-          );
-        }
-        return null;
-      },
-      async findMany({ where }: { where?: { userId?: string } } = {}) {
-        return [...userKeys.values()].filter((k) => {
-          if (where?.userId && k.userId !== where.userId) return false;
-          return true;
-        });
-      },
-      async upsert({
-        where,
-        create,
-        update,
-      }: {
-        where: { userId_provider: { userId: string; provider: string } };
-        create: Omit<MockUserKey, "id" | "createdAt"> & { id?: string };
-        update: Partial<MockUserKey>;
-      }) {
-        const key = `${where.userId_provider.userId}:${where.userId_provider.provider}`;
-        const existing = userKeys.get(key);
-        const row: MockUserKey = existing
-          ? { ...existing, ...update }
-          : {
-              id: create.id ?? randomUUID(),
-              userId: create.userId,
-              provider: create.provider,
-              cipherText: create.cipherText,
-              last4: create.last4,
-              lastTestedAt: create.lastTestedAt ?? null,
-              createdAt: new Date(),
-            };
-        userKeys.set(key, row);
-        return row;
-      },
-      async update({ where, data }: { where: { id: string }; data: Partial<MockUserKey> }) {
-        for (const [k, row] of userKeys) {
-          if (row.id === where.id) {
-            const updated = { ...row, ...data };
-            userKeys.set(k, updated);
-            return updated;
-          }
-        }
-        throw new Error("UserKey not found");
-      },
-      async deleteMany({
-        where,
-      }: {
-        where?: { userId?: string; provider?: string };
-      } = {}) {
-        let count = 0;
-        for (const [k, row] of userKeys) {
-          if (where?.userId && row.userId !== where.userId) continue;
-          if (where?.provider && row.provider !== where.provider) continue;
-          userKeys.delete(k);
-          count += 1;
-        }
-        return { count };
       },
     },
     userMediaCookie: {
