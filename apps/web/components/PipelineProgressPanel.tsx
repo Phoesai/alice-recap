@@ -411,7 +411,7 @@ export function PipelineProgressPanel({
             </button>
           ) : null}
         </div>
-        {(processingActive || ["QUEUED", "RUNNING", "PAUSED", "FAILED", "CANCELLED", "AWAITING_BROWSER_RENDER"].includes(normalizedStatus)) && (
+        {(showVideoReattach || processingActive || ["QUEUED", "RUNNING", "PAUSED", "FAILED", "CANCELLED", "AWAITING_BROWSER_RENDER"].includes(normalizedStatus)) && (
           <div data-testid="pipeline-header-controls" className="flex w-full flex-wrap items-center gap-2 border-t border-white/10 pt-3">
             <button
               type="button"
@@ -438,15 +438,18 @@ export function PipelineProgressPanel({
                 onClick={() => onRetryRender?.(selectedRenderEngine)}
                 className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >Retry Render</button>
-              {showVideoReattach && stage4AssetsReady && jobId && onReattachVideo ? (
-                <label data-testid="stage-five-video-reattach" className="inline-flex cursor-pointer items-center rounded-lg border-2 border-amber-300/70 bg-amber-400/15 px-3 py-1.5 font-bold text-brand-foreground shadow-sm hover:bg-amber-300/25">
-                  Re-attach Original Video (.mp4) &amp; Render
-                  <input type="file" accept="video/mp4,.mp4" className="sr-only" onChange={(event) => {
-                    const selected = event.target.files?.[0] ?? null;
-                    if (selected) onReattachVideo(selected);
-                    event.currentTarget.value = "";
-                  }} />
-                </label>
+              {showVideoReattach && jobId && onReattachVideo ? (
+                <>
+                  <label data-testid="stage-five-video-reattach" className="inline-flex cursor-pointer items-center rounded-lg border-2 border-amber-300/70 bg-amber-400/15 px-3 py-1.5 font-bold text-brand-foreground shadow-sm hover:bg-amber-300/25">
+                    Re-attach Original Video (.mp4) &amp; Render
+                    <input type="file" accept="video/mp4,.mp4" className="sr-only" onChange={(event) => {
+                      const selected = event.target.files?.[0] ?? null;
+                      if (selected) onReattachVideo(selected);
+                      event.currentTarget.value = "";
+                    }} />
+                  </label>
+                  <span className="basis-full text-[11px] text-brand-muted">Stages 1–4 will not run again.</span>
+                </>
               ) : null}
               {!isStageFiveRender ? <span className="text-[11px] text-brand-muted">Available during Stage 5 MP4 Render</span> : null}
             </div>
