@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_CAST_VOICE_SLOTS } from "../src/look.js";
 import {
   applyCharacterReplacements,
+  appendApprovedRecapCommentary,
   assertValidTransition,
   buildFallbackRecapPlan,
   canTransition,
@@ -23,6 +24,23 @@ import {
 } from "@alice/core/pipeline";
 
 describe("@alice/core/pipeline", () => {
+  it("appends nonempty personal commentary and optional movie credit to approved recap narration", () => {
+    const plan = { keep: [{ start: 0, end: 10, narration: "ဇာတ်လမ်းပြီးဆုံးသွားတယ်။" }], order: [0], title: "Test", hook: "" };
+    const segments = [{ start: 0, end: 10, text: "ဇာတ်လမ်းပြီးဆုံးသွားတယ်။", translated: "ဇာတ်လမ်းပြီးဆုံးသွားတယ်။" }];
+    const result = appendApprovedRecapCommentary(plan, segments, "ကိုယ်ပိုင်သုံးသပ်ချက်။", "မူရင်းဇာတ်ကား credit။");
+    expect(plan.keep[0]?.narration).toBe("ဇာတ်လမ်းပြီးဆုံးသွားတယ်။ ကိုယ်ပိုင်သုံးသပ်ချက်။ မူရင်းဇာတ်ကား credit။");
+    expect(result).toEqual(segments);
+    expect(appendApprovedRecapCommentary(plan, segments, "", "")).toEqual(segments);
+  });
+
+  it("creates a Burmese free post-kit fallback and tolerates absent or null legacy post kits", () => {
+    const fallback = buildFallbackRecapPlan(120, "A Film", "standard", "question", "my");
+    expect(fallback.endingStyle).toBe("question");
+    expect(fallback.postKit?.youtubeTitles).toHaveLength(3);
+    expect(fallback.postKit?.thumbnailTexts).toHaveLength(3);
+    expect(normalizeRecapPlan({ ...fallback, postKit: null }, 120)?.postKit).toBeNull();
+    expect(normalizeRecapPlan({ ...fallback, postKit: undefined }, 120)?.postKit).toBeUndefined();
+  });
   it("resolves review speed badges and filters only known non-speech placeholders", () => {
     expect(resolvePartSpeedBadge(10, 8)).toEqual({ kind: "synced", rate: 1 });
     expect(resolvePartSpeedBadge(10, 11)).toEqual({ kind: "fast", rate: 1.1 });

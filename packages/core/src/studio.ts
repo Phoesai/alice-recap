@@ -6,6 +6,16 @@ export type StudioAccountMode = "byok" | "credits";
 export type NarrativePov = "third_person" | "first_person" | "multi_character";
 export const NARRATIVE_POVS = ["third_person", "first_person", "multi_character"] as const satisfies readonly NarrativePov[];
 
+export const ENDING_STYLES = ["human-nature", "transformation", "question", "true-fact", "lighthearted"] as const;
+export type EndingStyle = (typeof ENDING_STYLES)[number];
+export const ENDING_STYLE_LABELS: Record<EndingStyle, { my: string; en: string }> = {
+  "human-nature": { my: "လူ့သဘာဝ နှိုင်းယှဉ်", en: "Human Nature Comparison" },
+  transformation: { my: "ပြောင်းလဲမှု ပြန်ချုပ်", en: "Character Arc / Transformation Summary" },
+  question: { my: "မေးခွန်း ပိတ်", en: "Provocative Closing Question" },
+  "true-fact": { my: "တကယ့်အဖြစ်မှန် အပို", en: "Behind-the-Scenes / Real-World Fact Bonus" },
+  lighthearted: { my: "ပေါ့ပေါ့ပါးပါး ပိတ်", en: "Lighthearted / Witty Wrap-up" },
+};
+
 export const STUDIO_MODE_METADATA: ReadonlyArray<{
   mode: StudioWorkflowMode;
   titleKey: string;

@@ -1,7 +1,7 @@
 ﻿import type { Readable } from "node:stream";
 import type { TargetLength, VoiceGenre } from "@alice/core/look";
 import type { MovieContext, RecapPlan } from "@alice/core/pipeline";
-import type { NarrativePov } from "@alice/core/studio";
+import type { EndingStyle, NarrativePov } from "@alice/core/studio";
 
 export type Segment = {
   start: number;
@@ -87,6 +87,7 @@ export interface RecapScriptAdapter {
       movieContext?: MovieContext;
       targetLength?: TargetLength;
       narrativePov?: NarrativePov;
+      endingStyle?: EndingStyle;
       keepNames?: readonly string[];
     },
     opts?: { signal?: AbortSignal },

@@ -7,6 +7,9 @@ import { type Locale } from "@alice/core/i18n";
 import {
   getStudioAccessStatus,
   STUDIO_WORKFLOW_MODES,
+  ENDING_STYLES,
+  ENDING_STYLE_LABELS,
+  type EndingStyle,
   type NarrativePov,
   type StudioAccountMode,
 } from "@alice/core/studio";
@@ -458,16 +461,23 @@ export function StudioWizard({
   const [postKitData, setPostKitData] = useState<{
     titles?: string[];
     captions?: string[];
+    chapters?: string[];
+    thumbnailTexts?: string[];
     hashtags?: string[];
     description?: string;
     title?: string;
     hook?: string;
   } | null>(null);
   const [postKitLoading, setPostKitLoading] = useState(false);
+  const [postKitExpanded, setPostKitExpanded] = useState(true);
+  const [postKitDownloadUrl, setPostKitDownloadUrl] = useState<string | null>(null);
 
   const [reviewJob, setReviewJob] = useState<JobItem | null>(null);
   const [reviewTitle, setReviewTitle] = useState("");
   const [reviewHook, setReviewHook] = useState("");
+  const [reviewEndingStyle, setReviewEndingStyle] = useState<EndingStyle>("human-nature");
+  const [reviewPersonalTake, setReviewPersonalTake] = useState("");
+  const [reviewMovieCredit, setReviewMovieCredit] = useState("");
   const [reviewVoiceId, setReviewVoiceId] = useState("");
   const [reviewVoices, setReviewVoices] = useState<VoiceOption[]>([]);
   const [reviewBeats, setReviewBeats] = useState<
@@ -725,6 +735,10 @@ export function StudioWizard({
         recap: {
           title?: string;
           hook?: string;
+          endingStyle?: EndingStyle;
+          personalTake?: string;
+          suggestedPersonalTake?: string;
+          originalMovieCredit?: string;
           keep?: Array<{ start: number; end: number; narration?: string }>;
         } | null;
         dubbingCues?: DubbingCue[];
@@ -765,6 +779,9 @@ export function StudioWizard({
     setReviewDurationFitMode(jobLookObj?.durationFitMode ?? "auto");
     setReviewTitle(recap?.title ?? fresh.sourceName ?? "Video Recap");
     setReviewHook(recap?.hook ?? "");
+    setReviewEndingStyle(recap?.endingStyle ?? parsedReviewLook.endingStyle ?? "human-nature");
+    setReviewPersonalTake(recap?.personalTake ?? recap?.suggestedPersonalTake ?? "");
+    setReviewMovieCredit(recap?.originalMovieCredit ?? "");
     const fallbackVoiceId = voicesRes.ok ? voicesRes.data.voices[0]?.id : undefined;
     setReviewVoiceId(fresh.voiceId ?? fallbackVoiceId ?? "");
 
@@ -1702,6 +1719,9 @@ export function StudioWizard({
     const payload: Record<string, unknown> = {
       title: reviewTitle.trim() || undefined,
       hook: reviewHook.trim(),
+      endingStyle: reviewEndingStyle,
+      personalTake: reviewPersonalTake.trim(),
+      originalMovieCredit: reviewMovieCredit.trim(),
       voiceId: reviewVoiceId || undefined,
       speechRate: nextRate,
       durationFitMode: nextFit,
@@ -3748,6 +3768,7 @@ export function StudioWizard({
     setPostKitJobId(id);
     setPostKitLoading(true);
     setPostKitData(null);
+    setPostKitDownloadUrl(null);
     const urlRes = await apiFetch<{ url: string }>(
       `/api/jobs/${encodeURIComponent(id)}/download-url?kind=postkit`,
     );
@@ -3756,18 +3777,31 @@ export function StudioWizard({
       setErrorText(formatApiError(urlRes.error.code, urlRes.error.error, urlRes.error.details));
       return;
     }
+    setPostKitDownloadUrl(urlRes.data.url);
     try {
       const resp = await fetch(urlRes.data.url);
       if (resp.ok) {
-        const parsed = (await resp.json()) as {
-          titles?: string[];
-          captions?: string[];
-          hashtags?: string[];
-          description?: string;
-          title?: string;
-          hook?: string;
-        };
-        setPostKitData(parsed);
+        const text = await resp.text();
+        const sections = new Map<string, string[]>();
+        let current = "";
+        for (const line of text.split(/\r?\n/)) {
+          const heading = line.trim();
+          if (["YOUTUBE TITLES", "TITLES", "YOUTUBE DESCRIPTION · SEO", "DESCRIPTION", "YOUTUBE CHAPTERS", "TIKTOK / FACEBOOK REELS CAPTION", "HASHTAGS", "THUMBNAIL OVERLAYS"].includes(heading)) {
+            current = heading === "TITLES" ? "YOUTUBE TITLES" : heading === "DESCRIPTION" ? "YOUTUBE DESCRIPTION · SEO" : heading;
+            sections.set(current, []);
+          } else if (current && heading) {
+            sections.get(current)!.push(heading);
+          }
+        }
+        const stripNumber = (line: string) => line.replace(/^\d+\.\s*/, "");
+        setPostKitData({
+          titles: sections.get("YOUTUBE TITLES")?.map(stripNumber),
+          description: sections.get("YOUTUBE DESCRIPTION · SEO")?.join("\n"),
+          chapters: sections.get("YOUTUBE CHAPTERS"),
+          captions: sections.get("TIKTOK / FACEBOOK REELS CAPTION"),
+          hashtags: sections.get("HASHTAGS")?.join(" ").split(/\s+/).filter(Boolean),
+          thumbnailTexts: sections.get("THUMBNAIL OVERLAYS")?.map(stripNumber),
+        });
       }
     } catch {
       setErrorText("Failed to load PostKit");
@@ -6512,8 +6546,22 @@ export function StudioWizard({
                 </div>
               ) : null}
 
-              {/* Title & Hook */}
+              {/* Title, hook, ending, personal take and optional source credit */}
               <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1 text-xs">
+                  <span className="text-brand-muted">Ending style / ဇာတ်သိမ်းပုံစံ</span>
+                  <select value={reviewEndingStyle} onChange={(event) => setReviewEndingStyle(event.target.value as EndingStyle)} className="studio-input !py-1.5 text-xs">
+                    {ENDING_STYLES.map((style) => <option key={style} value={style}>{ENDING_STYLE_LABELS[style].my} / {ENDING_STYLE_LABELS[style].en}</option>)}
+                  </select>
+                </label>
+                <label className="block space-y-1 text-xs sm:col-span-2">
+                  <span className="text-brand-muted">Your personal commentary / ကိုယ်ပိုင်မှတ်ချက်</span>
+                  <textarea value={reviewPersonalTake} onChange={(event) => setReviewPersonalTake(event.target.value)} rows={2} className="studio-input !py-1.5 text-xs" placeholder="သင့်အမြင်နဲ့ ကိုယ်ပိုင်သုံးသပ်ချက်ကို ထည့်ပါ (ရွေးချယ်နိုင်သည်)" />
+                </label>
+                <label className="block space-y-1 text-xs sm:col-span-2">
+                  <span className="text-brand-muted">Original movie credit (optional) / မူရင်းဇာတ်ကား credit</span>
+                  <input value={reviewMovieCredit} onChange={(event) => setReviewMovieCredit(event.target.value)} className="studio-input !py-1.5 text-xs" placeholder="Original film title · studio · year" />
+                </label>
                 <label className="block space-y-1 text-xs">
                   <span className="text-brand-muted">{t["studio.reviewTitleLabel"]}</span>
                   <input
@@ -7115,7 +7163,8 @@ export function StudioWizard({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="studio-card max-h-[85vh] w-full max-w-xl space-y-4 overflow-y-auto border-[var(--alice-accent)]/55 p-6">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-brand-foreground">PostKit · Ready-to-Post Copy</h3>
+              <button type="button" aria-expanded={postKitExpanded} onClick={() => setPostKitExpanded((value) => !value)} className="text-left text-base font-semibold text-brand-foreground">Creator Post Kit · 0 Credits {postKitExpanded ? "▾" : "▸"}</button>
+              {postKitDownloadUrl ? <a href={postKitDownloadUrl} download="creator-post-kit.txt" className="studio-btn-secondary !px-2.5 !py-1 !text-xs">Download .txt</a> : null}
               <button
                 type="button"
                 onClick={() => setPostKitJobId(null)}
@@ -7124,7 +7173,7 @@ export function StudioWizard({
                 {t["common.close"]}
               </button>
             </div>
-            {postKitLoading ? (
+            {postKitExpanded ? (postKitLoading ? (
               <p className="text-xs text-brand-muted">{t["common.loading"]}</p>
             ) : postKitData ? (
               <div className="space-y-3 text-xs">
@@ -7138,10 +7187,9 @@ export function StudioWizard({
                     label: `Title Option ${i + 1}`,
                     text: item,
                   })) ?? []),
-                  ...(postKitData.captions?.map((item, i) => ({
-                    label: `Caption Option ${i + 1}`,
-                    text: item,
-                  })) ?? []),
+                  ...(postKitData.chapters?.length ? [{ label: "YouTube Chapters", text: postKitData.chapters.join("\n") }] : []),
+                  ...(postKitData.captions?.length ? [{ label: "TikTok / Facebook Caption", text: postKitData.captions.join("\n") }] : []),
+                  ...(postKitData.thumbnailTexts?.map((item, i) => ({ label: `Thumbnail Overlay ${i + 1}`, text: item })) ?? []),
                   ...(postKitData.hashtags && postKitData.hashtags.length > 0
                     ? [{ label: "Hashtags", text: postKitData.hashtags.join(" ") }]
                     : []),
@@ -7166,7 +7214,7 @@ export function StudioWizard({
               </div>
             ) : (
               <p className="text-xs text-[var(--alice-link)]">PostKit unavailable</p>
-            )}
+            )) : null}
           </div>
         </div>
       ) : null}
