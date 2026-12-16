@@ -1,12 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { ApiError } from "@alice/core/errors";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import {
   AI_ENGINE_PREFERENCES,
   generateTextWithFailover,
   resolveAiGatewayKeys,
   sanitizeEnvValue,
 } from "@alice/core/ai-gateway";
-import { getAuthContext } from "@/lib/auth";
+import { requireActiveLicense, requireAuth } from "@/lib/auth";
 import { localByokKeysSchema, toAiGatewayKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -31,12 +33,19 @@ const promptRequestSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
+    await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     const rawBody = await parseJson(request, promptRequestSchema);
     const body = promptRequestSchema.parse(rawBody);
 
-    const ctx = await getAuthContext(request, { allowOfflineDevFallback: true }).catch(() => null);
     const headerByok = sanitizeEnvValue(request.headers.get("x-gemini-api-key"));
     const localGatewayKeys = toAiGatewayKeys(body.localByokKeys);
+    if (localGatewayKeys.openaiCompatBaseUrl && !localGatewayKeys.openaiCompatKey) {
+      throw new ApiError(
+        "BYOK_INVALID",
+        "A personal OpenAI-compatible API key is required when using a custom base URL.",
+      );
+    }
     const byokGemini =
       sanitizeEnvValue(body.byokGeminiKey) || headerByok || localGatewayKeys.geminiKey || "";
     const hasByok = Boolean(
@@ -101,6 +110,7 @@ export async function POST(request: NextRequest) {
         temperature: 0.55,
         maxTokens: 220,
         providerPreference: body.aiProvider,
+        fetchImpl: fetchWithPublicDnsPinning,
         keys: {
           ...localGatewayKeys,
           ...(byokGemini ? { geminiKey: byokGemini } : {}),

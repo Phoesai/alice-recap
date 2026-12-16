@@ -17,6 +17,7 @@ import { POST as adminDiskSweepPOST } from "@/app/api/admin/system/disk-sweep/ro
 import { POST as adminTestAsUserPOST } from "@/app/api/admin/system/test-as-user/route";
 import { POST as adminRestorePOST } from "@/app/api/admin/system/restore-admin/route";
 import { POST as adminMaintenancePOST } from "@/app/api/admin/maintenance/route";
+import { POST as adminLicensesPOST } from "@/app/api/admin/licenses/route";
 import { GET as adminOrdersGET } from "@/app/api/admin/orders/route";
 import { POST as adminOrderResolvePOST } from "@/app/api/admin/orders/[id]/resolve/route";
 import { GET as adminJobsGET } from "@/app/api/admin/jobs/route";
@@ -107,6 +108,18 @@ describe("IDOR & admin access control (§15.3(3))", () => {
               [CSRF_HEADER]: CSRF,
             },
             body: JSON.stringify({ on: true, message: "hack" }),
+          }),
+        ),
+      () =>
+        adminLicensesPOST(
+          new NextRequest("http://localhost:3000/api/admin/licenses", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Cookie: `${SESSION_COOKIE}=${userSession}; ${CSRF_COOKIE}=${CSRF}`,
+              [CSRF_HEADER]: CSRF,
+            },
+            body: JSON.stringify({ userId: normalUser.id, action: "approve", plan: "PASS_30D" }),
           }),
         ),
       () =>
@@ -331,6 +344,19 @@ describe("IDOR & admin access control (§15.3(3))", () => {
         expiresAt: new Date(Date.now() + 60_000),
       },
     });
+
+    const missingLicenseCsrf = await adminLicensesPOST(
+      new NextRequest("http://localhost:3000/api/admin/licenses", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `${SESSION_COOKIE}=${adminSession}`,
+        },
+        body: JSON.stringify({ userId: normalUser.id, action: "approve", plan: "PASS_30D" }),
+      }),
+    );
+    expect(missingLicenseCsrf.status).toBe(403);
+    expect((await missingLicenseCsrf.json()).code).toBe("AUTH_INVALID");
 
     const dash = await adminDashboardGET(
       new NextRequest("http://localhost:3000/api/admin/dashboard", {

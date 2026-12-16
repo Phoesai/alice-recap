@@ -1,4 +1,5 @@
 import { AiGatewayFailoverError, generateTextWithFailover } from "@alice/core/ai-gateway";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { ApiError } from "@alice/core/errors";
 import { z } from "zod";
 
@@ -295,7 +296,7 @@ export async function analyzeVideoWithFailover(input: {
       timeoutMs: 90_000,
       providerOrder: ["gemini", "groq", "openrouter", "openai-compat"],
       signal: input.signal,
-      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      fetchImpl: input.fetchImpl ?? fetchWithPublicDnsPinning,
     });
     return normalizeAnalysis(input, extractJsonObject(generated.text), generated.providerUsed);
   } catch (err) {
@@ -403,7 +404,7 @@ export async function replaceVideoAnalyzerCharacter(input: {
       timeoutMs: 90_000,
       providerOrder: ["gemini", "groq", "openrouter", "openai-compat"],
       signal: input.signal,
-      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      fetchImpl: input.fetchImpl ?? fetchWithPublicDnsPinning,
     });
     const parsed = replacementSchema.parse(extractJsonObject(generated.text));
     const scenesById = new Map(parsed.scenes.map((scene) => [scene.id, scene]));

@@ -262,7 +262,7 @@ describe("IDOR protection on /api/jobs/* (§15.3(3))", () => {
     expect(stolenSrc.status).toBe(403);
     expect((await stolenSrc.json()).code).toBe("FORBIDDEN");
 
-    // User B cannot upload proof or mock-pay User A's order (404 ORDER_NOT_FOUND)
+    // Legacy credit order creation, proof upload, and mock payment are retired.
     const ordRes = await ordersPOST(
       new NextRequest("http://localhost:3000/api/orders", {
         method: "POST",
@@ -274,31 +274,28 @@ describe("IDOR protection on /api/jobs/* (§15.3(3))", () => {
         body: JSON.stringify({ planId: "starter", method: "KPAY", currency: "MMK" }),
       }),
     );
-    expect(ordRes.status).toBe(201);
-    const { order } = (await ordRes.json()) as { order: { id: string } };
+    expect(ordRes.status).toBe(410);
+    expect((await ordRes.json()).error).toBe("LEGACY_CREDITS_RETIRED");
 
+    const legacyOrderId = "legacy-order-1";
     const bProof = await orderProofPOST(
-      new NextRequest(`http://localhost:3000/api/orders/${order.id}/proof`, {
+      new NextRequest(`http://localhost:3000/api/orders/${legacyOrderId}/proof`, {
         method: "POST",
         headers: bHeaders,
         body: new FormData(),
       }),
-      { params: Promise.resolve({ id: order.id }) },
     );
-    expect(bProof.status).toBe(404);
-    expect((await bProof.json()).code).toBe("ORDER_NOT_FOUND");
+    expect(bProof.status).toBe(410);
+    expect((await bProof.json()).error).toBe("LEGACY_CREDITS_RETIRED");
 
-    process.env.PAYMENTS_MOCK = "true";
     const bMock = await orderMockPOST(
-      new NextRequest(`http://localhost:3000/api/orders/${order.id}/card-mock`, {
+      new NextRequest(`http://localhost:3000/api/orders/${legacyOrderId}/card-mock`, {
         method: "POST",
         headers: bHeaders,
       }),
-      { params: Promise.resolve({ id: order.id }) },
     );
-    delete process.env.PAYMENTS_MOCK;
-    expect(bMock.status).toBe(404);
-    expect((await bMock.json()).code).toBe("ORDER_NOT_FOUND");
+    expect(bMock.status).toBe(410);
+    expect((await bMock.json()).error).toBe("LEGACY_CREDITS_RETIRED");
 
     // User B cannot re-render, translate, or export prompt for User A's job (404 JOB_NOT_FOUND)
     for (const m6Res of await Promise.all([

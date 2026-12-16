@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { deflateSync } from "node:zlib";
 import { sanitizeMovieTitle, type MovieContext } from "@alice/core/pipeline";
 import type { KeyPool } from "../key-pool";
@@ -247,7 +248,7 @@ export async function generateAiPosterCover(
   params: GenerateAiPosterCoverParams,
 ): Promise<AiPosterCoverResult> {
   const promptUsed = buildAiCoverPrompt(params);
-  const fetchFn = params.fetchImpl ?? fetch;
+  const fetchFn = params.fetchImpl ?? fetchWithPublicDnsPinning;
 
   if (!params.aiMock && params.geminiPool && params.geminiPool.size > 0) {
     for (const modelId of GEMINI_IMAGE_MODELS) {

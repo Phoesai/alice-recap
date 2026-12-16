@@ -3,35 +3,15 @@
  * Usage: SEED_ADMIN_EMAIL=me@example.com SEED_ADMIN_PASSWORD='…' pnpm seed:admin
  */
 import { prisma } from "@alice/db";
-import { hashPassword } from "@alice/core";
+import { getSeedAdminBootstrapConfig } from "@alice/core/admin-bootstrap";
+import { seedAdminAccount } from "../packages/db/src/admin-bootstrap.js";
 
-const email = process.env.SEED_ADMIN_EMAIL;
-const password = process.env.SEED_ADMIN_PASSWORD;
-
-if (!email || !password) {
-  console.error("SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are required");
-  process.exit(1);
+try {
+  const config = getSeedAdminBootstrapConfig(process.env);
+  if (!config) {
+    throw new Error("SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are required to run seed:admin.");
+  }
+  await seedAdminAccount(prisma, process.env, console, { resetPassword: true });
+} finally {
+  await prisma.$disconnect();
 }
-
-const existing = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
-
-if (existing) {
-  await prisma.user.update({
-    where: { id: existing.id },
-    data: { role: "ADMIN", passwordHash: await hashPassword(password) },
-  });
-  console.log(`promoted ${email} to ADMIN and reset the password`);
-} else {
-  await prisma.user.create({
-    data: {
-      email: email.toLowerCase(),
-      name: "ALICE Admin",
-      passwordHash: await hashPassword(password),
-      role: "ADMIN",
-      planId: "studio",
-    },
-  });
-  console.log(`created ADMIN ${email}`);
-}
-
-await prisma.$disconnect();

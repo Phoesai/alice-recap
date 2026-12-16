@@ -262,15 +262,17 @@ pnpm db:generate
 
 ```bash
 pnpm db:push          # ဇယားများ ဖန်တီး (migration history မလိုအပ်သော လျင်မြန်လမ်း)
-pnpm db:seed          # plans ၄ ခု + settings + admin account
+pnpm db:seed          # plans ၄ ခု + settings; admin bootstrap သည် credentials သတ်မှတ်ထားမှသာ
 ```
 
 **မျှော်မှန်း**
 ```
 seeded 4 plans
 seeded 6 settings
-created admin admin@alice.local
+admin bootstrap skipped: SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are not configured
 ```
+
+Login admin လိုအပ်ပါက `pnpm db:seed` မလုပ်မီ `.env` တွင် ကိုယ်ပိုင် `SEED_ADMIN_EMAIL` နှင့် အားကောင်းသော `SEED_ADMIN_PASSWORD` ကို သတ်မှတ်ပါ။ Production တွင် နှစ်ခုလုံး မဖြစ်မနေလိုအပ်သည်။
 
 > သင်က migration history ကို တကယ်လိုချင်လျှင် —
 > ```bash

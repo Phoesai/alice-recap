@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@alice/db", () => ({ prisma: {} }));
@@ -17,7 +18,8 @@ vi.mock("@opennextjs/cloudflare", () => ({
 }));
 
 import { register } from "../instrumentation";
-import { DEV_SESSION_SECRET, env, isServerFfmpegEnabled, runtimeEnv, validateProductionSecrets } from "../lib/env";
+import { DEV_SESSION_SECRET, env, isLocalSoloModeEnabled, isServerFfmpegEnabled, runtimeEnv, validateProductionSecrets } from "../lib/env";
+import { getAuthContext, LOCAL_SOLO_AUTH_CONTEXT } from "../lib/auth";
 import { getEncryptionSecret } from "../lib/keys";
 
 const VALID_PROD_SESSION = "prod-session-secret-0123456789abcdef-valid";
@@ -29,6 +31,9 @@ const TRACKED_KEYS = [
   "ENCRYPTION_KEY",
   "NEXT_RUNTIME",
   "NEXT_PHASE",
+  "LOCAL_SOLO_MODE",
+  "SEED_ADMIN_EMAIL",
+  "SEED_ADMIN_PASSWORD",
 ] as const;
 
 const envMap = process.env as Record<string, string | undefined>;
@@ -100,16 +105,49 @@ describe("production secret fail-fast validation", () => {
     expect(() => validateProductionSecrets(process.env)).toThrow(/hardcoded default/);
   });
 
-  it("succeeds in production when SESSION_SECRET and ENCRYPTION_KEY are properly configured", () => {
+  it("succeeds in production only with strong explicit admin bootstrap credentials", () => {
     envMap.NODE_ENV = "production";
     envMap.SESSION_SECRET = VALID_PROD_SESSION;
     envMap.ENCRYPTION_KEY = VALID_PROD_ENCRYPTION;
+    envMap.SEED_ADMIN_EMAIL = "owner@example.com";
+    envMap.SEED_ADMIN_PASSWORD = "Cedar!River2026";
 
     const cfg = env();
     expect(cfg.NODE_ENV).toBe("production");
     expect(cfg.SESSION_SECRET).toBe(VALID_PROD_SESSION);
     expect(cfg.ENCRYPTION_KEY).toBe(VALID_PROD_ENCRYPTION);
     expect(getEncryptionSecret()).toBe(VALID_PROD_ENCRYPTION);
+  });
+
+  it("rejects LOCAL_SOLO_MODE in production and never returns the synthetic admin context", async () => {
+    envMap.NODE_ENV = "production";
+    envMap.SESSION_SECRET = VALID_PROD_SESSION;
+    envMap.ENCRYPTION_KEY = VALID_PROD_ENCRYPTION;
+    envMap.LOCAL_SOLO_MODE = "true";
+
+    expect(() => validateProductionSecrets(process.env)).toThrow(/LOCAL_SOLO_MODE must be disabled in production/);
+    expect(isLocalSoloModeEnabled(process.env)).toBe(false);
+    await expect(getAuthContext(new NextRequest("http://localhost:3000/api/auth/me"))).resolves.toBeNull();
+    expect(await getAuthContext(new NextRequest("http://localhost:3000/api/auth/me"))).not.toBe(
+      LOCAL_SOLO_AUTH_CONTEXT,
+    );
+  });
+
+  it("requires an explicit admin bootstrap pair and rejects partial or placeholder production values", () => {
+    envMap.NODE_ENV = "production";
+    envMap.SESSION_SECRET = VALID_PROD_SESSION;
+    envMap.ENCRYPTION_KEY = VALID_PROD_ENCRYPTION;
+    delete envMap.SEED_ADMIN_EMAIL;
+    delete envMap.SEED_ADMIN_PASSWORD;
+    expect(() => validateProductionSecrets(process.env)).toThrow(/required in production/);
+
+    envMap.SEED_ADMIN_EMAIL = "admin@example.com";
+    expect(() => validateProductionSecrets(process.env)).toThrow(/configured together/);
+    envMap.SEED_ADMIN_PASSWORD = "ChangeMe123!";
+    expect(() => validateProductionSecrets(process.env)).toThrow(/placeholder/);
+
+    envMap.SEED_ADMIN_PASSWORD = "Cedar!River2026";
+    expect(() => validateProductionSecrets(process.env)).not.toThrow();
   });
 
   it("validates secrets on Next.js server startup via instrumentation register()", async () => {
@@ -125,10 +163,12 @@ describe("production secret fail-fast validation", () => {
     envMap.NEXT_PHASE = "phase-production-build";
     await expect(register()).resolves.toBeUndefined();
 
-    // Runtime boot succeeds once valid secrets are supplied
+    // Runtime boot succeeds once all production secrets and bootstrap credentials are supplied
     delete envMap.NEXT_PHASE;
     envMap.SESSION_SECRET = VALID_PROD_SESSION;
     envMap.ENCRYPTION_KEY = VALID_PROD_ENCRYPTION;
+    envMap.SEED_ADMIN_EMAIL = "owner@example.com";
+    envMap.SEED_ADMIN_PASSWORD = "Cedar!River2026";
     await expect(register()).resolves.toBeUndefined();
   });
 
@@ -148,6 +188,37 @@ describe("production secret fail-fast validation", () => {
     expect(res.stderr).toContain("Fatal startup configuration error");
     expect(res.stderr).toContain("SESSION_SECRET");
     expect(res.stderr).toContain("ENCRYPTION_KEY");
+  });
+
+  it("rejects production local-solo mode and weak bootstrap credentials in render startup", () => {
+    const scriptPath = path.resolve(__dirname, "../../../scripts/render-start.mjs");
+    const validSecrets = {
+      PATH: process.env.PATH ?? "",
+      NODE_ENV: "production",
+      SESSION_SECRET: VALID_PROD_SESSION,
+      ENCRYPTION_KEY: VALID_PROD_ENCRYPTION,
+      SEED_ADMIN_EMAIL: "owner@example.com",
+      SEED_ADMIN_PASSWORD: "Cedar!River2026",
+    } as const;
+    const localSolo = spawnSync(process.execPath, [scriptPath], {
+      env: { ...validSecrets, LOCAL_SOLO_MODE: "true" },
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    expect(localSolo.status).not.toBe(0);
+    expect(localSolo.stderr).toContain("LOCAL_SOLO_MODE must be disabled in production");
+
+    const weakBootstrap = spawnSync(process.execPath, [scriptPath], {
+      env: {
+        ...validSecrets,
+        SEED_ADMIN_EMAIL: "admin@example.com",
+        SEED_ADMIN_PASSWORD: "ChangeMe123!",
+      },
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    expect(weakBootstrap.status).not.toBe(0);
+    expect(weakBootstrap.stderr).toContain("SEED_ADMIN_PASSWORD cannot use a placeholder value");
   });
 
   it("falls back to OpenNext Cloudflare env values when Worker secrets are absent from process.env", () => {

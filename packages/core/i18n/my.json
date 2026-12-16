@@ -319,6 +319,7 @@
   "admin.approve": "အတည်ပြုမယ်",
   "admin.reject": "ငြင်းပယ်မယ်",
   "admin.notePlaceholder": "မှတ်ချက် (ငြင်းပယ်ပါက မဖြစ်မနေ ထည့်ပါ)",
+  "admin.retiredCreditOrder": "အကြွေးဝယ်ယူမှု အဟောင်းများ ရပ်ဆိုင်းထားပါသည်။ အကောင့်ဝင်ခွင့်ကို Users → Licenses မှ စီမံပါ။",
   "admin.viewSlip": "ပြေစာ ကြည့်မယ်",
   "admin.adjustCredits": "Credit ပြင်ဆင်မယ်",
   "admin.creditDelta": "ပမာဏ (+ သို့ -)",

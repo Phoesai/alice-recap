@@ -3,7 +3,7 @@ import { type NextRequest, type NextResponse } from "next/server";
 import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
-import { env, isLocalSoloModeEnabled } from "@/lib/env";
+import { env, isLocalSoloModeEnabled, runtimeEnv } from "@/lib/env";
 import { clientIpFromHeaders } from "@/lib/rate-limit";
 import {
   CSRF_COOKIE,
@@ -190,9 +190,10 @@ export async function getAuthContext(
   request: NextRequest | Request,
   opts?: { allowOfflineDevFallback?: boolean },
 ): Promise<AuthContext | null> {
-  const soloMode = isLocalSoloModeEnabled();
+  const isProduction = runtimeEnv().NODE_ENV?.trim().toLowerCase() === "production";
+  const soloMode = !isProduction && isLocalSoloModeEnabled();
   const canOfflineFallback =
-    soloMode || (Boolean(opts?.allowOfflineDevFallback) && process.env.NODE_ENV !== "production");
+    !isProduction && (soloMode || Boolean(opts?.allowOfflineDevFallback));
 
   const sessionId = readCookie(request, SESSION_COOKIE);
   if (!sessionId || sessionId.length < 32) {
@@ -262,7 +263,7 @@ export async function getAuthContext(
     if (err instanceof ApiError) throw err;
     if (
       soloMode ||
-      (process.env.NODE_ENV !== "production" && isPrismaConnectivityError(err))
+      (!isProduction && isPrismaConnectivityError(err))
     ) {
       return LOCAL_SOLO_AUTH_CONTEXT;
     }

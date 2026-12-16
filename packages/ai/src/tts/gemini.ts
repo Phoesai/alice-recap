@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { classifyTerminalProviderFailure } from "../provider-failure";
@@ -32,7 +33,7 @@ export function createGeminiTtsAdapter(opts: {
   model?: string;
   fetchImpl?: typeof fetch;
 }): TtsAdapter {
-  const fetchFn = opts.fetchImpl ?? fetch;
+  const fetchFn = opts.fetchImpl ?? fetchWithPublicDnsPinning;
   const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {

@@ -2,6 +2,7 @@
  * Runtime env access. Server-only — never import this from a client component.
  */
 import { z } from "zod";
+import { getSeedAdminBootstrapConfig } from "@alice/core/admin-bootstrap";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 export const DEV_SESSION_SECRET = "dev-only-session-secret-change-me";
@@ -61,6 +62,16 @@ export function validateProductionSecrets(
   if (rawEnv.NODE_ENV !== "production") return;
 
   const issues: string[] = [];
+  const localSolo = rawEnv.LOCAL_SOLO_MODE?.trim().toLowerCase();
+  if (localSolo === "true" || localSolo === "1") {
+    issues.push("LOCAL_SOLO_MODE must be disabled in production.");
+  }
+  try {
+    getSeedAdminBootstrapConfig(rawEnv);
+  } catch (error) {
+    issues.push(error instanceof Error ? error.message : "SEED_ADMIN bootstrap credentials are invalid.");
+  }
+
   const sessionSecret = rawEnv.SESSION_SECRET?.trim() ?? "";
   const encryptionKey = rawEnv.ENCRYPTION_KEY?.trim() || rawEnv.APP_SECRET?.trim() || "";
 
@@ -107,6 +118,8 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().optional()),
   ADMIN_EMAILS: z.preprocess(emptyToUndefined, z.string().optional()),
+  SEED_ADMIN_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
+  SEED_ADMIN_PASSWORD: z.preprocess(emptyToUndefined, z.string().optional()),
   AI_MOCK: z
     .string()
     .optional()
@@ -145,6 +158,7 @@ export type Env = z.infer<typeof envSchema>;
 export function isLocalSoloModeEnabled(
   rawEnv: Record<string, string | undefined> = runtimeEnv(),
 ): boolean {
+  if (rawEnv.NODE_ENV?.trim().toLowerCase() === "production") return false;
   const val = rawEnv.LOCAL_SOLO_MODE?.trim().toLowerCase();
   return val === "true" || val === "1";
 }

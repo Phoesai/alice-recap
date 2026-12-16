@@ -15,7 +15,6 @@ const mockPrisma = prisma as unknown as MockPrisma;
 import { POST as createJobPOST } from "@/app/api/jobs/route";
 import { POST as cancelJobPOST } from "@/app/api/jobs/[id]/cancel/route";
 import { POST as createOrderPOST } from "@/app/api/orders/route";
-import { POST as mockPayPOST } from "@/app/api/orders/[id]/card-mock/route";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from "@/lib/session";
 
 const CSRF = "abcdef0123456789abcdef0123456789";
@@ -127,8 +126,8 @@ describe("50-concurrency load & ledger invariance stress (M7 T7.3 / §16)", () =
       expect(res.status).toBeLessThan(500);
     }
 
-    // 25 concurrent mock topups + duplicate mock payment calls
-    const orders = await Promise.all(
+    // Legacy credit-pack creation is disabled uniformly during concurrent traffic.
+    const retiredOrders = await Promise.all(
       sessions.map((sid) =>
         createOrderPOST(
           new NextRequest("http://localhost:3000/api/orders", {
@@ -143,31 +142,11 @@ describe("50-concurrency load & ledger invariance stress (M7 T7.3 / §16)", () =
         ),
       ),
     );
-    const orderJsons = await Promise.all(orders.map((r) => r.json()));
-    await Promise.all(
-      orderJsons.flatMap((o, idx) => [
-        mockPayPOST(
-          new NextRequest(`http://localhost:3000/api/orders/${o.order.id}/card-mock`, {
-            method: "POST",
-            headers: {
-              Cookie: `${SESSION_COOKIE}=${sessions[idx]!}; ${CSRF_COOKIE}=${CSRF}`,
-              [CSRF_HEADER]: CSRF,
-            },
-          }),
-          { params: Promise.resolve({ id: o.order.id }) },
-        ),
-        mockPayPOST(
-          new NextRequest(`http://localhost:3000/api/orders/${o.order.id}/card-mock`, {
-            method: "POST",
-            headers: {
-              Cookie: `${SESSION_COOKIE}=${sessions[idx]!}; ${CSRF_COOKIE}=${CSRF}`,
-              [CSRF_HEADER]: CSRF,
-            },
-          }),
-          { params: Promise.resolve({ id: o.order.id }) },
-        ),
-      ]),
-    );
+    for (const response of retiredOrders) {
+      expect(response.status).toBe(410);
+      expect((await response.json()).error).toBe("LEGACY_CREDITS_RETIRED");
+    }
+    expect(await mockPrisma.order.count()).toBe(0);
 
     const audit = await runLedgerAudit(prisma);
     expect(audit.ok).toBe(true);

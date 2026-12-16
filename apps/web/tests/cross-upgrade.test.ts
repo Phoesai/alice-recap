@@ -18,6 +18,10 @@ import {
 import { buildManualGeminiPrompt } from "@alice/core/manual";
 import { hashPassword } from "@alice/core/passwords";
 
+vi.mock("@alice/core/ai-gateway-server", () => ({
+  fetchWithPublicDnsPinning: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
+}));
+
 type MockUserRow = {
   id: string;
   email: string;
@@ -301,7 +305,7 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
             });
           });
         }
-        if (url.includes("compat.local/v1/chat/completions")) {
+        if (url.includes("compat.example/v1/chat/completions")) {
           return new Response(
             JSON.stringify({
               choices: [{ message: { content: '{"ok":true,"from":"compat"}' } }],
@@ -323,7 +327,7 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
           openrouterKey: "or-secret-2222",
           groqKey: "groq-secret-3333",
           openaiCompatKey: "compat-secret-4444",
-          openaiCompatBaseUrl: "https://compat.local/v1",
+          openaiCompatBaseUrl: "https://compat.example/v1",
         },
       });
 
@@ -349,7 +353,7 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
           openrouterKey: "or-secret-2222",
           groqKey: "groq-secret-3333",
           openaiCompatKey: "compat-secret-4444",
-          openaiCompatBaseUrl: "https://compat.local/v1",
+          openaiCompatBaseUrl: "https://compat.example/v1",
         },
       });
       expect(customOrdered.attempts.map((a) => [a.provider, a.reason ?? "ok"])).toEqual([

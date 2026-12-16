@@ -229,7 +229,6 @@ export function AdminPanel({ locale }: { locale: Locale }) {
   const [maintenanceOn, setMaintenanceOn] = useState(false);
   const [banner, setBanner] = useState("");
   const [orders, setOrders] = useState<AdminOrder[]>([]);
-  const [notesByOrder, setNotesByOrder] = useState<Record<string, string>>({});
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [userSearch, setUserSearch] = useState("");
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
@@ -393,26 +392,6 @@ export function AdminPanel({ locale }: { locale: Locale }) {
     }
     setSavedText(res.data.maintenance ? t["admin.maintenanceOn"] : t["admin.maintenanceOff"]);
     window.dispatchEvent(new Event("alice-auth-change"));
-  }
-
-  async function handleResolveOrder(orderId: string, action: "approve" | "reject") {
-    setErrorText(null);
-    setSavedText(null);
-    const note = notesByOrder[orderId] ?? "";
-    const res = await apiFetch<{ creditsAdded: number }>(
-      `/api/admin/orders/${encodeURIComponent(orderId)}/resolve`,
-      {
-        method: "POST",
-        body: JSON.stringify({ action, note }),
-      },
-    );
-    if (!res.ok) {
-      const msg = translate(locale, `errors.${res.error.code}`);
-      setErrorText(msg.startsWith("errors.") ? res.error.error : msg);
-      return;
-    }
-    setSavedText(`${action.toUpperCase()} (${orderId})`);
-    await Promise.all([loadOrders(), loadOverview()]);
   }
 
   async function handleAdjustCredits(e: FormEvent) {
@@ -1295,31 +1274,7 @@ export function AdminPanel({ locale }: { locale: Locale }) {
                     </div>
 
                     {pending ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-2">
-                        <input
-                          type="text"
-                          value={notesByOrder[o.id] ?? ""}
-                          onChange={(e) =>
-                            setNotesByOrder((prev) => ({ ...prev, [o.id]: e.target.value }))
-                          }
-                          placeholder={t["admin.notePlaceholder"]}
-                          className="studio-input !min-w-[220px] !flex-1 !py-1.5 !text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleResolveOrder(o.id, "approve")}
-                          className="rounded-lg bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-medium text-brand-foreground hover:bg-[var(--alice-primary)]/15"
-                        >
-                          {t["admin.approve"]}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleResolveOrder(o.id, "reject")}
-                          className="rounded-lg bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-medium text-brand-foreground hover:bg-[var(--alice-primary)]/15"
-                        >
-                          {t["admin.reject"]}
-                        </button>
-                      </div>
+                      <p className="pt-2 text-xs text-brand-muted">{t["admin.retiredCreditOrder"]}</p>
                     ) : o.note ? (
                       <p className="text-xs text-brand-muted">Note: {o.note}</p>
                     ) : null}

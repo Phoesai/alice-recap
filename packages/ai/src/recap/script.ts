@@ -1,4 +1,5 @@
-import { sanitizeEnvValue } from "@alice/core/ai-gateway";
+import { sanitizeEnvValue, validateOpenAiCompatRequestUrl } from "@alice/core/ai-gateway";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { z } from "zod";
 import { ApiError } from "@alice/core/errors";
 import type { TargetLength } from "@alice/core/look";
@@ -259,7 +260,7 @@ export function createGeminiRecapAdapter(opts: {
   fetchImpl?: typeof fetch;
   throwOnHttpError?: boolean;
 }): RecapScriptAdapter {
-  const fetchFn = opts.fetchImpl ?? fetch;
+  const fetchFn = opts.fetchImpl ?? fetchWithPublicDnsPinning;
   const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {
@@ -421,8 +422,9 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
   fetchImpl?: typeof fetch;
   throwOnHttpError?: boolean;
 }): RecapScriptAdapter {
-  const fetchFn = opts.fetchImpl ?? fetch;
+  const fetchFn = opts.fetchImpl ?? fetchWithPublicDnsPinning;
   const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
+  const requestUrl = validateOpenAiCompatRequestUrl(opts.url);
 
   return {
     id: opts.id,
@@ -430,8 +432,8 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
       const fallbackTitle =
         sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
       const targetLength = input.targetLength ?? "standard";
-      if (!apiKey && opts.id !== "openai") {
-        throw new ApiError("TRANSLATE_UNREACHABLE", `${opts.id} API key missing`, {
+      if (!apiKey) {
+        throw new ApiError("GEMINI_KEY_NEEDED", `${opts.id} API key missing`, {
           provider: opts.id,
         });
       }
@@ -466,10 +468,11 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
           : jsonText;
 
       const sendRequest = async (includeJsonFormat: boolean, forceTextOnly: boolean) =>
-        fetchFn(opts.url, {
+        fetchFn(requestUrl, {
           method: "POST",
+          redirect: "error",
           headers: {
-            Authorization: `Bearer ${apiKey || "local-compat"}`,
+            Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
             ...(opts.extraHeaders ?? {}),
           },

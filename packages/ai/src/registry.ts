@@ -5,6 +5,7 @@ import {
   resolveAiProviderOrder,
   sanitizeEnvValue,
 } from "@alice/core/ai-gateway";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { ApiError, type ErrorCode } from "@alice/core/errors";
 import {
   sanitizeKeepNamesList,
@@ -218,7 +219,10 @@ function buildPoolErrorInput(err: unknown, pool: KeyPool): unknown {
 export function createAiRegistry(config?: ProviderRegistryConfig) {
   const aiMock = config?.aiMock ?? process.env.AI_MOCK !== "false";
   const nowFn = config?.keyPoolNow ?? Date.now;
-  const registryFetch = withProviderTimeout(config?.fetchImpl ?? fetch, config?.providerTimeoutMs);
+  const registryFetch = withProviderTimeout(
+    config?.fetchImpl ?? fetchWithPublicDnsPinning,
+    config?.providerTimeoutMs,
+  );
 
   const groqRawKeys =
     config?.groqApiKeys !== undefined
@@ -539,6 +543,14 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     };
     providerPreference?: string | null;
   }): TranslateAdapter[] {
+    const requestOpenAiBaseUrl = sanitizeEnvValue(opts?.userKeys?.openaiBaseUrl);
+    const requestOpenAiKey = sanitizeEnvValue(opts?.userKeys?.openai);
+    if (requestOpenAiBaseUrl && !requestOpenAiKey) {
+      throw new ApiError(
+        "BYOK_INVALID",
+        "A personal OpenAI-compatible API key is required when using a custom base URL.",
+      );
+    }
     if (config?.translateAdapters && config.translateAdapters.length > 0) {
       return config.translateAdapters;
     }
@@ -1018,6 +1030,14 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     }
     if (aiMock && !config?.fetchImpl) {
       return mockRecapScriptAdapter.plan(input, opts);
+    }
+    const requestOpenAiBaseUrl = sanitizeEnvValue(opts?.userKeys?.openaiBaseUrl);
+    const requestOpenAiKey = sanitizeEnvValue(opts?.userKeys?.openai);
+    if (requestOpenAiBaseUrl && !requestOpenAiKey) {
+      throw new ApiError(
+        "BYOK_INVALID",
+        "A personal OpenAI-compatible API key is required when using a custom base URL.",
+      );
     }
     const cleanFallbackTitle =
       sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";

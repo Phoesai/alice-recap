@@ -6,6 +6,7 @@ import {
   sanitizeEnvValue,
 } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import type { StoryCreatorOutput, SocialCreatorOutput } from "@/lib/creator-prompts";
 import {
   buildCreatorSystemPrompt,
@@ -34,6 +35,12 @@ export async function handleCreatorGenerate(request: NextRequest, forcedMode?: C
     // Transient per-request BYOK resolution — NEVER written to database or logged.
     const headerByok = sanitizeEnvValue(request.headers.get("x-gemini-api-key"));
     const localGatewayKeys = toAiGatewayKeys(body.localByokKeys);
+    if (localGatewayKeys.openaiCompatBaseUrl && !localGatewayKeys.openaiCompatKey) {
+      throw new ApiError(
+        "BYOK_INVALID",
+        "A personal OpenAI-compatible API key is required when using a custom base URL.",
+      );
+    }
     const byokKey =
       sanitizeEnvValue(body.byokGeminiKey) ||
       headerByok ||
@@ -108,6 +115,7 @@ export async function handleCreatorGenerate(request: NextRequest, forcedMode?: C
         temperature: 0.75,
         responseMimeType: "application/json",
         providerPreference: body.aiProvider,
+        fetchImpl: fetchWithPublicDnsPinning,
         keys: {
           ...localGatewayKeys,
           ...(byokKey ? { geminiKey: byokKey } : {}),

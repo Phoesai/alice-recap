@@ -98,6 +98,7 @@ const SAMPLE_FRAME: MvFrameEnergy = {
 
 describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
   const originalAiMock = process.env.AI_MOCK;
+  const originalLocalSolo = process.env.LOCAL_SOLO_MODE;
 
   beforeEach(() => {
     process.env.AI_MOCK = "true";
@@ -106,6 +107,8 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
   afterEach(() => {
     if (originalAiMock === undefined) delete process.env.AI_MOCK;
     else process.env.AI_MOCK = originalAiMock;
+    if (originalLocalSolo === undefined) delete process.env.LOCAL_SOLO_MODE;
+    else process.env.LOCAL_SOLO_MODE = originalLocalSolo;
   });
 
   describe("1. Clean Google Sign-In UI on /login & /register", () => {
@@ -230,6 +233,32 @@ describe("UI Polish, Studio Mobile Pills, Footer & Pixel Lab", () => {
     });
 
     it("handles POST /api/music-video/prompt and POST /api/images/generate with CSRF under AI_MOCK=true", async () => {
+      delete process.env.LOCAL_SOLO_MODE;
+      const unauthenticatedPrompt = await promptTranslatePOST(
+        new NextRequest("http://localhost:3000/api/music-video/prompt", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            cookie: `${CSRF_COOKIE}=${CSRF}`,
+            [CSRF_HEADER]: CSRF,
+          },
+          body: JSON.stringify({ idea: "Rainy Yangon" }),
+        }),
+      );
+      expect(unauthenticatedPrompt.status).toBe(401);
+      expect((await unauthenticatedPrompt.json()).code).toBe("AUTH_REQUIRED");
+
+      const missingCsrfPrompt = await promptTranslatePOST(
+        new NextRequest("http://localhost:3000/api/music-video/prompt", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ idea: "Rainy Yangon" }),
+        }),
+      );
+      expect(missingCsrfPrompt.status).toBe(403);
+      expect((await missingCsrfPrompt.json()).code).toBe("AUTH_INVALID");
+
+      process.env.LOCAL_SOLO_MODE = "true";
       const promptReq = new NextRequest("http://localhost:3000/api/music-video/prompt", {
         method: "POST",
         headers: {

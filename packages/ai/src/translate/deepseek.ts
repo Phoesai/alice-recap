@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { ApiError } from "@alice/core/errors";
 import { redactSecrets } from "../key-pool";
@@ -12,7 +13,7 @@ export function createDeepSeekTranslateAdapter(opts: {
   model?: string;
   fetchImpl?: typeof fetch;
 }): TranslateAdapter {
-  const fetchFn = opts.fetchImpl ?? fetch;
+  const fetchFn = opts.fetchImpl ?? fetchWithPublicDnsPinning;
   const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
   const model = sanitizeEnvValue(opts.model) ?? DEFAULT_MODEL;
 

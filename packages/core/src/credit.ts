@@ -5,15 +5,13 @@
  */
 export type JobMode = "AI" | "PRO" | "SUBTITLE" | "MANUAL" | "DUBBING";
 
-export const DEFAULT_ADMIN_EMAILS = [
-  "starex9848@gmail.com",
-  "phoesai999@gmail.com",
-] as const;
+// Admin identities must be configured explicitly; this list intentionally has no defaults.
+export const DEFAULT_ADMIN_EMAILS = [] as const;
 
 export const ADMIN_UNLIMITED_MAX_LEN_MIN = 180;
 
 export function getAdminEmailList(extraCsv?: string): string[] {
-  const out = new Set<string>(DEFAULT_ADMIN_EMAILS.map((e) => e.toLowerCase()));
+  const out = new Set<string>();
   if (extraCsv) {
     for (const part of extraCsv.split(/[,;]/)) {
       const cleaned = part.trim().toLowerCase();

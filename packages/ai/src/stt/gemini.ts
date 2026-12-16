@@ -1,3 +1,4 @@
+import { fetchWithPublicDnsPinning } from "@alice/core/ai-gateway-server";
 import type { Readable } from "node:stream";
 import { sanitizeEnvValue } from "@alice/core/ai-gateway";
 import { z } from "zod";
@@ -144,7 +145,7 @@ export function createGeminiSttAdapter(opts: {
   id?: "gemini" | "user-gemini";
   fetchImpl?: typeof fetch;
 }): SttAdapter {
-  const fetchFn = opts.fetchImpl ?? fetch;
+  const fetchFn = opts.fetchImpl ?? fetchWithPublicDnsPinning;
   const apiKey = sanitizeEnvValue(opts.apiKey) ?? "";
 
   return {

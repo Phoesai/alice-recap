@@ -21,6 +21,8 @@
     "./ops": "./src/ops.ts",
     "./subtitle-split": "./src/subtitle-split.ts",
     "./ai-gateway": "./src/ai-gateway.ts",
+    "./ai-gateway-server": "./src/ai-gateway-server.ts",
+    "./admin-bootstrap": "./src/admin-bootstrap.ts",
     "./theme": "./src/theme.ts",
     "./studio": "./src/studio.ts",
     "./voiceover": "./src/voiceover.ts",

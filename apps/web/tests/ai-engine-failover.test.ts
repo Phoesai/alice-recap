@@ -6,6 +6,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+vi.mock("@alice/core/ai-gateway-server", () => ({
+  fetchWithPublicDnsPinning: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
+}));
+
 const dbMock = vi.hoisted(() => ({
   throwConnectivityError: true,
   connectivityError: Object.assign(

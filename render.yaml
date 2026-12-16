@@ -10,6 +10,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: LOCAL_SOLO_MODE
+        value: "false"
       - key: STORAGE_DRIVER
         value: auto
       - key: STORAGE_ROOT
@@ -55,6 +57,10 @@ services:
       - key: APP_URL
         sync: false
       - key: DATABASE_URL
+        sync: false
+      - key: SEED_ADMIN_EMAIL
+        sync: false
+      - key: SEED_ADMIN_PASSWORD
         sync: false
       - key: REDIS_URL
         sync: false
