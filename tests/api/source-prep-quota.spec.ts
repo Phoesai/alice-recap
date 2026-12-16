@@ -343,27 +343,12 @@ describe("Step 2/3 source-prep daily quota, cooldown, coalescing & BYOK exemptio
     expect(rManualNoKey.status).toBe(429);
     expect(((await rManualNoKey.json()) as { code: string }).code).toBe("PREP_QUOTA_EXCEEDED");
 
-    // Alice saves a BYOK Groq key -> MANUAL mode on s3 is exempt from platform cap and tracks separately
-    const enc = encryptApiKey("test-groq-byok-key-123456", getEncryptionSecret());
-    await mockPrisma.userKey.upsert({
-      where: { userId_provider: { userId: alice.user.id, provider: "GROQ" } },
-      create: {
-        userId: alice.user.id,
-        provider: "GROQ",
-        cipherText: enc.cipherText,
-        last4: enc.last4,
-      },
-      update: {
-        cipherText: enc.cipherText,
-        last4: enc.last4,
-      },
-    });
-
+    // Request-local BYOK keys stay out of PostgreSQL and remain exempt from the platform cap.
     const rByok = await prepPOST(
       new NextRequest(`http://localhost:3000/api/sources/${s3}/prepare`, {
         method: "POST",
         headers: authHeaders(alice.sid),
-        body: JSON.stringify({ mode: "MANUAL", lang: "my" }),
+        body: JSON.stringify({ mode: "MANUAL", lang: "my", localByokKeys: { groqKey: "test-groq-byok-key-123456", sttProvider: "groq", sttApiKey: "test-groq-byok-key-123456" } }),
       }),
       { params: Promise.resolve({ sourceId: s3 }) },
     );

@@ -4,7 +4,7 @@ import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { assertValidTransition } from "@alice/core/pipeline";
 import { abortRunningJob, type JobScriptData } from "@alice/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { toPublicJob } from "@/lib/jobs";
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       return resumeJob(forwardedRequest, context);
     }
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
     const { id } = await context.params;
     const job = await prisma.job.findUnique({ where: { id } });

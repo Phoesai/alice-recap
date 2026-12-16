@@ -119,7 +119,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     }
   });
 
-  it("manages AES-256-GCM BYOK keys, proves MANUAL uses user keys only (I2), and completes Gemini copy-paste", async () => {
+  it("keeps BYOK keys browser-local, proves request BYOK is ephemeral, and completes Gemini copy-paste", async () => {
     const u = await seedSessionUser({ email: "byok@example.com", planId: "free", credits: 0 });
 
     // 1. Reject invalid key immediately (§11.3)
@@ -131,8 +131,8 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       }),
       { params: Promise.resolve({ provider: "groq" }) },
     );
-    expect(badPut.status).toBe(400);
-    expect((await badPut.json()).code).toBe("KEY_INVALID_GROQ");
+    expect(badPut.status).toBe(410);
+    expect((await badPut.json()).code).toBe("BYOK_LOCAL_ONLY");
 
     // 2. Save valid Groq & Gemini keys -> encrypted cipherText, masked last4 only in GET
     const putGroq = await keyPUT(
@@ -143,8 +143,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       }),
       { params: Promise.resolve({ provider: "groq" }) },
     );
-    expect(putGroq.status).toBe(200);
-    expect((await putGroq.json()).last4).toBe("9876");
+    expect(putGroq.status).toBe(410);
 
     const putGemini = await keyPUT(
       new NextRequest("http://localhost:3000/api/keys/gemini", {
@@ -154,7 +153,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       }),
       { params: Promise.resolve({ provider: "gemini" }) },
     );
-    expect(putGemini.status).toBe(200);
+    expect(putGemini.status).toBe(410);
 
     const listKeys = await keysGET(
       new NextRequest("http://localhost:3000/api/keys", { headers: u.rawHeaders }),
@@ -163,16 +162,15 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     const listBody = (await listKeys.json()) as {
       keys: { groq: { set: boolean; last4: string }; gemini: { set: boolean; last4: string } };
     };
-    expect(listBody.keys.groq.set).toBe(true);
-    expect(listBody.keys.groq.last4).toBe("9876");
+    expect(listBody.keys.groq.set).toBe(false);
+    expect(listBody.keys.groq.last4).toBeNull();
     expect(JSON.stringify(listBody)).not.toContain("gsk_userSecretKey9876");
 
     // Ensure DB stores encrypted envelope rather than plaintext
     const dbRow = await mockPrisma.userKey.findUnique({
       where: { userId_provider: { userId: u.user.id, provider: "GROQ" } },
     });
-    expect(dbRow?.cipherText.startsWith("v1:")).toBe(true);
-    expect(dbRow?.cipherText).not.toContain("gsk_userSecretKey9876");
+    expect(dbRow).toBeNull();
 
     const testGroq = await keyTestPOST(
       new NextRequest("http://localhost:3000/api/keys/groq/test", {
@@ -181,8 +179,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       }),
       { params: Promise.resolve({ provider: "groq" }) },
     );
-    expect(testGroq.status).toBe(200);
-    expect((await testGroq.json()).ok).toBe(true);
+    expect(testGroq.status).toBe(410);
 
     // 3. Create MANUAL job on free plan -> upload -> transcribe with real-key fetch proving ONLY user key is sent
     const mp4 = buildFakeMp4();
@@ -197,6 +194,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
           sourceSize: mp4.byteLength,
           sourceSeconds: 180,
           lang: "my",
+          localByokKeys: { geminiApiKey: "AIzaSyUserGeminiKey4321", groqKey: "gsk_userSecretKey9876", sttProvider: "groq", sttApiKey: "gsk_userSecretKey9876" },
         }),
       }),
     );
@@ -257,7 +255,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       new NextRequest(`http://localhost:3000/api/jobs/${job.id}/manual/translate-with-key`, {
         method: "POST",
         headers: u.headers,
-        body: JSON.stringify({ style: "literal" }),
+        body: JSON.stringify({ style: "literal", localByokKeys: { geminiApiKey: "AIzaSyUserGeminiKey4321" } }),
       }),
       { params: Promise.resolve({ id: job.id }) },
     );
@@ -312,7 +310,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     ).toBeNull();
   });
 
-  it("supports all 4 modes, voice TTS preview, zero-credit Look re-render, and RERENDER_UNAVAILABLE on expired jobs", async () => {
+  it("supports all modes and re-render without credit deductions", async () => {
     const u = await seedSessionUser({ email: "studio@example.com", planId: "studio", credits: 40 });
 
     // Voice preview returns playable audio bytes
@@ -418,7 +416,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     expect(renderDone.status).toBe("DONE");
 
     const creditsBeforeRerender = (await mockPrisma.user.findUnique({ where: { id: u.user.id } }))?.credits;
-    expect(creditsBeforeRerender).toBe(38); // 40 - 2 min PRO
+    expect(creditsBeforeRerender).toBe(40); // Job lifecycle no longer debits credits.
 
     // Re-render Look -> 9:16 + 720p + pyidaungsu + zero extra credit deduction
     const rerenderRes = await rerenderPOST(
@@ -440,7 +438,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     const rerenderBody = (await rerenderRes.json()) as { job: { status: string; look: { ratio: string } } };
     expect(rerenderBody.job.status).toBe("DONE");
     expect(rerenderBody.job.look.ratio).toBe("9:16");
-    expect((await mockPrisma.user.findUnique({ where: { id: u.user.id } }))?.credits).toBe(38);
+    expect((await mockPrisma.user.findUnique({ where: { id: u.user.id } }))?.credits).toBe(40);
 
     // Storage listing & cleanup on expired job -> RERENDER_UNAVAILABLE (409)
     const stRes = await storageGET(
@@ -474,7 +472,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
     expect((await failRerender.json()).code).toBe("RERENDER_UNAVAILABLE");
   });
 
-  it("runs SUBTITLE and AI modes cleanly (AI ignores user BYOK key) and supports runWithSavedKey in MANUAL mode", async () => {
+  it("runs SUBTITLE and AI modes and accepts request-local BYOK in MANUAL mode", async () => {
     const u = await seedSessionUser({ email: "allmodes@example.com", planId: "starter", credits: 20 });
     const g1 = await keyPUT(
       new NextRequest("http://localhost:3000/api/keys/groq", {
@@ -484,7 +482,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       }),
       { params: Promise.resolve({ provider: "groq" }) },
     );
-    expect(g1.status).toBe(200);
+    expect(g1.status).toBe(410);
     const g2 = await keyPUT(
       new NextRequest("http://localhost:3000/api/keys/gemini", {
         method: "PUT",
@@ -493,7 +491,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       }),
       { params: Promise.resolve({ provider: "gemini" }) },
     );
-    expect(g2.status).toBe(200);
+    expect(g2.status).toBe(410);
 
     const mp4 = buildFakeMp4();
 
@@ -611,6 +609,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
           sourceSize: mp4.byteLength,
           sourceSeconds: 60,
           lang: "my",
+          localByokKeys: { geminiApiKey: "AIzaSySavedManualKey9999", groqKey: "gsk_shouldNeverBeUsedInAiMode1234", sttProvider: "groq", sttApiKey: "gsk_shouldNeverBeUsedInAiMode1234" },
         }),
       }),
     );
@@ -642,7 +641,7 @@ describe("M6 Studio Wizard, Voice Preview, Re-render, BYOK Manual Mode, & Retent
       new NextRequest(`http://localhost:3000/api/jobs/${manJob.id}/manual/translate-with-key`, {
         method: "POST",
         headers: u.headers,
-        body: JSON.stringify({ style: "recap", runWithSavedKey: true }),
+        body: JSON.stringify({ style: "recap", runWithSavedKey: true, localByokKeys: { geminiApiKey: "AIzaSySavedManualKey9999" } }),
       }),
       { params: Promise.resolve({ id: manJob.id }) },
     );

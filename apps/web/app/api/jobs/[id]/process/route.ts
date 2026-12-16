@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { registerEphemeralJobKeys } from "@alice/pipeline";
-import { isPrismaConnectivityError, requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
+import { isPrismaConnectivityError, requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { isLocalSoloModeEnabled } from "@/lib/env";
@@ -27,7 +27,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
     const { id } = await context.params;
 

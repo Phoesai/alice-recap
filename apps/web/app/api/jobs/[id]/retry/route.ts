@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
-import { checkJobAdmission, creditsForJob, isUnlimitedAdmin } from "@alice/core/credit";
+import { checkJobAdmission } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { assertValidTransition } from "@alice/core/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -19,7 +19,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
     const { id } = await context.params;
     const cfg = env();
@@ -67,10 +67,7 @@ export async function POST(
         },
       });
 
-      const cost =
-        isUnlimitedAdmin(freshUser) || freshJob.mode === "MANUAL"
-          ? 0
-          : creditsForJob(freshJob.sourceSeconds ?? 60, freshJob.mode);
+      const cost = 0;
 
       const admission = checkJobAdmission({
         role: freshUser.role,
@@ -88,37 +85,7 @@ export async function POST(
         throw new ApiError(admission.code, undefined, admission.details);
       }
 
-      if (cost > 0) {
-        const debited = await tx.user.updateMany({
-          where: { id: freshUser.id, credits: { gte: cost } },
-          data: { credits: { decrement: cost } },
-        });
-        if (debited.count === 0) throw new ApiError("INSUFFICIENT_CREDITS");
 
-        const existingHolds = await tx.ledgerEntry.findMany({
-          where: { jobId: freshJob.id },
-        });
-        const holdCount = existingHolds.filter(
-          (e) =>
-            typeof e.idempotencyKey === "string" &&
-            (e.idempotencyKey === `hold:${freshJob.id}` ||
-              e.idempotencyKey.startsWith(`hold:${freshJob.id}:r`)),
-        ).length;
-        const holdKey = holdCount === 0 ? `hold:${freshJob.id}` : `hold:${freshJob.id}:r${holdCount}`;
-
-        const afterUser = await tx.user.findUnique({ where: { id: freshUser.id } });
-        await tx.ledgerEntry.create({
-          data: {
-            userId: freshUser.id,
-            type: "HOLD",
-            amount: -cost,
-            balanceAfter: afterUser?.credits ?? freshUser.credits - cost,
-            jobId: freshJob.id,
-            idempotencyKey: holdKey,
-            note: `Hold for retried ${freshJob.mode} job`,
-          },
-        });
-      }
 
       const next = await tx.job.update({
         where: { id: freshJob.id },

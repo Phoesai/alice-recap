@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
-import { creditsForJob, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { assertValidTransition } from "@alice/core/pipeline";
 import { requireAdmin } from "@/lib/auth";
@@ -44,46 +43,6 @@ export async function POST(
         throw new ApiError("NOT_FOUND", "Job owner not found.");
       }
 
-      const cost =
-        isUnlimitedAdmin(owner) || freshJob.mode === "MANUAL"
-          ? 0
-          : creditsForJob(freshJob.sourceSeconds ?? 60, freshJob.mode);
-
-      if (cost > 0) {
-        const debited = await tx.user.updateMany({
-          where: { id: owner.id, credits: { gte: cost } },
-          data: { credits: { decrement: cost } },
-        });
-        if (debited.count === 0) {
-          throw new ApiError("INSUFFICIENT_CREDITS", "User lacks credits for retry.", {
-            need: cost,
-            have: owner.credits,
-          });
-        }
-
-        const existingHolds = await tx.ledgerEntry.findMany({ where: { jobId: freshJob.id } });
-        const holdCount = existingHolds.filter(
-          (e) =>
-            typeof e.idempotencyKey === "string" &&
-            (e.idempotencyKey === `hold:${freshJob.id}` ||
-              e.idempotencyKey.startsWith(`hold:${freshJob.id}:r`)),
-        ).length;
-        const holdKey = holdCount === 0 ? `hold:${freshJob.id}` : `hold:${freshJob.id}:r${holdCount}`;
-
-        const afterUser = await tx.user.findUnique({ where: { id: owner.id } });
-        await tx.ledgerEntry.create({
-          data: {
-            userId: owner.id,
-            type: "HOLD",
-            amount: -cost,
-            balanceAfter: afterUser?.credits ?? owner.credits - cost,
-            jobId: freshJob.id,
-            idempotencyKey: holdKey,
-            note: `Admin retry hold for ${freshJob.mode} job`,
-          },
-        });
-      }
-
       const next = await tx.job.update({
         where: { id: freshJob.id },
         data: {
@@ -92,7 +51,7 @@ export async function POST(
           progress: 0,
           errorCode: null,
           errorMessage: null,
-          creditsHeld: cost,
+          creditsHeld: 0,
           finishedAt: null,
         },
       });

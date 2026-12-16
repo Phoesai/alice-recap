@@ -20,6 +20,10 @@ export type MockUser = {
   signupIp: string | null;
   dailyJobsDate: Date | null;
   dailyJobsCount: number;
+  licenseStatus: "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED";
+  licensePlan: "NONE" | "PASS_30D" | "LIFETIME";
+  licenseExpiresAt: Date | null;
+  registeredDevices: unknown;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -444,6 +448,10 @@ export function createMockPrisma() {
           signupIp: data.signupIp ?? null,
           dailyJobsDate: data.dailyJobsDate ?? null,
           dailyJobsCount: data.dailyJobsCount ?? 0,
+          licenseStatus: data.licenseStatus ?? "ACTIVE",
+          licensePlan: data.licensePlan ?? "LIFETIME",
+          licenseExpiresAt: data.licenseExpiresAt ?? null,
+          registeredDevices: data.registeredDevices ?? [],
           createdAt: now,
           updatedAt: now,
         };

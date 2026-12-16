@@ -7,7 +7,7 @@ import { buildManualGeminiPrompt } from "@alice/core/manual";
 import { assertValidTransition } from "@alice/core/pipeline";
 import { createAiRegistry } from "@alice/ai";
 import { runJobPipeline, runStage, type JobScriptData } from "@alice/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
@@ -109,7 +109,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
     const raw = await request.text();
     const body = raw.trim() ? bodySchema.parse(JSON.parse(raw)) : {};

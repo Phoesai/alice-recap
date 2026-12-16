@@ -261,7 +261,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(navSource).toContain('data-testid="desktop-account-btn"');
     expect(navSource).toContain('data-testid="desktop-account-menu"');
     expect(navSource).toContain("max-w-[calc(100vw-1.5rem)]");
-    expect(navSource).toContain("ml-auto flex min-w-0 shrink-0 items-center");
+    expect(navSource).toContain("ml-auto flex shrink-0 items-center");
     expect(navSource).toContain("overflow-x-clip");
 
     for (const tool of CREATOR_TOOLS) {
@@ -316,7 +316,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(styles).toContain(".alice-card-hover:hover");
     expect(styles).toContain(".alice-spotlight::before");
     expect(styles).toContain("@media (prefers-reduced-motion: reduce)");
-    expect(plans).toContain("studio-card alice-card-hover");
+    expect(plans).toContain("studio-card flex min-w-0 flex-col");
   });
 
   it("wires UnifiedNav into RootLayout with mobile bottom-bar clearance and /hub route", () => {

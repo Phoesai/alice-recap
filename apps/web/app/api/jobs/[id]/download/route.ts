@@ -3,7 +3,7 @@ import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { detectImageUploadFormat } from "@alice/core/payments";
 import type { RecapSplitPart } from "@alice/core/pipeline";
-import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireActiveLicense } from "@/lib/auth";
 import { verifyDownloadToken, type DownloadKind } from "@/lib/download-token";
 import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -28,7 +28,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
     const token = request.nextUrl.searchParams.get("token") ?? "";
     const kind = (request.nextUrl.searchParams.get("kind") ?? "srt") as DownloadKind;

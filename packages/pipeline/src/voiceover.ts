@@ -106,6 +106,7 @@ function isEnoent(err: unknown): boolean {
 }
 
 async function hasFfmpegBinary(): Promise<boolean> {
+  if (process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() === "false") return false;
   if (isCloudflareWorkerRuntime()) return false;
   try {
     const { execFile } = await import("node:child_process");

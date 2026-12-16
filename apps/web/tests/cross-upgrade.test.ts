@@ -32,6 +32,10 @@ type MockUserRow = {
   locale: string;
   emailVerified: Date | null;
   prefs: unknown;
+  licenseStatus: "ACTIVE";
+  licensePlan: "LIFETIME";
+  licenseExpiresAt: Date | null;
+  registeredDevices: unknown;
 };
 
 type MockSessionRow = {
@@ -80,9 +84,20 @@ vi.mock("@alice/db", () => ({
           locale: "my",
           emailVerified: null,
           prefs: {},
+          licenseStatus: "ACTIVE",
+          licensePlan: "LIFETIME",
+          licenseExpiresAt: null,
+          registeredDevices: [],
         };
         dbState.users.set(row.id, row);
         return row;
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Partial<MockUserRow> }) => {
+        const row = dbState.users.get(where.id);
+        if (!row) throw new Error("User not found");
+        const updated = { ...row, ...data };
+        dbState.users.set(where.id, updated);
+        return updated;
       },
     },
     session: {

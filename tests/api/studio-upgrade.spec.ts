@@ -171,6 +171,53 @@ describe("Studio UX & Pipeline Upgrade APIs", () => {
     expect(horrorBuf.byteLength).not.toBe((await actionPreview.arrayBuffer()).byteLength);
   });
 
+  it("blocks expired licenses and a third device on protected job creation", async () => {
+    const expired = await mkAuth("expired-license@example.com");
+    await mockPrisma.user.update({
+      where: { id: expired.user.id },
+      data: { licenseStatus: "ACTIVE", licensePlan: "PASS_30D", licenseExpiresAt: new Date(Date.now() - 1_000) },
+    });
+    const expiredRes = await jobsPOST(new NextRequest("http://localhost:3000/api/jobs", {
+      method: "POST", headers: expired.headers, body: JSON.stringify({ mode: "AI", sourceKind: "VIDEO" }),
+    }));
+    expect(expiredRes.status).toBe(403);
+    expect((await expiredRes.json()).code).toBe("LICENSE_EXPIRED");
+    expect((await mockPrisma.user.findUnique({ where: { id: expired.user.id } }))?.licenseStatus).toBe("EXPIRED");
+
+    const third = await mkAuth("third-device@example.com");
+    await mockPrisma.user.update({
+      where: { id: third.user.id },
+      data: { registeredDevices: [
+        { deviceId: "device-one", label: "one", lastSeenAt: new Date().toISOString() },
+        { deviceId: "device-two", label: "two", lastSeenAt: new Date().toISOString() },
+      ] },
+    });
+    const thirdRes = await jobsPOST(new NextRequest("http://localhost:3000/api/jobs", {
+      method: "POST", headers: { ...third.headers, "x-alice-device-id": "device-three" },
+      body: JSON.stringify({ mode: "AI", sourceKind: "VIDEO" }),
+    }));
+    expect(thirdRes.status).toBe(403);
+    expect((await thirdRes.json()).code).toBe("DEVICE_LIMIT_REACHED");
+  });
+
+  it("admits licensed zero-credit BYOK jobs without charging or persisting keys", async () => {
+    const auth = await mkAuth("zero-credit-byok@example.com", 0);
+    const response = await jobsPOST(new NextRequest("http://localhost:3000/api/jobs", {
+      method: "POST",
+      headers: auth.headers,
+      body: JSON.stringify({
+        mode: "AI", accountMode: "byok", sourceKind: "VIDEO", sourceName: "byok.mp4", sourceSize: 2048,
+        localByokKeys: { geminiApiKey: "ephemeral-gemini-key-not-persisted", sttProvider: "none" },
+      }),
+    }));
+    expect(response.status).toBe(201);
+    const { job } = await response.json();
+    expect(job.creditsHeld).toBe(0);
+    expect((await mockPrisma.user.findUnique({ where: { id: auth.user.id } }))?.credits).toBe(0);
+    expect(await mockPrisma.ledgerEntry.findMany({ where: { userId: auth.user.id } })).toHaveLength(0);
+    expect(await mockPrisma.userKey.findMany({ where: { userId: auth.user.id } })).toHaveLength(0);
+  });
+
   it("detects duration mismatch in review, condenses script, and saves extend_video mode", async () => {
     const auth = await mkAuth("advisor@example.com");
 

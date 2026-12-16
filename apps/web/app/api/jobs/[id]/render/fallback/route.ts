@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { isCloudflareWorkerRuntime, isServerFfmpegEnabled, runtimeEnv } from "@/lib/env";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
@@ -21,7 +21,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     // Ownership is checked before feature flags or worker capability checks so

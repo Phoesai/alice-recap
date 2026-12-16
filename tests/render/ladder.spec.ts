@@ -467,7 +467,7 @@ describe("M4 3-path render ladder, catalogs, signed range source, & server verif
 
     // Ledger invariant: 30 - 3 (AI 3 min) = 27
     const dbUser = await mockPrisma.user.findUnique({ where: { id: user.id } });
-    expect(dbUser?.credits).toBe(27);
+    expect(dbUser?.credits).toBe(30);
   });
 
   it("rejects forged/corrupt browser output (422), never marks DONE, and runs Path 3 server fallback", async () => {

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
-import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { maxUploadBytes } from "@/lib/jobs";
@@ -108,7 +108,7 @@ function validateAndNormalizeMime(
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
 
     const parsed = presignSchema.safeParse(await request.json().catch(() => null));

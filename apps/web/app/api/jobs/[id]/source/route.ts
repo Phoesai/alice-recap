@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { CHUNK_SIZE, detectMediaFormat } from "@alice/core/upload";
-import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireActiveLicense } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -29,7 +29,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     let job:
@@ -128,7 +128,7 @@ export async function PUT(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     const job = await prisma.job.findUnique({ where: { id } });

@@ -5,7 +5,7 @@ import { ApiError } from "@alice/core/errors";
 import { parseManualTranslatedSubmission } from "@alice/core/manual";
 import { assertValidTransition, type TranscriptSegment } from "@alice/core/pipeline";
 import { runStage, type JobScriptData } from "@alice/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
@@ -44,7 +44,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
     const { id } = await context.params;
     const body = await parseJson(request, translationSchema);

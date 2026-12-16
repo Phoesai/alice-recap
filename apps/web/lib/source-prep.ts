@@ -410,19 +410,12 @@ async function startSourcePrepInner(opts: {
 
   const cfg = env();
   const dbKeys = opts.mode === "MANUAL" ? await getDecryptedUserKeys(opts.userId) : undefined;
-  const userKeys =
-    opts.mode === "MANUAL"
-      ? { ...(dbKeys ?? {}), ...(opts.ephemeralKeys ?? {}) }
-      : undefined;
+  const userKeys = { ...(dbKeys ?? {}), ...(opts.ephemeralKeys ?? {}) };
   const hasByokKeys = Boolean(
-    userKeys?.groq ||
-      userKeys?.assemblyai ||
-      userKeys?.gemini ||
-      userKeys?.openrouter ||
-      userKeys?.openai ||
-      userKeys?.openaiBaseUrl,
+    userKeys.groq || userKeys.assemblyai || userKeys.gemini || userKeys.openrouter ||
+    userKeys.openai || userKeys.openaiBaseUrl,
   );
-  const isByokManual = opts.mode === "MANUAL" && hasByokKeys;
+  const hasRequestByok = hasByokKeys;
   const sourceCooldownKey = `${opts.userId}:${opts.sourceId}`;
 
   // Enforce per-source rapid toggle cooldown & per-user daily platform AI quota
@@ -432,7 +425,7 @@ async function startSourcePrepInner(opts: {
     const prevSwitch = lastPrepSwitchBySource.get(sourceCooldownKey);
 
     if (
-      !isByokManual &&
+      !hasRequestByok &&
       cooldownMs > 0 &&
       prevSwitch &&
       nowMs - prevSwitch.at < cooldownMs &&
@@ -457,7 +450,7 @@ async function startSourcePrepInner(opts: {
       const currentCount = Number(rawVal.count ?? 0) || 0;
       const currentByokCount = Number(rawVal.byokCount ?? 0) || 0;
 
-      if (isByokManual) {
+      if (hasRequestByok) {
         // BYOK MANUAL uses user-supplied API keys — exempt from platform cap and tracked separately
         await prisma.setting.upsert({
           where: { key: quotaKey },

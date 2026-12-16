@@ -30,6 +30,7 @@ export interface R2ListedObject {
 }
 
 const MULTIPART_THRESHOLD_BYTES = 32 * 1024 * 1024;
+const MAX_BUFFERED_OBJECT_BYTES = 32 * 1024 * 1024;
 const MULTIPART_PART_BYTES = 16 * 1024 * 1024;
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
@@ -46,6 +47,28 @@ export function encodeRfc3986Path(keyPath: string): string {
     .filter((seg) => seg.length > 0)
     .map(encodeRfc3986)
     .join("/");
+}
+
+async function readBodyBounded(response: Response, maxBytes: number): Promise<Buffer> {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`R2 response exceeds the ${maxBytes}-byte in-memory buffer limit; use streaming storage APIs.`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), size);
 }
 
 function sha256Hex(data: Buffer | string): string {
@@ -400,7 +423,12 @@ export class R2Client {
       const detail = await res.text().catch(() => "");
       throw new Error(`R2 GetObject failed (${res.status}) for ${relPath}: ${detail.slice(0, 200)}`);
     }
-    return Buffer.from(await res.arrayBuffer());
+    const contentLength = Number.parseInt(res.headers.get("content-length") ?? "0", 10) || 0;
+    if (contentLength > MAX_BUFFERED_OBJECT_BYTES) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`R2 object is too large to buffer (${contentLength} bytes); use downloadToFile or getObjectStream.`);
+    }
+    return readBodyBounded(res, MAX_BUFFERED_OBJECT_BYTES);
   }
 
   async getObjectRange(relPath: string, offset: number, length: number): Promise<Buffer> {
@@ -422,7 +450,7 @@ export class R2Client {
         `R2 GetObject(Range) failed (${res.status}) for ${relPath}: ${detail.slice(0, 200)}`,
       );
     }
-    const buf = Buffer.from(await res.arrayBuffer());
+    const buf = await readBodyBounded(res, MAX_BUFFERED_OBJECT_BYTES);
     return buf.length > length && res.status === 200
       ? buf.subarray(offset, offset + length)
       : buf;

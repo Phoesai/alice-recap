@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireLocalSoloOrAuth } from "@/lib/auth";
+import { requireActiveLicense } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { cancelLinkSourceDownload, toPublicSourceRecord } from "@/lib/link-sources";
@@ -12,7 +12,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { sourceId } = await context.params;
     const record = await cancelLinkSourceDownload(ctx.user.id, sourceId);
     const pub = toPublicSourceRecord(record);

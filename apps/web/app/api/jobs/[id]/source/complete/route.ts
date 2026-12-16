@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { registerEphemeralJobKeys } from "@alice/pipeline";
-import { requireAuth } from "@/lib/auth";
+import { requireActiveLicense } from "@/lib/auth";
 import { localByokKeysSchema, toEphemeralUserKeys } from "@/lib/byok-local";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
@@ -23,7 +23,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     const job = await prisma.job.findUnique({ where: { id } });

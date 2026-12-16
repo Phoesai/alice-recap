@@ -3,7 +3,6 @@ import { prisma } from "@alice/db";
 import {
   ADMIN_UNLIMITED_MAX_LEN_MIN,
   checkJobAdmission,
-  creditsForJob,
   isUnlimitedAdmin,
 } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
@@ -399,10 +398,7 @@ export async function createTelegramSyncedJob(opts: {
         },
       });
 
-      const cost =
-        adminUnlimited || effectiveMode === "MANUAL"
-          ? 0
-          : creditsForJob(opts.sourceSeconds ?? 60, effectiveMode);
+      const cost = 0;
 
       const admission = checkJobAdmission({
         role: freshUser.role,
@@ -420,13 +416,7 @@ export async function createTelegramSyncedJob(opts: {
         throw new ApiError(admission.code, undefined, admission.details);
       }
 
-      if (cost > 0) {
-        const debited = await tx.user.updateMany({
-          where: { id: freshUser.id, credits: { gte: cost } },
-          data: { credits: { decrement: cost } },
-        });
-        if (debited.count === 0) throw new ApiError("INSUFFICIENT_CREDITS");
-      }
+
 
       await tx.user.update({
         where: { id: freshUser.id },
@@ -462,24 +452,12 @@ export async function createTelegramSyncedJob(opts: {
               autoServerRender: true,
             },
           } as object,
-          creditsHeld: cost,
+          creditsHeld: 0,
           creditsCharged: 0,
         },
       });
 
-      if (cost > 0) {
-        await tx.ledgerEntry.create({
-          data: {
-            userId: freshUser.id,
-            type: "HOLD",
-            amount: -cost,
-            balanceAfter: freshUser.credits - cost,
-            jobId: created.id,
-            idempotencyKey: `hold:${created.id}`,
-            note: `Telegram ${effectiveMode} job hold (${cost} credits)`,
-          },
-        });
-      }
+
 
       await tx.jobEvent.create({
         data: {

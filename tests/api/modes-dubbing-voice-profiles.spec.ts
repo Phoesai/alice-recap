@@ -311,7 +311,7 @@ describe("All 5 modes (SUBTITLE, AI, PRO, MANUAL, DUBBING) + UserVoiceProfile CR
     const { job } = (await createRes.json()) as { job: { id: string; mode: string; creditsHeld: number } };
     createdJobs.push(job.id);
     expect(job.mode).toBe("DUBBING");
-    expect(job.creditsHeld).toBe(2); // 120s * 1 credit/min = 2
+    expect(job.creditsHeld).toBe(0); // Licensed workflow has no credit holds.
 
     const ai = createAiRegistry({ aiMock: true });
     const spySynth = vi.spyOn(ai, "synthesizeTts");
@@ -332,7 +332,7 @@ describe("All 5 modes (SUBTITLE, AI, PRO, MANUAL, DUBBING) + UserVoiceProfile CR
       dubbingCues: Array<{ speaker: string }>;
     };
     expect(detail.job.status).toBe("DONE");
-    expect(detail.job.creditsCharged).toBe(2);
+    expect(detail.job.creditsCharged).toBe(0);
     expect(detail.job.hasVideo).toBe(true);
     expect(detail.job.hasSrt).toBe(true);
     expect(detail.dubbingCues.length).toBe(cues.length);
@@ -362,7 +362,7 @@ describe("All 5 modes (SUBTITLE, AI, PRO, MANUAL, DUBBING) + UserVoiceProfile CR
     const subDone = await runJobPipeline(subJob.id, { deps: { db: prisma as never, aiMock: true } });
     expect(subDone.status).toBe("DONE");
     const subRow = await mockPrisma.job.findUnique({ where: { id: subJob.id } });
-    expect(subRow?.creditsCharged).toBe(1); // ceil(2 * 0.5) = 1
+    expect(subRow?.creditsCharged).toBe(0);
 
     // 2. AI (1 credit/min, AWAITING_REVIEW -> approve -> AWAITING_BROWSER_RENDER -> server fallback DONE)
     const aiSrc = await uploadPreparedVideo(auth, "ai-test.mp4");
@@ -414,7 +414,7 @@ describe("All 5 modes (SUBTITLE, AI, PRO, MANUAL, DUBBING) + UserVoiceProfile CR
     });
     expect(aiDone.status).toBe("DONE");
     const aiRow = await mockPrisma.job.findUnique({ where: { id: aiJob.id } });
-    expect(aiRow?.creditsCharged).toBe(2);
+    expect(aiRow?.creditsCharged).toBe(0);
 
     // 3. PRO (1 credit/min, exposes clipCount in prep + PublicJob)
     const proSrc = await uploadPreparedVideo(auth, "pro-test.mp4");
@@ -474,7 +474,7 @@ describe("All 5 modes (SUBTITLE, AI, PRO, MANUAL, DUBBING) + UserVoiceProfile CR
     );
     const proDetail = (await proDetailRes.json()) as { job: { clipCount: number; creditsCharged: number } };
     expect(proDetail.job.clipCount).toBeGreaterThan(0);
-    expect(proDetail.job.creditsCharged).toBe(2);
+    expect(proDetail.job.creditsCharged).toBe(0);
 
     // 4. MANUAL (0 credits, AWAITING_TRANSLATION -> submit translated SRT -> DONE)
     const manSrc = await uploadPreparedVideo(auth, "manual-test.mp4");

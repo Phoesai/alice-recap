@@ -26,6 +26,11 @@ import { hashPassword } from "@alice/core/passwords";
 import { runStage } from "@alice/pipeline";
 import { createMockPrisma } from "../helpers/mock-db";
 
+vi.mock("@alice/db", async () => {
+  const { createMockPrisma } = await import("../helpers/mock-db");
+  return { prisma: createMockPrisma() };
+});
+
 const ENV_BACKUP = { ...process.env };
 
 function restoreEnv() {

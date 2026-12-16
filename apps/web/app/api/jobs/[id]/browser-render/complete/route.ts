@@ -12,7 +12,7 @@ import {
   verifyBrowserRenderedMp4,
   type JobScriptData,
 } from "@alice/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env, isServerFfmpegEnabled } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
@@ -48,7 +48,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
     const { id } = await context.params;
     const body = await parseJson(request, completeSchema);

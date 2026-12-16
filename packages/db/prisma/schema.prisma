@@ -63,13 +63,6 @@ enum PayMethod {
   STRIPE
 }
 
-enum KeyProvider {
-  GROQ
-  ASSEMBLYAI
-  GEMINI
-  OPENROUTER
-}
-
 enum LicenseStatus {
   PENDING
   ACTIVE
@@ -114,7 +107,6 @@ model User {
   jobs         Job[]
   ledger       LedgerEntry[]
   orders       Order[]
-  keys          UserKey[]
   mediaCookies  UserMediaCookie[]
   voiceProfiles UserVoiceProfile[]
 
@@ -258,19 +250,6 @@ model Order {
 
   @@index([userId, createdAt])
   @@index([status])
-}
-
-model UserKey {
-  id           String      @id @default(cuid())
-  userId       String
-  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  provider     KeyProvider
-  cipherText   String
-  last4        String
-  lastTestedAt DateTime?
-  createdAt    DateTime    @default(now())
-
-  @@unique([userId, provider])
 }
 
 model UserMediaCookie {

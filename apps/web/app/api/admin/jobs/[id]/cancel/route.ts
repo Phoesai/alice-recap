@@ -47,32 +47,7 @@ export async function POST(
         throw new ApiError("JOB_NOT_READY", "This job is already finished.");
       }
 
-      if (freshJob.creditsHeld > 0) {
-        const existingSettles = await tx.ledgerEntry.findMany({ where: { jobId: freshJob.id } });
-        const settleCount = existingSettles.filter(
-          (e) =>
-            typeof e.idempotencyKey === "string" &&
-            (e.idempotencyKey === `settle:${freshJob.id}` ||
-              e.idempotencyKey.startsWith(`settle:${freshJob.id}:r`)),
-        ).length;
-        const idemKey = settleCount === 0 ? `settle:${freshJob.id}` : `settle:${freshJob.id}:r${settleCount}`;
 
-        const updatedUser = await tx.user.update({
-          where: { id: freshJob.userId },
-          data: { credits: { increment: freshJob.creditsHeld } },
-        });
-        await tx.ledgerEntry.create({
-          data: {
-            userId: freshJob.userId,
-            type: "REFUND",
-            amount: freshJob.creditsHeld,
-            balanceAfter: updatedUser.credits,
-            jobId: freshJob.id,
-            idempotencyKey: idemKey,
-            note: `Admin cancel refund (${admin.user.email})`,
-          },
-        });
-      }
 
       await tx.jobEvent.create({
         data: {

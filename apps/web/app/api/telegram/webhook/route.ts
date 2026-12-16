@@ -195,30 +195,14 @@ export async function POST(request: NextRequest) {
         if (claimed.count === 0) return;
         cancelledNow = true;
 
-        if (job.creditsHeld > 0) {
-          const updatedUser = await tx.user.update({
-            where: { id: job.userId },
-            data: { credits: { increment: job.creditsHeld } },
-          });
-          await tx.ledgerEntry.create({
-            data: {
-              userId: job.userId,
-              type: "REFUND",
-              amount: job.creditsHeld,
-              balanceAfter: updatedUser.credits,
-              jobId: job.id,
-              idempotencyKey: `refund:${job.id}`,
-              note: "Cancelled via Telegram bot",
-            },
-          });
-        }
+
         await tx.jobEvent.create({
           data: {
             jobId: job.id,
             stage: job.stage ?? "upload",
             status: "CANCELLED",
             level: "warn",
-            message: "Cancelled via Telegram — held credits refunded",
+            message: "Cancelled via Telegram",
           },
         });
       });

@@ -19,7 +19,7 @@ import {
 } from "@alice/core/pipeline";
 import { resolveVoiceConfig, resolveVoiceProsody } from "@alice/core/render";
 import type { JobScriptData } from "@alice/pipeline";
-import { requireAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError, parseJson } from "@/lib/http";
 import { toPublicJob } from "@/lib/jobs";
@@ -78,7 +78,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
     const { id } = await context.params;
     const body = await parseJson(request, reviewSchema);
