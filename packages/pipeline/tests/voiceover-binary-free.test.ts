@@ -6,8 +6,11 @@ import {
 } from "../src/voiceover";
 
 const originalWebSocketPair = (globalThis as { WebSocketPair?: unknown }).WebSocketPair;
+const originalEnableServerFfmpeg = process.env.ENABLE_SERVER_FFMPEG;
 
 afterEach(() => {
+  if (originalEnableServerFfmpeg === undefined) delete process.env.ENABLE_SERVER_FFMPEG;
+  else process.env.ENABLE_SERVER_FFMPEG = originalEnableServerFfmpeg;
   if (originalWebSocketPair === undefined) {
     delete (globalThis as { WebSocketPair?: unknown }).WebSocketPair;
   } else {
@@ -46,6 +49,16 @@ function id3Header(): Buffer {
 }
 
 describe("binary-free voiceover concatenation", () => {
+  it("does not probe or invoke server FFmpeg when disabled", async () => {
+    process.env.ENABLE_SERVER_FFMPEG = "false";
+    const first = makePcmWav([100, 200]);
+    const second = makePcmWav([-100]);
+    const expected = concatenatePcmWavChunks([first, second]);
+    const result = await concatenateAndMasterVoiceover({ chunks: [first, second] });
+    expect(result.extension).toBe("wav");
+    expect(result.audio).toEqual(expected);
+  });
+
   it("concatenates PCM16 WAV payloads and recalculates RIFF/data sizes", async () => {
     const first = makePcmWav([100, 200]);
     const second = makePcmWav([-100]);

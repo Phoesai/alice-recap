@@ -3,7 +3,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import type { AiEnginePreference } from "@alice/core/ai-gateway";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
-import { decryptApiKey, decryptCookieSecret } from "@alice/core/crypto";
+import { decryptCookieSecret } from "@alice/core/crypto";
 import { ApiError } from "@alice/core/errors";
 import { autoAssignDubbingCuesToCast, castVoiceModelForLanguage, defaultCastGenderForSpeaker, findCastVoiceSlot, DEFAULT_LOOK, lookSchema, resolveLookSplitSeconds, type Look } from "@alice/core/look";
 import { canRerenderJob } from "@alice/core/manual";
@@ -1482,38 +1482,11 @@ export async function resolveUserVoiceProfilesFromDb(
 }
 
 export async function resolveUserKeysFromDb(
-  db: typeof defaultPrisma,
-  userId: string,
+  _db: typeof defaultPrisma,
+  _userId: string,
 ): Promise<{ groq?: string; assemblyai?: string; gemini?: string; openrouter?: string }> {
-  const userKeyModel = (db as unknown as {
-    userKey?: {
-      findMany?: (args: { where: { userId: string } }) => Promise<
-        Array<{ provider: string; cipherText: string }>
-      >;
-    };
-  }).userKey;
-  if (!userKeyModel?.findMany) return {};
-
-  const rows = await userKeyModel.findMany({ where: { userId } });
-  const secret =
-    (await getRuntimeEnvValue("ENCRYPTION_KEY")) ||
-    (await getRuntimeEnvValue("APP_SECRET")) ||
-    (await getRuntimeEnvValue("SESSION_SECRET")) ||
-    "dev-only-encryption-key-change-me";
-  const out: { groq?: string; assemblyai?: string; gemini?: string; openrouter?: string } = {};
-
-  for (const row of rows) {
-    try {
-      const plain = decryptApiKey(row.cipherText, secret);
-      if (row.provider === "GROQ") out.groq = plain;
-      if (row.provider === "ASSEMBLYAI") out.assemblyai = plain;
-      if (row.provider === "GEMINI") out.gemini = plain;
-      if (row.provider === "OPENROUTER") out.openrouter = plain;
-    } catch {
-      // Skip malformed/unreadable key entry
-    }
-  }
-  return out;
+  // Never retrieve legacy credentials from PostgreSQL; pipelines receive request BYOK in memory.
+  return {};
 }
 
 async function nextSettleIdempotencyKey(
@@ -1578,21 +1551,8 @@ export async function settleJobSuccess(
     const retHours = isUnlimitedAdmin(user) || user?.planId !== "free" ? paidHours : freeHours;
     const expiresAt = new Date(Date.now() + retHours * 3600 * 1000);
 
-    const held = job.creditsHeld;
-    if (held > 0 && user) {
-      const idemKey = await nextSettleIdempotencyKey(tx as unknown as typeof defaultPrisma, job.id);
-      await tx.ledgerEntry.create({
-        data: {
-          userId: user.id,
-          type: "COMMIT",
-          amount: 0,
-          balanceAfter: user.credits,
-          jobId: job.id,
-          idempotencyKey: idemKey,
-          note: `Commit ${held} credit(s) on job completion`,
-        },
-      });
-    }
+    const held = 0; // Legacy job holds are not charged under licensed/BYOK billing.
+
 
     await tx.job.update({
       where: { id: job.id },
@@ -1611,7 +1571,7 @@ export async function settleJobSuccess(
         engine: patch.engine ?? job.engine,
         script: (patch.script ?? job.script) as object,
         creditsHeld: 0,
-        creditsCharged: job.creditsCharged + held,
+        creditsCharged: job.creditsCharged,
         finishedAt: new Date(),
         expiresAt,
       },
@@ -1711,24 +1671,7 @@ export async function settleJobFailure(
     if (claimed.count === 0) return;
     settled = true;
 
-    if (!userPaused && job.creditsHeld > 0) {
-      const idemKey = await nextSettleIdempotencyKey(tx as unknown as typeof defaultPrisma, job.id);
-      const updatedUser = await tx.user.update({
-        where: { id: job.userId },
-        data: { credits: { increment: job.creditsHeld } },
-      });
-      await tx.ledgerEntry.create({
-        data: {
-          userId: job.userId,
-          type: "REFUND",
-          amount: job.creditsHeld,
-          balanceAfter: updatedUser.credits,
-          jobId: job.id,
-          idempotencyKey: idemKey,
-          note: `Refund on ${targetStatus.toLowerCase()} at stage ${stage} (${code})`,
-        },
-      });
-    }
+
 
     await tx.jobEvent.create({
       data: {

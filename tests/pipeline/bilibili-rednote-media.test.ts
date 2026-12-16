@@ -17,7 +17,7 @@ import {
   normalizeCookiesToNetscape,
   resolveLinkHeaders,
   resolveShortMediaUrl,
-} from "@alice/pipeline";
+} from "../../packages/pipeline/src/media";
 
 describe("Bilibili & RedNote URL detection, headers, cookies, and 9:16 background FFmpeg filters", () => {
   it("allows Bilibili and RedNote links on the SSRF host allowlist and detects platforms", () => {

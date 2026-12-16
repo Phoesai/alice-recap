@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import { abortRunningJob } from "@alice/pipeline";
-import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireActiveLicense } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -22,7 +22,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     if (isLocalSoloJobId(id)) {
@@ -85,34 +85,7 @@ export async function POST(
         throw new ApiError("JOB_NOT_READY", "This job is already finished.");
       }
 
-      if (freshJob.creditsHeld > 0) {
-        const existingSettles = await tx.ledgerEntry.findMany({
-          where: { jobId: freshJob.id },
-        });
-        const settleCount = existingSettles.filter(
-          (e) =>
-            typeof e.idempotencyKey === "string" &&
-            (e.idempotencyKey === `settle:${freshJob.id}` ||
-              e.idempotencyKey.startsWith(`settle:${freshJob.id}:r`)),
-        ).length;
-        const idemKey = settleCount === 0 ? `settle:${freshJob.id}` : `settle:${freshJob.id}:r${settleCount}`;
 
-        const updatedUser = await tx.user.update({
-          where: { id: ctx.user.id },
-          data: { credits: { increment: freshJob.creditsHeld } },
-        });
-        await tx.ledgerEntry.create({
-          data: {
-            userId: ctx.user.id,
-            type: "REFUND",
-            amount: freshJob.creditsHeld,
-            balanceAfter: updatedUser.credits,
-            jobId: freshJob.id,
-            idempotencyKey: idemKey,
-            note: "Refund on job cancel",
-          },
-        });
-      }
 
       await tx.jobEvent.create({
         data: {

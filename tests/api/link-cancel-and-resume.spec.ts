@@ -184,7 +184,7 @@ describe("Async non-blocking Link 202, Link Cancel, Checkpoint Resume & Local-On
     );
     expect(createRes.status).toBe(201);
     const { job } = (await createRes.json()) as { job: { id: string } };
-    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(49);
+    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(50);
 
     // Write checkpoints for probe (source.bin), extract (audio.wav), and transcribe (segments)
     await storage.writeFile(`jobs/${job.id}/source.bin`, Buffer.from("fake-mp4-data"));
@@ -228,10 +228,10 @@ describe("Async non-blocking Link 202, Link Cancel, Checkpoint Resume & Local-On
     };
     expect(stalledResumeJson.resumedFromStage).toBe("translate");
     expect(stalledResumeJson.reusedCheckpoints).toContain("sttSegments");
-    // Credits stay 49 (0 double charge!)
-    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(49);
+    // Credits stay unchanged (no holds or double charges).
+    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(50);
 
-    // 2. Simulate FAILED + REFUND (credits restored 49 -> 50)
+    // 2. Simulate a legacy refund row; resuming does not re-hold credits.
     await mockPrisma.user.update({ where: { id: userA.user.id }, data: { credits: 50 } });
     await mockPrisma.ledgerEntry.create({
       data: {
@@ -256,8 +256,8 @@ describe("Async non-blocking Link 202, Link Cancel, Checkpoint Resume & Local-On
       { params: Promise.resolve({ id: job.id }) },
     );
     expect(failedResumeRes.status).toBe(200);
-    // Credits re-held exactly 1x (50 -> 49)
-    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(49);
+    // Credits remain unchanged after retry.
+    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(50);
 
     // Pipeline resumes cleanly from translate -> recap-script -> AWAITING_REVIEW without redoing probe/extract/transcribe
     const outReview = await runJobPipeline(job.id, {
@@ -276,7 +276,7 @@ describe("Async non-blocking Link 202, Link Cancel, Checkpoint Resume & Local-On
       deps: { db: prisma, aiMock: true },
     });
     expect(outDone.status).toBe("DONE");
-    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(49);
+    expect((await mockPrisma.user.findUnique({ where: { id: userA.user.id } }))?.credits).toBe(50);
   });
 
   it("keeps BYOK keys strictly in browser localStorage and runs per-request in memory only", async () => {

@@ -85,7 +85,7 @@ describe("DELETE /api/jobs/[id] & POST /api/jobs/bulk-delete (image-44 / image-4
 
     // Balance after hold
     const afterHoldUser = await mockPrisma.user.findUnique({ where: { id: a.user.id } });
-    expect(afterHoldUser?.credits).toBeLessThan(20);
+    expect(afterHoldUser?.credits).toBe(20);
 
     // Delete job
     const delRes = await jobDELETE(
@@ -105,7 +105,7 @@ describe("DELETE /api/jobs/[id] & POST /api/jobs/bulk-delete (image-44 / image-4
     );
     expect((await listRes.json()).items).toHaveLength(0);
 
-    // Held credits refunded and ledger invariant sum(ledger) === user.credits preserved
+    // No credit holds or refunds are created; the existing ledger remains intact
     const afterDelUser = await mockPrisma.user.findUnique({ where: { id: a.user.id } });
     expect(afterDelUser?.credits).toBe(20);
     const entries = await mockPrisma.ledgerEntry.findMany({ where: { userId: a.user.id } });

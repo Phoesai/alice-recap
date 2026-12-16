@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ApiError } from "@alice/core/errors";
-import { requireLocalSoloOrAuth } from "@/lib/auth";
+import { requireActiveLicense } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { readLinkSource, sourceAudioRelPath } from "@/lib/link-sources";
@@ -15,7 +15,7 @@ export async function POST(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { sourceId } = await context.params;
     const source = await readLinkSource(ctx.user.id, sourceId);
     if (source.kind !== "UPLOAD" || source.sourceKind !== "VIDEO" || source.status !== "READY") {

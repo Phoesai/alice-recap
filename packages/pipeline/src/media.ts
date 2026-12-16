@@ -31,6 +31,13 @@ export type { LinkDownloadLogEntry, LinkDownloadLogLevel };
 
 const execFileAsync = promisify(execFile);
 
+function serverFfmpegBinary(): "ffmpeg" {
+  if (process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() === "false") {
+    throw new ApiError("FORBIDDEN", "Server FFmpeg is disabled by ENABLE_SERVER_FFMPEG=false.");
+  }
+  return "ffmpeg";
+}
+
 export type ProbeResult = {
   durationSeconds: number;
   hasAudio: boolean;
@@ -3539,7 +3546,7 @@ export const defaultMediaTools: MediaTools = {
     try {
       // Compact 16 kHz mono MP3 (32 kbps) keeps 15-min movies ~3.6 MB (well under Groq 25MB & Gemini 15MB inline caps)
       await execFileAsync(
-        "ffmpeg",
+        serverFfmpegBinary(),
         [
           "-y",
           "-threads",
@@ -3564,7 +3571,7 @@ export const defaultMediaTools: MediaTools = {
         { timeout: 120_000, signal },
       ).catch(async () => {
         await execFileAsync(
-          "ffmpeg",
+          serverFfmpegBinary(),
           [
             "-y",
             "-threads",
@@ -3649,7 +3656,7 @@ export const defaultMediaTools: MediaTools = {
         batch.map(async (ts): Promise<ExtractedKeyframe | null> => {
           try {
             const { stdout } = await execFileAsync(
-              "ffmpeg",
+              serverFfmpegBinary(),
               [
                 "-v",
                 "error",
@@ -3747,7 +3754,7 @@ export const defaultMediaTools: MediaTools = {
 
       const filterComplex = `${filterParts.join(";")};${concatRefs.join("")}concat=n=${filePaths.length}:v=0:a=1[ao_cat];[ao_cat]${buildNarrationMasteringFilter()}[ao]`;
       await execFileAsync(
-        "ffmpeg",
+        serverFfmpegBinary(),
         [
           ...inputs,
           "-filter_complex",
@@ -3870,7 +3877,7 @@ export const defaultMediaTools: MediaTools = {
 
       const filterComplex = `${filterParts.join(";")};${concatRefs.join("")}concat=n=${concatRefs.length}:v=0:a=1[ao_cat];[ao_cat]${buildNarrationMasteringFilter()}[ao]`;
       await execFileAsync(
-        "ffmpeg",
+        serverFfmpegBinary(),
         [
           ...inputs,
           "-filter_complex",
@@ -3907,7 +3914,7 @@ export const defaultMediaTools: MediaTools = {
       await fs.writeFile(inPath, audio);
       try {
         await execFileAsync(
-          "ffmpeg",
+          serverFfmpegBinary(),
           [
             "-y",
             "-i",

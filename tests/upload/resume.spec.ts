@@ -362,7 +362,7 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
     expect(wavPut.status).toBe(200);
   });
 
-  it("enforces free-plan duration (402), manual-only mode (402), daily cap (429), and credit HOLD/REFUND invariants", async () => {
+  it("keeps duration/concurrency safety while licensed jobs bypass credit and daily caps", async () => {
     // 1. Free user rules
     const free = await createSessionForUser({ email: "free@example.com", planId: "free" });
     const freeFetch = makeDispatchFetch(free.sid);
@@ -390,8 +390,10 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
         lang: "my",
       }),
     });
-    expect(aiOnFree.status).toBe(402);
-    expect((await aiOnFree.json()).code).toBe("PLAN_MANUAL_ONLY");
+    expect(aiOnFree.status).toBe(201);
+    const aiJobId = ((await aiOnFree.json()) as { job: { id: string } }).job.id;
+    createdJobIds.push(aiJobId);
+    await freeFetch(`/api/jobs/${aiJobId}/cancel`, { method: "POST" });
 
     // Oversized upload (> 1024 MB default cap) rejected with 413
     const overSize = await freeFetch("/api/jobs", {
@@ -440,7 +442,7 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
     expect(concurrentBlocked.status).toBe(429);
     expect((await concurrentBlocked.json()).code).toBe("TOO_MANY_JOBS");
 
-    // Cancel first job so concurrency clears, create 3rd job of the day, then 4th -> 429 DAILY_LIMIT_REACHED
+    // Cancel first job so concurrency clears; licensed users are not limited by a three-runs/day cap.
     await freeFetch(`/api/jobs/${firstTwoIds[0]}/cancel`, { method: "POST" });
     const third = await freeFetch("/api/jobs", {
       method: "POST",
@@ -468,10 +470,11 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
         lang: "my",
       }),
     });
-    expect(fourth.status).toBe(429);
-    expect((await fourth.json()).code).toBe("DAILY_LIMIT_REACHED");
+    expect(fourth.status).toBe(201);
+    const fourthId = ((await fourth.json()) as { job: { id: string } }).job.id;
+    createdJobIds.push(fourthId);
 
-    // 2. Paid user credit HOLD + REFUND on cancel and delete
+    // 2. Licensed users are never charged or refunded by job lifecycle actions.
     const paid = await createSessionForUser({
       email: "paid@example.com",
       planId: "starter",
@@ -492,8 +495,8 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
     expect(holdRes.status).toBe(201);
     const heldJob = ((await holdRes.json()) as { job: { id: string; creditsHeld: number } }).job;
     createdJobIds.push(heldJob.id);
-    expect(heldJob.creditsHeld).toBe(3);
-    expect((await mockPrisma.user.findUnique({ where: { id: paid.user.id } }))?.credits).toBe(47);
+    expect(heldJob.creditsHeld).toBe(0);
+    expect((await mockPrisma.user.findUnique({ where: { id: paid.user.id } }))?.credits).toBe(50);
 
     // Upload a valid chunk so artifact exists on disk, then cancel
     const mp4Chunk = buildFakeMp4(1024);
@@ -514,7 +517,7 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
     expect(doubleCancel.status).toBe(409);
     expect((await mockPrisma.user.findUnique({ where: { id: paid.user.id } }))?.credits).toBe(50);
 
-    // Delete on active held job also refunds once
+    // Delete does not perform a credit refund or change the balance.
     const holdRes2 = await paidFetch("/api/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -527,7 +530,7 @@ describe("M2 Resumable upload, admission limits, & credit hold/refund (§8.3, §
     });
     const heldJob2 = ((await holdRes2.json()) as { job: { id: string } }).job;
     createdJobIds.push(heldJob2.id);
-    expect((await mockPrisma.user.findUnique({ where: { id: paid.user.id } }))?.credits).toBe(48);
+    expect((await mockPrisma.user.findUnique({ where: { id: paid.user.id } }))?.credits).toBe(50);
 
     const delRes = await paidFetch(`/api/jobs/${heldJob2.id}`, { method: "DELETE" });
     expect(delRes.status).toBe(200);

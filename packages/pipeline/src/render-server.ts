@@ -56,6 +56,16 @@ import { storage } from "./storage";
 
 const execFileAsync = promisify(execFile);
 
+function serverFfmpegEnabled(): boolean {
+  return process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() !== "false";
+}
+
+function assertServerFfmpegEnabled(): void {
+  if (!serverFfmpegEnabled()) {
+    throw new ApiError("FORBIDDEN", "Server FFmpeg is disabled by ENABLE_SERVER_FFMPEG=false.");
+  }
+}
+
 export type ExecFfmpegFn = (
   file: string,
   args: string[],
@@ -63,6 +73,7 @@ export type ExecFfmpegFn = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const defaultExec: ExecFfmpegFn = async (file, args, opts) => {
+  if (file === "ffmpeg") assertServerFfmpegEnabled();
   const finalArgs =
     file === "ffmpeg" && !args.includes("-loglevel")
       ? ["-nostdin", "-loglevel", "error", ...args]
@@ -826,7 +837,7 @@ export async function renderThumbnailJpeg(opts: {
   if (opts.coverBgAbsPath) {
     const coverStat = await fs.stat(opts.coverBgAbsPath).catch(() => null);
     if (coverStat?.isFile() && coverStat.size > 0) {
-      if (!opts.aiMock) {
+      if (!opts.aiMock && serverFfmpegEnabled()) {
         try {
           await execFileAsync(
             "ffmpeg",
@@ -855,7 +866,7 @@ export async function renderThumbnailJpeg(opts: {
     }
   }
 
-  if (!opts.aiMock && opts.sourceAbsPath) {
+  if (!opts.aiMock && serverFfmpegEnabled() && opts.sourceAbsPath) {
     try {
       await execFileAsync(
         "ffmpeg",

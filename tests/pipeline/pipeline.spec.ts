@@ -241,7 +241,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     expect(createRes.status).toBe(201);
     const { job } = (await createRes.json()) as { job: { id: string; creditsHeld: number } };
     jobIds.push(job.id);
-    expect(job.creditsHeld).toBe(5); // 10 min * 0.5 SUBTITLE
+    expect(job.creditsHeld).toBe(0);
 
     // Upload & complete
     const putRes = await sourcePUT(
@@ -281,7 +281,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     expect(publicJob.progress).toBe(100);
     expect(publicJob.hasSrt).toBe(true);
     expect(publicJob.creditsHeld).toBe(0);
-    expect(publicJob.creditsCharged).toBe(5);
+    expect(publicJob.creditsCharged).toBe(0);
 
     const eventsRes = await jobEventsGET(
       new NextRequest(`http://localhost:3000/api/jobs/${job.id}/events`, { headers: authHeaders }),
@@ -314,11 +314,10 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     expect(srtText).toContain("00:00:00,000 -->");
     expect(srtText).not.toContain("\r\n");
 
-    // Ledger invariant I1 & I3 (HOLD -5 + COMMIT 0 => balance 15)
+    // No credit-ledger entries are created by job processing.
     const { credits, entries } = await assertLedgerInvariant(user.id);
-    expect(credits).toBe(15);
-    expect(entries.some((e) => e.type === "HOLD" && e.idempotencyKey === `hold:${job.id}`)).toBe(true);
-    expect(entries.some((e) => e.type === "COMMIT" && e.idempotencyKey === `settle:${job.id}`)).toBe(true);
+    expect(credits).toBe(20);
+    expect(entries.some((e) => e.jobId === job.id)).toBe(false);
   });
 
   it("handles provider fallback, full failure REFUND (I3), and retry recovery", async () => {
@@ -390,9 +389,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     expect(failedOutcome.status).toBe("FAILED");
     const invAfterFail = await assertLedgerInvariant(user.id);
     expect(invAfterFail.credits).toBe(50);
-    expect(
-      invAfterFail.entries.some((e) => e.type === "REFUND" && e.idempotencyKey === `settle:${job.id}`),
-    ).toBe(true);
+    expect(invAfterFail.entries.some((e) => e.type === "REFUND" && e.idempotencyKey === `settle:${job.id}`)).toBe(false);
 
     // 2. User retries -> re-holds 5 credits, primary fails & secondary recovers -> DONE (credits = 45)
     const retryRes = await jobRetryPOST(
@@ -403,7 +400,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
       { params: Promise.resolve({ id: job.id }) },
     );
     expect(retryRes.status).toBe(200);
-    expect((await mockPrisma.user.findUnique({ where: { id: user.id } }))?.credits).toBe(45);
+    expect((await mockPrisma.user.findUnique({ where: { id: user.id } }))?.credits).toBe(50);
 
     const backupStt: SttAdapter = {
       id: "assemblyai",
@@ -440,7 +437,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     expect(recoveredOutcome.status).toBe("DONE");
 
     const invAfterRetry = await assertLedgerInvariant(user.id);
-    expect(invAfterRetry.credits).toBe(45);
+    expect(invAfterRetry.credits).toBe(50);
 
     const evs = await mockPrisma.jobEvent.findMany({ where: { jobId: job.id } });
     expect(evs.some((e) => e.level === "warn" && String(e.message).includes("groq -> assemblyai"))).toBe(true);
@@ -685,7 +682,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     expect(createRes.status).toBe(201);
     const { job } = (await createRes.json()) as { job: { id: string; creditsHeld: number } };
     jobIds.push(job.id);
-    expect(job.creditsHeld).toBe(10); // 10 min * 1 credit/min
+    expect(job.creditsHeld).toBe(0);
 
     await sourcePUT(
       new NextRequest(`http://localhost:3000/api/jobs/${job.id}/source?offset=0`, {
@@ -722,7 +719,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
       recap: { title: string; keep: Array<{ narration?: string }> } | null;
     };
     expect(reviewBody.job.status).toBe("AWAITING_REVIEW");
-    expect(reviewBody.reviewSummary.creditsHeld).toBe(10);
+    expect(reviewBody.reviewSummary.creditsHeld).toBe(0);
     expect(reviewBody.reviewSummary.estimatedSeconds).toBeGreaterThan(0);
 
     // Save draft with character find-and-replace and edited beat title
@@ -793,7 +790,7 @@ describe("M3 Pipeline end-to-end, fallback, failure refund, & SRT download", () 
     const doneJob = await mockPrisma.job.findUnique({ where: { id: job.id } });
     expect(doneJob?.outputSeconds).toBeGreaterThan(0);
     expect(doneJob?.outputSeconds ?? 999).toBeLessThan(600 * 0.6);
-    expect(doneJob?.creditsCharged).toBe(10);
+    expect(doneJob?.creditsCharged).toBe(0);
     const doneScript = doneJob?.script as {
       splitParts?: Array<{ index: number; path: string; seconds: number; bytes: number }>;
     };

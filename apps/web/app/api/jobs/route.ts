@@ -2,7 +2,7 @@ import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@alice/db";
-import { ADMIN_UNLIMITED_MAX_LEN_MIN, creditsForJob, creditsForJobWithSubtitleSegments, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
+import { ADMIN_UNLIMITED_MAX_LEN_MIN, checkJobAdmission, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { sanitizeKeepNamesList } from "@alice/core/glossary";
 import { DEFAULT_LOOK, dubbingVoicesSchema, lookSchema } from "@alice/core/look";
@@ -24,7 +24,7 @@ import {
 import {
   isPrismaConnectivityError,
   LOCAL_SOLO_USER_ID,
-  requireLocalSoloOrAuth,
+  requireActiveLicense,
   requireNotMaintenance,
   type AuthContext,
 } from "@/lib/auth";
@@ -99,13 +99,13 @@ const createJobSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
-  let ctx: Awaited<ReturnType<typeof requireLocalSoloOrAuth>> | null = null;
+  let ctx: Awaited<ReturnType<typeof requireActiveLicense>> | null = null;
   let page = 1;
   let limit = 50;
   let status: string | undefined;
   let mode: string | undefined;
   try {
-    ctx = await requireLocalSoloOrAuth(request);
+    ctx = await requireActiveLicense(request);
     const sp = request.nextUrl.searchParams;
     page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
     limit = Math.min(200, Math.max(1, Number.parseInt(sp.get("limit") ?? "50", 10) || 50));
@@ -344,16 +344,7 @@ async function createLocalSoloJobResponse(input: {
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
-    if (ctx.user.role !== "ADMIN") {
-      const currentStatus = ctx.user.licenseStatus ?? "ACTIVE";
-      const status = currentStatus === "ACTIVE" && ctx.user.licenseExpiresAt && new Date(ctx.user.licenseExpiresAt).getTime() <= Date.now()
-        ? "EXPIRED"
-        : currentStatus;
-      if (status !== "ACTIVE") throw new ApiError("LICENSE_REQUIRED", status === "EXPIRED"
-        ? "License expired — contact Admin to activate. / လိုင်စင်သက်တမ်းကုန်ဆုံးပါပြီ — Admin ကို ဆက်သွယ်ပါ။"
-        : "License pending — contact Admin to activate. / လိုင်စင်အတည်ပြုရန် စောင့်ဆိုင်းနေပါသည် — Admin ကို ဆက်သွယ်ပါ။", { licenseStatus: status });
-    }
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
 
     const body = await parseJson(request, createJobSchema);
@@ -461,12 +452,8 @@ export async function POST(request: NextRequest) {
         });
 
         const isLicensed = freshUser.licenseStatus === "ACTIVE" && (!freshUser.licenseExpiresAt || freshUser.licenseExpiresAt.getTime() > Date.now());
-        const cost =
-          isUnlimitedAdmin(freshUser) || isLicensed || body.mode === "MANUAL" || byokAccess
-            ? 0
-            : body.sttSegments?.length
-              ? creditsForJobWithSubtitleSegments(effectiveSeconds ?? 60, body.mode)
-              : creditsForJob(effectiveSeconds ?? 60, body.mode);
+        // Licensed access is subscription-based; never reserve or debit credits.
+        const cost = 0;
 
         const admission = checkJobAdmission({
           role: freshUser.role,
@@ -498,15 +485,7 @@ export async function POST(request: NextRequest) {
               ? null
               : `jobs/${jobId}/source.bin`;
 
-        if (cost > 0) {
-          const debited = await tx.user.updateMany({
-            where: { id: freshUser.id, credits: { gte: cost } },
-            data: { credits: { decrement: cost } },
-          });
-          if (debited.count === 0) {
-            throw new ApiError("INSUFFICIENT_CREDITS");
-          }
-        }
+
 
         await tx.user.update({
           where: { id: freshUser.id },
@@ -614,19 +593,7 @@ export async function POST(request: NextRequest) {
           },
         });
 
-        if (cost > 0) {
-          await tx.ledgerEntry.create({
-            data: {
-              userId: ctx.user.id,
-              type: "HOLD",
-              amount: -cost,
-              balanceAfter: freshUser.credits - cost,
-              jobId,
-              idempotencyKey: `hold:${jobId}`,
-              note: `Hold for ${body.mode} job`,
-            },
-          });
-        }
+
 
         await tx.jobEvent.create({
           data: {

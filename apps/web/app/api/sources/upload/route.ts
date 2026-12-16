@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
 import { ApiError } from "@alice/core/errors";
 import { FAST_UPLOAD_CHUNK_SIZE } from "@alice/core/upload";
-import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { jsonError } from "@/lib/http";
 import { maxUploadBytes } from "@/lib/jobs";
@@ -22,7 +22,7 @@ const initUploadSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const items = await listUserSources(ctx.user.id);
     return NextResponse.json(
       { sources: items.map(toPublicSourceRecord) },
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
 
     const parsed = initUploadSchema.safeParse(await request.json().catch(() => null));

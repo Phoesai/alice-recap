@@ -14,7 +14,7 @@ import {
   resolvePlatformEnvCookies,
   resolveShortMediaUrl,
 } from "@alice/pipeline";
-import { requireLocalSoloOrAuth, requireNotMaintenance } from "@/lib/auth";
+import { requireActiveLicense, requireNotMaintenance } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { cloudflareExecutionContext, env, isCloudflareWorkerRuntime } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
 
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     await requireNotMaintenance();
 
     const parsed = linkRequestSchema.safeParse(await request.json().catch(() => null));

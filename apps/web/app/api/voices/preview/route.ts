@@ -9,7 +9,7 @@ import {
 } from "@alice/core/render";
 import { createAiRegistry, redactSecrets, type UserVoiceProfileRef } from "@alice/ai";
 import { prisma } from "@alice/db";
-import { requireAuth } from "@/lib/auth";
+import { requireActiveLicense } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { env } from "@/lib/env";
 import { jsonError, parseJson } from "@/lib/http";
@@ -33,7 +33,7 @@ const previewSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     verifyCsrf(request);
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     const body = await parseJson(request, previewSchema);
 
     let userVoiceProfiles: UserVoiceProfileRef[] = [];

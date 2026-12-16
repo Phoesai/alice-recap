@@ -273,7 +273,7 @@ describe("M7 Ops & Admin APIs (T7.1–T7.6)", () => {
     );
     expect(cancelRes.status).toBe(200);
     const afterCancelUser = await mockPrisma.user.findUnique({ where: { id: userId } });
-    expect(afterCancelUser?.credits).toBe(20);
+    expect(afterCancelUser?.credits).toBe(15);
 
     const retryRes = await adminJobRetryPOST(
       new NextRequest(`http://localhost:3000/api/admin/jobs/${jobId}/retry`, {

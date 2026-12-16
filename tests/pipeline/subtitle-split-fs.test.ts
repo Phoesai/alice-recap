@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as corePkg from "@alice/core";
-import { readAndSplitSrtFile, rewriteSplitSrtFile } from "@alice/pipeline";
+import { readAndSplitSrtFile, rewriteSplitSrtFile } from "../../packages/pipeline/src/subtitle-split-fs";
 
 describe("@alice/pipeline subtitle-split-fs", () => {
   it("keeps node:fs SRT helpers out of @alice/core barrel and splits SRT files safely on disk", async () => {

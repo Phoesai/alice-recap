@@ -14,7 +14,7 @@ import {
   type JobScriptData,
   type PipelineStage,
 } from "@alice/pipeline";
-import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireActiveLicense } from "@/lib/auth";
 import { verifyCsrf } from "@/lib/csrf";
 import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -100,7 +100,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     if (isLocalSoloJobId(id)) {
@@ -226,7 +226,7 @@ export async function DELETE(
 ) {
   try {
     verifyCsrf(request);
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     if (isLocalSoloJobId(id)) {
@@ -274,32 +274,11 @@ export async function DELETE(
       if (!freshJob) return;
       const freshTerminal = (TERMINAL_JOB_STATUSES as readonly string[]).includes(freshJob.status);
 
-      if (!freshTerminal && freshJob.creditsHeld > 0) {
-        const claimed = await tx.job.updateMany({
+      if (!freshTerminal) {
+        await tx.job.updateMany({
           where: { id: freshJob.id, status: { notIn: [...TERMINAL_JOB_STATUSES] } },
-          data: {
-            status: "CANCELLED",
-            creditsHeld: 0,
-            finishedAt: freshJob.finishedAt ?? new Date(),
-          },
+          data: { status: "CANCELLED", creditsHeld: 0, finishedAt: freshJob.finishedAt ?? new Date() },
         });
-        if (claimed.count > 0) {
-          const updatedUser = await tx.user.update({
-            where: { id: ctx.user.id },
-            data: { credits: { increment: freshJob.creditsHeld } },
-          });
-          await tx.ledgerEntry.create({
-            data: {
-              userId: ctx.user.id,
-              type: "REFUND",
-              amount: freshJob.creditsHeld,
-              balanceAfter: updatedUser.credits,
-              jobId: null,
-              idempotencyKey: `settle:${freshJob.id}`,
-              note: "Refund on job delete",
-            },
-          });
-        }
       }
 
       // Preserve every LedgerEntry for audit / I1 invariance while detaching the deleted Job FK

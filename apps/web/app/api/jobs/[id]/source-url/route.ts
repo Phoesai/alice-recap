@@ -4,7 +4,7 @@ import { ApiError } from "@alice/core/errors";
 import { DEFAULT_LOOK, lookSchema } from "@alice/core/look";
 import { getOrderedRecapClips, type DubbingCue, type RecapPlan } from "@alice/core/pipeline";
 import { resolveEffectiveRenderDimensions } from "@alice/core/render";
-import { requireAuth } from "@/lib/auth";
+import { requireActiveLicense } from "@/lib/auth";
 import { createDownloadToken } from "@/lib/download-token";
 import { jsonError } from "@/lib/http";
 import { isServerFfmpegEnabled } from "@/lib/env";
@@ -17,7 +17,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
 
     const job = await prisma.job.findUnique({ where: { id } });

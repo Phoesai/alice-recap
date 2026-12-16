@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
 import type { RecapSplitPart } from "@alice/core/pipeline";
-import { isPrismaConnectivityError, requireLocalSoloOrAuth } from "@/lib/auth";
+import { isPrismaConnectivityError, requireActiveLicense } from "@/lib/auth";
 import { createDownloadToken, type DownloadKind } from "@/lib/download-token";
 import { isLocalSoloModeEnabled } from "@/lib/env";
 import { jsonError } from "@/lib/http";
@@ -18,7 +18,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireLocalSoloOrAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
     const kindRaw = (request.nextUrl.searchParams.get("kind") ?? "srt") as DownloadKind;
     const partParam = request.nextUrl.searchParams.get("part");

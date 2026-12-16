@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 import { prisma } from "@alice/db";
 import { ApiError } from "@alice/core/errors";
-import { requireAuth } from "@/lib/auth";
+import { requireActiveLicense } from "@/lib/auth";
 import { verifyDownloadToken, type DownloadKind } from "@/lib/download-token";
 import { jsonError } from "@/lib/http";
 import { streamStorageResponse } from "@/lib/stream-storage";
@@ -22,7 +22,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await requireAuth(request);
+    const ctx = await requireActiveLicense(request);
     const { id } = await context.params;
     const token = request.nextUrl.searchParams.get("token") ?? "";
     const kind = (request.nextUrl.searchParams.get("kind") ?? "source") as DownloadKind;

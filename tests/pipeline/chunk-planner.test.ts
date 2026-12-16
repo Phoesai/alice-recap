@@ -10,7 +10,7 @@ import {
   planSmartVideoChunks,
   type SilenceSpan,
   type SpeechSpan,
-} from '@alice/pipeline';
+} from '../../packages/pipeline/src/chunk-planner';
 
 const MINUTE = 60_000;
 

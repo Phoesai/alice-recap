@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { type NextRequest, type NextResponse } from "next/server";
 import { prisma } from "@alice/db";
 import { ADMIN_UNLIMITED_MAX_LEN_MIN, isUnlimitedAdmin } from "@alice/core/credit";
@@ -234,7 +234,7 @@ export async function getAuthContext(
       await prisma.user.update({ where: { id: session.user.id }, data: { licenseStatus: "EXPIRED" } }).catch(() => {});
     }
     const presentedDevice = request.headers.get("x-alice-device-id")?.trim();
-    if (presentedDevice && session.user.role !== "ADMIN") {
+    if (presentedDevice && session.user.role !== "ADMIN" && licenseStatus === "ACTIVE") {
       const stored = Array.isArray(session.user.registeredDevices) ? session.user.registeredDevices as RegisteredDevice[] : [];
       const result = registerDevice(stored, presentedDevice, request.headers.get("user-agent") ?? "Browser");
       if (!result.ok) throw new ApiError("DEVICE_LIMIT_REACHED", "Device limit reached (max 2 devices). Contact Admin to reset devices.");
@@ -289,15 +289,36 @@ export async function requireAuth(request: NextRequest | Request): Promise<AuthC
 }
 
 export async function requireActiveLicense(request: NextRequest | Request): Promise<AuthContext> {
-  const ctx = await requireAuth(request);
+  const ctx = await requireLocalSoloOrAuth(request);
   if (ctx.user.role === "ADMIN") return ctx;
   const status = effectiveLicenseStatus(ctx.user, new Date());
   if (status !== "ACTIVE") {
-    const message = status === "EXPIRED"
+    const expired = status === "EXPIRED";
+    const message = expired
       ? "License expired — contact Admin to activate. / လိုင်စင်သက်တမ်းကုန်ဆုံးပါပြီ — Admin ကို ဆက်သွယ်ပါ။"
       : "License pending — contact Admin to activate. / လိုင်စင်အတည်ပြုရန် စောင့်ဆိုင်းနေပါသည် — Admin ကို ဆက်သွယ်ပါ။";
-    throw new ApiError("LICENSE_REQUIRED", message, { licenseStatus: status });
+    throw new ApiError(expired ? "LICENSE_EXPIRED" : "LICENSE_REQUIRED", message, { licenseStatus: status });
   }
+
+  const userAgent = request.headers.get("user-agent") ?? "unknown-client";
+  const presentedDevice = request.headers.get("x-alice-device-id")?.trim() ||
+    `legacy-${createHash("sha256").update(userAgent).digest("hex").slice(0, 32)}`;
+  if (presentedDevice.length > 200) {
+    throw new ApiError("AUTH_REQUIRED", "A registered device is required.");
+  }
+  const stored = Array.isArray(ctx.user.registeredDevices)
+    ? ctx.user.registeredDevices as RegisteredDevice[]
+    : [];
+  const result = registerDevice(stored, presentedDevice, request.headers.get("user-agent") ?? "Browser");
+  if (!result.ok) {
+    throw new ApiError("DEVICE_LIMIT_REACHED", "Device limit reached (max 2 devices). Contact Admin to reset devices.");
+  }
+  try {
+    await prisma.user.update({ where: { id: ctx.user.id }, data: { registeredDevices: result.devices } });
+  } catch {
+    throw new ApiError("INTERNAL", "Could not register this device. Please retry.");
+  }
+  ctx.user.registeredDevices = result.devices;
   return ctx;
 }
 

@@ -356,7 +356,7 @@ describe("Telegram Bot Webhook & Web Sync Integration", () => {
     );
     expect(await cancelRes.json()).toMatchObject({ ok: true, action: "cancelled" });
     const refundedUser = await mockPrisma.user.findUnique({ where: { id: alice.user.id } });
-    expect(refundedUser?.credits).toBe(19); // 20 - 1 credit from completed 1-min LINK job
+    expect(refundedUser?.credits).toBe(20); // Telegram job lifecycle does not debit or refund credits.
 
     // Unlink cleanly removes pairing
     const delRes = await tgLinkDELETE(
