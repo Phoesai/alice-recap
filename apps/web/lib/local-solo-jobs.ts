@@ -229,22 +229,24 @@ export function toPublicLocalSoloJob(rec: LocalSoloJobRecord): PublicLocalSoloJo
 
 /**
  * Job metadata is rewritten as pipeline stages progress. Even with atomic
- * publication, a reader can race an in-place fallback write on Windows, so
- * retry a transient missing/unparseable document before reporting no job.
+ * publication, a reader can race a write/rename under heavy CI load or an
+ * in-place fallback write on Windows, so retry transient missing/unparseable
+ * documents with progressive backoff before reporting no job.
  * Callers still validate ownership on the returned record.
  */
 async function readJsonWithRetry<T>(rel: string): Promise<T | null> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  const maxAttempts = 8;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const buf = await storage.readFile(rel).catch(() => null);
-    if (buf) {
+    if (buf && buf.byteLength > 0) {
       try {
         return JSON.parse(buf.toString("utf8")) as T;
       } catch {
         // Transient partial write; retry below.
       }
     }
-    if (attempt < 4) {
-      await new Promise((resolve) => setTimeout(resolve, 8));
+    if (attempt < maxAttempts - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
     }
   }
   return null;
@@ -253,9 +255,30 @@ async function readJsonWithRetry<T>(rel: string): Promise<T | null> {
 async function writeJobRecord(rec: LocalSoloJobRecord): Promise<void> {
   const rel = localJobRelPath(rec.userId, rec.id);
   const persisted = { ...rec, _rev: normalizeRecordRevision(rec._rev) || 1 };
-  await storage.writeFile(rel, JSON.stringify(persisted, null, 2), {
-    contentType: "application/json; charset=utf-8",
-  });
+  const payload = JSON.stringify(persisted, null, 2);
+
+  if (storage.driver === "r2") {
+    await storage.writeFile(rel, payload, {
+      contentType: "application/json; charset=utf-8",
+    });
+    return;
+  }
+
+  // Atomic temp-file write + rename on local disk so concurrent readers
+  // never observe an empty or partially written JSON file.
+  const absTarget = resolveSafeStoragePath(rel);
+  const dir = path.dirname(absTarget);
+  await fs.mkdir(dir, { recursive: true });
+  const absTmp = `${absTarget}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    await fs.writeFile(absTmp, payload, "utf8");
+    await fs.rename(absTmp, absTarget);
+  } catch {
+    await fs.rm(absTmp, { force: true }).catch(() => {});
+    await storage.writeFile(rel, payload, {
+      contentType: "application/json; charset=utf-8",
+    });
+  }
 }
 
 function normalizeRecordRevision(revision: unknown): number {
@@ -1031,11 +1054,11 @@ export function startLocalSoloPipeline(userId: string, jobId: string): void {
       );
 
       let currentScript: JobScriptData = { ...(job.script ?? {}) };
-        let segments: TranscriptSegment[] = Array.isArray(currentScript.segments)
-          ? currentScript.segments
-          : Array.isArray(currentScript.sttSegments)
-            ? currentScript.sttSegments
-            : [];
+      let segments: TranscriptSegment[] = Array.isArray(currentScript.segments)
+        ? currentScript.segments
+        : Array.isArray(currentScript.sttSegments)
+          ? currentScript.sttSegments
+          : [];
       let sourceLanguage = job.sourceLang ?? currentScript.sourceLanguage ?? "en";
 
       if (segments.length === 0 && wavBuffer && wavBuffer.byteLength > 0) {
