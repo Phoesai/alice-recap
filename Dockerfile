@@ -21,6 +21,8 @@ RUN pnpm db:generate
 ENV NEXT_STANDALONE=1
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @alice/web build
+RUN pnpm --filter @alice/worker build
+RUN test -f apps/worker/dist/index.mjs
 
 FROM base AS web
 ENV NODE_ENV=production
@@ -51,6 +53,6 @@ COPY --from=builder /app/apps/worker ./apps/worker
 COPY --from=builder /app/tsconfig.base.json ./tsconfig.base.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/bin ./bin
-RUN mkdir -p /data/storage
+RUN mkdir -p /data/storage && test -f /app/apps/worker/dist/index.mjs
 VOLUME ["/data/storage"]
 CMD ["pnpm", "--filter", "@alice/worker", "start"]
