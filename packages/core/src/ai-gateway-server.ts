@@ -1,7 +1,7 @@
 import type { LookupAddress, LookupOptions } from "node:dns";
 import type { IncomingMessage, RequestOptions } from "node:http";
-import { ApiError } from "./errors.js";
-import { isUnsafeOpenAiCompatHostname, isUnsafeOpenAiCompatIpAddress } from "./ai-gateway.js";
+import { ApiError } from "./errors";
+import { isUnsafeOpenAiCompatHostname, isUnsafeOpenAiCompatIpAddress } from "./ai-gateway";
 
 const MAX_PROVIDER_RESPONSE_BYTES = 20 * 1024 * 1024;
 const PROVIDER_SOCKET_TIMEOUT_MS = 120_000;

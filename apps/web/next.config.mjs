@@ -31,6 +31,15 @@ const nextConfig = {
   transpilePackages: ["@alice/core", "@alice/db", "@alice/ai", "@alice/pipeline"],
   serverExternalPackages: ["prisma", "@prisma/client", ".prisma/client"],
   poweredByHeader: false,
+  webpack(config) {
+    config.resolve.extensionAlias = {
+      ...(config.resolve.extensionAlias ?? {}),
+      ".js": [".ts", ".tsx", ".js", ".jsx"],
+      ".mjs": [".mts", ".mjs"],
+      ".cjs": [".cts", ".cjs"],
+    };
+    return config;
+  },
   async headers() {
     return [
       {
