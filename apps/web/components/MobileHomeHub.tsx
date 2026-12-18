@@ -272,12 +272,17 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
 
       <SurfaceCard tone="default" density="normal" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-testid="mobile-hub-capcut-editor-card">
         <div className="space-y-1">
-          <h2 className="text-sm font-bold">{t["hub.home.capcut.title"]} (CapCut Web)</h2>
-          <p className="text-brand-muted text-xs leading-relaxed">{t["hub.home.capcut.desc"]}</p>
+          <h2 className="text-sm font-bold">Quick Timeline Editor &amp; CapCut Web</h2>
+          <p className="text-brand-muted text-xs leading-relaxed">Edit aspect ratio, logo blur boxes, Burmese subtitles, and audio balance directly in ALICE Recap, or open in CapCut Web.</p>
         </div>
-        <a href="https://www.capcut.com/editor" target="_blank" rel="noopener noreferrer" className="studio-btn-primary inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 !px-3.5 !text-xs">
-          {t["hub.home.capcut.open"]} <ChevronRight className="h-4 w-4" />
-        </a>
+        <div className="flex flex-wrap shrink-0 gap-2">
+          <a href="/editor" className="studio-btn-primary inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 !px-3.5 !text-xs">
+            Open Quick Timeline Editor <ChevronRight className="h-4 w-4" />
+          </a>
+          <a href="https://www.capcut.com/editor" target="_blank" rel="noopener noreferrer" className="studio-subcard inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl border px-3.5 text-xs font-semibold hover:brightness-110">
+            CapCut Web <ChevronRight className="h-4 w-4" />
+          </a>
+        </div>
       </SurfaceCard>
     </div>
   );
