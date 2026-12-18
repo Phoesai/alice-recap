@@ -188,3 +188,95 @@ export function WebAiBridge({ locale }: { locale: Locale }) {
     </div>
   );
 }
+
+/**
+ * Compact inline Web AI quick-launcher strip for embedding inside
+ * Manual Studio / Script Step / Voiceover Studio without switching pages.
+ */
+export function WebAiQuickLinks({
+  mode,
+  textToCopy,
+}: {
+  mode: "script" | "voice" | "video";
+  textToCopy?: string;
+}) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  async function handleCopyOpen(key: string, url: string, fallbackPrompt: string) {
+    const payload = textToCopy?.trim() || fallbackPrompt;
+    try {
+      await navigator.clipboard.writeText(payload);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }
+
+  if (mode === "script") {
+    const defaultPrompt =
+      "Rewrite this movie transcript into an engaging, natural Burmese movie recap narration with short punchy sentences.";
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <button
+          type="button"
+          onClick={() => void handleCopyOpen("gemini", "https://gemini.google.com/app", defaultPrompt)}
+          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 font-semibold text-[var(--alice-link)] transition hover:bg-[var(--alice-primary)]/25"
+        >
+          {copiedKey === "gemini" ? "Copied! Opening…" : "Copy → Gemini ↗"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleCopyOpen("chatgpt", "https://chatgpt.com", defaultPrompt)}
+          className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 font-medium text-brand-foreground transition hover:border-white/30"
+        >
+          {copiedKey === "chatgpt" ? "Copied! Opening…" : "Copy → ChatGPT ↗"}
+        </button>
+      </div>
+    );
+  }
+
+  if (mode === "voice") {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <button
+          type="button"
+          onClick={() =>
+            void handleCopyOpen(
+              "fish",
+              "https://fish.audio",
+              "[warm, storytelling tone, 1.05x pace] ဇာတ်လမ်းအစမှာတော့...",
+            )
+          }
+          className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 font-semibold text-[var(--alice-link)] transition hover:bg-[var(--alice-primary)]/25"
+        >
+          {copiedKey === "fish" ? "Copied! Opening…" : "Copy → Fish Audio ↗"}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+      <a
+        href="https://www.vidu.com"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="rounded-lg border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-1 font-semibold text-[var(--alice-link)] transition hover:bg-[var(--alice-primary)]/25"
+      >
+        Vidu AI ↗
+      </a>
+      <a
+        href="https://vids.google.com"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 font-medium text-brand-foreground transition hover:border-white/30"
+      >
+        Google Vids ↗
+      </a>
+    </div>
+  );
+}
