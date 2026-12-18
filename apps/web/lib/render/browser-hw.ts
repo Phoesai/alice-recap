@@ -387,7 +387,7 @@ function drawVideoFrameWithLook(
     return;
   }
 
-  const scale = Math.max(width / vw, height / vh);
+  const scale = Math.min(width / vw, height / vh);
   const dw = vw * scale;
   const dh = vh * scale;
   drawTransformed((width - dw) / 2, (height - dh) / 2, dw, dh);
