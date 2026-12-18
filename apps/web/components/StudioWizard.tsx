@@ -6800,8 +6800,8 @@ export function StudioWizard({
                   type="button"
                   data-testid="stage3-auto-voice-mood-btn"
                   onClick={() => {
-                    const sampleText = [reviewTitle, reviewHook, ...reviewCues.slice(0, 6).map((cue) => cue.text ?? "")].join(" ").toLowerCase();
-                    let nextGenre: Look["voiceGenre"] = "drama";
+                    const sampleText = [reviewTitle, reviewHook, reviewPersonalTake].join(" ").toLowerCase();
+                    let nextGenre: Look["voiceGenre"] = "auto";
                     let nextVoice = "my-MM-ThihaNeural";
                     if (/သရဲ|ကြောက်|horror|ghost|thriller|လူသတ်|murder|crime|mystery/.test(sampleText)) {
                       nextGenre = "horror";
@@ -6813,7 +6813,7 @@ export function StudioWizard({
                       nextGenre = "action";
                       nextVoice = "my-MM-ThihaNeural";
                     }
-                    setLook({ ...look, voiceGenre: nextGenre, voiceId: nextVoice });
+                    setLook({ ...look, voiceGenre: nextGenre });
                     setReviewVoiceId(nextVoice);
                   }}
                   className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground transition hover:bg-[var(--alice-primary)]/25"
