@@ -90,6 +90,8 @@ export function LookEditor({
   const moodAudioUrlRef = useRef<string | null>(null);
   const [previewingMoodId, setPreviewingMoodId] = useState<string | null>(null);
   const [defaultPresetFeedback, setDefaultPresetFeedback] = useState("");
+  const [openingClipName, setOpeningClipName] = useState<string | null>(null);
+  const [openingClipUrl, setOpeningClipUrl] = useState<string | null>(null);
   const autoHooksKeyRef = useRef<string | null>(null);
   const lookRef = useRef(look);
   lookRef.current = look;
@@ -1402,14 +1404,65 @@ export function LookEditor({
                 <button type="button" onClick={resetDefaultPreset} className="studio-btn-secondary !text-xs">Reset Default</button>
                 {defaultPresetFeedback ? <span role="status" className="text-xs text-emerald-200">{defaultPresetFeedback}</span> : null}
               </div>
+              <div data-testid="opening-theme-upload-box" className="space-y-2 rounded-xl border border-white/10 bg-black/25 p-3 sm:col-span-2 lg:col-span-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-semibold text-brand-foreground">Opening Style / Theme Video (Intro Clip)</h4>
+                    <p className="mt-0.5 text-[10px] text-brand-muted">Channel intro, ကြော်ငြာ သို့မဟုတ် sec video clip တင်ထားနိုင်ပါတယ် (Optional)</p>
+                  </div>
+                  {openingClipName ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (openingClipUrl) URL.revokeObjectURL(openingClipUrl);
+                        setOpeningClipName(null);
+                        setOpeningClipUrl(null);
+                      }}
+                      className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/20"
+                    >
+                      Remove
+                    </button>
+                  ) : null}
+                </div>
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 bg-white/5 px-3 py-2.5 text-xs font-medium text-brand-foreground transition hover:border-[var(--alice-primary)]/60 hover:bg-[var(--alice-primary)]/10">
+                  <input
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime"
+                    className="sr-only"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      if (openingClipUrl) URL.revokeObjectURL(openingClipUrl);
+                      setOpeningClipName(file.name);
+                      setOpeningClipUrl(URL.createObjectURL(file));
+                    }}
+                  />
+                  <span>{openingClipName ? `Selected: ${openingClipName}` : "Upload Intro / Theme Video (MP4, MOV, WebM)"}</span>
+                </label>
+                {openingClipUrl ? (
+                  <video src={openingClipUrl} controls className="max-h-36 w-full rounded-lg border border-white/10 bg-black object-contain" />
+                ) : null}
+              </div>
               {(mode === "AI" || mode === "PRO") ? (
                 <label className="block space-y-1 text-xs sm:col-span-2 lg:col-span-4">
                   <span className="text-brand-muted">ဇာတ်သိမ်းပုံစံ / Ending style</span>
                   <select
-                    value={look.endingStyle ?? "human-nature"}
-                    onChange={(event) => onChange({ ...look, endingStyle: event.target.value as Look["endingStyle"] })}
+                    value={look.outroText === "" ? "none" : (look.endingStyle ?? "human-nature")}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      if (val === "none") {
+                        onChange({ ...look, outroText: "" });
+                      } else {
+                        onChange({
+                          ...look,
+                          endingStyle: val as Look["endingStyle"],
+                          ...(look.outroText === "" ? { outroText: undefined } : {}),
+                        });
+                      }
+                    }}
                     className="w-full rounded-md border border-brand-border bg-brand-surface px-2 py-2 text-brand-foreground"
                   >
+                    <option value="none">Ending / Outro မထည့်ဘူး (No Ending)</option>
                     {ENDING_STYLES.map((style) => <option key={style} value={style}>{ENDING_STYLE_LABELS[style].my} / {ENDING_STYLE_LABELS[style].en}</option>)}
                   </select>
                 </label>
