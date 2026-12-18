@@ -13,6 +13,15 @@ export type EditorHookLine = {
 
 export type EditorHookLines = { line1: EditorHookLine; line2: EditorHookLine };
 
+export type EditorBlurBox = {
+  id: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  blurPx: number;
+};
+
 export type BrowserRenderInput = {
   videoUrl: string;
   audioUrl: string | null;
@@ -38,6 +47,7 @@ export type BrowserRenderInput = {
   onProgress?: (pct: number, detail: string) => void;
   signal?: AbortSignal;
   editorHookLines?: EditorHookLines;
+  blurBoxes?: EditorBlurBox[];
 };
 
 export type BrowserRenderResult = {
