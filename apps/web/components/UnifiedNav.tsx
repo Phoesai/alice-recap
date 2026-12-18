@@ -235,7 +235,7 @@ export function UnifiedNav({
         ) : null}
 
         <nav className="mx-auto flex w-full max-w-6xl items-center gap-1.5 overflow-x-clip px-3 py-2.5 sm:px-5 xl:gap-2.5 xl:px-6">
-          <a href="/hub" className="group flex shrink-0 items-center gap-2.5">
+          <a href="/" className="group flex shrink-0 items-center gap-2.5">
             <AliceLogo size={32} variant="nav" showWordmark={false} className="transition group-hover:scale-105" />
             <span className="hidden text-sm font-bold tracking-tight text-[var(--alice-fg)] sm:inline">{t["app.name"]}</span>
           </a>
