@@ -75,8 +75,9 @@ export function LookEditor({
   onVoiceIdChange?: (voiceId: string) => void;
 }) {
   const t = dictionary(locale);
-  const [activeTab, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
-  const setActiveTab = (tab: typeof activeTab) => { setActiveTabState(tab); onActiveTabChange?.(tab); };
+  const [activeTabState, setActiveTabState] = useState<"Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced">("Video & Frame");
+  const activeTab = controlledActiveTab ?? activeTabState;
+  const setActiveTab = (tab: typeof activeTabState) => { setActiveTabState(tab); onActiveTabChange?.(tab); };
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
   const [hooksGenerating, setHooksGenerating] = useState(false);
@@ -535,16 +536,18 @@ export function LookEditor({
 
   return (
     <div data-testid="look-editor" className="alice-look-editor w-full min-w-0">
-      <nav aria-label="Video settings" role="tablist" className="sticky top-2 z-20 flex flex-wrap gap-1 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-card)] p-1.5">
-        {[
-          ...(!compact && mode !== "SUBTITLE" ? ["Voice & BGM"] : []),
-          "Video & Frame",
-          "Subtitles",
-          ...(!compact ? ["Overlay & Logo", "Advanced"] : []),
-        ].map((tab) => (
-          <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} aria-controls={`look-${tab.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`} onClick={() => setActiveTab(tab as typeof activeTab)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-medium sm:text-xs ${activeTab === tab ? "bg-[var(--alice-primary)] text-[var(--alice-primary-contrast)]" : "text-brand-muted hover:bg-[var(--alice-surface-raised)] hover:text-brand-foreground"}`}>{tab}</button>
-        ))}
-      </nav>
+      {!hideTabBar ? (
+        <nav aria-label="Video settings" role="tablist" className="sticky top-2 z-20 flex flex-wrap gap-1 rounded-xl border border-[var(--alice-border)] bg-[var(--alice-card)] p-1.5">
+          {[
+            ...(!compact && mode !== "SUBTITLE" ? ["Voice & BGM"] : []),
+            "Video & Frame",
+            "Subtitles",
+            ...(!compact ? ["Overlay & Logo", "Advanced"] : []),
+          ].map((tab) => (
+            <button key={tab} type="button" role="tab" aria-selected={activeTab === tab} aria-controls={`look-${tab.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`} onClick={() => setActiveTab(tab as typeof activeTab)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-medium sm:text-xs ${activeTab === tab ? "bg-[var(--alice-primary)] text-[var(--alice-primary-contrast)]" : "text-brand-muted hover:bg-[var(--alice-surface-raised)] hover:text-brand-foreground"}`}>{tab}</button>
+          ))}
+        </nav>
+      ) : null}
       <div className="w-full min-w-0 space-y-4">
         {activeTab === "Video & Frame" ? <>
         {/* Layout Switcher: Standard Frame vs Blur-Fill vs Facebook 9:16 Poster-Background Composite */}
@@ -1330,7 +1333,7 @@ export function LookEditor({
               </label>
             </div>
 
-            {!compact && !hideTabBar ? (
+            {!compact ? (
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -1395,7 +1398,7 @@ export function LookEditor({
         </div>
 
         </> : null}
-        {!compact && !hideTabBar ? (
+        {!compact ? (
           <>
             {activeTab === "Advanced" ? <div id="look-advanced" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2 lg:col-span-4">Advanced</h3>
