@@ -501,6 +501,7 @@ export function QuickTimelineEditor({
           sourceVideoSeconds: duration,
           sourceSize: videoBlob.size,
           editorHookLines,
+          blurBoxes,
           signal: controller.signal,
           onProgress,
         });

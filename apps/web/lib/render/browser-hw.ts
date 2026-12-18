@@ -968,6 +968,23 @@ export async function renderWithBrowserWebCodecs(
       }
 
       drawVideoFrameWithLook(ctx, video, outputDimensions.width, outputDimensions.height, input.look, collageTopImage, collageBottomImage, posterBackgroundImage, outTimeSec);
+      if (input.blurBoxes && input.blurBoxes.length > 0) {
+        for (const box of input.blurBoxes) {
+          const bx = Math.round((Math.max(0, Math.min(100, box.xPct)) / 100) * outputDimensions.width);
+          const by = Math.round((Math.max(0, Math.min(100, box.yPct)) / 100) * outputDimensions.height);
+          const bw = Math.max(4, Math.round((Math.max(1, Math.min(100, box.wPct)) / 100) * outputDimensions.width));
+          const bh = Math.max(4, Math.round((Math.max(1, Math.min(100, box.hPct)) / 100) * outputDimensions.height));
+          const blurPx = Math.max(2, Math.min(40, box.blurPx || 14));
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(bx, by, bw, bh);
+          ctx.clip();
+          ctx.filter = `blur(${blurPx}px)`;
+          ctx.drawImage(ctx.canvas, bx, by, bw, bh, bx, by, bw, bh);
+          ctx.filter = "none";
+          ctx.restore();
+        }
+      }
       drawEditorHookLines(ctx, input.editorHookLines, outputDimensions.width, outputDimensions.height);
 
       const activeSeg = input.segments.find((s) => outTimeSec >= s.start && outTimeSec <= s.end);
