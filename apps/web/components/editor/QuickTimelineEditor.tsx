@@ -114,6 +114,7 @@ export function QuickTimelineEditor({
   const [hookLine2, setHookLine2] = useState("");
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [originalAudioPercent, setOriginalAudioPercent] = useState(0);
+  const [noSubtitles, setNoSubtitles] = useState(false);
   const [ttsPercent, setTtsPercent] = useState(100);
   const [bgmPercent, setBgmPercent] = useState(25);
   const [exporting, setExporting] = useState(false);
@@ -407,7 +408,7 @@ export function QuickTimelineEditor({
       const currentLook = {
         ...look,
         textAnimation: captionMotion,
-        subtitleLang: "my" as const,
+        subtitleLang: noSubtitles ? ("none" as const) : ("my" as const),
         originalAudio: originalAudioPercent === 0 ? "mute" as const : look.originalAudio,
         bgm: { ...look.bgm, preset: bgmFile ? "none" as const : bgmPreset, volume: bgmPercent / 100 },
       };
@@ -693,6 +694,10 @@ export function QuickTimelineEditor({
           <section className="studio-subcard space-y-3 p-4">
             <h2 className="font-semibold text-brand-foreground">Audio Mixer</h2>
             <MixerSlider label="Original video audio" value={originalAudioPercent} onChange={setOriginalAudioPercent} mutedHint={originalAudioPercent === 0 ? "Muted · 0%" : undefined} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" onClick={() => setOriginalAudioPercent(originalAudioPercent === 100 ? 0 : 100)} className={`rounded-lg border px-2.5 py-1.5 text-xs ${originalAudioPercent === 100 ? "border-emerald-400 bg-emerald-500/20 text-emerald-200" : "border-white/15 bg-black/20"}`}>{originalAudioPercent === 100 ? "? Original Audio Only (100%)" : "Original Audio Only"}</button>
+              <button type="button" onClick={() => setNoSubtitles((v) => !v)} className={`rounded-lg border px-2.5 py-1.5 text-xs ${noSubtitles ? "border-amber-400 bg-amber-500/20 text-amber-200" : "border-white/15 bg-black/20"}`}>{noSubtitles ? "? No Subtitles (Keep Original)" : "No Subtitles"}</button>
+            </div>
             <MixerSlider label="Burmese TTS voiceover" value={ttsPercent} onChange={setTtsPercent} />
             {narrationStatus ? <p role="status" className="rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-2.5 py-2 text-[11px] text-brand-foreground">{narrationStatus}</p> : null}
             <label className="inline-flex cursor-pointer items-center rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-3 py-2 text-xs font-semibold text-brand-foreground hover:border-[var(--alice-primary)]">
