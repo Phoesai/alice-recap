@@ -5544,28 +5544,6 @@ export function StudioWizard({
                     if (typeof window !== "undefined") {
                       window.localStorage.setItem("alice.studio.savedSettings.v1", JSON.stringify(payload));
                       window.localStorage.setItem("alice.studio.noEnding.v1", String(noEnding));
-                      if (jobId) window.localStorage.setItem(`alice.studio.draft.${jobId}`, JSON.stringify(payload));
-                    }
-                    setSavedNotice("✓ Settings saved!");
-                    window.setTimeout(() => setSavedNotice(""), 2500);
-                  }}
-                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-                >
-                  Save Settings
-                </button>
-              </div>
-            </div>
-              <div className="flex items-center gap-2">
-                {savedNotice ? <span className="text-[11px] text-emerald-300">{savedNotice}</span> : null}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (typeof window !== "undefined") {
-                      window.localStorage.setItem(
-                        "alice.studio.savedSettings.v1",
-                        JSON.stringify({ voiceId, noEnding, savedAt: new Date().toISOString() }),
-                      );
-                      window.localStorage.setItem("alice.studio.noEnding.v1", String(noEnding));
                     }
                     setSavedNotice("✓ Settings saved!");
                     window.setTimeout(() => setSavedNotice(""), 2500);
