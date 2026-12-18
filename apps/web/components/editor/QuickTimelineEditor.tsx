@@ -105,7 +105,7 @@ export function QuickTimelineEditor({
   const [cues, setCues] = useState<QuickTimelineCue[]>([]);
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [dimensions, setDimensions] = useState({ width: 720, height: 1280 });
-  const [aspectRatio, setAspectRatio] = useState<QuickTimelineAspectRatio>("original");
+  const [aspectRatio, setAspectRatio] = useState<QuickTimelineAspectRatio>(() => { if (typeof window === "undefined") return "original"; const saved = window.localStorage.getItem("alice.editor.aspectRatio.v1"); return (saved === "original" || saved === "9:16" || saved === "16:9" || saved === "1:1" || saved === "4:5") ? saved : "original"; });
   const outputDimensions = useMemo(() => getQuickTimelineOutputDimensions(dimensions, aspectRatio), [dimensions, aspectRatio]);
   const [subtitleSizePreset, setSubtitleSizePreset] = useState<"small" | "medium" | "large">("medium");
   const [hookLine1Enabled, setHookLine1Enabled] = useState(false);
@@ -670,7 +670,7 @@ export function QuickTimelineEditor({
                 <input aria-label="Subtitle Text Color" type="color" value={look.captionStyle.color} onChange={(event) => setLook((current) => ({ ...current, captionStyle: { ...current.captionStyle, color: event.target.value } }))} className="studio-input h-10 w-full cursor-pointer p-1" />
               </label>
               <label className="space-y-1 text-xs text-brand-muted">Aspect Ratio
-                <select aria-label="Aspect Ratio" value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value as QuickTimelineAspectRatio)} className="studio-input w-full">
+                <select aria-label="Aspect Ratio" value={aspectRatio} onChange={(event) => { const next = event.target.value as QuickTimelineAspectRatio; setAspectRatio(next); if (typeof window !== "undefined") window.localStorage.setItem("alice.editor.aspectRatio.v1", next); }} className="studio-input w-full">
                   <option value="original">Original</option><option value="9:16">9:16 Vertical</option><option value="16:9">16:9 Landscape</option>
                 </select>
               </label>
