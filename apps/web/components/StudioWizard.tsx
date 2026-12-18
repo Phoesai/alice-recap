@@ -589,6 +589,7 @@ export function StudioWizard({
   const abortRef = useRef<AbortController | null>(null);
   const renderingJobsRef = useRef<Set<string>>(new Set());
   const failedBrowserRendersRef = useRef<Set<string>>(new Set());
+  const completedBrowserRendersRef = useRef<Set<string>>(new Set());
   const renderAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const sourcePrepInFlightRef = useRef<Set<string>>(new Set());
   const sourcePrepControllersRef = useRef<Map<string, AbortController>>(new Map());
@@ -1609,7 +1610,8 @@ export function StudioWizard({
         job.status === "AWAITING_BROWSER_RENDER" &&
         job.renderPath !== "server" &&
         !renderingJobsRef.current.has(job.id) &&
-        !failedBrowserRendersRef.current.has(job.id)
+        !failedBrowserRendersRef.current.has(job.id) &&
+        !completedBrowserRendersRef.current.has(job.id)
       ) {
         renderingJobsRef.current.add(job.id);
         setBrowserRenderingJobIds((current) => new Set(current).add(job.id));
@@ -3780,6 +3782,7 @@ export function StudioWizard({
     });
     renderingJobsRef.current.delete(job.id);
     failedBrowserRendersRef.current.delete(job.id);
+    completedBrowserRendersRef.current.delete(job.id);
     setErrorText(null);
     setInfoText("Original video attached. Starting Stage 5 render without rerunning Stages 1–4.");
     if (job.status === "AWAITING_BROWSER_RENDER") {
@@ -3795,6 +3798,7 @@ export function StudioWizard({
     renderAbortControllersRef.current.delete(job.id);
     renderingJobsRef.current.delete(job.id);
     failedBrowserRendersRef.current.delete(job.id);
+    completedBrowserRendersRef.current.delete(job.id);
     setBusyJobIds((prev) => ({ ...prev, [job.id]: false }));
     setRenderOverride(engine);
     setActiveJobId(job.id);
