@@ -383,6 +383,11 @@ export function StudioWizard({
   const [narrativePov, setNarrativePov] = useState<NarrativePov>("third_person");
   const [preferAudio, setPreferAudio] = useState(true);
   const [voiceId, setVoiceId] = useState("my-nilar");
+  const [noEnding, setNoEnding] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("alice.studio.noEnding.v1") === "true";
+  });
+  const [savedNotice, setSavedNotice] = useState("");
   const [ttsProvider, setTtsProvider] = useState<"auto" | "elevenlabs">("auto");
   const [existingElevenLabsVoiceId, setExistingElevenLabsVoiceId] = useState("");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
@@ -5474,6 +5479,53 @@ export function StudioWizard({
         {/* STEP 2: Video Options */}
         {step === 2 ? (
           <div className="space-y-4">
+            <div
+              data-testid="step2-sticky-voice-bar"
+              className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/35 bg-slate-950/95 px-3 py-2.5 text-xs shadow-lg backdrop-blur"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-sky-300">Stage 2 · Voice &amp; Subtitles</span>
+                <span className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] text-brand-foreground">
+                  Voice: {voiceId || "auto"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !noEnding;
+                    setNoEnding(next);
+                    if (typeof window !== "undefined") window.localStorage.setItem("alice.studio.noEnding.v1", String(next));
+                    if (next) setLook((cur) => ({ ...cur, outroText: "" }));
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    noEnding
+                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                      : "border-white/15 bg-black/30 text-brand-muted hover:text-brand-foreground"
+                  }`}
+                >
+                  {noEnding ? "? No Ending / Outro" : "No Ending / Outro"}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {savedNotice ? <span className="text-[11px] text-emerald-300">{savedNotice}</span> : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.localStorage.setItem(
+                        "alice.studio.savedSettings.v1",
+                        JSON.stringify({ voiceId, noEnding, savedAt: new Date().toISOString() }),
+                      );
+                      window.localStorage.setItem("alice.studio.noEnding.v1", String(noEnding));
+                    }
+                    setSavedNotice("? Settings saved!");
+                    window.setTimeout(() => setSavedNotice(""), 2500);
+                  }}
+                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                >
+                  Save Settings
+                </button>
+              </div>
+            </div>
             <AliceMascotGuideCard step={2} mode={mode} locale={locale} />
             <div
               data-testid="step2-ai-engine-picker"
