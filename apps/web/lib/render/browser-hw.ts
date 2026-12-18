@@ -546,6 +546,25 @@ function drawCaptionFrame(
   ctx.restore();
 }
 
+async function fetchAudioWithRetry(
+  url: string,
+  signal?: AbortSignal,
+): Promise<Response | null> {
+  const attempts: RequestInit[] = [
+    { credentials: "same-origin", signal },
+    { credentials: "omit", signal },
+  ];
+  for (const init of attempts) {
+    try {
+      const res = await fetch(url, init);
+      if (res.ok) return res;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+    }
+  }
+  return null;
+}
+
 async function decodeAndMixAudioToAacSamples(opts: {
   input: BrowserRenderInput;
   timeline: ReturnType<typeof resolveRecapTimelinePlan>;
@@ -583,23 +602,26 @@ async function decodeAndMixAudioToAacSamples(opts: {
   let hasAnyScheduledAudio = false;
 
   if (narrationGain > 0 && input.audioUrl) {
-    const narRes = await fetch(input.audioUrl, {
-      credentials: "same-origin",
-      signal: input.signal,
-    });
-    if (!narRes.ok) {
-      throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Could not fetch narration audio track");
+    const narRes = await fetchAudioWithRetry(input.audioUrl, input.signal);
+    if (narRes) {
+      try {
+        const narBuf = await narRes.arrayBuffer();
+        const decodedNar = await offline.decodeAudioData(narBuf);
+        const narSrc = offline.createBufferSource();
+        narSrc.buffer = decodedNar;
+        const narGain = offline.createGain();
+        narGain.gain.value = narrationGain;
+        narSrc.connect(narGain);
+        narGain.connect(offline.destination);
+        narSrc.start(0);
+        hasAnyScheduledAudio = true;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        input.onProgress?.(13, "Narration audio could not be decoded — continuing without it");
+      }
+    } else {
+      input.onProgress?.(13, "Narration audio fetch failed (CORS/network) — continuing without it");
     }
-    const narBuf = await narRes.arrayBuffer();
-    const decodedNar = await offline.decodeAudioData(narBuf);
-    const narSrc = offline.createBufferSource();
-    narSrc.buffer = decodedNar;
-    const narGain = offline.createGain();
-    narGain.gain.value = narrationGain;
-    narSrc.connect(narGain);
-    narGain.connect(offline.destination);
-    narSrc.start(0);
-    hasAnyScheduledAudio = true;
   }
 
   if (sourceGain > 0 && input.videoUrl) {
@@ -668,18 +690,26 @@ async function decodeAndMixAudioToAacSamples(opts: {
   }
 
   if (input.bgmUrl && bgmGain > 0) {
-    const bgmRes = await fetch(input.bgmUrl, { credentials: "same-origin", signal: input.signal });
-    if (!bgmRes.ok) throw new ApiError("RENDER_UNSUPPORTED_BROWSER", "Could not fetch background music track");
-    const decodedBgm = await offline.decodeAudioData(await bgmRes.arrayBuffer());
-    const bgmSrc = offline.createBufferSource();
-    bgmSrc.buffer = decodedBgm;
-    bgmSrc.loop = true;
-    const bgmGainNode = offline.createGain();
-    bgmGainNode.gain.value = bgmGain;
-    bgmSrc.connect(bgmGainNode);
-    bgmGainNode.connect(offline.destination);
-    bgmSrc.start(0);
-    hasAnyScheduledAudio = true;
+    const bgmRes = await fetchAudioWithRetry(input.bgmUrl, input.signal);
+    if (bgmRes) {
+      try {
+        const decodedBgm = await offline.decodeAudioData(await bgmRes.arrayBuffer());
+        const bgmSrc = offline.createBufferSource();
+        bgmSrc.buffer = decodedBgm;
+        bgmSrc.loop = true;
+        const bgmGainNode = offline.createGain();
+        bgmGainNode.gain.value = bgmGain;
+        bgmSrc.connect(bgmGainNode);
+        bgmGainNode.connect(offline.destination);
+        bgmSrc.start(0);
+        hasAnyScheduledAudio = true;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        input.onProgress?.(13, "BGM track could not be decoded — continuing without it");
+      }
+    } else {
+      input.onProgress?.(13, "BGM track fetch failed (CORS/network) — continuing without it");
+    }
   }
 
   if (!hasAnyScheduledAudio) return [];
