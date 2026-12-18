@@ -295,7 +295,7 @@ export function VoiceoverStudio({ locale }: { locale: Locale }) {
                 key={voice.id}
                 className={`inline-flex items-center gap-1 rounded-full border p-1 ${
                   active
-                    ? "border-[var(--alice-primary)] bg-[var(--alice-surface-raised)]"
+                    ? "border-[var(--alice-primary)] bg-[var(--alice-primary)]/15"
                     : "border-[var(--alice-border)] bg-[var(--alice-card)]"
                 }`}
               >
@@ -304,7 +304,7 @@ export function VoiceoverStudio({ locale }: { locale: Locale }) {
                   aria-pressed={active}
                   onClick={() => chooseVoice(voice.id)}
                   className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium leading-relaxed ${
-                    active ? "text-[var(--alice-primary)]" : "text-[var(--alice-fg)]"
+                    active ? "text-[var(--alice-fg)] font-semibold" : "text-[var(--alice-fg)]"
                   }`}
                 >
                   {voice.name}
@@ -350,7 +350,11 @@ export function VoiceoverStudio({ locale }: { locale: Locale }) {
               type="button"
               onClick={() => setMainTab("voiceover")}
               aria-pressed={mainTab === "voiceover"}
-              className={`studio-btn-secondary whitespace-nowrap leading-relaxed ${mainTab === "voiceover" ? "!border-[var(--alice-primary)] !text-[var(--alice-primary)]" : ""}`}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-semibold leading-relaxed transition ${
+                mainTab === "voiceover"
+                  ? "border-[var(--alice-primary)] bg-[var(--alice-primary)] text-white shadow-sm"
+                  : "border-[var(--alice-border)] bg-[var(--alice-surface)] text-[var(--alice-fg)] hover:border-[var(--alice-primary)]/50"
+              }`}
             >
               {t["voiceover.voiceoverTab"]}
             </button>
@@ -358,7 +362,11 @@ export function VoiceoverStudio({ locale }: { locale: Locale }) {
               type="button"
               onClick={() => setMainTab("design")}
               aria-pressed={mainTab === "design"}
-              className={`studio-btn-secondary whitespace-nowrap leading-relaxed ${mainTab === "design" ? "!border-[var(--alice-primary)] !text-[var(--alice-primary)]" : ""}`}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-semibold leading-relaxed transition ${
+                mainTab === "design"
+                  ? "border-[var(--alice-primary)] bg-[var(--alice-primary)] text-white shadow-sm"
+                  : "border-[var(--alice-border)] bg-[var(--alice-surface)] text-[var(--alice-fg)] hover:border-[var(--alice-primary)]/50"
+              }`}
             >
               <IconSparkles className="h-3.5 w-3.5" />
               {t["voiceover.designTab"]}
