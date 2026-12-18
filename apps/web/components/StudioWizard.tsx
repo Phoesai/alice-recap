@@ -4396,6 +4396,13 @@ export function StudioWizard({
                 </button>
               ))}
             </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/10 pt-2.5 text-[11px] text-brand-muted">
+              <span>Export: <strong className="text-brand-foreground">{look.exportMode === "audio_srt" ? t["studio.exportModeAudioSrt"] : look.exportMode === "script_srt" ? t["studio.exportModeScriptSrt"] : t["studio.exportModeFullMp4"]}</strong></span>
+              <span>Parts: <strong className="text-brand-foreground">{look.splitMode === "60s" ? "1 Min (60s)" : look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</strong></span>
+              <span>Sync: <strong className="text-brand-foreground">{look.syncMode ?? "freeze"}</strong></span>
+              <span>Ratio: <strong className="text-brand-foreground">{look.ratio}</strong></span>
+              <span className="ml-auto rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--alice-link)]">{mode}</span>
+            </div>
           </section>
         ) : null}
 
@@ -4433,36 +4440,7 @@ export function StudioWizard({
               safeZoneOverlay={safeZoneOverlay}
               onSafeZoneOverlayChange={setSafeZoneOverlay}
             />
-            {!showPipelineProgressPanel ? (
-              <div className="studio-subcard mt-3 space-y-2 p-3.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-brand-foreground">
-                    Quick Workflow &amp; Output Summary
-                  </span>
-                  <span className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--alice-link)]">
-                    {mode}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-[11px] text-brand-muted sm:grid-cols-4">
-                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
-                    <span className="block text-[10px] uppercase tracking-wide">Export</span>
-                    <strong className="text-brand-foreground">{look.exportMode === "audio_srt" ? t["studio.exportModeAudioSrt"] : look.exportMode === "script_srt" ? t["studio.exportModeScriptSrt"] : t["studio.exportModeFullMp4"]}</strong>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
-                    <span className="block text-[10px] uppercase tracking-wide">Parts</span>
-                    <strong className="text-brand-foreground">{look.splitMode === "60s" ? "1 Min Parts (60s)" : look.splitMode === "3min" ? t["studio.splitParts3Min"] : t["studio.splitPartsOff"]}</strong>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
-                    <span className="block text-[10px] uppercase tracking-wide">Sync</span>
-                    <strong className="text-brand-foreground">{look.syncMode ?? "freeze"}</strong>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-black/25 px-2 py-1.5">
-                    <span className="block text-[10px] uppercase tracking-wide">Ratio</span>
-                    <strong className="text-brand-foreground">{look.ratio}</strong>
-                  </div>
-                </div>
-              </div>
-            ) : null}
+            
           </div>
           <div className="order-1 lg:order-1 lg:col-span-6 min-w-0 space-y-4">
 
