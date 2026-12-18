@@ -19,7 +19,8 @@ export function ApiKeyVaultModal({ open, onClose }: { open: boolean; onClose: ()
   }
   async function check(id: VaultKeyId) {
     const entry = vault[id];
-    if (!entry.value.trim()) { setHealth((h) => ({ ...h, [id]: "No key entered" })); return; }\n    setHealth((h) => ({ ...h, [id]: "Checking…" }));
+    if (!entry.value.trim()) { setHealth((h) => ({ ...h, [id]: "No key entered" })); return; }
+    setHealth((h) => ({ ...h, [id]: "Checking…" }));
     const result = await apiFetch<{ status: string }>("/api/byok/health", { method: "POST", body: JSON.stringify({ provider: entry.provider, apiKey: entry.value }) });
     setHealth((h) => ({ ...h, [id]: result.ok ? result.data.status : result.error.code === "BYOK_QUOTA" ? "Quota Depleted (429)" : "Invalid Key / Check failed" }));
   }
