@@ -2998,6 +2998,7 @@ async function executeStageBody(
           targetLength: look.targetLength,
           narrativePov: look.narrativePov,
           endingStyle: look.endingStyle,
+          noEnding: look.outroText === "",
           keepNames: currentScript.keepNames,
         },
         { mode: job.mode, userKeys: recapUserKeys, providerPreference: currentScript.aiProvider, signal },
