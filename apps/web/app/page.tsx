@@ -15,6 +15,7 @@ import {
 import { BackToTopButton, MagneticButton, ScrollReveal, SpotlightCard } from "@/components/ui/MotionPrimitives";
 import { dictionary } from "@/lib/i18n";
 import { runtimeEnv } from "@/lib/env";
+import { SESSION_COOKIE } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,8 @@ export default async function HomePage() {
   const locale = normaliseLocale(cookieStore.get(LOCALE_COOKIE)?.value);
   const t = dictionary(locale);
   const runtime = runtimeEnv();
+  const sessionToken = cookieStore.get(SESSION_COOKIE)?.value;
+  const isLoggedIn = Boolean(sessionToken && sessionToken.length >= 32);
   const googleEnabled = Boolean(runtime.GOOGLE_CLIENT_ID && runtime.GOOGLE_CLIENT_SECRET);
 
   const modeCards = [
@@ -75,7 +78,7 @@ export default async function HomePage() {
                 <span>{t["landing.ctaStart"]}</span>
               </a>
             </MagneticButton>
-            {googleEnabled ? (
+            {!isLoggedIn && googleEnabled ? (
               <a
                 href="/api/auth/google/start?redirect=/studio"
                 className="studio-btn-secondary !px-4 !py-2.5 text-sm"
