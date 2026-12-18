@@ -1695,6 +1695,7 @@ export function resolveRecapTimelinePlan(params: {
   look: Look;
   recap?: RecapPlan | null;
   recapClips?: readonly RecapKeepRange[] | null;
+  keepOriginalOrder?: boolean;
 }): RecapTimelinePlan {
   const rawClips =
     params.recapClips && params.recapClips.length > 0
@@ -1703,7 +1704,7 @@ export function resolveRecapTimelinePlan(params: {
         ? getOrderedRecapClips(params.recap, params.sourceVideoSeconds)
         : [];
 
-  if (params.mode === "PRO" && rawClips.length > 0) {
+  if (!params.keepOriginalOrder && params.mode === "PRO" && rawClips.length > 0) {
     const clips: TimelineClipSegment[] = [];
     let cursor = 0;
     for (let i = 0; i < rawClips.length; i += 1) {
