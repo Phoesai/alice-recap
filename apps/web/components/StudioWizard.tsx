@@ -5484,7 +5484,7 @@ export function StudioWizard({
               className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/35 bg-slate-950/95 px-3 py-2.5 text-xs shadow-lg backdrop-blur"
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-sky-300">Stage 2 � Voice &amp; Subtitles</span>
+                <span className="font-bold text-sky-300">Stage 2 · Voice &amp; Subtitles</span>
                 <span className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] text-brand-foreground">
                   Voice: {voiceId || "auto"}
                 </span>
@@ -5502,7 +5502,7 @@ export function StudioWizard({
                       : "border-white/15 bg-black/30 text-brand-muted hover:text-brand-foreground"
                   }`}
                 >
-                  {noEnding ? "? No Ending / Outro" : "No Ending / Outro"}
+                  {noEnding ? "✓ No Ending / Outro" : "No Ending / Outro"}
                 </button>
               </div>
               <div className="flex items-center gap-2">
@@ -5517,7 +5517,7 @@ export function StudioWizard({
                       );
                       window.localStorage.setItem("alice.studio.noEnding.v1", String(noEnding));
                     }
-                    setSavedNotice("? Settings saved!");
+                    setSavedNotice("✓ Settings saved!");
                     window.setTimeout(() => setSavedNotice(""), 2500);
                   }}
                   className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
