@@ -6230,6 +6230,8 @@ export function StudioWizard({
                     proClipCount={
                       mode === "PRO" ? (sourcePrep?.clipCount ?? activeJob?.clipCount ?? null) : null
                     }
+                    activeTab={activeLookTab}
+                    hideTabBar
                     onActiveTabChange={setActiveLookTab}
                     advancedContent={activeLookTab === "Advanced" ? (
                       <div className="space-y-3">

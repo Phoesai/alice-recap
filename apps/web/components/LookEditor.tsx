@@ -50,6 +50,8 @@ export function LookEditor({
   movieContext,
   proClipCount,
   onActiveTabChange,
+  activeTab: controlledActiveTab,
+  hideTabBar = false,
   advancedContent,
   voiceId,
   onVoiceIdChange,
@@ -66,6 +68,8 @@ export function LookEditor({
   movieContext?: MovieContext | null;
   proClipCount?: number | null;
   onActiveTabChange?: (tab: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced") => void;
+  activeTab?: "Voice & BGM" | "Video & Frame" | "Subtitles" | "Overlay & Logo" | "Advanced";
+  hideTabBar?: boolean;
   advancedContent?: ReactNode;
   voiceId?: string;
   onVoiceIdChange?: (voiceId: string) => void;
@@ -1324,7 +1328,7 @@ export function LookEditor({
               </label>
             </div>
 
-            {!compact ? (
+            {!compact && !hideTabBar ? (
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -1389,7 +1393,7 @@ export function LookEditor({
         </div>
 
         </> : null}
-        {!compact ? (
+        {!compact && !hideTabBar ? (
           <>
             {activeTab === "Advanced" ? <div id="look-advanced" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 grid gap-3 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <h3 className="text-xs font-semibold text-brand-foreground sm:col-span-2 lg:col-span-4">Advanced</h3>
