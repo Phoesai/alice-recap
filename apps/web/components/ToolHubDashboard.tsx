@@ -254,8 +254,7 @@ export function ToolHubDashboard({
               type="button"
               role="tab"
               aria-selected={active}
-              data-testid={`hub-filter-${cat}`}
-              onClick={() => setCategory(cat)}
+              data-testid={`hub-filter-${cat}`}\n              onClick={() => setCategory(cat)}
               className={`min-h-[40px] rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
                 active
                   ? "alice-surface-primary"
@@ -271,14 +270,19 @@ export function ToolHubDashboard({
       <SpotlightCard className="rounded-2xl">
         <article data-testid="hub-capcut-editor-card" className="studio-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
-            <h2 className="text-sm font-bold">Web Video &amp; Subtitle Editor (CapCut Web / Fast Export Workflow)</h2>
+            <h2 className="text-sm font-bold">Quick Timeline Editor &amp; CapCut Web</h2>
             <p className="hub-card-muted max-w-3xl text-xs leading-relaxed">
-              Download the narration WAV and Burmese SRT from Fast Export, then drop both files into CapCut Web to align the voiceover and captions in seconds.
+              Edit aspect ratio, logo blur boxes, Burmese subtitles, and audio balance directly in ALICE Recap, or open in CapCut Web.
             </p>
           </div>
-          <a href="https://www.capcut.com/editor" target="_blank" rel="noopener noreferrer" className="studio-btn-primary inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 !px-3.5 !text-xs">
-            Open in CapCut Web <IconExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <div className="flex flex-wrap shrink-0 gap-2">
+            <a href="/editor" className="studio-btn-primary inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 !px-3.5 !text-xs">
+              Open Quick Timeline Editor
+            </a>
+            <a href="https://www.capcut.com/editor" target="_blank" rel="noopener noreferrer" className="studio-subcard inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl border px-3.5 text-xs font-semibold hover:brightness-110">
+              CapCut Web <IconExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </article>
       </SpotlightCard>
 
