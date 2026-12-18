@@ -5638,28 +5638,6 @@ export function StudioWizard({
                 </button>
               </div>
             </div>
-            <div
-              data-testid="step2-top-look-tabs"
-              className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/90 p-1.5 text-xs shadow"
-            >
-              {(["Voice & BGM", "Video & Frame", "Subtitles", "Overlay & Logo", "Advanced"] as const).map((tab) => {
-                const active = activeLookTab === tab;
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setActiveLookTab(tab)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                      active
-                        ? "bg-[var(--alice-primary)] text-white shadow"
-                        : "text-brand-muted hover:bg-white/5 hover:text-brand-foreground"
-                    }`}
-                  >
-                    {tab}
-                  </button>
-                );
-              })}
-            </div>
             <AliceMascotGuideCard step={2} mode={mode} locale={locale} />
             <div
               data-testid="step2-ai-engine-picker"
@@ -5694,6 +5672,28 @@ export function StudioWizard({
                 <option value="openrouter">{t["studio.aiEngineOpenRouter"]}</option>
                 <option value="openai">{t["studio.aiEngineOpenAI"]}</option>
               </select>
+            </div>
+            <div
+              data-testid="step2-top-look-tabs"
+              className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/90 p-1.5 text-xs shadow"
+            >
+              {(["Voice & BGM", "Video & Frame", "Subtitles", "Overlay & Logo", "Advanced"] as const).map((tab) => {
+                const active = activeLookTab === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setActiveLookTab(tab)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "bg-[var(--alice-primary)] text-white shadow"
+                        : "text-brand-muted hover:bg-white/5 hover:text-brand-foreground"
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                );
+              })}
             </div>
             {prepStatusBanner}
 
