@@ -26,11 +26,11 @@ export default async function HomePage() {
   const googleEnabled = Boolean(runtime.GOOGLE_CLIENT_ID && runtime.GOOGLE_CLIENT_SECRET);
 
   const modeCards = [
-    { id: "AI", badge: "1 credit / min", icon: IconSparkles, desc: t["studio.modeDesc.AI"] },
-    { id: "PRO", badge: "Visual Recap", icon: IconFilm, desc: t["studio.modeDesc.PRO"] },
-    { id: "DUBBING", badge: "1 credit / min", icon: IconMic, desc: t["studio.modeDesc.DUBBING"] },
-    { id: "SUBTITLE", badge: "0.5 credit / min", icon: IconLayers, desc: t["studio.modeDesc.SUBTITLE"] },
-    { id: "MANUAL", badge: "Free · BYOK", icon: IconKey, desc: t["studio.modeDesc.MANUAL"] },
+    { id: "AI", href: "/studio?mode=AI", icon: IconSparkles, desc: t["studio.modeDesc.AI"] },
+    { id: "PRO", href: "/studio?mode=PRO", icon: IconFilm, desc: t["studio.modeDesc.PRO"] },
+    { id: "DUBBING", href: "/studio?mode=DUBBING", icon: IconMic, desc: t["studio.modeDesc.DUBBING"] },
+    { id: "SUBTITLE", href: "/studio?mode=SUBTITLE", icon: IconLayers, desc: t["studio.modeDesc.SUBTITLE"] },
+    { id: "MANUAL", href: "/manual", icon: IconKey, desc: t["studio.modeDesc.MANUAL"] },
   ];
 
   const painPoints = [
@@ -118,36 +118,38 @@ export default async function HomePage() {
       </section>
       </ScrollReveal>
 
-      {/* 5 Modes Bento */}
+      {/* 5 Modes Quick-Launch Grid */}
       <ScrollReveal>
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--alice-muted)]">
             {t["studio.modeLabel"]}
           </h2>
-          <a href="/register" className="text-xs font-medium text-[var(--alice-primary)] hover:underline">
-            {t["auth.signup"]} →
+          <a href="/hub" className="text-xs font-medium text-[var(--alice-primary)] hover:underline">
+            {t["nav.hub"]} →
           </a>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {modeCards.map((m) => {
             const Icon = m.icon;
             return (
               <SpotlightCard key={m.id} tilt className="h-full rounded-2xl">
               <a
-                href="/studio"
-                className="studio-card alice-card-hover group block h-full rounded-2xl p-5"
+                href={m.href}
+                className="studio-card alice-card-hover group flex h-full flex-col justify-between rounded-2xl p-4"
               >
-                <div className="flex items-center justify-between">
-                  <span className="hub-icon-tile inline-flex h-9 w-9 items-center justify-center rounded-xl">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span className="alice-status-pill rounded-full px-2.5 py-0.5 text-[10px] font-medium">
-                    {m.badge}
-                  </span>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="hub-icon-tile inline-flex h-9 w-9 items-center justify-center rounded-xl">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span className="text-xs font-semibold text-[var(--alice-link)] transition-transform group-hover:translate-x-0.5">
+                      →
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-sm font-semibold text-[var(--alice-fg)]">{m.id}</h3>
+                  <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-[var(--alice-muted)]">{m.desc}</p>
                 </div>
-                <h3 className="mt-4 text-base font-semibold text-[var(--alice-fg)]">{m.id}</h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--alice-muted)]">{m.desc}</p>
               </a>
               </SpotlightCard>
             );
