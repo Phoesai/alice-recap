@@ -234,7 +234,7 @@ export function UnifiedNav({
           </div>
         ) : null}
 
-        <nav className="mx-auto flex w-full max-w-6xl items-center gap-1.5 overflow-x-clip px-3 py-2.5 sm:px-5 xl:gap-2.5 xl:px-6">
+        <nav className="mx-auto flex w-full max-w-6xl items-center gap-1.5 px-2.5 py-2 sm:gap-2 sm:px-5 xl:gap-2.5 xl:px-6">
           <a href="/" className="group flex shrink-0 items-center gap-2.5">
             <AliceLogo size={32} variant="nav" showWordmark={false} className="transition group-hover:scale-105" />
             <span className="hidden text-sm font-bold tracking-tight text-[var(--alice-fg)] sm:inline">{t["app.name"]}</span>
@@ -372,10 +372,10 @@ export function UnifiedNav({
           </div>
 
           {/* Right Controls (Desktop + Mobile Top Header) */}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
             {me?.user ? (
               <>
-              <button type="button" onClick={() => setVaultOpen(true)} className="hidden min-h-9 shrink-0 whitespace-nowrap rounded-lg border border-[var(--alice-primary)]/30 px-2.5 py-1.5 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/10 sm:inline-flex" title="Open local API Key Vault">API Keys</button>
+              <button type="button" onClick={() => setVaultOpen(true)} className="hidden min-h-9 shrink-0 whitespace-nowrap rounded-lg border border-[var(--alice-primary)]/30 px-2.5 py-1.5 text-xs font-semibold text-[var(--alice-link)] hover:bg-[var(--alice-primary)]/10 md:inline-flex" title="Open local API Key Vault">API Keys</button>
               </>
             ) : (
               <div className="hidden items-center gap-2 lg:flex">
@@ -390,7 +390,7 @@ export function UnifiedNav({
 
             {me?.user ? (
               <>
-              <a href="/account" className="hidden max-w-48 shrink-0 truncate rounded-lg border border-white/10 px-2.5 py-1.5 text-[10px] font-semibold text-brand-muted hover:bg-white/[0.05] sm:block" title="License status and countdown">
+              <a href="/account" className="hidden max-w-48 shrink-0 truncate rounded-lg border border-white/10 px-2.5 py-1.5 text-[10px] font-semibold text-brand-muted hover:bg-white/[0.05] lg:block" title="License status and countdown">
                 {me.user.role === "ADMIN" ? "Admin · Lifetime" : hasActiveLicense ? formatLicenseCountdown(me.user.licenseExpiresAt, me.user.licensePlan, locale === "my" ? "my" : "en", new Date(clockNow)) : me.user.licenseStatus}
               </a>
               <div ref={accountDropdownRef} className="relative shrink-0">
@@ -400,10 +400,10 @@ export function UnifiedNav({
                   aria-haspopup="menu"
                   aria-expanded={accountOpen}
                   onClick={() => setAccountOpen((open) => !open)}
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-brand-muted hover:bg-white/[0.08] hover:text-brand-foreground"
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-xs font-medium text-brand-muted hover:bg-white/[0.08] hover:text-brand-foreground sm:gap-1.5 sm:px-2.5"
                 >
                   <IconUser className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t["nav.account"]}</span>
+                  <span className="hidden sm:inline">{t["nav.account"]}</span>
                   <IconChevronDown className={`h-3 w-3 transition-transform ${accountOpen ? "rotate-180" : ""}`} />
                 </button>
                 <div
@@ -412,7 +412,7 @@ export function UnifiedNav({
                   data-open={accountOpen}
                   aria-hidden={!accountOpen}
                   inert={!accountOpen}
-                  className="alice-menu-surface alice-popover-panel absolute right-0 top-full z-50 mt-2 w-52 max-w-[calc(100vw-1.5rem)] rounded-xl border p-2 shadow-xl"
+                  className="alice-menu-surface alice-popover-panel fixed inset-x-3 top-14 z-50 w-auto max-w-[calc(100vw-1.5rem)] rounded-xl border p-2 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-56"
                 >
                     <div className="px-3 py-2 text-[11px] font-semibold text-[var(--alice-link)]" data-testid="license-countdown">
                       {hasActiveLicense
@@ -440,7 +440,7 @@ export function UnifiedNav({
 
             <span
               data-testid="app-status-pill"
-              className="alice-status-pill inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-[10px] font-semibold"
+              className="alice-status-pill hidden h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-[10px] font-semibold sm:inline-flex"
               title={t["shell.ready"]}
             >
               <IconCheck className="h-3 w-3" />
@@ -480,7 +480,7 @@ export function UnifiedNav({
                 setMobileMoreOpen((prev) => !prev);
                 setDrawerOpen(false);
               }}
-              className="alice-theme-control inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition lg:hidden"
+              className="alice-theme-control inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl transition sm:min-h-[40px] sm:min-w-[40px] lg:hidden"
             >
               {mobileMoreOpen ? <IconClose className="h-4 w-4" /> : <IconMenu className="h-4 w-4" />}
             </button>
