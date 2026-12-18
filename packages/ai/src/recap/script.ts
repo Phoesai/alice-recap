@@ -109,6 +109,7 @@ export function buildRecapSystemInstruction(input: {
   targetLength?: TargetLength;
   narrativePov?: NarrativePov;
   endingStyle?: EndingStyle;
+  noEnding?: boolean;
   keepNames?: readonly string[];
 }): string {
   const povLine = input.narrativePov
@@ -139,6 +140,17 @@ export function buildRecapSystemInstruction(input: {
     ? "Use natural spoken Burmese prose (စကားပြေ), correctly punctuated with ။ and ၊ for Edge TTS Nilar/Thiha. Aim for about 10–12 Myanmar characters per spoken second: the opening-hook narration is about 600–720 characters for 60 seconds; each later body beat is about 250–325 characters for 25–27 seconds. Preserve locked names exactly in original spelling and honor supplied custom lexicon replacements."
     : "Use natural spoken prose paced for Edge TTS. The opening-hook narration should be about 120–140 words for 60 seconds; each later body beat should be about 55–65 words for 25–27 seconds. Preserve character names exactly in original spelling.";
 
+  const endingInstructions = input.noEnding
+    ? [
+        "NO ENDING / NO OUTRO MODE: Do NOT add any outro, closing commentary, moral lesson, personal take, or call-to-action (CTA) at the end of the final keep[i].narration.",
+        "End strictly on the last story event/action itself. Return suggestedPersonalTake as an empty string \"\".",
+      ]
+    : [
+        `SELECTED ENDING STYLE: ${endingStyle} — Burmese label “${endingLabel.my}” / English “${endingLabel.en}”. Tailor the last narration beat to this style without claiming unsupported facts.`,
+        `ENDING STYLE GUIDE: human-nature = compare the character's choice with a relatable human impulse; transformation = summarize how the character changed; question = end on one provocative audience question; true-fact = add a verified real-world/behind-the-scenes fact only if explicitly supported by the supplied context, otherwise use a cautious contextual observation; lighthearted = finish with a gentle witty wrap-up that fits the story.`,
+        "Return suggestedPersonalTake as exactly one natural Burmese creator-commentary sentence (for English narration, still write this creator take in Burmese) that adds a clearly personal/transformative interpretation rather than retelling plot.",
+      ];
+
   return [
     "Select the most engaging intervals in chronological order and write a complete, human-sounding recap narration with a useful creator post kit.",
     `Target language for title, hook, narration, commentary, and post-kit copy: ${targetLang}.`,
@@ -149,10 +161,8 @@ export function buildRecapSystemInstruction(input: {
       : "Use the timestamped dialogue transcript to reconstruct the story world, rules, protagonist, goal, obstacle, stakes, transformation, climax, and resolution without inventing facts.",
     "OPENING 60-SECOND HOOK: The first keep[0].narration is a complete opening hook lasting about 60 spoken seconds. From its very first sentence establish the story world's rules, the protagonist's concrete goal, the main obstacle, and immediate stakes. Start in the action or with a specific dilemma; do not waste time on greetings or generic setup.",
     `STRICTLY FORBIDDEN robotic openings (never use these phrases or close variants): "ဒီနေ့မှာတော့ ကျွန်တော်တို့ ကြည့်ရှုသွားမှာကတော့..." and "မင်္ဂလာပါ ပရိသတ်ကြီးခင်ဗျာ...". No channel greetings, AI self-introductions, or promises to explain the movie.`,
-    "25–27 SECOND NARRATIVE BEATS: Every keep[i].narration after keep[0] is one tight 25–27 second spoken story beat. Each beat advances cause-and-effect, varies its sentence opening, avoids repetitive transitions, and ends on a meaningful reveal, decision, or consequence. The final beat must close according to the selected ending style.",
-    `SELECTED ENDING STYLE: ${endingStyle} — Burmese label “${endingLabel.my}” / English “${endingLabel.en}”. Tailor the last narration beat to this style without claiming unsupported facts.`,
-    `ENDING STYLE GUIDE: human-nature = compare the character's choice with a relatable human impulse; transformation = summarize how the character changed; question = end on one provocative audience question; true-fact = add a verified real-world/behind-the-scenes fact only if explicitly supported by the supplied context, otherwise use a cautious contextual observation; lighthearted = finish with a gentle witty wrap-up that fits the story.`,
-    "Return suggestedPersonalTake as exactly one natural Burmese creator-commentary sentence (for English narration, still write this creator take in Burmese) that adds a clearly personal/transformative interpretation rather than retelling plot.",
+    "25–27 SECOND NARRATIVE BEATS: Every keep[i].narration after keep[0] is one tight 25–27 second spoken story beat. Each beat advances cause-and-effect, varies its sentence opening, avoids repetitive transitions, and ends on a meaningful reveal, decision, or consequence.",
+    ...endingInstructions,
     "Do NOT translate dialogue literally. Use a natural spoken-storytelling cadence and specific human motivations; vary cadence, use breath-friendly clauses, and avoid robotic AI clichés.",
     ...(humanizerInstruction ? [humanizerInstruction] : []),
     ...(povLine ? [povLine] : []),
@@ -269,6 +279,7 @@ export function createGeminiRecapAdapter(opts: {
       const fallbackTitle =
         sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
       const targetLength = input.targetLength ?? "standard";
+      const noEnding = Boolean((input as { noEnding?: boolean }).noEnding);
       if (!apiKey) {
         if (opts.throwOnHttpError) {
           throw new ApiError("TRANSLATE_UNREACHABLE", "Gemini API key missing", {
@@ -291,6 +302,7 @@ export function createGeminiRecapAdapter(opts: {
         targetLength,
         narrativePov: input.narrativePov,
         endingStyle: input.endingStyle,
+        noEnding,
         keepNames: input.keepNames,
       });
       const userParts = buildUserParts(input, isPro);
@@ -363,13 +375,15 @@ export function createGeminiRecapAdapter(opts: {
             title: parsedRaw.title || fallbackTitle,
             hook: parsedRaw.hook || "",
             endingStyle: parsedRaw.endingStyle ?? input.endingStyle ?? "human-nature",
-            suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || buildFallbackRecapPlan(
-              input.durationSeconds,
-              parsedRaw.title || fallbackTitle,
-              targetLength,
-              parsedRaw.endingStyle ?? input.endingStyle,
-              input.lang,
-            ).suggestedPersonalTake,
+            suggestedPersonalTake: noEnding
+              ? ""
+              : parsedRaw.suggestedPersonalTake?.trim() || buildFallbackRecapPlan(
+                  input.durationSeconds,
+                  parsedRaw.title || fallbackTitle,
+                  targetLength,
+                  parsedRaw.endingStyle ?? input.endingStyle,
+                  input.lang,
+                ).suggestedPersonalTake,
             postKit: postKitSchema.safeParse(parsedRaw.postKit).success
               ? postKitSchema.parse(parsedRaw.postKit)
               : buildFallbackCreatorPostKit({ title: parsedRaw.title || fallbackTitle, hook: parsedRaw.hook, keep: parsedRaw.keep, lang: input.lang }),
@@ -432,6 +446,7 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
       const fallbackTitle =
         sanitizeMovieTitle(input.movieContext?.title || input.titleHint) || "Video Recap";
       const targetLength = input.targetLength ?? "standard";
+      const noEnding = Boolean((input as { noEnding?: boolean }).noEnding);
       if (!apiKey) {
         throw new ApiError("GEMINI_KEY_NEEDED", `${opts.id} API key missing`, {
           provider: opts.id,
@@ -450,6 +465,7 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
         targetLength,
         narrativePov: input.narrativePov,
         endingStyle: input.endingStyle,
+        noEnding,
         keepNames: input.keepNames,
       });
       const jsonText = buildJsonPayloadText(input, isPro);
@@ -530,13 +546,15 @@ export function createOpenAiCompatibleRecapAdapter(opts: {
         title: parsedRaw.title || fallbackTitle,
         hook: parsedRaw.hook || "",
         endingStyle: parsedRaw.endingStyle ?? input.endingStyle ?? "human-nature",
-        suggestedPersonalTake: parsedRaw.suggestedPersonalTake?.trim() || buildFallbackRecapPlan(
-          input.durationSeconds,
-          parsedRaw.title || fallbackTitle,
-          targetLength,
-          parsedRaw.endingStyle ?? input.endingStyle,
-          input.lang,
-        ).suggestedPersonalTake,
+        suggestedPersonalTake: noEnding
+          ? ""
+          : parsedRaw.suggestedPersonalTake?.trim() || buildFallbackRecapPlan(
+              input.durationSeconds,
+              parsedRaw.title || fallbackTitle,
+              targetLength,
+              parsedRaw.endingStyle ?? input.endingStyle,
+              input.lang,
+            ).suggestedPersonalTake,
         postKit: postKitSchema.safeParse(parsedRaw.postKit).success
           ? postKitSchema.parse(parsedRaw.postKit)
           : buildFallbackCreatorPostKit({ title: parsedRaw.title || fallbackTitle, hook: parsedRaw.hook, keep: parsedRaw.keep, lang: input.lang }),
