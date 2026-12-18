@@ -390,6 +390,36 @@ export function StudioWizard({
   const [savedNotice, setSavedNotice] = useState("");
   const settingsHydratedRef = useRef(false);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("alice.studio.savedSettings.v1");
+      if (!raw) return;
+      const saved = JSON.parse(raw) as {
+        voiceId?: string;
+        noEnding?: boolean;
+        ratio?: string;
+        voiceGenre?: string;
+        subtitleLang?: string;
+        originalAudio?: string;
+      };
+      if (saved.voiceId) setVoiceId(saved.voiceId);
+      if (typeof saved.noEnding === "boolean") setNoEnding(saved.noEnding);
+      setLook((cur) => ({
+        ...cur,
+        ...(saved.ratio ? { ratio: saved.ratio as Look["ratio"] } : {}),
+        ...(saved.voiceGenre ? { voiceGenre: saved.voiceGenre as Look["voiceGenre"] } : {}),
+        ...(saved.subtitleLang ? { subtitleLang: saved.subtitleLang as Look["subtitleLang"] } : {}),
+        ...(saved.originalAudio ? { originalAudio: saved.originalAudio as Look["originalAudio"] } : {}),
+        ...(saved.noEnding ? { outroText: "" } : {}),
+      }));
+    } catch {}
+  }, []);
+  const [ttsProvider, setTtsProvider] = useState<"auto" | "elevenlabs">("auto");
+  const [existingElevenLabsVoiceId, setExistingElevenLabsVoiceId] = useState("");
+  const [look, setLook] = useState<Look>(DEFAULT_LOOK);
+
+
   // Auto-restore Mode, Ratio, Voice, Mood, No Subtitles, No Ending on refresh
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -441,35 +471,6 @@ export function StudioWizard({
       window.localStorage.setItem("alice.studio.noEnding.v1", String(noEnding));
     } catch {}
   }, [mode, voiceId, noEnding, look.ratio, look.voiceGenre, look.subtitleLang, look.originalAudio]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem("alice.studio.savedSettings.v1");
-      if (!raw) return;
-      const saved = JSON.parse(raw) as {
-        voiceId?: string;
-        noEnding?: boolean;
-        ratio?: string;
-        voiceGenre?: string;
-        subtitleLang?: string;
-        originalAudio?: string;
-      };
-      if (saved.voiceId) setVoiceId(saved.voiceId);
-      if (typeof saved.noEnding === "boolean") setNoEnding(saved.noEnding);
-      setLook((cur) => ({
-        ...cur,
-        ...(saved.ratio ? { ratio: saved.ratio as Look["ratio"] } : {}),
-        ...(saved.voiceGenre ? { voiceGenre: saved.voiceGenre as Look["voiceGenre"] } : {}),
-        ...(saved.subtitleLang ? { subtitleLang: saved.subtitleLang as Look["subtitleLang"] } : {}),
-        ...(saved.originalAudio ? { originalAudio: saved.originalAudio as Look["originalAudio"] } : {}),
-        ...(saved.noEnding ? { outroText: "" } : {}),
-      }));
-    } catch {}
-  }, []);
-  const [ttsProvider, setTtsProvider] = useState<"auto" | "elevenlabs">("auto");
-  const [existingElevenLabsVoiceId, setExistingElevenLabsVoiceId] = useState("");
-  const [look, setLook] = useState<Look>(DEFAULT_LOOK);
   useEffect(() => setNarrativePov(look.narrativePov ?? "third_person"), [look.narrativePov]);
   const [dubbingCues, setDubbingCues] = useState<DubbingCue[]>([]);
   const dubbingCuesSourceRef = useRef<string | null>(null);
