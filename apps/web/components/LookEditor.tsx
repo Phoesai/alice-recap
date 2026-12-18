@@ -1487,8 +1487,11 @@ export function LookEditor({
               <div id="look-voice-bgm" role="tabpanel" tabIndex={0} className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
                 <h3 className="text-xs font-semibold text-brand-foreground">Voice &amp; BGM</h3>
                 {lang === "my" ? (
-                  <section data-testid="voice-mood-presets" className="space-y-2">
-                    <h4 className="text-xs font-semibold text-brand-foreground">Burmese Voice Mood Presets</h4>
+                  <details data-testid="voice-mood-presets" className="rounded-xl border border-white/10 bg-black/20 p-2.5">
+                    <summary className="cursor-pointer select-none text-xs font-semibold text-brand-muted hover:text-brand-foreground">
+                      Burmese Voice Mood Presets (Optional — Genre / Narration tone ကို အဓိက သုံးပါ)
+                    </summary>
+                    <div className="mt-2.5 space-y-2">
                     <div className="grid gap-2 sm:grid-cols-2">
                       {VOICE_MOOD_PRESETS.map((preset) => {
                         const selected = look.voiceMoodPreset === preset.id;
@@ -1507,7 +1510,9 @@ export function LookEditor({
                         );
                       })}
                     </div>
-                  </section>
+                  
+                    </div>
+                  </details>
                 ) : null}
                 <div className="grid w-full min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="min-w-0 space-y-2 sm:col-span-2">
