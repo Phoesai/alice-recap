@@ -91,6 +91,7 @@ export interface RecapScriptAdapter {
       targetLength?: TargetLength;
       narrativePov?: NarrativePov;
       endingStyle?: EndingStyle;
+      noEnding?: boolean;
       keepNames?: readonly string[];
     },
     opts?: { signal?: AbortSignal },
