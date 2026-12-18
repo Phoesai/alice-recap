@@ -388,6 +388,85 @@ export function StudioWizard({
     return window.localStorage.getItem("alice.studio.noEnding.v1") === "true";
   });
   const [savedNotice, setSavedNotice] = useState("");
+  const settingsHydratedRef = useRef(false);
+
+  // Auto-restore Mode, Ratio, Voice, Mood, No Subtitles, No Ending on refresh
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("alice.studio.savedSettings.v1");
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          mode?: string;
+          voiceId?: string;
+          noEnding?: boolean;
+          ratio?: string;
+          voiceGenre?: string;
+          subtitleLang?: string;
+          originalAudio?: string;
+        };
+        if (saved.mode === "SUBTITLE" || saved.mode === "AI" || saved.mode === "PRO" || saved.mode === "DUBBING") {
+          setMode(saved.mode);
+        }
+        if (saved.voiceId) setVoiceId(saved.voiceId);
+        if (typeof saved.noEnding === "boolean") setNoEnding(saved.noEnding);
+        setLook((cur) => ({
+          ...cur,
+          ...(saved.ratio ? { ratio: saved.ratio as Look["ratio"] } : {}),
+          ...(saved.voiceGenre ? { voiceGenre: saved.voiceGenre as Look["voiceGenre"] } : {}),
+          ...(saved.subtitleLang ? { subtitleLang: saved.subtitleLang as Look["subtitleLang"] } : {}),
+          ...(saved.originalAudio ? { originalAudio: saved.originalAudio as Look["originalAudio"] } : {}),
+          ...(saved.noEnding ? { outroText: "" } : {}),
+        }));
+      }
+    } catch {}
+    settingsHydratedRef.current = true;
+  }, []);
+
+  // Auto-save whenever Mode, Ratio, Voice, Mood, No Subtitles, or No Ending changes
+  useEffect(() => {
+    if (typeof window === "undefined" || !settingsHydratedRef.current) return;
+    try {
+      const payload = {
+        mode,
+        voiceId,
+        noEnding,
+        ratio: look.ratio,
+        voiceGenre: look.voiceGenre,
+        subtitleLang: look.subtitleLang,
+        originalAudio: look.originalAudio,
+        savedAt: new Date().toISOString(),
+      };
+      window.localStorage.setItem("alice.studio.savedSettings.v1", JSON.stringify(payload));
+      window.localStorage.setItem("alice.studio.noEnding.v1", String(noEnding));
+    } catch {}
+  }, [mode, voiceId, noEnding, look.ratio, look.voiceGenre, look.subtitleLang, look.originalAudio]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("alice.studio.savedSettings.v1");
+      if (!raw) return;
+      const saved = JSON.parse(raw) as {
+        voiceId?: string;
+        noEnding?: boolean;
+        ratio?: string;
+        voiceGenre?: string;
+        subtitleLang?: string;
+        originalAudio?: string;
+      };
+      if (saved.voiceId) setVoiceId(saved.voiceId);
+      if (typeof saved.noEnding === "boolean") setNoEnding(saved.noEnding);
+      setLook((cur) => ({
+        ...cur,
+        ...(saved.ratio ? { ratio: saved.ratio as Look["ratio"] } : {}),
+        ...(saved.voiceGenre ? { voiceGenre: saved.voiceGenre as Look["voiceGenre"] } : {}),
+        ...(saved.subtitleLang ? { subtitleLang: saved.subtitleLang as Look["subtitleLang"] } : {}),
+        ...(saved.originalAudio ? { originalAudio: saved.originalAudio as Look["originalAudio"] } : {}),
+        ...(saved.noEnding ? { outroText: "" } : {}),
+      }));
+    } catch {}
+  }, []);
   const [ttsProvider, setTtsProvider] = useState<"auto" | "elevenlabs">("auto");
   const [existingElevenLabsVoiceId, setExistingElevenLabsVoiceId] = useState("");
   const [look, setLook] = useState<Look>(DEFAULT_LOOK);
