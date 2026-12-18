@@ -254,7 +254,8 @@ export function ToolHubDashboard({
               type="button"
               role="tab"
               aria-selected={active}
-              data-testid={`hub-filter-${cat}`}\n              onClick={() => setCategory(cat)}
+              data-testid={`hub-filter-${cat}`}
+              onClick={() => setCategory(cat)}
               className={`min-h-[40px] rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
                 active
                   ? "alice-surface-primary"
