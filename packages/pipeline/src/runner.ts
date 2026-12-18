@@ -1103,7 +1103,7 @@ export async function synthesizeJobNarration(params: {
     }
 
     let totalSeconds = 0;
-    if (media.alignDubbingAudioClips) {
+    if (process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() !== "false" && media.alignDubbingAudioClips) {
       const work = store.driver === "r2" ? await createScopedTempDir("alice-dub-") : null;
       try {
         const outWavAbsPath = work
@@ -1155,7 +1155,7 @@ export async function synthesizeJobNarration(params: {
       orderedEntries.length > 0 &&
       orderedEntries.every((entry) => Boolean(entry.clip.narration?.trim()));
 
-    if (hasBeatNarrations && media.syncBeatAudioClips) {
+    if (process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() !== "false" && hasBeatNarrations && media.syncBeatAudioClips) {
       let provider = "edge";
       let fallbackNotice: { from: string; to: string; reason: string } | undefined;
 
@@ -1248,7 +1248,7 @@ export async function synthesizeJobNarration(params: {
     }
   }
 
-  if (mode === "AI" && !script.recap?.keep.length && segments.length > 0 && media.alignDubbingAudioClips) {
+  if (mode === "AI" && !script.recap?.keep.length && segments.length > 0 && process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() !== "false" && media.alignDubbingAudioClips) {
     type GroupedNarrationCue = {
       index: number;
       start: number;
