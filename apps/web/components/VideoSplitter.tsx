@@ -242,8 +242,8 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
         const plan = plannedParts[i]!;
         setStatusText(
           locale === "my"
-            ? `အပိုင်း (${plan.index} / ${totalParts}) ဖြတ်တောက်နေသည် — ${formatClock(plan.startSec)} မှ ${formatClock(plan.endSec)}`
-            : `Recording Part ${plan.index} / ${totalParts} (${formatClock(plan.startSec)} - ${formatClock(plan.endSec)})`,
+            ? `အပိုင်း (${i + 1} / ${totalParts}) ဖြတ်တောက်နေသည် — ${formatClock(plan.startSec)} မှ ${formatClock(plan.endSec)}`
+            : `Recording Part ${i + 1} / ${totalParts} (${formatClock(plan.startSec)} - ${formatClock(plan.endSec)})`,
         );
 
         workVideo.currentTime = plan.startSec;
@@ -367,8 +367,8 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
   }
 
   return (
-    <div className="space-y-6">
-      <section className="studio-card space-y-5 p-6 sm:p-8">
+    <div className="space-y-6 overflow-x-hidden">
+      <section className="studio-card space-y-5 p-4 sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-3 py-1 text-[11px] font-semibold text-[var(--alice-link)]">
@@ -384,9 +384,9 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
           </a>
         </div>
 
-        <div className="grid items-start gap-6 lg:grid-cols-[1.05fr_1.15fr]">
+        <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[1.05fr_1.15fr]">
           {/* Controls Column */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <label className="block cursor-pointer rounded-2xl border border-dashed border-white/20 bg-black/35 p-5 text-center transition hover:border-[var(--alice-primary)]/40">
               <IconFilm className="mx-auto h-7 w-7 text-[var(--alice-link)]" />
               <p className="mt-2 truncate text-sm font-medium text-brand-foreground">
@@ -582,9 +582,9 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
 
             {running || statusText ? (
               <div className="studio-subcard space-y-2 p-3.5 text-xs">
-                <div className="flex items-center justify-between text-brand-muted">
-                  <span>{statusText}</span>
-                  <span className="tabular-nums font-semibold">{progressPct}%</span>
+                <div className="flex items-center justify-between gap-2 text-brand-muted">
+                  <span className="min-w-0 truncate">{statusText}</span>
+                  <span className="shrink-0 tabular-nums font-semibold">{progressPct}%</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
                   <div
@@ -600,13 +600,13 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
           </div>
 
           {/* Interactive Editor Mockup + Visual Cut Timeline Column */}
-          <div className="studio-subcard flex flex-col space-y-3.5 p-4">
+          <div className="studio-subcard flex min-w-0 flex-col space-y-3.5 overflow-hidden p-4">
             <div className="flex items-center justify-between text-xs text-brand-muted">
               <span className="font-medium text-brand-muted">
                 {verticalFrame ? "Editor Mockup · 9:16 Blur" : "Editor Preview & Timeline"}
               </span>
               {activePart ? (
-                <span className="rounded bg-[var(--alice-accent)]/20 px-2 py-0.5 font-mono text-[11px] text-[var(--alice-link)]">
+                <span className="shrink-0 rounded bg-[var(--alice-accent)]/20 px-2 py-0.5 font-mono text-[11px] text-[var(--alice-link)]">
                   Part {activePart.index} · {formatClock(activePart.startSec)}–
                   {formatClock(activePart.endSec)}
                 </span>
@@ -646,62 +646,67 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
               )}
             </div>
 
-            {/* Visual Timeline Track showing output parts & cut lines */}
+            {/* Visual Timeline Track showing output parts & cut lines (mobile scrollable) */}
             {durationSec > 0 && plannedParts.length > 0 ? (
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <div className="flex items-center justify-between text-[11px] text-brand-muted">
                   <span>
                     Timeline ({plannedParts.length} {t["splitter.partsCount"]})
                   </span>
                   <span>{formatClock(currentTimeSec)} / {formatClock(durationSec)}</span>
                 </div>
-                <div
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                    const target = pct * durationSec;
-                    seekPreviewTo(target);
-                    if (splitMode === "cuts") {
-                      addCutAtTime(target);
-                    }
-                  }}
-                  title={
-                    splitMode === "cuts"
-                      ? "Click timeline to add a cut marker"
-                      : "Click timeline to preview part"
-                  }
-                  className="relative flex h-9 w-full cursor-pointer overflow-hidden rounded-lg border border-white/15 bg-black/60"
-                >
-                  {plannedParts.map((part, idx) => {
-                    const widthPct = ((part.endSec - part.startSec) / durationSec) * 100;
-                    const colorCls = SEGMENT_COLORS[idx % SEGMENT_COLORS.length]!;
-                    const isCurrent = activePart?.index === part.index;
-                    return (
-                      <div
-                        key={part.index}
-                        style={{ width: `${widthPct}%` }}
-                        className={`flex items-center justify-center border-r border-black/80 text-[10px] font-semibold text-brand-foreground transition ${colorCls} ${
-                          isCurrent ? "brightness-110" : "opacity-75 hover:opacity-100"
-                        }`}
-                      >
-                        <span className="truncate px-1">P{part.index}</span>
-                      </div>
-                    );
-                  })}
-
-                  {/* Playhead bar */}
+                <div className="max-w-full overflow-x-auto pb-1">
                   <div
-                    className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow-[0_0_6px_#fff]"
-                    style={{ left: `${Math.min(100, (currentTimeSec / durationSec) * 100)}%` }}
-                  />
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      const target = pct * durationSec;
+                      seekPreviewTo(target);
+                      if (splitMode === "cuts") {
+                        addCutAtTime(target);
+                      }
+                    }}
+                    title={
+                      splitMode === "cuts"
+                        ? "Click timeline to add a cut marker"
+                        : "Click timeline to preview part"
+                    }
+                    className="relative flex h-11 min-w-full cursor-pointer overflow-hidden rounded-lg border border-white/15 bg-black/60"
+                    style={{
+                      width: plannedParts.length > 5 ? `${plannedParts.length * 64}px` : "100%",
+                    }}
+                  >
+                    {plannedParts.map((part, idx) => {
+                      const widthPct = ((part.endSec - part.startSec) / durationSec) * 100;
+                      const colorCls = SEGMENT_COLORS[idx % SEGMENT_COLORS.length]!;
+                      const isCurrent = activePart?.index === part.index;
+                      return (
+                        <div
+                          key={part.index}
+                          style={{ width: `${widthPct}%`, minWidth: "52px" }}
+                          className={`flex shrink-0 items-center justify-center border-r border-black/80 text-xs font-semibold text-brand-foreground transition ${colorCls} ${
+                            isCurrent ? "brightness-110" : "opacity-75 hover:opacity-100"
+                          }`}
+                        >
+                          <span className="truncate px-1">P{part.index}</span>
+                        </div>
+                      );
+                    })}
+
+                    {/* Playhead bar */}
+                    <div
+                      className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow-[0_0_6px_#fff]"
+                      style={{ left: `${Math.min(100, (currentTimeSec / durationSec) * 100)}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex max-w-full gap-1.5 overflow-x-auto pb-1">
                   {plannedParts.map((part) => (
                     <button
                       key={part.index}
                       type="button"
                       onClick={() => seekPreviewTo(part.startSec)}
-                      className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] transition ${
                         activePart?.index === part.index
                           ? "border-[var(--alice-accent)]/55 bg-[var(--alice-accent)]/20 text-[var(--alice-link)]"
                           : "border-white/10 bg-black/40 text-brand-muted hover:text-white"
@@ -720,7 +725,7 @@ export function VideoSplitter({ locale }: { locale: Locale }) {
       </section>
 
       {parts.length > 0 ? (
-        <section className="studio-card space-y-3 p-6">
+        <section className="studio-card space-y-3 p-4 sm:p-6">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-brand-muted">
             Generated Parts ({parts.length}) · {outputFormat}
           </h2>
