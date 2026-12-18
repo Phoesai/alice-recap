@@ -54,6 +54,23 @@ type JobSourceBundle = {
   script?: { narrationSeconds?: number } | null;
 };
 
+type EditorBlurBox = {
+  id: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  blurPx: number;
+};
+
+const QUICK_RATIO_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "original", label: "Original" },
+  { value: "9:16", label: "9:16" },
+  { value: "16:9", label: "16:9" },
+  { value: "1:1", label: "1:1" },
+  { value: "4:5", label: "4:5" },
+];
+
 async function getDownloadUrl(jobId: string, kind: "narration" | "srt", signal?: AbortSignal): Promise<string | null> {
   try {
     const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/download-url?kind=${kind}`, {
@@ -112,6 +129,7 @@ export function QuickTimelineEditor({
   const [hookLine1, setHookLine1] = useState("");
   const [hookLine2Enabled, setHookLine2Enabled] = useState(false);
   const [hookLine2, setHookLine2] = useState("");
+  const [blurBoxes, setBlurBoxes] = useState<EditorBlurBox[]>([]);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [originalAudioPercent, setOriginalAudioPercent] = useState(0);
   const [noSubtitles, setNoSubtitles] = useState(false);
@@ -129,6 +147,34 @@ export function QuickTimelineEditor({
   const bgmRef = useRef<HTMLAudioElement | null>(null);
   const [playheadSeconds, setPlayheadSeconds] = useState(0);
   const [captionMotion, setCaptionMotion] = useState<TextAnimationPreset>("none");
+
+  function selectAspectRatio(next: string) {
+    const casted = next as QuickTimelineAspectRatio;
+    setAspectRatio(casted);
+    if (typeof window !== "undefined") window.localStorage.setItem("alice.editor.aspectRatio.v1", next);
+  }
+
+  function addBlurBox() {
+    setBlurBoxes((current) => [
+      ...current,
+      {
+        id: `blur-${Date.now()}-${current.length}`,
+        xPct: 72,
+        yPct: 4,
+        wPct: 22,
+        hPct: 10,
+        blurPx: 14,
+      },
+    ]);
+  }
+
+  function updateBlurBox(id: string, patch: Partial<EditorBlurBox>) {
+    setBlurBoxes((current) => current.map((box) => box.id === id ? { ...box, ...patch } : box));
+  }
+
+  function removeBlurBox(id: string) {
+    setBlurBoxes((current) => current.filter((box) => box.id !== id));
+  }
 
   useEffect(() => {
     let active = true;
@@ -244,7 +290,6 @@ export function QuickTimelineEditor({
       setLook({ ...parsedLook, originalAudio: "mute" });
       setCaptionMotion(parsedLook.textAnimation);
       setSubtitleSizePreset(parsedLook.captionStyle.size < 85 ? "small" : parsedLook.captionStyle.size > 115 ? "large" : "medium");
-      setAspectRatio("original");
       setHookLine1(parsedLook.fbPoster.hookLine1);
       setHookLine1Enabled(false);
       setHookLine2(parsedLook.fbPoster.hookLine2);
@@ -627,7 +672,25 @@ export function QuickTimelineEditor({
                 className="h-full w-full object-contain"
               />
             ) : <div className="flex h-full min-h-56 items-center justify-center p-6 text-center text-sm text-brand-muted">Choose a job with a video source or re-attach the original video below.</div>}
-            {activeCue ? (
+            {blurBoxes.map((box, index) => (
+              <div
+                key={box.id}
+                aria-label={`Blur box ${index + 1}`}
+                className="pointer-events-none absolute rounded-md border border-dashed border-sky-300/80"
+                style={{
+                  left: `${box.xPct}%`,
+                  top: `${box.yPct}%`,
+                  width: `${box.wPct}%`,
+                  height: `${box.hPct}%`,
+                  backdropFilter: `blur(${box.blurPx}px)`,
+                  WebkitBackdropFilter: `blur(${box.blurPx}px)`,
+                  backgroundColor: "rgba(15, 23, 42, 0.25)",
+                }}
+              >
+                <span className="absolute left-1 top-0.5 text-[10px] font-semibold text-sky-200/90">Blur {index + 1}</span>
+              </div>
+            ))}
+            {activeCue && !noSubtitles ? (
               <div
                 aria-live="polite"
                 className={`pointer-events-none absolute inset-x-3 mx-auto max-w-[90%] text-center font-semibold [text-shadow:0_1px_3px_#000] ${getTextAnimationCssClass(captionMotion)}`}
@@ -656,6 +719,25 @@ export function QuickTimelineEditor({
         <aside className="space-y-4">
           <section aria-label="Subtitle & Video Style" className="studio-subcard space-y-3 p-4">
             <h2 className="font-semibold text-brand-foreground">Subtitle &amp; Video Style</h2>
+            <div className="space-y-1.5">
+              <span className="block text-xs text-brand-muted">Quick Aspect Ratio</span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick Aspect Ratio">
+                {QUICK_RATIO_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => selectAspectRatio(opt.value)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      (aspectRatio as string) === opt.value
+                        ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                        : "border-white/15 bg-black/20 text-brand-muted hover:text-brand-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs text-brand-muted">Subtitle Font Size
                 <select aria-label="Subtitle Font Size" value={subtitleSizePreset} onChange={(event) => updateSubtitleSizePreset(event.target.value as "small" | "medium" | "large")} className="studio-input w-full">
@@ -671,8 +753,12 @@ export function QuickTimelineEditor({
                 <input aria-label="Subtitle Text Color" type="color" value={look.captionStyle.color} onChange={(event) => setLook((current) => ({ ...current, captionStyle: { ...current.captionStyle, color: event.target.value } }))} className="studio-input h-10 w-full cursor-pointer p-1" />
               </label>
               <label className="space-y-1 text-xs text-brand-muted">Aspect Ratio
-                <select aria-label="Aspect Ratio" value={aspectRatio} onChange={(event) => { const next = event.target.value as QuickTimelineAspectRatio; setAspectRatio(next); if (typeof window !== "undefined") window.localStorage.setItem("alice.editor.aspectRatio.v1", next); }} className="studio-input w-full">
-                  <option value="original">Original</option><option value="9:16">9:16 Vertical</option><option value="16:9">16:9 Landscape</option>
+                <select aria-label="Aspect Ratio" value={aspectRatio} onChange={(event) => selectAspectRatio(event.target.value)} className="studio-input w-full">
+                  <option value="original">Original</option>
+                  <option value="9:16">9:16 Vertical</option>
+                  <option value="16:9">16:9 Landscape</option>
+                  <option value="1:1">1:1 Square</option>
+                  <option value="4:5">4:5 FB Post</option>
                 </select>
               </label>
             </div>
@@ -683,6 +769,43 @@ export function QuickTimelineEditor({
                 {TEXT_ANIMATION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
+            <div className="space-y-2 border-t border-white/10 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-brand-foreground">Logo Blur Boxes ({blurBoxes.length})</span>
+                <button
+                  type="button"
+                  onClick={addBlurBox}
+                  className="rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                >
+                  + Add Blur Box
+                </button>
+              </div>
+              {blurBoxes.map((box, index) => (
+                <div key={box.id} className="space-y-2 rounded-lg border border-white/10 bg-black/25 p-2.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-brand-foreground">Blur Box {index + 1}</span>
+                    <button type="button" onClick={() => removeBlurBox(box.id)} className="text-rose-300 hover:text-rose-200">Remove</button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-0.5 text-brand-muted">X ({box.xPct}%)
+                      <input type="range" min={0} max={90} value={box.xPct} onChange={(e) => updateBlurBox(box.id, { xPct: Number(e.target.value) })} className="w-full accent-sky-400" />
+                    </label>
+                    <label className="space-y-0.5 text-brand-muted">Y ({box.yPct}%)
+                      <input type="range" min={0} max={90} value={box.yPct} onChange={(e) => updateBlurBox(box.id, { yPct: Number(e.target.value) })} className="w-full accent-sky-400" />
+                    </label>
+                    <label className="space-y-0.5 text-brand-muted">Width ({box.wPct}%)
+                      <input type="range" min={5} max={80} value={box.wPct} onChange={(e) => updateBlurBox(box.id, { wPct: Number(e.target.value) })} className="w-full accent-sky-400" />
+                    </label>
+                    <label className="space-y-0.5 text-brand-muted">Height ({box.hPct}%)
+                      <input type="range" min={4} max={50} value={box.hPct} onChange={(e) => updateBlurBox(box.id, { hPct: Number(e.target.value) })} className="w-full accent-sky-400" />
+                    </label>
+                  </div>
+                  <label className="block space-y-0.5 text-brand-muted">Blur Strength ({box.blurPx}px)
+                    <input type="range" min={4} max={30} value={box.blurPx} onChange={(e) => updateBlurBox(box.id, { blurPx: Number(e.target.value) })} className="w-full accent-sky-400" />
+                  </label>
+                </div>
+              ))}
+            </div>
             <div className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2">
               <label className="flex items-center gap-2 text-xs font-semibold text-brand-foreground"><input type="checkbox" checked={hookLine1Enabled} onChange={(event) => setHookLine1Enabled(event.target.checked)} />Hook Line 1 overlay</label>
               <label className="flex items-center gap-2 text-xs font-semibold text-brand-foreground"><input type="checkbox" checked={hookLine2Enabled} onChange={(event) => setHookLine2Enabled(event.target.checked)} />Hook Line 2 overlay</label>
@@ -695,8 +818,8 @@ export function QuickTimelineEditor({
             <h2 className="font-semibold text-brand-foreground">Audio Mixer</h2>
             <MixerSlider label="Original video audio" value={originalAudioPercent} onChange={setOriginalAudioPercent} mutedHint={originalAudioPercent === 0 ? "Muted · 0%" : undefined} />
             <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={() => setOriginalAudioPercent(originalAudioPercent === 100 ? 0 : 100)} className={`rounded-lg border px-2.5 py-1.5 text-xs ${originalAudioPercent === 100 ? "border-emerald-400 bg-emerald-500/20 text-emerald-200" : "border-white/15 bg-black/20"}`}>{originalAudioPercent === 100 ? "? Original Audio Only (100%)" : "Original Audio Only"}</button>
-              <button type="button" onClick={() => setNoSubtitles((v) => !v)} className={`rounded-lg border px-2.5 py-1.5 text-xs ${noSubtitles ? "border-amber-400 bg-amber-500/20 text-amber-200" : "border-white/15 bg-black/20"}`}>{noSubtitles ? "? No Subtitles (Keep Original)" : "No Subtitles"}</button>
+              <button type="button" onClick={() => setOriginalAudioPercent(originalAudioPercent === 100 ? 0 : 100)} className={`rounded-lg border px-2.5 py-1.5 text-xs ${originalAudioPercent === 100 ? "border-emerald-400 bg-emerald-500/20 text-emerald-200" : "border-white/15 bg-black/20"}`}>{originalAudioPercent === 100 ? "✓ Original Audio Only (100%)" : "Original Audio Only"}</button>
+              <button type="button" onClick={() => setNoSubtitles((v) => !v)} className={`rounded-lg border px-2.5 py-1.5 text-xs ${noSubtitles ? "border-amber-400 bg-amber-500/20 text-amber-200" : "border-white/15 bg-black/20"}`}>{noSubtitles ? "✓ No Subtitles (Keep Original)" : "No Subtitles"}</button>
             </div>
             <MixerSlider label="Burmese TTS voiceover" value={ttsPercent} onChange={setTtsPercent} />
             {narrationStatus ? <p role="status" className="rounded-lg border border-[var(--alice-border)] bg-[var(--alice-card)] px-2.5 py-2 text-[11px] text-brand-foreground">{narrationStatus}</p> : null}
