@@ -14,6 +14,7 @@ import { getLocalVideoFileForJob, hasLocalVideoFileForJob } from "@/lib/local-vi
 import { runRenderLadder } from "@/lib/render/ladder";
 import { ApiKeyVaultModal } from "./byok/ApiKeyVaultModal";
 import { IconCheck, IconDownload, IconKey, IconSparkles } from "./Icons";
+import { WebAiQuickLinks } from "./WebAiBridge";
 
 type UsageRes = {
   month: { jobs: number; totalJobs: number; sttMinutes: number; translateCalls: number };
@@ -438,30 +439,18 @@ export function ManualWorkspace({
           >
             {promptCopied ? "Copied!" : "Copy Burmese Recap Prompt + Transcript"}
           </button>
-          <a
-            href="https://gemini.google.com/app"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-          >
-            Open Gemini Web ↗
-          </a>
-          <a
-            href="https://chatgpt.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="studio-btn-secondary !px-3 !py-1.5 !text-xs"
-          >
-            Open ChatGPT Web ↗
-          </a>
+          <WebAiQuickLinks mode="script" textToCopy={rawJson} />
         </div>
       </div>
 
       {/* Standalone Edge TTS Audio Generator */}
       <div className="studio-subcard space-y-3 p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-semibold text-brand-foreground">
-            {locale === "my" ? "Standalone Voiceover (TTS Audio သီးသန့် ထုတ်မည်)" : "Standalone Voiceover (TTS Audio)"}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="font-semibold text-brand-foreground">
+              {locale === "my" ? "Standalone Voiceover (TTS Audio သီးသန့် ထုတ်မည်)" : "Standalone Voiceover (TTS Audio)"}
+            </div>
+            <WebAiQuickLinks mode="voice" textToCopy={rawJson} />
           </div>
           <button
             type="button"
@@ -685,15 +674,18 @@ export function ManualWorkspace({
             </label>
 
             {canRenderVideoOnSelected ? (
-              <label className="flex items-center gap-2 text-xs text-brand-muted sm:col-span-2">
-                <input
-                  type="checkbox"
-                  checked={wantsRenderVideo}
-                  onChange={(e) => setWantsRenderVideo(e.target.checked)}
-                  className="h-4 w-4 accent-rose-500"
-                />
-                <span>{t["manual.renderMp4Check"]}</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+                <label className="flex items-center gap-2 text-xs text-brand-muted">
+                  <input
+                    type="checkbox"
+                    checked={wantsRenderVideo}
+                    onChange={(e) => setWantsRenderVideo(e.target.checked)}
+                    className="h-4 w-4 accent-rose-500"
+                  />
+                  <span>{t["manual.renderMp4Check"]}</span>
+                </label>
+                <WebAiQuickLinks mode="video" />
+              </div>
             ) : null}
           </div>
         ) : null}
