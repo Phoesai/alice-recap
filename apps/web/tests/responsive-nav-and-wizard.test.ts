@@ -19,7 +19,7 @@ describe("responsive navigation and studio wizard regression coverage", () => {
   it("constrains the account dropdown to viewport width and retains three-step wizard layout", () => {
     const source = fs.readFileSync(path.resolve(process.cwd(), "apps/web/components/UnifiedNav.tsx"), "utf8");
     expect(source).toContain('data-testid="desktop-account-menu"');
-    expect(source).toMatch(/w-52\s+max-w-\[calc\(100vw-1\.5rem\)\]/);
+    expect(source).toMatch(/w-auto\s+max-w-\[calc\(100vw-1\.5rem\)\]/);
     expect(source).toContain("right-0");
 
     const wizardSource = fs.readFileSync(path.resolve(process.cwd(), "apps/web/components/StudioWizard.tsx"), "utf8");
