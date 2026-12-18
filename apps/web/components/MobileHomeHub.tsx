@@ -188,10 +188,10 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
-                    {("titleFallback" in tool && typeof tool.titleFallback === "string" ? tool.titleFallback : undefined) ?? t[tool.titleKey as keyof typeof t]}
+                    {("titleFallback" in tool && typeof tool.titleFallback === "string" ? tool.titleFallback : String(t[tool.titleKey as keyof typeof t] ?? tool.titleKey))}
                   </span>
                   <span className="text-brand-muted mt-0.5 line-clamp-2 block text-xs leading-relaxed">
-                    {("descFallback" in tool && typeof tool.descFallback === "string" ? tool.descFallback : undefined) ?? t[tool.descriptionKey as keyof typeof t]}
+                    {("descFallback" in tool && typeof tool.descFallback === "string" ? tool.descFallback : String(t[tool.descriptionKey as keyof typeof t] ?? tool.descriptionKey))}
                   </span>
                 </span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
@@ -243,7 +243,7 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                     </span>
                     <div className="min-w-0">
                       <span className="block text-[15px] font-bold leading-snug">
-                        {("titleFallback" in tool && typeof tool.titleFallback === "string" ? tool.titleFallback : undefined) ?? t[tool.titleKey as keyof typeof t]}
+                        {("titleFallback" in tool && typeof tool.titleFallback === "string" ? tool.titleFallback : String(t[tool.titleKey as keyof typeof t] ?? tool.titleKey))}
                       </span>
                       <span
                         className={cn(
@@ -251,7 +251,7 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                           isDefaultTone ? "text-brand-muted" : "opacity-85",
                         )}
                       >
-                        {("descFallback" in tool && typeof tool.descFallback === "string" ? tool.descFallback : undefined) ?? t[tool.descriptionKey as keyof typeof t]}
+                        {("descFallback" in tool && typeof tool.descFallback === "string" ? tool.descFallback : String(t[tool.descriptionKey as keyof typeof t] ?? tool.descriptionKey))}
                       </span>
                     </div>
                   </div>
