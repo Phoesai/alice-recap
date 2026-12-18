@@ -124,6 +124,14 @@ export function QuickTimelineEditor({
   const [dimensions, setDimensions] = useState({ width: 720, height: 1280 });
   const [aspectRatio, setAspectRatio] = useState<QuickTimelineAspectRatio>(() => { if (typeof window === "undefined") return "original"; const saved = window.localStorage.getItem("alice.editor.aspectRatio.v1"); return (saved === "original" || saved === "9:16" || saved === "16:9" || saved === "1:1" || saved === "4:5") ? (saved as QuickTimelineAspectRatio) : "original"; });
   const outputDimensions = useMemo(() => getQuickTimelineOutputDimensions(dimensions, aspectRatio), [dimensions, aspectRatio]);
+  const previewAspectCss = useMemo(() => {
+    const r = aspectRatio as string;
+    if (r === "9:16") return "9 / 16";
+    if (r === "16:9") return "16 / 9";
+    if (r === "1:1") return "1 / 1";
+    if (r === "4:5") return "4 / 5";
+    return `${Math.max(1, dimensions.width)} / ${Math.max(1, dimensions.height)}`;
+  }, [aspectRatio, dimensions]);
   const [subtitleSizePreset, setSubtitleSizePreset] = useState<"small" | "medium" | "large">("medium");
   const [hookLine1Enabled, setHookLine1Enabled] = useState(false);
   const [hookLine1, setHookLine1] = useState("");
@@ -649,9 +657,16 @@ export function QuickTimelineEditor({
         <section className="studio-subcard space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold text-brand-foreground">Timeline Preview</h2>
-            {videoSrc ? <span className="text-[11px] tabular-nums text-brand-muted">{playheadSeconds.toFixed(2)}s / {(videoRef.current?.duration || durationSeconds).toFixed(2)}s</span> : null}
+            {videoSrc ? <span className="text-[11px] tabular-nums text-brand-muted">{playheadSeconds.toFixed(2)}s / {(videoRef.current?.duration || durationSeconds).toFixed(2)}s · {aspectRatio}</span> : null}
           </div>
-          <div className="relative mx-auto aspect-video max-h-[380px] w-full max-w-4xl overflow-hidden rounded-xl bg-black">
+          <div
+            className="relative mx-auto w-full overflow-hidden rounded-xl bg-black transition-all"
+            style={{
+              aspectRatio: previewAspectCss,
+              maxHeight: (aspectRatio as string) === "9:16" || (aspectRatio as string) === "4:5" ? "520px" : "380px",
+              maxWidth: (aspectRatio as string) === "9:16" ? "300px" : (aspectRatio as string) === "4:5" ? "360px" : (aspectRatio as string) === "1:1" ? "380px" : "56rem",
+            }}
+          >
             {videoSrc ? (
               <video
                 ref={videoRef}
