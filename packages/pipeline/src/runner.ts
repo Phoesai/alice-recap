@@ -1412,7 +1412,8 @@ export async function synthesizeJobNarration(params: {
   );
 
   let finalSeconds = ttsRes.seconds;
-  if (media.masterNarrationAudio) {
+  const serverFfmpegEnabled = process.env.ENABLE_SERVER_FFMPEG?.trim().toLowerCase() !== "false";
+  if (serverFfmpegEnabled && media.masterNarrationAudio) {
     const work = store.driver === "r2" ? await createScopedTempDir("alice-nar-m-") : null;
     try {
       const outWavAbsPath = work
