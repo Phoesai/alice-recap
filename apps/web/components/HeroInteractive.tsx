@@ -101,17 +101,18 @@ export function HeroInteractive({ locale }: { locale: Locale }) {
     }
 
     setAudioBlocked(false);
-    video.pause();
-    video.currentTime = 0;
+    video.volume = 1;
     video.muted = false;
     video.loop = false;
+    if (video.currentTime > 0.25) {
+      video.currentTime = 0;
+    }
     setAudioEnabled(true);
     void video.play().then(() => {
       setVideoPlaybackBlocked(false);
       setVideoHasData(true);
     }).catch(() => {
-      video.pause();
-      video.currentTime = 0;
+      // Fall back to muted idle playback only if the browser strictly blocks audio
       video.muted = true;
       video.loop = true;
       setAudioEnabled(false);
