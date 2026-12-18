@@ -188,10 +188,10 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-bold leading-snug text-brand-foreground">
-                    {t[tool.titleKey]}
+                    {("titleFallback" in tool ? tool.titleFallback : undefined) ?? t[tool.titleKey as keyof typeof t]}
                   </span>
                   <span className="text-brand-muted mt-0.5 line-clamp-2 block text-xs leading-relaxed">
-                    {t[tool.descriptionKey]}
+                    {("descFallback" in tool ? tool.descFallback : undefined) ?? t[tool.descriptionKey as keyof typeof t]}
                   </span>
                 </span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-[var(--alice-link)] transition-transform group-hover:translate-x-1" />
@@ -243,7 +243,7 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                     </span>
                     <div className="min-w-0">
                       <span className="block text-[15px] font-bold leading-snug">
-                        {t[tool.titleKey]}
+                        {("titleFallback" in tool ? tool.titleFallback : undefined) ?? t[tool.titleKey as keyof typeof t]}
                       </span>
                       <span
                         className={cn(
@@ -251,7 +251,7 @@ export function MobileHomeHub({ locale }: { locale: Locale }) {
                           isDefaultTone ? "text-brand-muted" : "opacity-85",
                         )}
                       >
-                        {t[tool.descriptionKey]}
+                        {("descFallback" in tool ? tool.descFallback : undefined) ?? t[tool.descriptionKey as keyof typeof t]}
                       </span>
                     </div>
                   </div>
