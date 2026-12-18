@@ -105,7 +105,7 @@ export function QuickTimelineEditor({
   const [cues, setCues] = useState<QuickTimelineCue[]>([]);
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [dimensions, setDimensions] = useState({ width: 720, height: 1280 });
-  const [aspectRatio, setAspectRatio] = useState<QuickTimelineAspectRatio>(() => { if (typeof window === "undefined") return "original"; const saved = window.localStorage.getItem("alice.editor.aspectRatio.v1"); return (saved === "original" || saved === "9:16" || saved === "16:9" || saved === "1:1" || saved === "4:5") ? saved : "original"; });
+  const [aspectRatio, setAspectRatio] = useState<QuickTimelineAspectRatio>(() => { if (typeof window === "undefined") return "original"; const saved = window.localStorage.getItem("alice.editor.aspectRatio.v1"); return (saved === "original" || saved === "9:16" || saved === "16:9" || saved === "1:1" || saved === "4:5") ? (saved as QuickTimelineAspectRatio) : "original"; });
   const outputDimensions = useMemo(() => getQuickTimelineOutputDimensions(dimensions, aspectRatio), [dimensions, aspectRatio]);
   const [subtitleSizePreset, setSubtitleSizePreset] = useState<"small" | "medium" | "large">("medium");
   const [hookLine1Enabled, setHookLine1Enabled] = useState(false);
