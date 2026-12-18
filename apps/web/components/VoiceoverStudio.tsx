@@ -124,6 +124,57 @@ export function VoiceoverStudio({ locale }: { locale: Locale }) {
     setErrorText(null);
   }
 
+  function autoDetectVoiceAndMood() {
+    const raw = script.trim();
+    if (!raw) {
+      setErrorText(
+        locale === "my"
+          ? "အသံနှင့် Mood အလိုအလျောက်ရွေးရန် Script စာသား အရင်ထည့်ပေးပါ။"
+          : "Enter a script first to auto-detect voice and mood.",
+      );
+      return;
+    }
+    const lower = raw.toLowerCase();
+    const isBurmese = /[\u1000-\u109F]/.test(raw);
+    const nextLang: VoiceoverLanguage = isBurmese ? "my" : "en";
+
+    let nextStyle: VoiceoverStyle = "warm";
+    let nextRate = 0.95;
+    let nextVoice: VoiceoverVoiceId = nextLang === "my" ? "my-yay-yint" : "my-yay-yint";
+    let moodLabel = locale === "my" ? "နွေးထွေး/ဇာတ်လမ်း (Warm)" : "Warm Storytelling";
+
+    if (/သရဲ|ကြောက်|လျှို့ဝှက်|ညသန်းခေါင်|လူသတ်|အန္တရာယ်|သွေး|horror|ghost|murder|dark|mystery|secret|killer|dead/.test(lower)) {
+      nextStyle = "dramatic";
+      nextRate = 0.9;
+      moodLabel = locale === "my" ? "ဒရာမာ/လျှို့ဝှက် (Dramatic)" : "Dramatic / Mystery";
+    } else if (/ရယ်စရာ|ဟာသ|ပြုံး|ပျော်|funny|comedy|laugh|joke|hilarious/.test(lower)) {
+      nextStyle = "comedic";
+      nextRate = 1.1;
+      moodLabel = locale === "my" ? "ဟာသ/ပျော်ရွှင် (Comedic)" : "Comedic / Upbeat";
+    } else if (/သတင်း|အစီရင်ခံ|ကြေညာ|အချက်အလက်|news|report|update|breaking|analysis/.test(lower)) {
+      nextStyle = "news";
+      nextRate = 1.0;
+      moodLabel = locale === "my" ? "သတင်း/တိကျ (News)" : "News / Informative";
+    }
+
+    if (/မိန်းကလေး|အမျိုးသမီး|အမေ|ညီမ|ချစ်သူမိန်းကလေး|she |her |girl |woman |mother /.test(lower) && femaleVoices.length > 0) {
+      nextVoice = femaleVoices[0]!.id;
+    } else if (maleVoices.length > 0) {
+      nextVoice = maleVoices[0]!.id;
+    }
+
+    setLanguage(nextLang);
+    setStyle(nextStyle);
+    setRate(nextRate);
+    chooseVoice(nextVoice);
+    setErrorText(null);
+    setNoticeText(
+      locale === "my"
+        ? `✨ Script ပေါ်မူတည်ပြီး Mood: ${moodLabel} · Speed: ${nextRate.toFixed(2)}x · Voice: ${getVoiceoverVoice(nextVoice).name} ရွေးပေးပြီးပါပြီ။`
+        : `✨ Auto-selected Mood: ${moodLabel} · Speed: ${nextRate.toFixed(2)}x · Voice: ${getVoiceoverVoice(nextVoice).name}.`,
+    );
+  }
+
   function newScript() {
     stopPreview();
     setScript("");
@@ -324,6 +375,14 @@ export function VoiceoverStudio({ locale }: { locale: Locale }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-semibold leading-relaxed text-[var(--alice-fg)]">{t["voiceover.scriptLabel"]}</h2>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={autoDetectVoiceAndMood}
+                  className="studio-btn-primary !px-3 !py-1.5 text-xs whitespace-nowrap leading-relaxed"
+                >
+                  <IconSparkles className="h-3.5 w-3.5" />
+                  <span>{locale === "my" ? "Auto Voice & Mood" : "Auto Voice & Mood"}</span>
+                </button>
                 <button type="button" onClick={() => void pasteScript()} className="studio-btn-secondary !px-3 !py-1.5 text-xs whitespace-nowrap leading-relaxed">{t["voiceover.paste"]}</button>
                 <button type="button" onClick={cleanScript} className="studio-btn-secondary !px-3 !py-1.5 text-xs whitespace-nowrap leading-relaxed">{t["voiceover.clean"]}</button>
                 <button type="button" onClick={newScript} className="studio-btn-secondary !px-3 !py-1.5 text-xs whitespace-nowrap leading-relaxed">{t["voiceover.new"]}</button>
