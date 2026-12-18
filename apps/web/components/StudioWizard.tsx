@@ -6776,18 +6776,60 @@ export function StudioWizard({
                 </div>
               ) : null}
 
-              {/* Title, hook, ending, personal take and optional source credit */}
+              {/* Stage 3: Summary badge for Ending style (no duplicate selection) + Auto Voice & Mood */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-brand-muted">Ending:</span>
+                  {look.outroText === "" ? (
+                    <span
+                      data-testid="stage3-no-ending-badge"
+                      className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-200"
+                    >
+                      No Ending / Outro မထည့်ဘူး
+                    </span>
+                  ) : (
+                    <span
+                      data-testid="stage3-ending-badge"
+                      className="rounded-full border border-[var(--alice-primary)]/40 bg-[var(--alice-primary)]/15 px-2.5 py-0.5 font-semibold text-[var(--alice-link)]"
+                    >
+                      {ENDING_STYLE_LABELS[reviewEndingStyle]?.my ?? reviewEndingStyle} / {ENDING_STYLE_LABELS[reviewEndingStyle]?.en ?? reviewEndingStyle}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="stage3-auto-voice-mood-btn"
+                  onClick={() => {
+                    const sampleText = [reviewTitle, reviewHook, ...reviewCues.slice(0, 6).map((cue) => cue.text ?? "")].join(" ").toLowerCase();
+                    let nextGenre: Look["voiceGenre"] = "drama";
+                    let nextVoice = "my-MM-ThihaNeural";
+                    if (/သရဲ|ကြောက်|horror|ghost|thriller|လူသတ်|murder|crime|mystery/.test(sampleText)) {
+                      nextGenre = "horror";
+                      nextVoice = "my-MM-ThihaNeural";
+                    } else if (/ဟာသ|ရယ်|comedy|funny|joke|ချစ်|love|romance|romantic/.test(sampleText)) {
+                      nextGenre = "romance";
+                      nextVoice = "my-MM-NilarNeural";
+                    } else if (/တိုက်|action|fight|war|boom|hero|epic|adventure/.test(sampleText)) {
+                      nextGenre = "action";
+                      nextVoice = "my-MM-ThihaNeural";
+                    }
+                    setLook({ ...look, voiceGenre: nextGenre, voiceId: nextVoice });
+                    setReviewVoiceId(nextVoice);
+                  }}
+                  className="rounded-lg border border-[var(--alice-primary)]/50 bg-[var(--alice-primary)]/15 px-3 py-1.5 text-xs font-semibold text-brand-foreground transition hover:bg-[var(--alice-primary)]/25"
+                >
+                  Auto Voice &amp; Mood
+                </button>
+              </div>
+
+              {/* Title, hook, personal take (hidden when No Ending) and optional source credit */}
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block space-y-1 text-xs">
-                  <span className="text-brand-muted">Ending style / ဇာတ်သိမ်းပုံစံ</span>
-                  <select value={reviewEndingStyle} onChange={(event) => setReviewEndingStyle(event.target.value as EndingStyle)} className="studio-input !py-1.5 text-xs">
-                    {ENDING_STYLES.map((style) => <option key={style} value={style}>{ENDING_STYLE_LABELS[style].my} / {ENDING_STYLE_LABELS[style].en}</option>)}
-                  </select>
-                </label>
-                <label className="block space-y-1 text-xs sm:col-span-2">
-                  <span className="text-brand-muted">Your personal commentary / ကိုယ်ပိုင်မှတ်ချက်</span>
-                  <textarea value={reviewPersonalTake} onChange={(event) => setReviewPersonalTake(event.target.value)} rows={2} className="studio-input !py-1.5 text-xs" placeholder="သင့်အမြင်နဲ့ ကိုယ်ပိုင်သုံးသပ်ချက်ကို ထည့်ပါ (ရွေးချယ်နိုင်သည်)" />
-                </label>
+                {look.outroText !== "" ? (
+                  <label className="block space-y-1 text-xs sm:col-span-2">
+                    <span className="text-brand-muted">Your personal commentary / ကိုယ်ပိုင်မှတ်ချက်</span>
+                    <textarea value={reviewPersonalTake} onChange={(event) => setReviewPersonalTake(event.target.value)} rows={2} className="studio-input !py-1.5 text-xs" placeholder="သင့်အမြင်နဲ့ ကိုယ်ပိုင်သုံးသပ်ချက်ကို ထည့်ပါ (ရွေးချယ်နိုင်သည်)" />
+                  </label>
+                ) : null}
                 <label className="block space-y-1 text-xs sm:col-span-2">
                   <span className="text-brand-muted">Original movie credit (optional) / မူရင်းဇာတ်ကား credit</span>
                   <input value={reviewMovieCredit} onChange={(event) => setReviewMovieCredit(event.target.value)} className="studio-input !py-1.5 text-xs" placeholder="Original film title · studio · year" />
