@@ -612,7 +612,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
   input: BrowserRenderInput;
   timeline: ReturnType<typeof resolveRecapTimelinePlan>;
   aacCfg: { sampleRate: number; numberOfChannels: number; bitrate: number };
-}): Promise<EncodedAudioSample[]> {
+}): Promise<{ samples: EncodedAudioSample[]; narrationDurationSec: number | null }> {
   const { input, timeline, aacCfg } = opts;
   const mix = resolveAudioMixPlan({
     mode: input.mode,
@@ -625,7 +625,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
   const bgmGain = Math.max(0, Math.min(1, input.audioGains?.bgm ?? 0));
 
   if (sourceGain <= 0 && narrationGain <= 0 && (!input.bgmUrl || bgmGain <= 0)) {
-    return [];
+    return { samples: [], narrationDurationSec: null };
   }
 
   if (typeof OfflineAudioContext === "undefined") {
@@ -643,6 +643,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
   );
 
   let hasAnyScheduledAudio = false;
+  let narrationDurationSec: number | null = null;
 
   if (narrationGain > 0 && input.audioUrl) {
     const narFetch = await fetchAudioWithRetry(input.audioUrl, input.signal);
@@ -650,6 +651,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
       try {
         const narBuf = await narFetch.res.arrayBuffer();
         const decodedNar = await offline.decodeAudioData(narBuf);
+        narrationDurationSec = Number.isFinite(decodedNar.duration) && decodedNar.duration > 0 ? decodedNar.duration : null;
         const narSrc = offline.createBufferSource();
         narSrc.buffer = decodedNar;
         const narGain = offline.createGain();
@@ -731,7 +733,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
       }
     } else if (!hasAnyScheduledAudio && narrationGain <= 0 && (!input.bgmUrl || bgmGain <= 0)) {
       // If source video has no audio track (silent clip) and no narration is needed, return empty audio
-      return [];
+      return { samples: [], narrationDurationSec: null };
     }
   }
 
@@ -761,7 +763,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
     }
   }
 
-  if (!hasAnyScheduledAudio) return [];
+  if (!hasAnyScheduledAudio) return { samples: [], narrationDurationSec };
 
   const rendered = await offline.startRendering();
   const encodedAudio: EncodedAudioSample[] = [];
@@ -828,7 +830,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
     if (aEncoder.state !== "closed") aEncoder.close();
   }
 
-  return encodedAudio;
+  return { samples: encodedAudio, narrationDurationSec };
 }
 
 export async function renderWithBrowserWebCodecs(
@@ -922,16 +924,24 @@ export async function renderWithBrowserWebCodecs(
   });
 
   let encodedAudio: EncodedAudioSample[] = [];
+  let narrationDurationSec: number | null = null;
   if (needsAudio && aacCfg) {
     input.onProgress?.(12, "Mixing aligned audio track in browser...");
-    encodedAudio = await decodeAndMixAudioToAacSamples({
+    const audioResult = await decodeAndMixAudioToAacSamples({
       input,
       timeline,
       aacCfg,
     });
+    encodedAudio = audioResult.samples;
+    narrationDurationSec = audioResult.narrationDurationSec;
   }
 
-  const totalSec = Math.max(1, timeline.totalDurationSec);
+  const totalSec = Math.max(
+    1,
+    narrationDurationSec && narrationDurationSec > 1 && narrationDurationSec < timeline.totalDurationSec - 1
+      ? narrationDurationSec
+      : timeline.totalDurationSec,
+  );
   const totalFrames = Math.max(24, Math.min(3_600 * fps, Math.round(totalSec * fps)));
   const frameDurUs = Math.round(1_000_000 / fps);
 
