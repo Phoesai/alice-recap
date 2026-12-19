@@ -415,7 +415,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
       translate(input, callOpts) {
         return executeWithKeyPool({
           pool: groqPool,
-          modelId: "llama-3.3-70b-versatile",
+          modelId: "openai/gpt-oss-120b",
           providerLabel: "Groq",
           providerId: "groq",
           exhaustedCode: "TRANSLATE_UNREACHABLE",
@@ -1044,7 +1044,7 @@ export function createAiRegistry(config?: ProviderRegistryConfig) {
     const isPro = input.mode === "PRO";
     const hasVisualFrames = isPro && Boolean(input.keyframes && input.keyframes.length > 0);
     const geminiModelId = "gemini-2.5-flash";
-    const groqModelId = sanitizeEnvValue(process.env.GROQ_MODEL) ?? "llama-3.3-70b-versatile";
+    const groqModelId = sanitizeEnvValue(process.env.GROQ_MODEL) ?? "openai/gpt-oss-120b";
     const openrouterModelId =
       sanitizeEnvValue(process.env.OPENROUTER_MODEL) ?? "google/gemini-2.0-flash-001";
     const openaiModelId = sanitizeEnvValue(process.env.OPENAI_MODEL) ?? "gpt-4o-mini";
