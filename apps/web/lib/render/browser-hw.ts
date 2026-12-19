@@ -327,8 +327,10 @@ function drawVideoFrameWithLook(
       look.fbPoster.bottomFill === "upload" && collageBottomImage ? collageBottomImage.naturalHeight : vh, bottomY, height - bottomY,
       look.fbPoster.bottomFill !== "upload" || !collageBottomImage ? "blur" : "none");
     ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.fillRect(0, bottomY, width, height - bottomY);
-    if (look.fbPoster.hookLinesEnabled !== false) {
+    if (look.fbPoster.hookLinesEnabled !== false && look.fbPoster.hookLine1Enabled !== false) {
       drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop, elapsedSec);
+    }
+    if (look.fbPoster.hookLinesEnabled !== false && look.fbPoster.hookLine2Enabled !== false) {
       drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop, elapsedSec);
     }
     if (look.fbPoster.titleTagEnabled !== false && look.fbPoster.seriesTitle.trim()) {
@@ -381,8 +383,10 @@ function drawVideoFrameWithLook(
     });
     applyBottomSubBlur({ x: 0, y: stripY, width, height: stripH });
 
-    if (look.fbPoster.hookLinesEnabled !== false) {
+    if (look.fbPoster.hookLinesEnabled !== false && look.fbPoster.hookLine1Enabled !== false) {
       drawHookLine(look.fbPoster.hookLine1, look.fbPoster.hookLine1Color, look.fbPoster.hookLine1Size, look.fbPoster.hookLine1YPercent, look.fbPoster.hookLine1Backdrop, elapsedSec);
+    }
+    if (look.fbPoster.hookLinesEnabled !== false && look.fbPoster.hookLine2Enabled !== false) {
       drawHookLine(look.fbPoster.hookLine2, look.fbPoster.hookLine2Color, look.fbPoster.hookLine2Size, look.fbPoster.hookLine2YPercent, look.fbPoster.hookLine2Backdrop, elapsedSec);
     }
     if (look.fbPoster.titleTagEnabled !== false && look.fbPoster.titleTag.trim()) {
