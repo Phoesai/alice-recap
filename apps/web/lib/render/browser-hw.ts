@@ -153,6 +153,40 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+/**
+ * Copies a rectangular region from `ctx.canvas` onto a temporary offscreen canvas
+ * and draws it back blurred. Using an offscreen buffer avoids Chromium/WebKit's
+ * self-drawImage no-op bug where `ctx.drawImage(ctx.canvas, ...)` with a blur filter
+ * leaves pixels unblurred.
+ */
+function applyCanvasRegionBlur(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  blurPx: number,
+  brightness = 1,
+) {
+  if (bw <= 0 || bh <= 0 || typeof document === "undefined") return;
+  const off = document.createElement("canvas");
+  off.width = bw;
+  off.height = bh;
+  const offCtx = off.getContext("2d");
+  if (!offCtx) return;
+
+  offCtx.drawImage(ctx.canvas, bx, by, bw, bh, 0, 0, bw, bh);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(bx, by, bw, bh);
+  ctx.clip();
+  ctx.filter = brightness < 1 ? `blur(${blurPx}px) brightness(${brightness})` : `blur(${blurPx}px)`;
+  ctx.drawImage(off, bx - blurPx, by - blurPx, bw + blurPx * 2, bh + blurPx * 2);
+  ctx.filter = "none";
+  ctx.restore();
+}
+
 function drawVideoFrameWithLook(
   ctx: CanvasRenderingContext2D,
   video: HTMLVideoElement,
@@ -220,12 +254,10 @@ function drawVideoFrameWithLook(
       ctx.lineTo(region.x + region.width, bandY + bandH - ctx.lineWidth / 2);
       ctx.stroke();
     } else {
-      ctx.filter = "blur(18px) brightness(0.65)";
-      ctx.drawImage(ctx.canvas, region.x, bandY, region.width, bandH, region.x, bandY, region.width, bandH);
-      ctx.filter = "none";
-      ctx.fillStyle = "rgba(12, 16, 25, 0.38)";
+      applyCanvasRegionBlur(ctx, region.x, bandY, region.width, bandH, 16, 0.78);
+      ctx.fillStyle = "rgba(12, 16, 25, 0.14)";
       ctx.fillRect(region.x, bandY, region.width, bandH);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
       ctx.lineWidth = Math.max(1, Math.round(width / 900));
       ctx.strokeRect(region.x, bandY, region.width, bandH);
     }
@@ -975,14 +1007,7 @@ export async function renderWithBrowserWebCodecs(
           const bw = Math.max(4, Math.round((Math.max(1, Math.min(100, box.wPct)) / 100) * outputDimensions.width));
           const bh = Math.max(4, Math.round((Math.max(1, Math.min(100, box.hPct)) / 100) * outputDimensions.height));
           const blurPx = Math.max(2, Math.min(40, box.blurPx || 14));
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(bx, by, bw, bh);
-          ctx.clip();
-          ctx.filter = `blur(${blurPx}px)`;
-          ctx.drawImage(ctx.canvas, bx, by, bw, bh, bx, by, bw, bh);
-          ctx.filter = "none";
-          ctx.restore();
+          applyCanvasRegionBlur(ctx, bx, by, bw, bh, blurPx, 1);
         }
       }
       drawEditorHookLines(ctx, input.editorHookLines, outputDimensions.width, outputDimensions.height);
