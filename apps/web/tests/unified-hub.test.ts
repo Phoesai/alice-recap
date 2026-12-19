@@ -216,7 +216,7 @@ describe("Unified Creator Tool Registry & Hub", () => {
     expect(hubHtml).toContain('href="/tools/story"');
     expect(hubHtml).toContain('href="/tools/content"');
     expect((hubHtml.match(/data-testid="hub-feature-/g) ?? []).length).toBe(3);
-    expect((hubHtml.match(/data-testid="hub-creative-/g) ?? []).length).toBe(4);
+    expect((hubHtml.match(/data-testid="hub-creative-/g) ?? []).length).toBe(9);
 
     const helpHtml = renderToStaticMarkup(React.createElement(HelpCenter, { locale: "my" }));
     expect(helpHtml).toContain("အကူအညီစင်တာ");
