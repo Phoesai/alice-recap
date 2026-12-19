@@ -1482,8 +1482,8 @@ export async function startLinkSourceDownload(opts: {
   let timedOut = false;
   let initWatchdogTripped = false;
   let initStreamResolved = false;
-  const maxExtractMs = opts.aiMock ? 15_000 : 45_000;
-  const initWatchdogMs = Math.max(25, opts.initWatchdogMs ?? 15_000);
+  const maxExtractMs = opts.aiMock ? 15_000 : 25_000;
+  const initWatchdogMs = Math.max(25, opts.initWatchdogMs ?? 12_000);
   const extractTimeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
