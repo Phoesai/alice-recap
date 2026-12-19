@@ -1655,6 +1655,7 @@ export function StudioWizard({
       ) {
         renderingJobsRef.current.add(job.id);
         setBrowserRenderingJobIds((current) => new Set(current).add(job.id));
+        if (renderAbortControllersRef.current.has(job.id)) return;
         const renderController = new AbortController();
         renderAbortControllersRef.current.set(job.id, renderController);
         void (async () => {
