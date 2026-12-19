@@ -597,7 +597,7 @@ describe("Cross-Upgrade Features (AI Failover, Keep Names Glossary, Single-Cue P
       expect(collapsedHtml).not.toContain('data-testid="step2-glossary-toggle"');
       expect(collapsedHtml).not.toContain("Advanced / Translation Glossary");
       expect(collapsedHtml).not.toContain('data-testid="studio-keep-names-input"');
-      expect(collapsedHtml).toContain('role="tablist"');
+      expect(collapsedHtml).toContain('data-testid="step2-top-look-tabs"');
       expect(collapsedHtml).toContain("Advanced");
       expect(collapsedHtml).not.toContain("Mg Mg, Yangon, Drill");
     });
