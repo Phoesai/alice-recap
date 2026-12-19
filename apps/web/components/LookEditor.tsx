@@ -1704,6 +1704,82 @@ export function LookEditor({
               <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.logoY"]} ({look.logo.yPct}%)</span><input type="range" min="0" max="100" value={look.logo.yPct} onChange={(e) => onChange({ ...look, logo: { ...look.logo, yPct: Number(e.target.value) } })} className="w-full accent-rose-500" /></label>
             </div>
 
+            <div data-testid="overlay-blur-box-card" className="studio-subcard w-full min-w-0 space-y-3 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-brand-foreground">
+                  Add Blur Box <span className="font-normal text-brand-muted">(မူရင်း စာတန်း Blur / Cover Box)</span>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-brand-muted">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(look.blurSourceSubs)}
+                    onChange={(e) => {
+                      const enabled = e.target.checked;
+                      onChange({
+                        ...look,
+                        blurSourceSubs: enabled,
+                        ...(enabled ? {
+                          blurSourceSubsStyle: look.blurSourceSubsStyle ?? "blur",
+                          blurBandHeight: look.blurSourceSubsStyle ? look.blurBandHeight : 12,
+                        } : {}),
+                        captionStyle: {
+                          ...look.captionStyle,
+                          ...(enabled ? {} : { subOverBlur: false }),
+                        },
+                      });
+                    }}
+                    className="h-4 w-4 accent-rose-500"
+                  />
+                  <span>{look.blurSourceSubs ? "On" : "Off"}</span>
+                </label>
+              </div>
+              {look.blurSourceSubs ? (
+                <div className="grid w-full min-w-0 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+                  <div className="space-y-1.5 text-xs sm:col-span-2">
+                    <span className="text-brand-muted">Style Mode / ပုံစံ</span>
+                    <div className="flex flex-wrap gap-2">
+                      {([ ["blur", "Blur · frosted"], ["solid", "Solid Cover Box"] ] as const).map(([style, label]) => (
+                        <button key={style} type="button" aria-pressed={(look.blurSourceSubsStyle ?? "blur") === style} onClick={() => onChange({ ...look, blurSourceSubsStyle: style })} className={`rounded-lg border px-3 py-1.5 text-xs ${(look.blurSourceSubsStyle ?? "blur") === style ? "border-[var(--alice-primary)]/55 bg-[var(--alice-primary)]/15 text-brand-foreground" : "border-white/15 bg-black/30 text-brand-muted"}`}>{label}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="block min-w-0 space-y-1.5 text-xs">
+                    <span className="flex items-center justify-between gap-2 text-brand-muted">
+                      <span>Vertical Position · Bottom Offset %</span>
+                      <span className="shrink-0 tabular-nums text-brand-muted">{Math.round(100 - blurBandY - blurBandHeight)}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(0, 98 - blurBandHeight)}
+                      step={1}
+                      value={Math.round(100 - blurBandY - blurBandHeight)}
+                      onChange={(e) => {
+                        const bottomOffset = Number(e.target.value);
+                        onChange({ ...look, blurBandY: Math.max(0, 100 - bottomOffset - blurBandHeight) });
+                      }}
+                      className="w-full touch-pan-x accent-rose-500"
+                    />
+                  </label>
+                  <label className="block min-w-0 space-y-1.5 text-xs">
+                    <span className="flex items-center justify-between gap-2 text-brand-muted">
+                      <span>Box Height %</span>
+                      <span className="shrink-0 tabular-nums text-brand-muted">{blurBandHeight}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={2}
+                      max={Math.max(30, Math.min(100, 100 - blurBandY))}
+                      step={1}
+                      value={blurBandHeight}
+                      onChange={(e) => onChange({ ...look, blurBandHeight: Number(e.target.value) })}
+                      className="w-full touch-pan-x accent-rose-500"
+                    />
+                  </label>
+                </div>
+              ) : null}
+            </div>
+
             <div className="studio-subcard w-full min-w-0 grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
               <label className="flex items-center gap-2 text-xs text-brand-muted"><input type="checkbox" checked={look.frameBorder.enabled} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, enabled: e.target.checked } })} className="h-4 w-4 accent-rose-500" /><span>{t["look.frameBorder"]}</span></label>
               <label className="block space-y-1 text-xs"><span className="text-brand-muted">{t["look.borderColor"]}</span><div className="flex items-center gap-2"><input type="color" value={look.frameBorder.color} onChange={(e) => onChange({ ...look, frameBorder: { ...look.frameBorder, color: e.target.value.toUpperCase() } })} className="h-9 min-w-0 flex-1 rounded border border-white/15 bg-black" />{FRAME_BORDER_COLORS.map((color) => <button key={color} type="button" title={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} aria-label={t[color === "#FACC15" ? "look.borderGold" : color === "#FFFFFF" ? "look.borderWhite" : color === "#E11D48" ? "look.borderCrimson" : "look.borderCyan"]} onClick={() => onChange({ ...look, frameBorder: { ...look.frameBorder, color } })} className="aspect-square h-7 w-7 shrink-0 rounded-full border border-white/30" style={{ backgroundColor: color }} />)}</div></label>
