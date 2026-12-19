@@ -415,31 +415,37 @@ export async function runRenderLadder(opts: {
       }
     }
 
-    // Upload & verify client result; auto-fallback to server if server rejects verification
+    // Upload & verify client result; auto-fallback to same-origin upload if direct R2 fails
     if (clientResult) {
       opts.onStatus?.("Uploading rendered MP4...", 92);
       const arrayBuf = await clientResult.blob.arrayBuffer();
       const clientSha = await computeSha256Hex(arrayBuf);
-      const uploadPlan = await transport.presignBrowserOutput?.(
-        opts.jobId,
-        opts.csrfToken,
-        opts.signal,
-      );
-      let uploaded: { bytes: number; sha256: string };
+      const uploadPlan = await transport
+        .presignBrowserOutput?.(opts.jobId, opts.csrfToken, opts.signal)
+        .catch(() => null);
+      let uploaded: { bytes: number; sha256: string } | undefined;
       let objectKey: string | undefined;
 
-      if (uploadPlan?.directUpload) {
-        if (!transport.uploadPresignedBrowserOutput) {
-          throw new Error("Direct browser upload is not supported by this transport.");
+      if (uploadPlan?.directUpload && transport.uploadPresignedBrowserOutput) {
+        try {
+          await transport.uploadPresignedBrowserOutput(
+            uploadPlan.uploadUrl,
+            clientResult.blob,
+            uploadPlan.headers,
+            opts.signal,
+          );
+          objectKey = uploadPlan.objectKey;
+          uploaded = { bytes: clientResult.blob.size, sha256: clientSha };
+        } catch (directErr) {
+          if (directErr instanceof DOMException && directErr.name === "AbortError") throw directErr;
+          opts.onStatus?.("Direct upload failed — retrying via server upload...", 93);
+          uploaded = await transport.uploadBrowserOutput(
+            opts.jobId,
+            clientResult.blob,
+            opts.csrfToken,
+            opts.signal,
+          );
         }
-        await transport.uploadPresignedBrowserOutput(
-          uploadPlan.uploadUrl,
-          clientResult.blob,
-          uploadPlan.headers,
-          opts.signal,
-        );
-        objectKey = uploadPlan.objectKey;
-        uploaded = { bytes: clientResult.blob.size, sha256: clientSha };
       } else {
         uploaded = await transport.uploadBrowserOutput(
           opts.jobId,
