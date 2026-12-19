@@ -587,13 +587,22 @@ export function StudioPreviewStage({
           {look.blurSourceSubs ? (
             <div
               data-testid="preview-blur-band"
-              style={{ top: `${blurY}%`, height: `${blurH}%` }}
+              style={{
+                top: `${blurY}%`,
+                height: `${blurH}%`,
+                ...(look.blurSourceSubsStyle === "solid"
+                  ? {}
+                  : {
+                      backdropFilter: "blur(14px)",
+                      WebkitBackdropFilter: "blur(14px)",
+                    }),
+              }}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 setDragMode({ type: "blur-move", startY: e.clientY, origY: blurY });
               }}
-              className={`touch-none absolute inset-x-0 z-10 cursor-ns-resize border-y ${look.blurSourceSubsStyle === "solid" ? "border-[var(--alice-accent)]/80 bg-slate-950/90" : "border-amber-200/80 bg-white/20 backdrop-blur-md"}`}
+              className={`touch-none absolute inset-x-0 z-10 cursor-ns-resize border-y ${look.blurSourceSubsStyle === "solid" ? "border-[var(--alice-accent)]/80 bg-slate-950/90" : "border-amber-200/70 bg-black/10"}`}
             >
               {/* Top resize handle */}
               <div
