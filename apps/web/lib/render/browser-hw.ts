@@ -581,20 +581,27 @@ function drawCaptionFrame(
 async function fetchAudioWithRetry(
   url: string,
   signal?: AbortSignal,
-): Promise<Response | null> {
+): Promise<{ res: Response | null; lastReason?: string }> {
   const attempts: RequestInit[] = [
-    { credentials: "same-origin", signal },
-    { credentials: "omit", signal },
+    { credentials: "same-origin", cache: "no-store", signal },
+    { mode: "cors", credentials: "omit", cache: "no-store", signal },
+    { credentials: "omit", cache: "no-store", signal },
   ];
-  for (const init of attempts) {
+  let lastReason = "network error";
+  for (let i = 0; i < attempts.length; i += 1) {
     try {
-      const res = await fetch(url, init);
-      if (res.ok) return res;
+      const res = await fetch(url, attempts[i]);
+      if (res.ok) return { res };
+      lastReason = `HTTP ${res.status}`;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
+      lastReason = err instanceof Error ? err.message : "CORS/network error";
+    }
+    if (i < attempts.length - 1) {
+      await new Promise((r) => setTimeout(r, 800 * (i + 1)));
     }
   }
-  return null;
+  return { res: null, lastReason };
 }
 
 async function decodeAndMixAudioToAacSamples(opts: {
@@ -634,10 +641,10 @@ async function decodeAndMixAudioToAacSamples(opts: {
   let hasAnyScheduledAudio = false;
 
   if (narrationGain > 0 && input.audioUrl) {
-    const narRes = await fetchAudioWithRetry(input.audioUrl, input.signal);
-    if (narRes) {
+    const narFetch = await fetchAudioWithRetry(input.audioUrl, input.signal);
+    if (narFetch.res) {
       try {
-        const narBuf = await narRes.arrayBuffer();
+        const narBuf = await narFetch.res.arrayBuffer();
         const decodedNar = await offline.decodeAudioData(narBuf);
         const narSrc = offline.createBufferSource();
         narSrc.buffer = decodedNar;
@@ -652,7 +659,10 @@ async function decodeAndMixAudioToAacSamples(opts: {
         input.onProgress?.(13, "Narration audio could not be decoded — continuing without it");
       }
     } else {
-      input.onProgress?.(13, "Narration audio fetch failed (CORS/network) — continuing without it");
+      input.onProgress?.(
+        13,
+        `Narration audio fetch failed (${narFetch.lastReason ?? "CORS/network"}) — continuing without it`,
+      );
     }
   }
 
@@ -722,10 +732,10 @@ async function decodeAndMixAudioToAacSamples(opts: {
   }
 
   if (input.bgmUrl && bgmGain > 0) {
-    const bgmRes = await fetchAudioWithRetry(input.bgmUrl, input.signal);
-    if (bgmRes) {
+    const bgmFetch = await fetchAudioWithRetry(input.bgmUrl, input.signal);
+    if (bgmFetch.res) {
       try {
-        const decodedBgm = await offline.decodeAudioData(await bgmRes.arrayBuffer());
+        const decodedBgm = await offline.decodeAudioData(await bgmFetch.res.arrayBuffer());
         const bgmSrc = offline.createBufferSource();
         bgmSrc.buffer = decodedBgm;
         bgmSrc.loop = true;
@@ -740,7 +750,10 @@ async function decodeAndMixAudioToAacSamples(opts: {
         input.onProgress?.(13, "BGM track could not be decoded — continuing without it");
       }
     } else {
-      input.onProgress?.(13, "BGM track fetch failed (CORS/network) — continuing without it");
+      input.onProgress?.(
+        13,
+        `BGM track fetch failed (${bgmFetch.lastReason ?? "CORS/network"}) — continuing without it`,
+      );
     }
   }
 
