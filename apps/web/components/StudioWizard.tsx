@@ -5195,7 +5195,7 @@ export function StudioWizard({
                     </button>
 
                     <a
-                      href="https://snapwc.com/"
+                      href="https://vd6s.me/"
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => void handleQuickLaunchExternalDownloader()}
@@ -5203,7 +5203,7 @@ export function StudioWizard({
                     >
                       <span className="min-w-0">
                         <span className="block truncate font-semibold text-brand-foreground">
-                          Open SnapWC (YouTube / IG / FB)
+                          Open VD6S (YouTube / IG / FB)
                         </span>
                         <span className="block truncate text-[11px] text-brand-muted">
                           Free YouTube / Instagram / Facebook MP4
