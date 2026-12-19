@@ -1175,18 +1175,55 @@ export function StudioWizard({
   useEffect(() => {
     if (!preparedSource || preparedSource.status !== "DOWNLOADING") return;
 
+    const sourceId = preparedSource.sourceId;
+    let lastProgressAt = Date.now();
+    let lastSignature = "";
+    let stalled = false;
+    const STALL_TIMEOUT_MS = 35_000;
+
     const timer = setInterval(() => {
+      if (stalled) return;
+      if (Date.now() - lastProgressAt >= STALL_TIMEOUT_MS) {
+        stalled = true;
+        clearInterval(timer);
+        void apiFetch(`/api/sources/link/${encodeURIComponent(sourceId)}/cancel`, {
+          method: "POST",
+        }).catch(() => {});
+        setPreparedSource((prev) =>
+          prev && prev.sourceId === sourceId
+            ? {
+                ...prev,
+                status: "FAILED",
+                errorCode: "LINK_TIMEOUT",
+                errorMessage: "Stream resolution timed out after 35s. Please download the video and use Upload file.",
+              }
+            : prev,
+        );
+        setLinkLogsOpen(true);
+        setErrorText(
+          "Stream resolution timed out after 35s (server may be blocked by YouTube bot-check). Please download the video locally and use the Upload file tab.",
+        );
+        return;
+      }
+
       void apiFetch<{ source: PreparedSource; logs?: LinkDownloadLogEntry[] }>(
-        `/api/sources/link/${encodeURIComponent(preparedSource.sourceId)}`,
+        `/api/sources/link/${encodeURIComponent(sourceId)}`,
       ).then((res) => {
+        if (stalled) return;
         if (!res.ok) {
           if (isMissingSourceNotFound(res)) {
-            recoverFromStaleDraftSource(preparedSource.sourceId);
+            recoverFromStaleDraftSource(sourceId);
           }
           return;
         }
         const src = res.data.source;
         const incomingLogs = src.logs ?? res.data.logs;
+        const logCount = Array.isArray(incomingLogs) ? incomingLogs.length : 0;
+        const sig = `${src.status}:${logCount}`;
+        if (sig !== lastSignature) {
+          lastSignature = sig;
+          lastProgressAt = Date.now();
+        }
         if (Array.isArray(incomingLogs)) {
           setLinkLogs(incomingLogs);
         }
@@ -1216,7 +1253,10 @@ export function StudioWizard({
       });
     }, 1000);
 
-    return () => clearInterval(timer);
+    return () => {
+      stalled = true;
+      clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preparedSource?.sourceId, preparedSource?.status, recoverFromStaleDraftSource]);
 
