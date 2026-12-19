@@ -275,19 +275,20 @@ function drawVideoFrameWithLook(
     const cleanText = text.trim();
     if (!cleanText) return;
     const hookFontSize = Math.round((width / 720) * configuredSize);
-    const baselineY = Math.max(hookFontSize + 2, Math.min(height - 4, height * Math.max(4, Math.min(92, yPercent)) / 100 + hookFontSize));
+    // Align vertically with StudioPreviewStage (`top: ${yPercent}%`, `translateY(-10%)`)
+    const centerY = Math.max(hookFontSize + 2, Math.min(height - 4, height * (Math.max(4, Math.min(92, yPercent)) / 100) + hookFontSize * 0.35));
     ctx.save();
     ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
+    ctx.textBaseline = "middle";
     ctx.font = `800 ${hookFontSize}px "${resolveFontFamily(look.fontId)}", "Noto Sans Myanmar", sans-serif`;
     const textWidth = Math.min(width - 48, ctx.measureText(cleanText).width);
     if (backdrop) {
       ctx.fillStyle = "rgba(0, 0, 0, 0.66)";
-      ctx.fillRect((width - textWidth - 24) / 2, baselineY - hookFontSize * 1.12, textWidth + 24, hookFontSize * 1.45);
+      ctx.fillRect((width - textWidth - 24) / 2, centerY - hookFontSize * 0.7, textWidth + 24, hookFontSize * 1.4);
     }
     drawAnimatedTextFrame(ctx, cleanText, look.textAnimation, elapsedSec, {
       x: width / 2,
-      y: baselineY,
+      y: centerY,
       maxWidth: width - 48,
       font: `800 ${hookFontSize}px "${resolveFontFamily(look.fontId)}", "Noto Sans Myanmar", sans-serif`,
       fontSize: hookFontSize,
@@ -295,7 +296,7 @@ function drawVideoFrameWithLook(
       strokeColor: "#000000",
       strokeWidth: Math.max(2, hookFontSize * 0.1),
       align: "center",
-      baseline: "alphabetic",
+      baseline: "middle",
     });
     ctx.restore();
   };
@@ -527,9 +528,11 @@ function drawCaptionFrame(
   if (look.subtitleLang === "none" || !text.trim()) return;
 
   const isPosterBg = look.layout === "fb_poster_bg";
+  // Match StudioPreviewStage font scaling (~16px at 100% in ~270px preview width)
+  const scaleFactor = Math.max(0.65, Math.min(1.6, (look.captionStyle.size ?? 100) / 100));
   const basePx = isPosterBg
-    ? Math.round((width / 720) * 42 * (look.captionStyle.size / 100))
-    : Math.round((Math.min(width, height) / 720) * 46 * (look.captionStyle.size / 100));
+    ? Math.max(18, Math.round((width / 720) * 34 * scaleFactor))
+    : Math.max(18, Math.round((Math.min(width, height) / 720) * 38 * scaleFactor));
   const weight = look.captionStyle.bold === false ? "500" : "700";
 
   ctx.save();
@@ -537,8 +540,10 @@ function drawCaptionFrame(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  const subtitleY = look.captionStyle.verticalPct;
-  const y =
+  const blurBandY = Math.max(0, Math.min(98, look.blurBandY ?? 78));
+  const blurBandH = Math.max(2, Math.min(100 - blurBandY, look.blurBandHeight ?? 18));
+  const subtitleY = look.captionStyle.verticalPct ?? look.captionStyle.subtitleYPercent;
+  const configuredY =
     typeof subtitleY === "number" && Number.isFinite(subtitleY)
       ? height * (Math.max(8, Math.min(92, subtitleY)) / 100)
       : look.captionStyle.position === "top"
@@ -546,8 +551,12 @@ function drawCaptionFrame(
         : look.captionStyle.position === "middle"
           ? height * 0.5
           : isPosterBg
-            ? height * 0.78
+            ? height * 0.82
             : height * 0.87;
+  const y =
+    look.blurSourceSubs && look.captionStyle.subOverBlur
+      ? height * (Math.max(4, Math.min(96, blurBandY + blurBandH / 2)) / 100)
+      : configuredY;
 
   const formatted = look.captionStyle.uppercase ? text.toUpperCase() : text;
   const lines = formatted.split("\n").slice(0, look.captionStyle.maxLines);
@@ -651,7 +660,10 @@ async function decodeAndMixAudioToAacSamples(opts: {
       try {
         const narBuf = await narFetch.res.arrayBuffer();
         const decodedNar = await offline.decodeAudioData(narBuf);
-        narrationDurationSec = Number.isFinite(decodedNar.duration) && decodedNar.duration > 0 ? decodedNar.duration : null;
+        narrationDurationSec =
+          Number.isFinite(decodedNar.duration) && decodedNar.duration > 0
+            ? decodedNar.duration
+            : null;
         const narSrc = offline.createBufferSource();
         narSrc.buffer = decodedNar;
         const narGain = offline.createGain();
@@ -733,7 +745,7 @@ async function decodeAndMixAudioToAacSamples(opts: {
       }
     } else if (!hasAnyScheduledAudio && narrationGain <= 0 && (!input.bgmUrl || bgmGain <= 0)) {
       // If source video has no audio track (silent clip) and no narration is needed, return empty audio
-      return { samples: [], narrationDurationSec: null };
+      return { samples: [], narrationDurationSec };
     }
   }
 
@@ -938,7 +950,9 @@ export async function renderWithBrowserWebCodecs(
 
   const totalSec = Math.max(
     1,
-    narrationDurationSec && narrationDurationSec > 1 && narrationDurationSec < timeline.totalDurationSec - 1
+    narrationDurationSec &&
+      narrationDurationSec > 1 &&
+      narrationDurationSec < timeline.totalDurationSec - 1
       ? narrationDurationSec
       : timeline.totalDurationSec,
   );
