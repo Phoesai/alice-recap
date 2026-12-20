@@ -8,7 +8,73 @@ import { renderInBrowserCanvas } from "./browser-hw";
 import { renderWithBrowserWasm } from "./browser-wasm";
 import type { BrowserRenderInput, BrowserRenderResult } from "./types";
 
-export type RenderPathName = "browser-hw" | "browser-wasm" | "server";
+export type RenderPathName = "native-android" | "browser-hw" | "browser-wasm" | "server";
+
+export type NativeAndroidRenderOptions = {
+  preferHardwareEncoder?: boolean;
+  includeSrt?: boolean;
+  includeThumbnail?: boolean;
+};
+
+export type NativeAndroidProbeResult = {
+  durationSeconds: number;
+  width: number;
+  height: number;
+  hasAudio?: boolean;
+  videoCodec?: string;
+  audioCodec?: string;
+};
+
+export type NativeAndroidRenderRequest = BrowserRenderInput & {
+  jobId: string;
+  localFile?: File | null;
+  preferHardwareEncoder: boolean;
+  includeSrt: boolean;
+  includeThumbnail: boolean;
+  onProgress?: (pct: number, detail: string) => void;
+};
+
+export type NativeAndroidRenderResult = {
+  outputPath: string;
+  durationSeconds: number;
+  bytes?: number;
+  sha256?: string;
+  engine: "native-android";
+  encoder?: "h264_mediacodec" | "libx264";
+  srtPath?: string;
+  thumbBase64?: string;
+};
+
+export type NativeAndroidRenderBridge = {
+  probe: (target: string, signal?: AbortSignal) => Promise<NativeAndroidProbeResult>;
+  render: (req: NativeAndroidRenderRequest) => Promise<NativeAndroidRenderResult>;
+  cancel: (jobId: string) => Promise<void> | void;
+};
+
+declare global {
+  interface Window {
+    __ALICE_NATIVE_ANDROID__?: boolean;
+    AliceNativeRender?: NativeAndroidRenderBridge;
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      getPlatform?: () => string;
+    };
+  }
+}
+
+export function getNativeAndroidRenderBridge(): NativeAndroidRenderBridge | null {
+  if (typeof window === "undefined") return null;
+  return window.AliceNativeRender ?? null;
+}
+
+export function isNativeAndroid(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.__ALICE_NATIVE_ANDROID__ === true) return true;
+  if (window.AliceNativeRender) return true;
+  const cap = window.Capacitor;
+  if (cap?.isNativePlatform?.() && cap.getPlatform?.() === "android") return true;
+  return false;
+}
 
 export function isSupportedBrowserVideoFile(file: File | null | undefined): file is File {
   if (!file) return false;
@@ -20,6 +86,7 @@ export type RenderLadderOutcome = {
   path: RenderPathName;
   status: "DONE" | "QUEUED_SERVER_RENDER";
   attempts: Array<{ path: RenderPathName; ok: boolean; reason?: string }>;
+  nativeResult?: NativeAndroidRenderResult;
 };
 
 export async function computeSha256Hex(buf: ArrayBuffer): Promise<string> {
@@ -57,6 +124,7 @@ export type SourceBundlePayload = {
 
 export type LadderTransport = {
   fetchSourceBundle: (jobId: string, signal?: AbortSignal) => Promise<SourceBundlePayload>;
+  tryNativeAndroid?: (req: NativeAndroidRenderRequest) => Promise<NativeAndroidRenderResult>;
   tryBrowserHw?: (input: BrowserRenderInput) => Promise<BrowserRenderResult>;
   tryBrowserWasm?: (input: BrowserRenderInput) => Promise<BrowserRenderResult>;
   presignBrowserOutput?: (
@@ -227,7 +295,9 @@ export function isExperimentalBrowserRenderEnabled(): boolean {
 }
 
 /**
- * 3-tier Cloud-First render ladder across SUBTITLE, AI, PRO, MANUAL, and DUBBING:
+ * 3-tier Cloud-First render ladder across SUBTITLE, AI, PRO, MANUAL, and DUBBING
+ * (plus optional Native Android FFmpegKit bridge when running inside Capacitor APK):
+ *   0) native-android (Capacitor plugin using com.antonkarpenko.ffmpegkit)
  *   1) browser-hw (WebCodecs H.264 + AAC AudioEncoder + Canvas)
  *   2) browser-wasm (self-hosted single-thread ffmpeg.wasm)
  *   3) server (FFmpeg render queue via /render/fallback — automatic fallback or link-ingested jobs)
@@ -236,10 +306,13 @@ export async function runRenderLadder(opts: {
   jobId: string;
   csrfToken: string;
   preferServer?: boolean;
-  preferredEngine?: "auto" | "webcodecs" | "wasm" | "server";
+  preferredEngine?: "auto" | "webcodecs" | "wasm" | "server" | "native-android";
   localFile?: File | null;
   mode?: RenderJobMode;
   isLinkIngested?: boolean;
+  preferHardwareEncoder?: boolean;
+  includeSrt?: boolean;
+  includeThumbnail?: boolean;
   onStatus?: (msg: string, pct?: number) => void;
   signal?: AbortSignal;
   transport?: LadderTransport;
@@ -248,33 +321,39 @@ export async function runRenderLadder(opts: {
   const localVideoFile = isSupportedBrowserVideoFile(opts.localFile) ? opts.localFile : null;
   const attempts: RenderLadderOutcome["attempts"] = [];
   const forceServer = Boolean(opts.preferServer || opts.preferredEngine === "server");
+  const nativeBridge = getNativeAndroidRenderBridge();
+  const canTryNative =
+    !forceServer &&
+    (Boolean(transport.tryNativeAndroid) || (isNativeAndroid() && Boolean(nativeBridge)));
 
-  const preRouting = shouldUseBrowserRender({
-    mode: opts.mode,
-    isLinkIngested: opts.isLinkIngested,
-    hasLocalFile: Boolean(localVideoFile),
-    forceServer,
-    browserRenderEnabled: isBrowserRenderEnabled(),
-  });
+  if (!canTryNative) {
+    const preRouting = shouldUseBrowserRender({
+      mode: opts.mode,
+      isLinkIngested: opts.isLinkIngested,
+      hasLocalFile: Boolean(localVideoFile),
+      forceServer,
+      browserRenderEnabled: isBrowserRenderEnabled(),
+    });
 
-  if (!preRouting.browserFirst) {
-    opts.onStatus?.(
-      preRouting.reason === "USER_SELECTED_SERVER"
-        ? "Switching directly to server render..."
-        : preRouting.reason === "LINK_INGESTED_SERVER_DEFAULT"
-          ? "Link-ingested job — rendering on server (FFmpeg)..."
-          : "Rendering on server (FFmpeg)...",
-      90,
-    );
-    await transport.triggerServerFallback(
-      opts.jobId,
-      preRouting.reason,
-      "unknown",
-      opts.csrfToken,
-      opts.signal,
-    );
-    attempts.push({ path: "server", ok: true });
-    return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+    if (!preRouting.browserFirst) {
+      opts.onStatus?.(
+        preRouting.reason === "USER_SELECTED_SERVER"
+          ? "Switching directly to server render..."
+          : preRouting.reason === "LINK_INGESTED_SERVER_DEFAULT"
+            ? "Link-ingested job — rendering on server (FFmpeg)..."
+            : "Rendering on server (FFmpeg)...",
+        90,
+      );
+      await transport.triggerServerFallback(
+        opts.jobId,
+        preRouting.reason,
+        "unknown",
+        opts.csrfToken,
+        opts.signal,
+      );
+      attempts.push({ path: "server", ok: true });
+      return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+    }
   }
 
   const tryHw = transport.tryBrowserHw ?? renderInBrowserCanvas;
@@ -283,28 +362,30 @@ export async function runRenderLadder(opts: {
   const bundle = await transport.fetchSourceBundle(opts.jobId, opts.signal);
   // Source bundles cross an HTTP/JSON boundary and older stored Looks may omit
   // newer nested settings. Re-apply schema defaults before feature detection or
-  // handing the Look to either browser renderer.
+  // handing the Look to either renderer.
   const renderLook = lookSchema.parse(bundle.look ?? DEFAULT_LOOK);
 
-  const postRouting = shouldUseBrowserRender({
-    mode: bundle.mode ?? opts.mode,
-    isLinkIngested: opts.isLinkIngested || bundle.sourceKind === "LINK",
-    hasLocalFile: Boolean(localVideoFile),
-    forceServer,
-    browserRenderEnabled: isBrowserRenderEnabled(),
-  });
+  if (!canTryNative) {
+    const postRouting = shouldUseBrowserRender({
+      mode: bundle.mode ?? opts.mode,
+      isLinkIngested: opts.isLinkIngested || bundle.sourceKind === "LINK",
+      hasLocalFile: Boolean(localVideoFile),
+      forceServer,
+      browserRenderEnabled: isBrowserRenderEnabled(),
+    });
 
-  if (!postRouting.browserFirst) {
-    opts.onStatus?.("Link-ingested job — rendering on server (FFmpeg)...", 90);
-    await transport.triggerServerFallback(
-      opts.jobId,
-      postRouting.reason,
-      "unknown",
-      opts.csrfToken,
-      opts.signal,
-    );
-    attempts.push({ path: "server", ok: true });
-    return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+    if (!postRouting.browserFirst) {
+      opts.onStatus?.("Link-ingested job — rendering on server (FFmpeg)...", 90);
+      await transport.triggerServerFallback(
+        opts.jobId,
+        postRouting.reason,
+        "unknown",
+        opts.csrfToken,
+        opts.signal,
+      );
+      attempts.push({ path: "server", ok: true });
+      return { path: "server", status: "QUEUED_SERVER_RENDER", attempts };
+    }
   }
 
   let localObjectUrl: string | null = null;
@@ -325,6 +406,69 @@ export async function runRenderLadder(opts: {
             0,
           )
         : bundle.script?.narrationSeconds ?? bundle.durationSeconds;
+
+    const baseRenderInput: BrowserRenderInput = {
+      videoUrl: effectiveVideoUrl,
+      audioUrl: bundle.audioUrl,
+      assUrl: bundle.assUrl,
+      srtUrl: bundle.srtUrl,
+      mode: resolvedMode,
+      lang: bundle.lang,
+      segments: bundle.script?.segments ?? [],
+      recap: recapPlan,
+      recapClips,
+      dubbingCues,
+      look: renderLook,
+      width: bundle.dimensions.width,
+      height: bundle.dimensions.height,
+      durationSeconds: effectiveOutputDuration,
+      sourceVideoSeconds: bundle.sourceSeconds ?? bundle.durationSeconds,
+      sourceSize: localVideoFile?.size ?? bundle.sourceSize ?? null,
+      hasSourceAudio: bundle.hasSourceAudio ?? (bundle.sourceKind === "AUDIO" ? false : undefined),
+      onProgress: (pct, detail) => opts.onStatus?.(detail, pct),
+      signal: opts.signal,
+    };
+
+    // Path 0: Native Android FFmpegKit bridge (Capacitor APK)
+    if (canTryNative && effectiveVideoUrl) {
+      const tryNative = transport.tryNativeAndroid ?? nativeBridge?.render.bind(nativeBridge);
+      if (tryNative) {
+        const cancelHandler = () => {
+          void nativeBridge?.cancel(opts.jobId);
+        };
+        opts.signal?.addEventListener("abort", cancelHandler, { once: true });
+        try {
+          opts.onStatus?.("Rendering on Android (native FFmpeg)...", 15);
+          const nativeResult = await tryNative({
+            ...baseRenderInput,
+            jobId: opts.jobId,
+            localFile: localVideoFile,
+            preferHardwareEncoder: opts.preferHardwareEncoder ?? true,
+            includeSrt: opts.includeSrt ?? false,
+            includeThumbnail: opts.includeThumbnail ?? true,
+          });
+          attempts.push({ path: "native-android", ok: true });
+          opts.onStatus?.("Done!", 100);
+          return {
+            path: "native-android",
+            status: "DONE",
+            attempts,
+            nativeResult,
+          };
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          const reason =
+            err instanceof Error ? err.message : String(err ?? "Unknown native Android error");
+          opts.onStatus?.(`Native Android render failed: ${reason}`);
+          attempts.push({ path: "native-android", ok: false, reason });
+          if (opts.preferredEngine === "native-android") {
+            throw err;
+          }
+        } finally {
+          opts.signal?.removeEventListener("abort", cancelHandler);
+        }
+      }
+    }
 
     let clientResult: BrowserRenderResult | null = null;
     let lastFailedPath: "browser-hw" | "browser-wasm" = "browser-hw";
@@ -358,34 +502,12 @@ export async function runRenderLadder(opts: {
         attempts.push({ path: "browser-wasm", ok: false, reason: lastReason });
       }
     } else {
-      const renderInput: BrowserRenderInput = {
-        videoUrl: effectiveVideoUrl,
-        audioUrl: bundle.audioUrl,
-        assUrl: bundle.assUrl,
-        srtUrl: bundle.srtUrl,
-        mode: resolvedMode,
-        lang: bundle.lang,
-        segments: bundle.script?.segments ?? [],
-        recap: recapPlan,
-        recapClips,
-        dubbingCues,
-        look: renderLook,
-        width: bundle.dimensions.width,
-        height: bundle.dimensions.height,
-        durationSeconds: effectiveOutputDuration,
-        sourceVideoSeconds: bundle.sourceSeconds ?? bundle.durationSeconds,
-        sourceSize: localVideoFile?.size ?? bundle.sourceSize ?? null,
-        hasSourceAudio: bundle.hasSourceAudio ?? (bundle.sourceKind === "AUDIO" ? false : undefined),
-        onProgress: (pct, detail) => opts.onStatus?.(detail, pct),
-        signal: opts.signal,
-      };
-
       // Prefer the direct Canvas/WebCodecs compositor for local video files and
       // Auto/Hardware selections; the WASM tier is only a fallback when requested.
       if (hasKineticText || ((!forceWasm || opts.preferredEngine === "webcodecs") && opts.preferredEngine !== "wasm")) {
         try {
           opts.onStatus?.("Path 1/3: Rendering in browser (WebCodecs)...", 20);
-          clientResult = await tryHw(renderInput);
+          clientResult = await tryHw(baseRenderInput);
           attempts.push({ path: "browser-hw", ok: true });
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
@@ -402,7 +524,7 @@ export async function runRenderLadder(opts: {
       if (!hasKineticText && !clientResult && (forceWasm || opts.preferredEngine !== "webcodecs")) {
         try {
           opts.onStatus?.("Path 2/3: Trying browser WASM renderer...", 25);
-          clientResult = await tryWasm(renderInput);
+          clientResult = await tryWasm(baseRenderInput);
           attempts.push({ path: "browser-wasm", ok: true });
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") throw err;
