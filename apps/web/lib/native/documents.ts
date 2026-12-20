@@ -33,21 +33,19 @@ export type AliceDocumentsPluginInterface = {
   clearCache: () => Promise<{ freedBytes: number }>;
 };
 
-declare global {
-  interface Window {
-    Capacitor?: {
-      isNativePlatform?: () => boolean;
-      getPlatform?: () => string;
-      Plugins?: {
-        AliceDocuments?: AliceDocumentsPluginInterface;
-      };
+type WindowWithAliceDocuments = Window & {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    Plugins?: {
+      AliceDocuments?: AliceDocumentsPluginInterface;
     };
-  }
-}
+  };
+};
 
 export function getAliceDocumentsPlugin(): AliceDocumentsPluginInterface | null {
   if (typeof window === "undefined") return null;
-  return window.Capacitor?.Plugins?.AliceDocuments ?? null;
+  return (window as WindowWithAliceDocuments).Capacitor?.Plugins?.AliceDocuments ?? null;
 }
 
 export function isLocalDocumentsBridgeAvailable(): boolean {
