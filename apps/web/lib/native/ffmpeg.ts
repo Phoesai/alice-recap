@@ -41,21 +41,19 @@ export type AliceFFmpegPluginInterface = {
   ) => Promise<{ remove: () => Promise<void> }>;
 };
 
-declare global {
-  interface Window {
-    Capacitor?: {
-      isNativePlatform?: () => boolean;
-      getPlatform?: () => string;
-      Plugins?: {
-        AliceFFmpeg?: AliceFFmpegPluginInterface;
-      };
+type WindowWithAliceFFmpeg = Window & {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    Plugins?: {
+      AliceFFmpeg?: AliceFFmpegPluginInterface;
     };
-  }
-}
+  };
+};
 
 export function getAliceFFmpegPlugin(): AliceFFmpegPluginInterface | null {
   if (typeof window === "undefined") return null;
-  return window.Capacitor?.Plugins?.AliceFFmpeg ?? null;
+  return (window as WindowWithAliceFFmpeg).Capacitor?.Plugins?.AliceFFmpeg ?? null;
 }
 
 export function isNativeFFmpegAvailable(): boolean {
