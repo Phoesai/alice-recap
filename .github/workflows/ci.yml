@@ -43,14 +43,16 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm install --frozen-lockfile
 
       - name: Prisma validate + generate
         run: |
           pnpm --filter @alice/db exec prisma validate
           pnpm db:generate
 
-      - name: Prisma migrate (CI database)
+      # Note: packages/db/prisma/migrations/ currently holds incremental migrations only
+      # (no initial baseline migration yet), so CI uses db:push on a fresh database.
+      - name: Prisma schema sync (CI database)
         run: pnpm db:push
 
       - name: Seed
@@ -70,5 +72,5 @@ jobs:
       - name: Ledger invariant (I1)
         run: pnpm ledger:audit
 
-      - name: Secret scan (plan Â§15.3 #8)
+      - name: Secret scan (plan §15.3 #8)
         run: pnpm secret:scan
