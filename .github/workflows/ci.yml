@@ -50,10 +50,8 @@ jobs:
           pnpm --filter @alice/db exec prisma validate
           pnpm db:generate
 
-      # Note: packages/db/prisma/migrations/ currently holds incremental migrations only
-      # (no initial baseline migration yet), so CI uses db:push on a fresh database.
-      - name: Prisma schema sync (CI database)
-        run: pnpm db:push
+      - name: Prisma migrate deploy (CI database)
+        run: pnpm --filter @alice/db exec prisma migrate deploy --schema prisma/schema.prisma
 
       - name: Seed
         run: pnpm db:seed
