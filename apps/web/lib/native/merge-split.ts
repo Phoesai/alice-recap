@@ -53,11 +53,11 @@ export function buildMergePlan(opts: {
   fastLossless?: boolean;
 }): MergePlan {
   const { clips, concatListPath, outputPath, fastLossless = true } = opts;
-  if (clips.length === 0) {
+  const first = clips[0];
+  if (!first) {
     throw new Error("At least one clip is required to build a merge plan");
   }
 
-  const first = clips[0];
   const allMatch = clips.every(
     (c) =>
       c.videoCodec &&
