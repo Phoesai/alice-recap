@@ -3,7 +3,8 @@ import path from "node:path";
 
 const ROOTS = ["apps/web/.next/static", "packages", "apps"];
 const EXCLUDE_DIRS = new Set(["tests", "node_modules", ".git", ".turbo", "dist", "cache"]);
-const SECRET_PATTERN = /(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|gsk_[A-Za-z0-9]{20,})/;
+const SECRET_PATTERN =
+  /(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|gsk_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|\b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b)/;
 const TEXT_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css", ".html", ".txt", ".md"]);
 
 const findings = [];
