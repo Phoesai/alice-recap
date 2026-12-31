@@ -31,9 +31,6 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Bootstrap Capacitor Android wrapper if missing
         run: |
           if [ ! -f "android/gradlew" ]; then
