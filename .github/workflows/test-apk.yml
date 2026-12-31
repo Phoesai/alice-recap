@@ -48,7 +48,8 @@ jobs:
             rm -rf android
             mv /tmp/cap-bootstrap/android ./android
             cp -r android_backup/main/* android/app/src/main/
-            rm -rf android_backup /tmp/cap-bootstrap
+            rm -rf android_backup
+            sed -i "s|\.\./node_modules/|/tmp/cap-bootstrap/node_modules/|g" android/capacitor.settings.gradle
           fi
 
       - name: Add FFmpegKit dependency
