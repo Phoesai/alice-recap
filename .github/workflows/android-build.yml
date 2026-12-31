@@ -10,6 +10,9 @@ on:
       - '.github/workflows/android-build.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-check:
     runs-on: ubuntu-latest
@@ -34,14 +37,21 @@ jobs:
       - name: Bootstrap Capacitor Android wrapper if missing
         run: |
           if [ ! -f "android/gradlew" ]; then
-            echo "Backing up existing android/app/src/main..."
+            echo "Bootstrapping Capacitor Android project in isolated temp directory..."
+            mkdir -p /tmp/cap-bootstrap
+            cp capacitor.config.json /tmp/cap-bootstrap/
+            cp -r www /tmp/cap-bootstrap/
+            cd /tmp/cap-bootstrap
+            npm init -y
+            npm install @capacitor/core @capacitor/cli @capacitor/android
+            npx cap add android
+            cd "$GITHUB_WORKSPACE"
             mkdir -p android_backup
             cp -r android/app/src/main android_backup/main
             rm -rf android
-            npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
-            npx cap add android
+            mv /tmp/cap-bootstrap/android ./android
             cp -r android_backup/main/* android/app/src/main/
-            rm -rf android_backup
+            rm -rf android_backup /tmp/cap-bootstrap
           fi
 
       - name: Add FFmpegKit dependency
