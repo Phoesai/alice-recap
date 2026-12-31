@@ -1,0 +1,80 @@
+name: Test APK Build & Release
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+      - 'capacitor.config.json'
+      - 'www/**'
+      - '.github/workflows/test-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Bootstrap Capacitor Android wrapper if missing
+        run: |
+          if [ ! -f "android/gradlew" ]; then
+            echo "Backing up existing android/app/src/main..."
+            mkdir -p android_backup
+            cp -r android/app/src/main android_backup/main
+            rm -rf android
+            npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+            npx cap add android
+            cp -r android_backup/main/* android/app/src/main/
+            rm -rf android_backup
+          fi
+
+      - name: Add FFmpegKit dependency
+        run: |
+          if ! grep -q "com.antonkarpenko:ffmpeg-kit-full-gpl" android/app/build.gradle; then
+            sed -i "/implementation project(':capacitor-android')/a\    implementation 'com.antonkarpenko:ffmpeg-kit-full-gpl:2.1.0'" android/app/build.gradle
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x android/gradlew
+
+      - name: Build Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk alice-recap-debug-${{ github.run_number }}.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-recap-debug-${{ github.run_number }}
+          path: alice-recap-debug-${{ github.run_number }}.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: ALICE Recap Debug v0.1.${{ github.run_number }}
+          files: alice-recap-debug-${{ github.run_number }}.apk
+          prerelease: true
+          generate_release_notes: true
